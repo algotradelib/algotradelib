@@ -2865,6 +2865,8 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
     TradingDay row{date_from_epoch_days(trading_day + at), true};
     const auto open = day + std::chrono::hours(24 * at) + std::chrono::minutes(14 * 60 + 30);
     row.regular_ = SessionHours{open, open + std::chrono::minutes(390)};
+    // Pre- and post-market, 04:00-20:00 New York, as Alpaca states them.
+    row.extended_ = SessionHours{open - std::chrono::minutes(330), open + std::chrono::minutes(630)};
     calendar.days_.push_back(row);
   }
   BarSeries series;
@@ -2894,6 +2896,30 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   runner::StopSource stop;
   loop.run(stop, 1);
   CHECK(session.placed().size() == 1);
+
+  // With post-market permitted, its last minute (19:59 New York) first read at 02:00 New York, in the gap after
+  // the stated span: both are the day's POST_CLOSE, but not one session, so it is history.
+  strategy::RiskLimits after_hours;
+  after_hours.permitted_phases_ =
+    std::vector<strategy::MarketPhase>{strategy::MarketPhase::OPEN, strategy::MarketPhase::POST_CLOSE};
+  FakeSession<WithStatedHours> late_session;
+  BarSeries last;
+  last.interval_ = BarInterval::ONE_MINUTE;
+  last.stamp_ = BarStamp::OPEN;
+  last.bars_ = {minute_bar(day + std::chrono::minutes(24 * 60 + 59))};
+  late_session.set_bars(last);
+  late_session.set_calendar(calendar);
+  Runner late_runner(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
+  late_runner.context().set_instrument(samsung_reference());
+  Source late_source(late_session, {samsung()}, nullptr);
+  runner::PollingLoop<Runner, Source, runner::ManualClock> late_loop(
+    late_runner, late_source, schedule, runner::ManualClock{day + std::chrono::hours(31)}
+  );
+  late_source = Source(late_session, {samsung()}, &late_loop.clock());
+  late_loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  late_loop.run(stop, 1);
+  CHECK(late_session.placed().empty());
+  CHECK(late_runner.warmup_instructions_discarded() == 1);
 }
 
 TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-retain]") {
@@ -4734,9 +4760,9 @@ TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiti
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
   bound.keep_decisions_across_phases(false);
-  bound.note_session(strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100));
+  bound.note_session(strategy::MarketSession{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false});
   leave_behind_a_stop(bound, session);
-  bound.note_session(strategy::MarketPhase::OPEN, date_from_epoch_days(101));
+  bound.note_session(strategy::MarketSession{strategy::MarketPhase::OPEN, date_from_epoch_days(101), false});
   CHECK(bound.deferred_targets().empty());
   poll_holdings_at(source, bound, session, "10", 2);
   record_stop(session, OrderStatus::CANCELED, "0");

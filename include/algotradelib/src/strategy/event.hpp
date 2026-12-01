@@ -314,19 +314,56 @@ inline MarketPhase stated_session_phase(const TradingCalendar& calendar, std::ch
 }
 
 /**
- * @brief Returns the market date of the session an instant belongs to, from the session hours filled in a calendar.
+ * @brief Which market session an instant belongs to: its phase, its market date and, under stated session hours,
+ *   whether it lies after a day's stated span and before the next day's (a gap that is `POST_CLOSE`, as the span's
+ *   own after-hours part is).
  *
- * The date of the day with hours (as `stated_session_phase` reads them) whose span began last at or before `now`:
- * inside a day's span and after it until the next day's span begins, that day's date, whatever the date is in any
- * fixed offset, daylight saving included.
+ * Two instants of one session compare equal; an instant of another day, of another phase, or of the gap after a
+ * span against the span itself, does not.
+ */
+struct MarketSession {
+  /** @brief The phase. */
+  MarketPhase phase_{MarketPhase::UNKNOWN};
+  /** @brief The market date, or nothing when it is not known. */
+  std::optional<Date> date_;
+  /** @brief Under stated hours: after the dated day's span and before the next day's. */
+  bool between_spans_{false};
+};
+
+/**
+ * @brief Compares two sessions.
+ * @param a One.
+ * @param b The other.
+ * @return Whether phase, date and gap agree.
+ */
+inline bool operator==(const MarketSession& a, const MarketSession& b) {
+  return a.phase_ == b.phase_ && a.date_ == b.date_ && a.between_spans_ == b.between_spans_;
+}
+
+/**
+ * @brief Compares two sessions.
+ * @param a One.
+ * @param b The other.
+ * @return Whether they differ.
+ */
+inline bool operator!=(const MarketSession& a, const MarketSession& b) {
+  return !(a == b);
+}
+
+/**
+ * @brief Returns the session an instant belongs to, from the session hours filled in a calendar.
+ *
+ * The phase is `stated_session_phase`'s. The date is that of the day with hours whose span (as `stated_session_phase`
+ * reads it) began last at or before `now`, whatever the date is in any fixed offset, daylight saving included; after
+ * that span's end, until the next span begins, the instant is between spans.
  *
  * @param calendar The calendar.
  * @param now The instant.
- * @return The date, or nothing before the first span the calendar states.
+ * @return The session; no date before the first span the calendar states.
  */
-inline std::optional<Date> stated_session_date(
-  const TradingCalendar& calendar, std::chrono::system_clock::time_point now
-) {
+inline MarketSession stated_market_session(const TradingCalendar& calendar, std::chrono::system_clock::time_point now) {
+  MarketSession session;
+  session.phase_ = stated_session_phase(calendar, now);
   const TradingDay* latest = nullptr;
   for (const auto& day : calendar.days_) {
     if (!event_detail::has_stated_hours(day) || now < event_detail::stated_span(day).opens_at_) {
@@ -336,10 +373,27 @@ inline std::optional<Date> stated_session_date(
       latest = &day;
     }
   }
-  if (latest == nullptr) {
-    return std::nullopt;
+  if (latest != nullptr) {
+    session.date_ = latest->date_;
+    session.between_spans_ = !(now < event_detail::stated_span(*latest).closes_at_);
   }
-  return latest->date_;
+  return session;
+}
+
+/**
+ * @brief Returns the session an instant belongs to, from a session window and the calendar's trading days.
+ * @param window The window.
+ * @param calendar The calendar.
+ * @param now The instant.
+ * @return The window's phase and local date.
+ */
+inline MarketSession window_market_session(
+  const SessionWindow& window, const TradingCalendar& calendar, std::chrono::system_clock::time_point now
+) {
+  MarketSession session;
+  session.date_ = window.local_date(now);
+  session.phase_ = window.phase(now, calendar.is_trading_day(*session.date_));
+  return session;
 }
 
 /**

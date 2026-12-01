@@ -1943,16 +1943,18 @@ private:
     runner_->context().set_phase(iteration.phase_);
     // Before any poll can act in it: a runner that keeps no decision across sessions drops the last
     // session's here, not at the announcement after the polls, which would drop this session's own retries.
-    runner_->note_session(iteration.phase_, session_date_at(iteration.at_));
+    auto session = session_at(iteration.at_);
+    session.phase_ = iteration.phase_;
+    runner_->note_session(session);
   }
 
-  // The market date of the session `at` belongs to: from the calendar's stated hours where the source
-  // states them (daylight saving included), else the window's local date.
-  std::optional<Date> session_date_at(std::chrono::system_clock::time_point at) const {
+  // The session `at` belongs to: from the calendar's stated hours where the source states them (daylight
+  // saving included, the gap after a day's span told apart from the span), else the window.
+  strategy::MarketSession session_at(std::chrono::system_clock::time_point at) const {
     if constexpr (source_states_calendar_sessions<Source>::value) {
-      return strategy::stated_session_date(runner_->context().calendar(), at);
+      return strategy::stated_market_session(runner_->context().calendar(), at);
     } else {
-      return session_window_.local_date(at);
+      return strategy::window_market_session(session_window_, runner_->context().calendar(), at);
     }
   }
 

@@ -128,7 +128,8 @@ struct feeds_warmup
  * only each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
  * only if it ended strictly after every older bar collected in the same poll, of any instrument (a
  * tie is history; instruments' newest bars are not compared with each other); and, on intraday bars,
- * only if it began in the session the runner is in for the poll (its phase, market date and a phase
+ * only if it began in the session the runner is in for the poll (`strategy::MarketSession`: its phase,
+ * market date and, under stated hours, the same side of the day's span's end; in a phase
  * `RiskLimits::permitted_phases_` names; the calendar's stated hours where the source states them, else
  * the context's window). The rest go through `Runner::feed_warmup`, so a restart does not act on the
  * history it reads. This does not make the newest bar recent.
@@ -487,11 +488,12 @@ public:
 
 private:
   // Whether a read's newest bar may send. A bar of a day or longer may (its decision is meant for the
-  // next session). An intraday bar may when it began in the session the runner is in for this poll: the
-  // phase installed for the poll, on the same market date as `instant` (when there is one), and that phase
-  // is one the guard's `RiskLimits::permitted_phases_` names (absent: any). Phase and date come from the
-  // installed calendar's stated hours where this source states them, else from the context's session
-  // window, as `PollingLoop` takes them.
+  // next session). An intraday bar may when it began in the session the runner is in for this poll: in the
+  // phase installed for the poll, in the same `strategy::MarketSession` as `instant` (when there is one:
+  // phase, market date and, under stated hours, the same side of the day's span's end), and that phase is
+  // one the guard's `RiskLimits::permitted_phases_` names (absent: any). The session comes from the installed
+  // calendar's stated hours where this source states them, else from the context's session window, as
+  // `PollingLoop` takes it.
   template <typename Runner>
   static bool in_this_session(
     const Runner& runner_instance, BarInterval interval, const strategy::BarEvent& event,
@@ -508,25 +510,18 @@ private:
       return false;
     }
     const auto start = event.period_end_ - *length;
-    const auto& calendar = context.calendar();
-    const auto& window = context.session();
-    const auto date_of = [&calendar, &window](std::chrono::system_clock::time_point at) -> std::optional<Date> {
+    const auto session_of = [&context](std::chrono::system_clock::time_point at) {
       if constexpr (states_calendar_sessions) {
-        static_cast<void>(window);
-        return strategy::stated_session_date(calendar, at);
+        return strategy::stated_market_session(context.calendar(), at);
       } else {
-        static_cast<void>(calendar);
-        return window.local_date(at);
+        return strategy::window_market_session(context.session(), context.calendar(), at);
       }
     };
-    if (instant != std::chrono::system_clock::time_point{} && !(date_of(start) == date_of(instant))) {
+    const auto bar = session_of(start);
+    if (bar.phase_ != now) {
       return false;
     }
-    if constexpr (states_calendar_sessions) {
-      return strategy::stated_session_phase(calendar, start) == now;
-    } else {
-      return window.phase(start, calendar.is_trading_day(window.local_date(start))) == now;
-    }
+    return instant == std::chrono::system_clock::time_point{} || bar == session_of(instant);
   }
 
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order

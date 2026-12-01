@@ -506,7 +506,7 @@ public:
   }
 
   /**
-   * @brief Reports the market session the next callbacks act in: its phase and its market date.
+   * @brief Reports the market session the next callbacks act in (`strategy::MarketSession`).
    *
    * `PollingLoop` calls it each time it installs the phase, before any poll of the iteration. With
    * `keep_decisions_across_phases(false)`, a session other than the last one reported drops what
@@ -514,13 +514,10 @@ public:
    * loop never saw the phase between them (a process suspended overnight, an open followed by the
    * next day's open). The first report only records the session. With the default it records only.
    *
-   * @param phase The phase.
-   * @param date The market date of the session (`strategy::stated_session_date` or the window's
-   *   local date), or nothing when it is not known.
+   * @param session The session (`strategy::stated_market_session` or `strategy::window_market_session`).
    */
-  void note_session(strategy::MarketPhase phase, std::optional<Date> date) {
-    const auto session = std::make_pair(phase, date);
-    if (!keep_for_phase_ && session_ && !(*session_ == session)) {
+  void note_session(const strategy::MarketSession& session) {
+    if (!keep_for_phase_ && session_ && *session_ != session) {
       retained_targets_.clear();
       kept_intents_.clear();
       deferred_targets_.clear();
@@ -554,6 +551,7 @@ public:
   bool has_wall_clock() const noexcept {
     return static_cast<bool>(wall_clock_);
   }
+
   /**
    * @brief Lets this runner place orders before holdings have ever been read.
    *
@@ -5636,7 +5634,7 @@ private:
   // Whether a decision is kept from one phase into the next (`keep_decisions_across_phases`).
   bool keep_for_phase_{true};
   // The session last reported (`note_session`), or none yet.
-  std::optional<std::pair<strategy::MarketPhase, std::optional<Date>>> session_;
+  std::optional<strategy::MarketSession> session_;
   // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.
