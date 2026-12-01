@@ -615,8 +615,13 @@ TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]"
     decimal_divide(Decimal64::parse("136732.1720520282"), Decimal64::parse("2.277779"), 4) ==
     quotient(Decimal64::parse("60028.7262"))
   );
-  // A zero digit kept back until a later digit, then trailing zeros removed.
+  // Trailing zeros removed; then the same digits from a dividend whose 10^4 multiple does not fit, where
+  // a zero digit is kept back until the digit after it.
   CHECK(decimal_divide(Decimal64(101, 0), Decimal64(100, 0), 4) == quotient(Decimal64(101, 2)));
+  CHECK(
+    decimal_divide(Decimal64(1000000000000000001LL, 0), Decimal64(100, 0), 4) ==
+    quotient(Decimal64(1000000000000000001LL, 2))
+  );
   // The dividend rescaled to the divisor's scale does not fit.
   CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(largest, 1), 0) == quotient(Decimal64(10, 0)));
   // Ten times the remainder does not fit.
