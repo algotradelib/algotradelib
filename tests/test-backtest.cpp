@@ -2148,7 +2148,7 @@ struct BuysOneEachBar {
   }
 };
 
-/** Buys a quantity whose notional cannot fit an exact decimal, to reach the ledger's refusal. */
+/** Buys each bar a quantity whose two-fill position cannot be valued exactly, to reach the ledger's refusal. */
 struct BuysHuge {
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
@@ -2386,8 +2386,8 @@ TEST_CASE("a fill the ledger cannot record halts the replay rather than disappea
   // engine used to `continue` -- so the model produced a fill, the books did not record it, and
   // the replay carried on from a portfolio missing a trade with nothing saying so.
   //
-  // Driven through a quantity whose notional cannot be represented, so the cash arithmetic fails
-  // rather than the costing.
+  // Driven through a quantity whose single fill fits but whose two-fill position cannot be valued,
+  // so the ledger fails rather than the costing.
   backtest::ReplayConfig config = replay_config();
   config.cash_ = Decimal64::parse("100000000");
 
