@@ -615,16 +615,24 @@ TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]"
     decimal_divide(Decimal64::parse("136732.1720520282"), Decimal64::parse("2.277779"), 4) ==
     quotient(Decimal64::parse("60028.7262"))
   );
+  // A zero digit kept back until a later digit, then trailing zeros removed.
+  CHECK(decimal_divide(Decimal64(101, 0), Decimal64(100, 0), 4) == quotient(Decimal64(101, 2)));
   // The dividend rescaled to the divisor's scale does not fit.
   CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(largest, 1), 0) == quotient(Decimal64(10, 0)));
   // Ten times the remainder does not fit.
   CHECK(decimal_divide(Decimal64(largest - 1, 0), Decimal64(largest, 0), 1) == quotient(Decimal64(9, 1)));
+  CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(smallest, 0), 1) == quotient(Decimal64(-9, 1)));
   // A requested place that normalization removes again.
   CHECK(decimal_divide(Decimal64(smallest, 0), Decimal64(1, 0), 1) == quotient(Decimal64(smallest, 0)));
   CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(1, 0), 1) == quotient(Decimal64(largest, 0)));
+  // A quotient one past the largest coefficient, at any scale.
   CHECK_FALSE(decimal_divide(Decimal64(smallest, 0), Decimal64(-1, 0), 0));
-  // Ten times this quotient wraps to 4 in 64 bits: refused, not returned.
+  CHECK_FALSE(decimal_divide(Decimal64(smallest, 0), Decimal64(-1, 0), 1));
+  // Quotients whose next digit, or next zero, wraps in 64 bits: refused, not returned.
+  CHECK_FALSE(decimal_divide(Decimal64(3689348814741910325LL, 0), Decimal64(2, 1), 0));
   CHECK_FALSE(decimal_divide(Decimal64(1844674407370955162LL, 0), Decimal64(1, 1), 0));
+  // 10^255 does not fit; its 510 pending zeros would wrap a byte.
+  CHECK_FALSE(decimal_divide(Decimal64(1, 0), Decimal64(1, 255), 255));
   // Truncated toward zero, with fewer places than the dividend has.
   CHECK(decimal_divide(Decimal64::parse("10.9"), Decimal64(-3, 0), 0) == quotient(Decimal64(-3, 0)));
 }
