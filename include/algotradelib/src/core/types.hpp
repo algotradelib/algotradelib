@@ -772,18 +772,24 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
   } else {
     std::uint64_t remainder = dividend % divisor;
     for (; shift > 0 && remainder != 0; --shift) {
-      // The next digit is `10 x remainder / divisor`, formed by ten additions reduced modulo the
-      // divisor; two residues sum to at most 2^64 - 2.
-      std::uint64_t next = 0;
+      // The next digit is `10 x remainder / divisor`. When ten times the remainder would not fit, it
+      // is formed by ten additions reduced modulo the divisor; two residues sum to at most 2^64 - 2.
       std::uint64_t digit = 0;
-      for (int step = 0; step < 10; ++step) {
-        next += remainder;
-        if (next >= divisor) {
-          next -= divisor;
-          ++digit;
+      if (remainder <= std::numeric_limits<std::uint64_t>::max() / 10) {
+        const std::uint64_t tenfold = remainder * 10;
+        digit = tenfold / divisor;
+        remainder = tenfold % divisor;
+      } else {
+        std::uint64_t next = 0;
+        for (int step = 0; step < 10; ++step) {
+          next += remainder;
+          if (next >= divisor) {
+            next -= divisor;
+            ++digit;
+          }
         }
+        remainder = next;
       }
-      remainder = next;
       if (digit == 0) {
         ++zeros;
         continue;
