@@ -603,6 +603,32 @@ TEST_CASE("decimal arithmetic at the edges of the coefficient", "[core][decimal]
   REQUIRE_FALSE(rule.round_to_tick(unrepresentable, OrderSide::BUY).has_value());
 }
 
+TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]") {
+  constexpr auto largest = std::numeric_limits<std::int64_t>::max();
+  constexpr auto smallest = std::numeric_limits<std::int64_t>::min();
+  const auto quotient = [](const Decimal64& value) {
+    return std::optional<Decimal64>(value);
+  };
+
+  // A ledger average past the fourth place: the dividend times 10^4 does not fit, the quotient does.
+  CHECK(
+    decimal_divide(Decimal64::parse("136732.1720520282"), Decimal64::parse("2.277779"), 4) ==
+    quotient(Decimal64::parse("60028.7262"))
+  );
+  // The dividend rescaled to the divisor's scale does not fit.
+  CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(largest, 1), 0) == quotient(Decimal64(10, 0)));
+  // Ten times the remainder does not fit.
+  CHECK(decimal_divide(Decimal64(largest - 1, 0), Decimal64(largest, 0), 1) == quotient(Decimal64(9, 1)));
+  // A requested place that normalization removes again.
+  CHECK(decimal_divide(Decimal64(smallest, 0), Decimal64(1, 0), 1) == quotient(Decimal64(smallest, 0)));
+  CHECK(decimal_divide(Decimal64(largest, 0), Decimal64(1, 0), 1) == quotient(Decimal64(largest, 0)));
+  CHECK_FALSE(decimal_divide(Decimal64(smallest, 0), Decimal64(-1, 0), 0));
+  // Ten times this quotient wraps to 4 in 64 bits: refused, not returned.
+  CHECK_FALSE(decimal_divide(Decimal64(1844674407370955162LL, 0), Decimal64(1, 1), 0));
+  // Truncated toward zero, with fewer places than the dividend has.
+  CHECK(decimal_divide(Decimal64::parse("10.9"), Decimal64(-3, 0), 0) == quotient(Decimal64(-3, 0)));
+}
+
 TEST_CASE(
   "KIS account loads explicit and default product codes from environment", "[broker][kis][account][environment]"
 ) {
