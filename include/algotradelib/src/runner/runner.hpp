@@ -1560,10 +1560,13 @@ public:
     for (const auto& queued : context_.queued()) {
       forget_retained(instruction_instrument(queued));
     }
+    // **Nor while the account is older than the age allows.** A released intent the age then withholds is not
+    // kept again, so a protective stop refused overnight would be lost to one slow poll at the open; kept here, it
+    // goes out at the first fresh retry, under the holding and resting-stop checks below.
     if (
       (retained_targets_.empty() && kept_intents_.empty()) ||
       context_.portfolio().as_of_ == std::chrono::system_clock::time_point{} ||
-      context_.portfolio().listing_newer_than_holdings() || guard_.blocking_reason()
+      context_.portfolio().listing_newer_than_holdings() || guard_.blocking_reason() || account_too_old()
     ) {
       return Report{};
     }
@@ -5177,13 +5180,7 @@ private:
     // A default-constructed `Portfolio` carries the epoch, and no broker reports a snapshot taken in
     // 1970. The same sentinel the loop uses; both writers of `as_of_` in this library stamp it.
     const bool never_read = portfolio.as_of_ == std::chrono::system_clock::time_point{};
-    // Aged by the older of the holdings and the listing: a plan sizes and withdraws against both, and a
-    // listing read before slow holdings can be past the age while the holdings are not.
-    const bool listing_older = portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
-      portfolio.working_as_of_ < portfolio.as_of_;
-    const auto read_at = listing_older ? portfolio.working_as_of_ : portfolio.as_of_;
-    const bool too_old =
-      !never_read && maximum_portfolio_age_ && planning_instant() - read_at > *maximum_portfolio_age_;
+    const bool too_old = !never_read && account_too_old();
 
     if (never_read || too_old) {
       // **A plan that would withdraw something is stopped whatever was opted out of.** The opt-outs
@@ -5218,6 +5215,17 @@ private:
   // not spoken yet cannot erase the decision instant.
   std::chrono::system_clock::time_point freshness_instant() const {
     return observed_at_ > context_.now() ? observed_at_ : context_.now();
+  }
+
+  // Whether the account is older than `set_maximum_portfolio_age` allows at `planning_instant()`: aged by the older
+  // of the holdings and the listing, since a plan sizes and withdraws against both, and a listing read before slow
+  // holdings can be past the age while the holdings are not. False with no limit.
+  bool account_too_old() const {
+    const auto& portfolio = context_.portfolio();
+    const bool listing_older = portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
+      portfolio.working_as_of_ < portfolio.as_of_;
+    const auto read_at = listing_older ? portfolio.working_as_of_ : portfolio.as_of_;
+    return maximum_portfolio_age_ && planning_instant() - read_at > *maximum_portfolio_age_;
   }
 
   // Returns the instant a plan's holdings are aged against: the freshness instant, or the wall clock's

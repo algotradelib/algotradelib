@@ -3373,6 +3373,20 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
   CHECK(rig.live_runner.intents_kept_for_phase() == 1);
 
   rig.session.heal_place();
+  // And a slow read in the first open iteration, past the portfolio age, does not lose it: kept until the next
+  // fresh account, then placed.
+  SECTION("first open iteration's read on time") {}
+  SECTION("first open iteration's read past the age") {
+    bool slowed = false;
+    rig.source.before_poll_ = [&rig, &slowed](runner::PollKind kind) {
+      if (
+        kind == runner::PollKind::BARS && !slowed && rig.live_runner.context().phase() == strategy::MarketPhase::OPEN
+      ) {
+        slowed = true;
+        rig.loop.clock().advance(std::chrono::hours(2));
+      }
+    };
+  }
   rig.loop.run(rig.stop, 6);
   REQUIRE(rig.session.placed().size() == 2);
   CHECK(rig.session.placed()[1].type_ == OrderType::STOP_LIMIT);
