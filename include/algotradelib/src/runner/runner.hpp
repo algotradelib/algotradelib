@@ -488,33 +488,53 @@ public:
   }
 
   /**
-   * @brief Sets whether a decision is kept from one market session into the next.
+   * @brief Turns on the policy for a strategy trading intraday bars; off by default, which is the
+   *   behaviour of a runner before it existed.
    *
-   * On by default: a daily strategy's bar arrives while the market is shut, and its decision goes
-   * out at the open. Off, for a strategy on intraday bars, a decision does not outlive its session:
-   * one refused for the phase (by the guard, or an exit let out of session that the broker or
-   * binding refused) is counted and not kept, and when `note_session` reports another session every
-   * kept target, kept intent and target waiting on a stop's withdrawal is dropped, whatever it was
-   * kept for and whatever hold is in force (the orders this runner owes are not touched). Within a
-   * session, sends kept for the broker's rate limit, an unreachable broker or stale holdings are
-   * retried as before. So a flatten deferred behind its stop's withdrawal across the close does not
-   * go out in the next session: the stop's withdrawal is still accounted for, and the position stays
-   * until the strategy decides again.
+   * On, a decision belongs to its market session and to the account as it is when the decision is
+   * planned:
+   * - a decision refused for the phase (by the guard, or an exit let out of session that the broker
+   *   or binding refused) is counted and not kept for a later phase;
+   * - when the session changes (`note_session`, or the session clock at a callback or a release,
+   *   `set_session_clock`), every kept target, kept intent and target waiting on a stop's withdrawal
+   *   is dropped, whatever it was kept for and whatever hold is in force (the orders this runner owes,
+   *   its reservations and its pending withdrawals are not touched); so a flatten deferred behind its
+   *   stop's withdrawal across the close does not go out in the next session;
+   * - if the session changes while a pass is planning or sending (a slow withdrawal, a read across
+   *   the close), what is left of the pass is discarded, not sent and not kept;
+   * - a plan is withheld while the holdings or the stamped working-order listing are older than
+   *   `set_maximum_portfolio_age` at the clock `set_wall_clock` gives; a withheld target is retained,
+   *   a kept intent released into the pass goes back as it was kept, and a new intent is kept only
+   *   when the account was fresh at its decision and time alone made it stale; nothing kept is
+   *   released while the account is that old;
+   * - `live::SessionSource` feeds an intraday bar live only if it ended before the poll's requests
+   *   and began in the session the market is in when it is delivered.
+   * Within a session, sends kept for the broker's rate limit, an unreachable broker or stale holdings
+   * are retried as before. `PollingLoop` gives the clocks while it runs.
    *
-   * @param keep Whether to keep them.
+   * @param on Whether to turn it on.
    */
-  void keep_decisions_across_phases(bool keep) {
-    keep_for_phase_ = keep;
+  void set_intraday_live(bool on) noexcept {
+    intraday_live_ = on;
+    keep_for_phase_ = !on;
+  }
+
+  /**
+   * @brief Tests whether the intraday policy is on (`set_intraday_live`).
+   * @return Whether it is.
+   */
+  bool intraday_live() const noexcept {
+    return intraday_live_;
   }
 
   /**
    * @brief Reports the market session the next callbacks act in (`strategy::MarketSession`).
    *
-   * `PollingLoop` calls it each time it installs the phase, before any poll of the iteration. With
-   * `keep_decisions_across_phases(false)`, a session other than the last one reported drops what
-   * that option names, so a decision of one session is never released in another, even when the
-   * loop never saw the phase between them (a process suspended overnight, an open followed by the
-   * next day's open). The first report only records the session. With the default it records only.
+   * `PollingLoop` calls it each time it installs the phase, before any poll of the iteration. Under
+   * the intraday policy, a session other than the last one reported drops what `set_intraday_live`
+   * names, so a decision of one session is never released in another, even when the loop never saw
+   * the phase between them (a process suspended overnight, an open followed by the next day's
+   * open). The first report only records the session. Otherwise it records only.
    *
    * @param session The session (`strategy::stated_market_session` or `strategy::window_market_session`).
    */
@@ -528,33 +548,41 @@ public:
   }
 
   /**
-   * @brief Sets a clock the holdings' age is also measured against when a plan is made.
+   * @brief Sets the clock the intraday policy ages a plan's account against (`set_intraday_live`).
    *
-   * `set_observed_at` is read once per iteration, before the polls; a poll that runs long (a bar
-   * read of many pages) can then plan against holdings older than `set_maximum_portfolio_age`
-   * allows. With a clock set, a plan is measured against the later of that instant and the clock's
-   * reading, so such a plan is withheld as `PORTFOLIO_STALE`: a target is retained and an order
-   * intent kept, both planned again after the next fresh read (an intent under the holding and
-   * resting-stop checks of `retry_retained_targets`). Set the age above the longest read a poll
-   * takes, or every plan made after such a read is withheld. `PollingLoop::run` sets its own clock
-   * while it runs and clears it when it returns.
+   * `set_observed_at` is read once per iteration, before the polls; a poll that runs long can then
+   * plan against an account older than `set_maximum_portfolio_age` allows. Set the age above the
+   * longest read a poll takes, or every plan made after such a read is withheld. Unused while the
+   * policy is off. `PollingLoop::run` sets its own clock while it runs under the policy and clears
+   * it when it returns.
    *
-   * @param clock Returns the current wall-clock instant; empty to measure without one.
+   * @param clock Returns the current wall-clock instant; empty for none.
    */
   void set_wall_clock(std::function<std::chrono::system_clock::time_point()> clock) {
     wall_clock_ = std::move(clock);
   }
 
   /**
-   * @brief Tests whether a wall clock is set (`set_wall_clock`), as while a `PollingLoop` runs.
+   * @brief Sets the lookup of the market session now, read under the intraday policy at each
+   *   callback and release (`set_intraday_live`).
    *
-   * `live::SessionSource` then admits a bar against `observed_at()` alone, the instant before its
-   * requests, rather than the later of it and the reply's receipt.
+   * `PollingLoop::run` sets it while it runs under the policy and clears it when it returns.
    *
-   * @return Whether one is set.
+   * @param clock Returns the session at this instant; empty for none.
    */
-  bool has_wall_clock() const noexcept {
-    return static_cast<bool>(wall_clock_);
+  void set_session_clock(std::function<strategy::MarketSession()> clock) {
+    session_clock_ = std::move(clock);
+  }
+
+  /**
+   * @brief Returns the market session now, under the intraday policy with a session clock set.
+   * @return The session, or nothing.
+   */
+  std::optional<strategy::MarketSession> session_now() const {
+    if (!intraday_live_ || !session_clock_) {
+      return std::nullopt;
+    }
+    return session_clock_();
   }
 
   /**
@@ -1521,7 +1549,7 @@ public:
    *   holdings are usable (any runner, a dry run included);
    * - a target or order intent refused for the market phase (a daily strategy deciding while the
    *   market is shut), until `RiskLimits::permitted_phases_` admits the phase, unless
-   *   `keep_decisions_across_phases(false)`;
+   *   `set_intraday_live(true)`;
    * - a target or order intent the broker could not be reached for, or refused for its rate limit,
    *   until a holdings read newer than the failure arrives;
    * - in a serialized runner, a target whose plan could only withdraw an order the runner still owes,
@@ -1552,6 +1580,7 @@ public:
    * @return The report of the settlement, empty if nothing was released.
    */
   Report retry_retained_targets() {
+    begin_batch();
     // Once per iteration, so the context shows what this iteration's holdings confirmed even when no
     // pass runs (`unconfirmed_orders`).
     confirm_reservations();
@@ -1580,7 +1609,8 @@ public:
     if (
       (retained_targets_.empty() && kept_intents_.empty()) ||
       context_.portfolio().as_of_ == std::chrono::system_clock::time_point{} ||
-      context_.portfolio().listing_newer_than_holdings() || guard_.blocking_reason() || account_too_old()
+      context_.portfolio().listing_newer_than_holdings() || guard_.blocking_reason() ||
+      (intraday_live_ && account_too_old())
     ) {
       return Report{};
     }
@@ -1939,6 +1969,13 @@ public:
    * @return The pass's report.
    */
   Report settle_closing() {
+    closing_pass_ = true;
+    struct EndClosing {
+      bool& closing_;
+      ~EndClosing() {
+        closing_ = false;
+      }
+    } end_closing{closing_pass_};
     return settle();
   }
 
@@ -1955,6 +1992,7 @@ public:
    *   cached series' newest bar.
    */
   Report feed(const strategy::BarEvent& event) {
+    begin_batch();
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
     context_.set_now(event.period_end_);
@@ -2032,6 +2070,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::BarSlice& slice) {
+    begin_batch();
     confirm_reservations();
     dispatch::bars(strategy_, context_, slice);
     return settle();
@@ -2084,6 +2123,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::QuoteEvent& event) {
+    begin_batch();
     context_.set_last_price(event.quote_.instrument_, event.quote_.last_price_);
     context_.set_now(event.quote_.received_at_);
     confirm_reservations();
@@ -2103,6 +2143,7 @@ public:
    */
   template <typename T>
   Report feed(const strategy::DataEvent<T>& event) {
+    begin_batch();
     static_assert(
       strategy::strategy_detail::declares_on_data<Strategy>,
       "a record fed to a strategy that declares no on_data would vanish: declare on_data, or feed no records"
@@ -2120,6 +2161,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::Fill& event) {
+    begin_batch();
     confirm_reservations();
     dispatch::fill(strategy_, context_, event);
     return settle();
@@ -2131,6 +2173,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const OrderSnapshot& event) {
+    begin_batch();
     confirm_reservations();
     dispatch::order_update(strategy_, context_, event);
     return settle();
@@ -2142,6 +2185,7 @@ public:
    * @return The pass's report.
    */
   Report feed(strategy::MarketPhase phase) {
+    begin_batch();
     context_.set_phase(phase);
     // A DAY order does not outlive its session, whatever its history row says afterwards: a broker may
     // leave an expired order's remainder on the row (KIS reads it from `rmn_qty`), so the row's filled
@@ -2215,6 +2259,11 @@ private:
     pass_rows_ = rows ? &*rows : nullptr;
     auto instructions = context_.drain();
     kept_this_pass_.clear();
+    // Under the intraday policy, a batch whose session ended before it is sent (a callback or a read that crossed
+    // the close) is discarded whole: decided in one session, it is not sent or kept in the next.
+    if (batch_crossed()) {
+      instructions.clear();
+    }
     drop_superseded_deferred(instructions);
     std::vector<strategy::PlannedOrder> pending;
     // The instruction each pending order came from, aligned with `pending`, so a phase refusal can
@@ -2274,6 +2323,10 @@ private:
     std::vector<KeptIntent> kept_after_pass;
 
     for (const auto& instruction : instructions) {
+      // And what is left of it, once a withdrawal it sent took the session past its end.
+      if (batch_crossed()) {
+        break;
+      }
       // **A later target or order replaces a retained target**: the strategy has spoken again about this
       // instrument, and replaying what it said before would override it. A withheld target is retained
       // again below, as the latest. A `CancelIntent` names an order, not an instrument, and leaves it.
@@ -2477,6 +2530,10 @@ private:
       run_pass_inputs(view(), inputs);
     }
     for (std::size_t at = 0; at < pending.size(); ++at) {
+      // Nothing more is placed once the session has ended under the batch (a slow withdrawal before it).
+      if (batch_crossed()) {
+        break;
+      }
       auto& order = pending[at];
       const auto& source_instruction = *origin[at];
       // Checked before the guards, because an unresolved instrument is a safety hold rather than a
@@ -4899,6 +4956,7 @@ private:
   // The release loop behind `retry_deferred` and `retry_deferred_on_one_snapshot`. `evidence` is the
   // broker's history, or null for a caller whose own ledger decided every stop.
   Report release_deferred(const std::vector<OrderSnapshot>* evidence) {
+    begin_batch();
     bool released = false;
     for (auto at = deferred_targets_.begin(); at != deferred_targets_.end();) {
       // Serialized, a stop this runner placed is not done until it is accounted for (`serialized`).
@@ -5167,7 +5225,7 @@ private:
   ) const {
     const auto* intent = std::get_if<strategy::OrderIntent>(&instruction);
     if (
-      intent == nullptr || guard_.halted(strategy::HaltReason::STOPPING) ||
+      !intraday_live_ || intent == nullptr || guard_.halted(strategy::HaltReason::STOPPING) ||
       guard_.halted(strategy::HaltReason::OPERATOR) || guard_.halted(strategy::HaltReason::LOCAL_FAILURE)
     ) {
       return false;
@@ -5180,7 +5238,9 @@ private:
         return true;
       }
     }
-    if (reason != WithheldPlanReason::PORTFOLIO_STALE) {
+    // A new intent only when the account was fresh at its decision and time alone made it stale: an account
+    // already stale, never read or read out of order gives nothing to replay.
+    if (reason != WithheldPlanReason::PORTFOLIO_STALE || account_too_old_at(freshness_instant())) {
       return false;
     }
     const auto held = context_.portfolio().net_quantity_of(intent->instrument());
@@ -5254,7 +5314,8 @@ private:
     // A default-constructed `Portfolio` carries the epoch, and no broker reports a snapshot taken in
     // 1970. The same sentinel the loop uses; both writers of `as_of_` in this library stamp it.
     const bool never_read = portfolio.as_of_ == std::chrono::system_clock::time_point{};
-    const bool too_old = !never_read && account_too_old();
+    const bool too_old = !never_read && maximum_portfolio_age_ &&
+      (intraday_live_ ? account_too_old() : freshness_instant() - portfolio.as_of_ > *maximum_portfolio_age_);
 
     if (never_read || too_old) {
       // **A plan that would withdraw something is stopped whatever was opted out of.** The opt-outs
@@ -5295,11 +5356,35 @@ private:
   // of the holdings and the listing, since a plan sizes and withdraws against both, and a listing read before slow
   // holdings can be past the age while the holdings are not. False with no limit.
   bool account_too_old() const {
+    return account_too_old_at(planning_instant());
+  }
+
+  // Whether the account is older than the age allows at `at`: under the intraday policy, by the older of the
+  // holdings and the stamped listing; otherwise by the holdings alone, as before the policy existed.
+  bool account_too_old_at(std::chrono::system_clock::time_point at) const {
     const auto& portfolio = context_.portfolio();
-    const bool listing_older = portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
+    const bool listing_older = intraday_live_ && portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
       portfolio.working_as_of_ < portfolio.as_of_;
     const auto read_at = listing_older ? portfolio.working_as_of_ : portfolio.as_of_;
-    return maximum_portfolio_age_ && planning_instant() - read_at > *maximum_portfolio_age_;
+    return maximum_portfolio_age_ && at - read_at > *maximum_portfolio_age_;
+  }
+
+  // Under the intraday policy, the session now: recorded (`note_session`, which drops the last session's kept
+  // work) before a callback or a release extracts any, and kept as the batch's (`batch_crossed`).
+  void begin_batch() {
+    batch_session_.reset();
+    if (!intraday_live_ || !session_clock_) {
+      return;
+    }
+    const auto session = session_clock_();
+    note_session(session);
+    batch_session_ = session;
+  }
+
+  // Whether the session has changed since the current batch began (a slow withdrawal or read crossed the close):
+  // what is left of the batch is then discarded. Never for a stop's closing pass.
+  bool batch_crossed() const {
+    return !closing_pass_ && batch_session_ && session_clock_ && session_clock_() != *batch_session_;
   }
 
   // Returns the instant a plan's holdings are aged against: the freshness instant, or the wall clock's
@@ -5307,7 +5392,7 @@ private:
   // reading and this plan (a bar read of many pages) would otherwise not count.
   std::chrono::system_clock::time_point planning_instant() const {
     const auto at = freshness_instant();
-    if (!wall_clock_) {
+    if (!intraday_live_ || !wall_clock_) {
       return at;
     }
     const auto now = wall_clock_();
@@ -5696,7 +5781,15 @@ private:
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
   // The last wall-clock instant a driving loop reported; see `set_observed_at`.
   std::chrono::system_clock::time_point observed_at_{};
-  // Whether a decision is kept from one phase into the next (`keep_decisions_across_phases`).
+  // Whether the intraday policy is on (`set_intraday_live`).
+  bool intraday_live_{false};
+  // The session lookup the policy reads at callbacks and releases (`set_session_clock`); empty without one.
+  std::function<strategy::MarketSession()> session_clock_;
+  // The session the current batch began in, under the policy (`begin_batch`); empty otherwise.
+  std::optional<strategy::MarketSession> batch_session_;
+  // True only inside `settle_closing`, whose stop is not discarded at a session change.
+  bool closing_pass_{false};
+  // Whether a decision is kept from one phase into the next (off under the intraday policy).
   bool keep_for_phase_{true};
   // The session last reported (`note_session`), or none yet.
   std::optional<strategy::MarketSession> session_;

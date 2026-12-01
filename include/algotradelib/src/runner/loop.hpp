@@ -1393,16 +1393,26 @@ public:
    */
   LoopReport run(StopSource& stop, std::size_t max_iterations = 0) {
     LoopReport report;
-    // **The runner ages a plan's holdings against this clock while the run lasts**, not only against the
-    // iteration's start: a poll can run long (a bar read of many pages) between the account reads and
-    // the plan its bars produce. Cleared on every way out, so the runner never calls a loop that has gone.
-    runner_->set_wall_clock([this]() {
-      return clock_.now();
-    });
+    // **Under the intraday policy (`Runner::set_intraday_live`), the runner reads this loop's clock and session while
+    // the run lasts**, not only the iteration's start: a poll can run long (a bar read of many pages, a read across
+    // the close) between the account reads and the plan or callback it leads to. Cleared on every way out, so the
+    // runner never calls a loop that has gone; never set otherwise, so a runner without the policy is unchanged.
+    if (runner_->intraday_live()) {
+      runner_->set_wall_clock([this]() {
+        return clock_.now();
+      });
+      runner_->set_session_clock([this]() {
+        const auto at = clock_.now();
+        auto session = session_at(at);
+        session.phase_ = phase_at(at);
+        return session;
+      });
+    }
     struct ForgetClock {
       Runner* runner_;
       ~ForgetClock() {
         runner_->set_wall_clock({});
+        runner_->set_session_clock({});
       }
     } forget_clock{runner_};
     // Carried in rather than left false: the field says whether the order list has been read at
@@ -1943,8 +1953,11 @@ private:
     runner_->context().set_phase(iteration.phase_);
     // Before any poll can act in it: a runner that keeps no decision across sessions drops the last
     // session's here, not at the announcement after the polls, which would drop this session's own retries.
-    auto session = session_at(iteration.at_);
-    session.phase_ = iteration.phase_;
+    // At the clock's reading, not the iteration's start: a poll may have crossed into another session, which the
+    // runner's callbacks already read from the same clock (`Runner::set_session_clock`), and the two must agree.
+    const auto now = clock_.now();
+    auto session = session_at(now);
+    session.phase_ = phase_at(now);
     runner_->note_session(session);
   }
 
@@ -2686,17 +2699,21 @@ private:
     const auto closing_at = clock_.now();
     runner_->context().set_phase(phase_at(closing_at));
     const auto watch = PhaseWatch{closing_at, phase_at(closing_at), runner_->guard().total_sent()};
-    // **The pass is aged at `closing_at`, when it sized its closes**, not when each goes out: the closes were
+    // **Under the intraday policy the pass is aged at `closing_at`, when it sized its closes**, not when each goes out: the closes were
     // sized above, before any withdrawal was sent, against the account as verified for this pass, and a slow
     // withdrawal must not turn a flatten into a bare withdrawal. An account already too old at `closing_at` is
     // still withheld.
-    runner_->set_wall_clock([closing_at]() {
-      return closing_at;
-    });
+    if (runner_->intraday_live()) {
+      runner_->set_wall_clock([closing_at]() {
+        return closing_at;
+      });
+    }
     const auto closing = runner_->settle_closing();
-    runner_->set_wall_clock([this]() {
-      return clock_.now();
-    });
+    if (runner_->intraday_live()) {
+      runner_->set_wall_clock([this]() {
+        return clock_.now();
+      });
+    }
     note_revised_phase("closing pass", watch, report);
     hold(strategy::HaltReason::STOPPING);
     // What the pass itself caused to be kept (a close the phase or the broker's hours refused) is not to

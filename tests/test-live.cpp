@@ -2277,6 +2277,7 @@ TEST_CASE("a read longer than the portfolio age withholds its decision until a f
   any_phase.permitted_phases_ = std::nullopt;
   LoopRunner live_runner(HoldTen{}, any_phase, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   live_runner.context().set_instrument(samsung_reference());
+  live_runner.set_intraday_live(true);
   const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 200);
   runner::PollSchedule schedule;
   schedule.bars_ = std::chrono::seconds(1);
@@ -2519,6 +2520,7 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
   session.set_bars(received_late);
   LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   live_runner.context().set_instrument(samsung_reference());
+  live_runner.set_intraday_live(true);
   live::SessionSource<FakeSession<WithWorkingOrders>> source(session, {samsung()});
   runner::PollSchedule schedule;
   schedule.bars_ = std::chrono::seconds(10);
@@ -2671,7 +2673,7 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
 
 TEST_CASE("a runner that keeps no decision across phases places nothing at the open from before it", "[phase-retain]") {
   // On intraday bars a decision kept past its session went out at the next open on a bar hours old.
-  // `keep_decisions_across_phases(false)` keeps neither kind the phase refuses (the guard's refusal of
+  // `set_intraday_live(true)` keeps neither kind the phase refuses (the guard's refusal of
   // an entry, a broker's refusal of an exit let out of session), nor, across a phase change, a target
   // kept for another reason (here stale holdings before the close).
   BrokerError closed;
@@ -2684,7 +2686,7 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     session.set_calendar(trading_around(trading_day));
     PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_decisions_across_phases(false);
+    live_runner.set_intraday_live(true);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
@@ -2704,7 +2706,7 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     session.fail_place_with(closed);
     PhaseRunner<SellsAll> live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_decisions_across_phases(false);
+    live_runner.set_intraday_live(true);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<SellsAll>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
@@ -2726,7 +2728,7 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     session.set_calendar(trading_around(trading_day));
     PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_decisions_across_phases(false);
+    live_runner.set_intraday_live(true);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::hours(15)}
@@ -2758,7 +2760,7 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     session.set_calendar(trading_around(trading_day));
     PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_decisions_across_phases(false);
+    live_runner.set_intraday_live(true);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(),
@@ -2818,6 +2820,7 @@ TEST_CASE("an intraday bar of another session or phase is fed as history", "[pha
   session.set_calendar(trading_around(trading_day));
   PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
   live_runner.context().set_instrument(samsung_reference());
+  live_runner.set_intraday_live(true);
   PhaseSource source(session, {samsung()}, nullptr);
   runner::PollSchedule schedule;
   schedule.bars_ = std::chrono::seconds(10);
@@ -2840,8 +2843,10 @@ TEST_CASE("an intraday bar of another session or phase is fed as history", "[pha
   CHECK(session.placed().empty());
   CHECK(live_runner.warmup_instructions_discarded() == 2);
 
-  // 09:01:10: the 09:00 minute has ended, began in the session, and sends.
+  // 09:01:10: the 09:00 minute has ended, began in the session, and sends; the 09:01 row still forming is held back,
+  // and does not keep the minute before it from sending.
   series.bars_.push_back(minute_bar(at(9 * 60)));
+  series.bars_.push_back(minute_bar(at(9 * 60 + 1)));
   session.set_bars(series);
   loop.clock().advance(std::chrono::seconds(30));
   loop.run(stop, 1);
@@ -2854,6 +2859,120 @@ struct WithStatedHours : WithCalendar {
   static constexpr bool has_calendar_sessions = true;
 };
 } // namespace
+
+namespace {
+/** Withdraws the listed order X and buys ten on every bar: a replacement whose withdrawal goes first. */
+struct ReplacesX {
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
+    ctx.cancel(OrderRef<FakeBroker>{"X", ""}, "replace");
+    strategy::TargetPosition target;
+    target.instrument_ = bar.instrument_;
+    target.target_quantity_ = Decimal64::parse("10");
+    ctx.submit(target);
+  }
+};
+} // namespace
+
+TEST_CASE(
+  "under the intraday policy a read or a withdrawal that crosses the close sends nothing after it", "[phase-retain]"
+) {
+  // At 15:29:50 the 15:28 minute is read. A read that returns after 15:30 delivers it as history; a withdrawal
+  // that returns after 15:30 leaves the rest of its pass unsent. Nothing of the session goes out after its close.
+  BarSeries series;
+  series.interval_ = BarInterval::ONE_MINUTE;
+  series.stamp_ = BarStamp::OPEN;
+  series.bars_ = {minute_bar(kst_midnight(trading_day) + std::chrono::minutes(15 * 60 + 28))};
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(10);
+  schedule.holdings_ = std::chrono::seconds(10);
+  schedule.working_orders_ = std::chrono::seconds(10);
+  schedule.calendar_ = std::chrono::hours(6);
+  schedule.tick_ = std::chrono::seconds(10);
+  const auto before_close = kst_midnight(trading_day) + std::chrono::minutes(15 * 60 + 29) + std::chrono::seconds(50);
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(series);
+    session.set_calendar(trading_around(trading_day));
+    PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, schedule, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    source.before_poll_ = [&loop](runner::PollKind kind) {
+      if (kind == runner::PollKind::BARS) {
+        loop.clock().advance(std::chrono::seconds(30));
+      }
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.placed().empty());
+    CHECK(live_runner.warmup_instructions_discarded() == 1);
+  }
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(series);
+    session.set_calendar(trading_around(trading_day));
+    WorkingOrders<FakeBroker> listing;
+    listing.orders_ = {listed_row("X", OrderSide::BUY, "5", "0", OrderType::LIMIT)};
+    session.set_working_orders(listing);
+    PhaseRunner<ReplacesX> live_runner(ReplacesX{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<ReplacesX>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, schedule, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    session.on_cancel_ = [&loop]() {
+      loop.clock().advance(std::chrono::seconds(30));
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.canceled_refs().size() == 1);
+    CHECK(session.placed().empty());
+    // Nor at the next open.
+    session.on_cancel_ = nullptr;
+    loop.clock().advance(std::chrono::hours(18));
+    loop.run(stop, 2);
+    CHECK(session.placed().empty());
+  }
+}
+
+TEST_CASE(
+  "under the intraday policy a send refused for the rate limit is retried once in its session", "[phase-retain]"
+) {
+  FakeSession<WithCalendar> session;
+  session.set_bars(kst_daily_before(trading_day));
+  session.set_calendar(trading_around(trading_day));
+  BrokerError busy;
+  busy.category_ = ErrorCategory::RATE_LIMIT;
+  busy.broker_code_ = "EGW00201";
+  busy.message_ = "too many requests";
+  session.fail_place_with(busy);
+  PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+  live_runner.context().set_instrument(samsung_reference());
+  live_runner.set_intraday_live(true);
+  PhaseSource source(session, {samsung()}, nullptr);
+  runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+    live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::hours(10)}
+  );
+  source = PhaseSource(session, {samsung()}, &loop.clock());
+  loop.set_maximum_portfolio_age(std::chrono::hours(1));
+  runner::StopSource stop;
+  loop.run(stop, 1);
+  REQUIRE(session.placed().size() == 1);
+  CHECK(live_runner.targets_retained() == 1);
+  session.heal_place();
+  loop.run(stop, 4);
+  CHECK(session.placed().size() == 2);
+  CHECK(live_runner.targets_retained() == 0);
+}
 
 TEST_CASE("an intraday bar of a stated session is dated by the session, not by a window", "[phase-retain]") {
   // A US session, 14:30-21:00 UTC: its 14:59 UTC minute, read at 15:00:05 UTC, is the same session, though the
@@ -2881,6 +3000,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   session.set_calendar(calendar);
   Runner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(session));
   live_runner.context().set_instrument(samsung_reference());
+  live_runner.set_intraday_live(true);
   Source source(session, {samsung()}, nullptr);
   runner::PollSchedule schedule;
   schedule.bars_ = std::chrono::seconds(10);
@@ -2911,6 +3031,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   late_session.set_calendar(calendar);
   Runner late_runner(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
   late_runner.context().set_instrument(samsung_reference());
+  late_runner.set_intraday_live(true);
   Source late_source(late_session, {samsung()}, nullptr);
   runner::PollingLoop<Runner, Source, runner::ManualClock> late_loop(
     late_runner, late_source, schedule, runner::ManualClock{day + std::chrono::hours(31)}
@@ -3425,27 +3546,6 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
       }
     };
   }
-  SECTION("a withdrawal earlier in the release pass outlasting the age") {
-    // At 09:00 a queued withdrawal goes first in the pass that releases the stop, and takes two hours: the stop's
-    // plan is withheld for the account and kept again, not dropped.
-    rig.live_runner.set_wall_clock([&rig]() {
-      return rig.loop.clock().now();
-    });
-    rig.live_runner.context().set_phase(strategy::MarketPhase::OPEN);
-    rig.session.on_cancel_ = [&rig]() {
-      rig.loop.clock().advance(std::chrono::hours(2));
-    };
-    auto listed = rig.live_runner.context().portfolio();
-    const auto resting = listed_row("X", OrderSide::BUY, "1", "0", OrderType::LIMIT);
-    listed.working_.push_back(resting);
-    rig.live_runner.context().set_portfolio(listed);
-    rig.live_runner.context().cancel(resting.ref_, "earlier");
-    rig.live_runner.retry_retained_targets();
-    CHECK(rig.session.placed().size() == 1);
-    CHECK(rig.live_runner.intents_kept_for_phase() == 1);
-    rig.session.on_cancel_ = nullptr;
-    rig.live_runner.set_wall_clock({});
-  }
   rig.loop.run(rig.stop, 6);
   REQUIRE(rig.session.placed().size() == 2);
   CHECK(rig.session.placed()[1].type_ == OrderType::STOP_LIMIT);
@@ -3453,11 +3553,14 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
   CHECK(rig.live_runner.intents_kept_for_phase() == 0);
 }
 
-TEST_CASE("a protective stop decided after a read past the age is kept and rests at the open", "[kept-intents]") {
-  // The midnight read takes two hours: the stop's plan is too old when made and withheld before it is sent. Kept
-  // against the holding, it goes out at the open as a refused one does, not lost.
+TEST_CASE("under the intraday policy a stop decided after a slow read goes out once in its session", "[kept-intents]") {
+  // At 10:30 the read takes two hours, past the portfolio age: the stop's plan is too old when made and is withheld
+  // before it is sent. The account was fresh when it was decided, so it is kept against the holding, and sent once
+  // at the next fresh read of the same session.
   KeptRig<StopsWhatItHolds> rig;
+  rig.live_runner.set_intraday_live(true);
   rig.source.held_ = Decimal64::parse("10");
+  rig.loop.clock().advance(std::chrono::hours(10));
   bool slowed = false;
   rig.source.before_poll_ = [&rig, &slowed](runner::PollKind kind) {
     if (kind == runner::PollKind::BARS && !slowed) {
@@ -3468,7 +3571,7 @@ TEST_CASE("a protective stop decided after a read past the age is kept and rests
   rig.loop.run(rig.stop, 1);
   CHECK(rig.session.placed().empty());
   CHECK(rig.live_runner.intents_kept_for_phase() == 1);
-  rig.loop.run(rig.stop, 20);
+  rig.loop.run(rig.stop, 4);
   REQUIRE(rig.session.placed().size() == 1);
   CHECK(rig.session.placed()[0].type_ == OrderType::STOP_LIMIT);
   CHECK(rig.live_runner.intents_kept_for_phase() == 0);
@@ -3563,27 +3666,6 @@ TEST_CASE("a target, a stop and a take-profit kept together go out once, in orde
   rig.loop.run(rig.stop, 17);
   CHECK(rig.live_runner.intents_kept_for_phase() == 2);
   rig.session.heal_place();
-  SECTION("released on time") {}
-  SECTION("their release pass aged by a withdrawal before them") {
-    // Both are kept again, not the first forgotten by the second, which names the same instrument.
-    rig.live_runner.set_wall_clock([&rig]() {
-      return rig.loop.clock().now();
-    });
-    rig.live_runner.context().set_phase(strategy::MarketPhase::OPEN);
-    auto listed = rig.live_runner.context().portfolio();
-    const auto resting = listed_row("X", OrderSide::BUY, "1", "0", OrderType::LIMIT);
-    listed.working_.push_back(resting);
-    rig.live_runner.context().set_portfolio(listed);
-    rig.session.on_cancel_ = [&rig]() {
-      rig.loop.clock().advance(std::chrono::hours(2));
-    };
-    rig.live_runner.context().cancel(resting.ref_, "earlier");
-    rig.live_runner.retry_retained_targets();
-    CHECK(rig.session.placed().size() == 2);
-    CHECK(rig.live_runner.intents_kept_for_phase() == 2);
-    rig.session.on_cancel_ = nullptr;
-    rig.live_runner.set_wall_clock({});
-  }
   rig.loop.run(rig.stop, 6);
   // Two midnight attempts (the target needed no trade), then both at the open, in the order stated.
   REQUIRE(rig.session.placed().size() == 4);
@@ -4822,14 +4904,18 @@ TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiti
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
-  bound.keep_decisions_across_phases(false);
-  bound.note_session(strategy::MarketSession{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false});
+  bound.set_intraday_live(true);
+  strategy::MarketSession now{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
+  bound.set_session_clock([&now]() {
+    return now;
+  });
   leave_behind_a_stop(bound, session);
-  bound.note_session(strategy::MarketSession{strategy::MarketPhase::OPEN, date_from_epoch_days(101), false});
-  CHECK(bound.deferred_targets().empty());
+  // The next session begins while the history is read: the read's release finds it and drops the flatten first.
+  now = strategy::MarketSession{strategy::MarketPhase::OPEN, date_from_epoch_days(101), false};
   poll_holdings_at(source, bound, session, "10", 2);
   record_stop(session, OrderStatus::CANCELED, "0");
   poll_listing_at(source, bound, session, {}, 1);
+  CHECK(bound.deferred_targets().empty());
   CHECK(session.placed().empty());
 }
 
@@ -8110,6 +8196,7 @@ TEST_CASE("a flatten whose withdrawal is slow still sends its close", "[serializ
   rig.session.order_ids_ = {"S"};
   rig.show(polled(1, "10", {listed_row("R", OrderSide::SELL, "4", "0", OrderType::LIMIT)}));
   QuietSource source;
+  rig.runner_instance.set_intraday_live(true);
   auto loop = loop_over(rig, source, 1);
   loop.set_maximum_portfolio_age(std::chrono::minutes(1));
   rig.session.on_cancel_ = [&loop]() {

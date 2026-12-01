@@ -117,22 +117,24 @@ struct feeds_warmup
  *   holdings, orders, buying power, price bands and the calendar to a runner.
  *
  * Bars: each poll reads every instrument, then feeds the bars not fed before in period-end order
- * across instruments. A bar whose period has not ended by the instant is left for a later poll (a daily
- * bar read during the session waits). While a `runner::PollingLoop` runs (the runner has a wall clock,
- * `Runner::has_wall_clock`), the instant is `Runner::observed_at()`, the loop's reading before the
- * poll's requests, so a reply received after a bar it carried ended does not pass it as closed; driven
- * by hand, it is the later of `observed_at()` and the series' receipt time, as a reply received late can
- * then still carry a bar that was forming when asked (a caller can set a wall clock for the stricter
- * rule). This check applies to close-stamped bars and to daily and intraday bars, and only once an
- * instant is known (open-stamped weekly, monthly and yearly bars are fed unchecked). Of the bars collected,
- * only each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
+ * across instruments. A bar whose period has not ended by the later of `Runner::observed_at()` and
+ * the series' receipt time is left for a later poll (a daily bar read during the session waits); this
+ * check applies to close-stamped bars and to daily and minute bars, and only once either instant is
+ * known (open-stamped weekly, monthly and yearly bars are fed unchecked). Of the bars collected, only
+ * each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
  * only if it ended strictly after every older bar collected in the same poll, of any instrument (a
- * tie is history; instruments' newest bars are not compared with each other); and, on intraday bars,
- * only if it began in the session the runner is in for the poll (`strategy::MarketSession`: its phase,
- * market date and, under stated hours, the same side of the day's span's end; in a phase
- * `RiskLimits::permitted_phases_` names; the calendar's stated hours where the source states them, else
- * the context's window). The rest go through `Runner::feed_warmup`, so a restart does not act on the
- * history it reads. This does not make the newest bar recent.
+ * tie is history; instruments' newest bars are not compared with each other). The rest go through
+ * `Runner::feed_warmup`, so a restart does not act on the history it reads. This does not make the
+ * newest bar recent.
+ *
+ * Under the runner's intraday policy (`Runner::set_intraday_live`), two vetoes on an intraday bar:
+ * an instrument's newest that ended after `Runner::observed_at()` (the loop's reading before the
+ * poll's requests: a reply received after a bar it carried ended can hold it as it stood when asked)
+ * is left unseen for the next read, the bars before it staying history; and a newest bar sends only
+ * if it began in the session the market is in when it is delivered, after every instrument was read
+ * (`strategy::MarketSession`: phase, market date and, under stated hours, the same side of the day's
+ * span's end; in a phase `RiskLimits::permitted_phases_` names; the session from `Runner::session_now`,
+ * else from the phase installed for the poll).
  *
  * For a strategy declaring `on_bars`, the same bars are recorded in the same order and each period's
  * bars are delivered together (`Runner::feed` or `feed_warmup` of a `strategy::BarSlice`, one per
@@ -487,29 +489,19 @@ public:
   }
 
 private:
-  // Whether a read's newest bar may send. A bar of a day or longer may (its decision is meant for the
-  // next session). An intraday bar may when it began in the session the runner is in for this poll: in the
-  // phase installed for the poll, in the same `strategy::MarketSession` as `instant` (when there is one:
-  // phase, market date and, under stated hours, the same side of the day's span's end), and that phase is
-  // one the guard's `RiskLimits::permitted_phases_` names (absent: any). The session comes from the installed
-  // calendar's stated hours where this source states them, else from the context's session window, as
-  // `PollingLoop` takes it.
+  // Whether an intraday bar may send under the intraday policy: it began in the session the market is in now
+  // (`Runner::session_now`, the loop's clock; without one, the phase installed for the poll and the date of
+  // `Runner::observed_at`), a `strategy::MarketSession` of the same phase, market date and, under stated hours,
+  // the same side of the day's span's end, and in a phase the guard's `RiskLimits::permitted_phases_` names
+  // (absent: any). A bar of a day or longer may (its decision is meant for the next session). The bar's session
+  // comes from the installed calendar's stated hours where this source states them, else the context's window.
   template <typename Runner>
-  static bool in_this_session(
-    const Runner& runner_instance, BarInterval interval, const strategy::BarEvent& event,
-    std::chrono::system_clock::time_point instant
-  ) {
-    const auto length = bar_interval_length(interval);
+  static bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
+    const auto length = bar_interval_length(event.interval_);
     if (!length) {
       return true;
     }
     const auto& context = runner_instance.context();
-    const auto now = context.phase();
-    const auto& permitted = runner_instance.guard().limits().permitted_phases_;
-    if (permitted && std::find(permitted->begin(), permitted->end(), now) == permitted->end()) {
-      return false;
-    }
-    const auto start = event.period_end_ - *length;
     const auto session_of = [&context](std::chrono::system_clock::time_point at) {
       if constexpr (states_calendar_sessions) {
         return strategy::stated_market_session(context.calendar(), at);
@@ -517,11 +509,21 @@ private:
         return strategy::window_market_session(context.session(), context.calendar(), at);
       }
     };
-    const auto bar = session_of(start);
-    if (bar.phase_ != now) {
+    const auto now = runner_instance.session_now();
+    const auto phase = now ? now->phase_ : context.phase();
+    const auto& permitted = runner_instance.guard().limits().permitted_phases_;
+    if (permitted && std::find(permitted->begin(), permitted->end(), phase) == permitted->end()) {
       return false;
     }
-    return instant == std::chrono::system_clock::time_point{} || bar == session_of(instant);
+    const auto bar = session_of(event.period_end_ - *length);
+    if (bar.phase_ != phase) {
+      return false;
+    }
+    if (now) {
+      return bar == *now;
+    }
+    const auto observed = runner_instance.observed_at();
+    return observed == std::chrono::system_clock::time_point{} || bar == session_of(observed);
   }
 
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order
@@ -586,23 +588,16 @@ private:
       // runner would have stamped the decision with, so the decision is never dated ahead of the
       // clock either.
       //
-      // **The instant is the loop's (`Runner::observed_at`), read before this poll's requests were
-      // sent**, while a loop drives the runner (`Runner::has_wall_clock`: `PollingLoop::run` sets it and
-      // clears it when it returns). A reply cannot hold data from after it was asked for, but it can be
-      // received after a bar it holds has ended: KIS stamps its receipt after its last page, so a read
-      // begun at 09:10:58 and received at 09:11:02 carried the 09:10 bar as it stood two seconds before its
-      // end, and the receipt passed it as closed. A bar ending during the read waits for the next poll.
-      // Driven by hand (no wall clock), the instant is the later of the observation and the receipt
-      // (`BarSeries::received_at_`, which every shipped adapter stamps), so a loop's last observation,
-      // left behind, cannot hold a later bar back; with neither, every bar is fed. **Only where the
+      // The instant is the later of the loop's (`Runner::observed_at`) and when this machine
+      // received the series (`BarSeries::received_at_`, which every shipped adapter stamps), so a
+      // source driven by hand still has one, and one a finished `run` left behind cannot hold back a
+      // bar received closed since; with neither, every bar is fed, as before. **Only where the
       // period end is known**: a close-stamped bar states it, and a day or an intraday bar stamped at its
       // open ends one interval later. A week, a month or a year stamped at its open is fed as
       // before, because no adapter's convention for those stamps has been observed and a wrong
       // guess would hold every closed week back by a week.
       const auto observed = runner_instance.observed_at();
-      const auto instant = runner_instance.has_wall_clock() && observed != std::chrono::system_clock::time_point{} ?
-        observed :
-        std::max(observed, series.received_at_);
+      const auto instant = std::max(observed, series.received_at_);
       const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval::ONE_DAY ||
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};
@@ -631,18 +626,44 @@ private:
       // (`Runner::feed_warmup`). Otherwise a restart acts on every signal in its history at today's
       // price, which for an event-triggered strategy is a trade nobody decided today.
       //
-      // **And, on intraday bars, only a bar of the session the loop is in** (`in_this_session`): at a
-      // start before today's first bar, a run's newest bar is yesterday's or a pre-market one, and a
-      // bar read after the close belongs to a session that has ended. Fed as history, its decision is
-      // not acted on in a later phase.
+      // **Under the intraday policy (`Runner::set_intraday_live`), not a bar that ended during the read.** A reply
+      // cannot hold data from after it was asked for, but it can be received after a bar it holds has ended: KIS
+      // stamps its receipt after its last page, so a read begun at 09:10:58 and received at 09:11:02 carried the
+      // 09:10 bar as it stood two seconds before its end, and the receipt passed it as closed. Such a candidate is
+      // left unseen for the next read, which has it whole, and the bars before it stay history; a candidate that
+      // ended before the read began (the forming row after it already held back) sends as before.
       if (collected.size() > first) {
-        collected.back().newest_ = in_this_session(runner_instance, series.interval_, collected.back().event_, instant);
+        const auto& candidate = collected.back().event_;
+        if (
+          runner_instance.intraday_live() && observed != std::chrono::system_clock::time_point{} &&
+          bar_interval_length(candidate.interval_) && observed < candidate.period_end_
+        ) {
+          auto& held = held_bar_[instrument.symbol_];
+          if (!held || !(*held == candidate.bar_.timestamp_)) {
+            held = candidate.bar_.timestamp_;
+            ++bars_not_yet_closed_;
+          }
+          collected.pop_back();
+        } else {
+          collected.back().newest_ = true;
+        }
       }
     }
 
     std::stable_sort(collected.begin(), collected.end(), [](const Collected& a, const Collected& b) {
       return a.event_.period_end_ < b.event_.period_end_;
     });
+    // **Under the intraday policy, an intraday bar sends only in the session it began in** (`in_this_session`),
+    // checked now, after every instrument was read, against the session the market is in when it is delivered: at
+    // a start before today's first bar the newest is yesterday's or a pre-market one, and a read that crossed the
+    // close returns a bar of a session that has ended. It is history, so nothing decided on it is sent.
+    if (runner_instance.intraday_live()) {
+      for (auto& item : collected) {
+        if (item.newest_ && !in_this_session(runner_instance, item.event_)) {
+          item.newest_ = false;
+        }
+      }
+    }
     // **And not at or before another instrument's history.** An instrument whose read ends early --
     // a name suspended today, or for days -- has a newest bar no later than the other names' older
     // ones; sent there, a cross-sectional strategy would act on a stale cross-section at today's
