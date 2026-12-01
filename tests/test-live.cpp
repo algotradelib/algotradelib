@@ -2731,6 +2731,41 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     loop.run(stop, 4);
     CHECK(session.placed().empty());
   }
+  // A target kept in the first iteration of a session is that session's: it is retried, not dropped by the
+  // announcement of the phase it was made in. And one kept until the next day's open, which the loop never
+  // saw close (a process suspended overnight), is dropped although the phase reads the same.
+  for (const bool overnight : {false, true}) {
+    FakeSession<WithCalendar> session;
+    session.set_calendar(trading_around(trading_day));
+    PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.keep_decisions_across_phases(false);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, half_hourly(),
+      runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(8 * 60 + 30)}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    loop.set_maximum_portfolio_age(std::chrono::minutes(30));
+    runner::StopSource stop;
+    // 08:30, before the open, with no bar yet; 09:00, the first open iteration: a read of 40 minutes keeps the target.
+    loop.run(stop, 1);
+    session.set_bars(kst_daily_before(trading_day));
+    source.before_poll_ = [&loop](runner::PollKind kind) {
+      if (kind == runner::PollKind::BARS) {
+        loop.clock().advance(std::chrono::minutes(40));
+      }
+    };
+    loop.run(stop, 1);
+    CHECK(live_runner.targets_retained() == 1);
+    source.before_poll_ = nullptr;
+    if (overnight) {
+      loop.clock().advance(std::chrono::hours(24));
+    }
+    loop.run(stop, 1);
+    CHECK(session.placed().size() == (overnight ? 0U : 1U));
+    CHECK(live_runner.targets_retained() == 0);
+  }
 }
 
 namespace {
@@ -4609,6 +4644,23 @@ TEST_CASE("a deferred flatten does not sell again after the stop filled", "[trig
   CHECK(session.placed().empty());
   CHECK(bound.deferred_targets().empty());
   CHECK(bound.deferred_dropped_after_fill() == 1);
+}
+
+TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiting on its stop", "[trigger]") {
+  // Deferred after the close behind a stop's withdrawal; the next session begins before the withdrawal is
+  // confirmed. The flatten is yesterday's decision and does not go out; the withdrawal stays accounted for.
+  WorkingSession session;
+  auto bound = live::bind(session, FlattensOnPhase{}, {});
+  live::SessionSource<WorkingSession> source(session, {samsung()});
+  bound.keep_decisions_across_phases(false);
+  bound.note_session(strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100));
+  leave_behind_a_stop(bound, session);
+  bound.note_session(strategy::MarketPhase::OPEN, date_from_epoch_days(101));
+  CHECK(bound.deferred_targets().empty());
+  poll_holdings_at(source, bound, session, "10", 2);
+  record_stop(session, OrderStatus::CANCELED, "0");
+  poll_listing_at(source, bound, session, {}, 1);
+  CHECK(session.placed().empty());
 }
 
 TEST_CASE("a deferred flatten is not released by another day's order under the stop's number", "[trigger]") {

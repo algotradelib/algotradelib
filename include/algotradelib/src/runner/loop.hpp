@@ -1941,6 +1941,19 @@ private:
       phase_ever_known_ = true;
     }
     runner_->context().set_phase(iteration.phase_);
+    // Before any poll can act in it: a runner that keeps no decision across sessions drops the last
+    // session's here, not at the announcement after the polls, which would drop this session's own retries.
+    runner_->note_session(iteration.phase_, session_date_at(iteration.at_));
+  }
+
+  // The market date of the session `at` belongs to: from the calendar's stated hours where the source
+  // states them (daylight saving included), else the window's local date.
+  std::optional<Date> session_date_at(std::chrono::system_clock::time_point at) const {
+    if constexpr (source_states_calendar_sessions<Source>::value) {
+      return strategy::stated_session_date(runner_->context().calendar(), at);
+    } else {
+      return session_window_.local_date(at);
+    }
   }
 
   // Returns the phase at `at`, from whatever calendar has arrived and either the hours it states or the

@@ -455,8 +455,10 @@ public:
    *   back (`WithheldPlanReason::PORTFOLIO_STALE`).
    *
    * It applies to every plan that would cancel something, and to placement-only plans while
-   * `require_known_portfolio` is on. It takes no hold on the guard. Age is measured against the later
-   * of `observed_at()` and `Context::now()`. `PollingLoop` sets it from its own configuration.
+   * `require_known_portfolio` is on. It takes no hold on the guard. Age is that of the older of the
+   * holdings and the stamped working-order listing, measured when the plan is made against the later
+   * of `observed_at()`, `Context::now()` and the clock `set_wall_clock` gave, if any. `PollingLoop`
+   * sets it from its own configuration, and its clock while it runs.
    *
    * @param age The maximum age, or `std::nullopt` for no limit.
    */
@@ -486,19 +488,44 @@ public:
   }
 
   /**
-   * @brief Sets whether a decision is kept from one market phase into the next.
+   * @brief Sets whether a decision is kept from one market session into the next.
    *
    * On by default: a daily strategy's bar arrives while the market is shut, and its decision goes
-   * out at the open. Off, for a strategy on intraday bars, a decision does not outlive its phase:
+   * out at the open. Off, for a strategy on intraday bars, a decision does not outlive its session:
    * one refused for the phase (by the guard, or an exit let out of session that the broker or
-   * binding refused) is counted and not kept, and when the phase changes every kept target and
-   * intent is dropped, whatever it was kept for and whatever hold is in force. Within a phase, sends
-   * kept for the broker's rate limit, an unreachable broker or stale holdings are retried as before.
+   * binding refused) is counted and not kept, and when `note_session` reports another session every
+   * kept target, kept intent and target waiting on a stop's withdrawal is dropped, whatever it was
+   * kept for and whatever hold is in force (the orders this runner owes are not touched). Within a
+   * session, sends kept for the broker's rate limit, an unreachable broker or stale holdings are
+   * retried as before.
    *
    * @param keep Whether to keep them.
    */
   void keep_decisions_across_phases(bool keep) {
     keep_for_phase_ = keep;
+  }
+
+  /**
+   * @brief Reports the market session the next callbacks act in: its phase and its market date.
+   *
+   * `PollingLoop` calls it each time it installs the phase, before any poll of the iteration. With
+   * `keep_decisions_across_phases(false)`, a session other than the last one reported drops what
+   * that option names, so a decision of one session is never released in another, even when the
+   * loop never saw the phase between them (a process suspended overnight, an open followed by the
+   * next day's open). The first report only records the session. With the default it records only.
+   *
+   * @param phase The phase.
+   * @param date The market date of the session (`strategy::stated_session_date` or the window's
+   *   local date), or nothing when it is not known.
+   */
+  void note_session(strategy::MarketPhase phase, std::optional<Date> date) {
+    const auto session = std::make_pair(phase, date);
+    if (!keep_for_phase_ && session_ && !(*session_ == session)) {
+      retained_targets_.clear();
+      kept_intents_.clear();
+      deferred_targets_.clear();
+    }
+    session_ = session;
   }
 
   /**
@@ -2087,14 +2114,6 @@ public:
    */
   Report feed(strategy::MarketPhase phase) {
     context_.set_phase(phase);
-    // A runner that keeps no decision across phases drops what it kept when the phase changes, before
-    // anything can release it: a decision of one session is not placed in the next. The first phase
-    // announced only records it, so a target kept earlier in the same iteration survives.
-    if (!keep_for_phase_ && announced_phase_ && *announced_phase_ != phase) {
-      retained_targets_.clear();
-      kept_intents_.clear();
-    }
-    announced_phase_ = phase;
     // A DAY order does not outlive its session, whatever its history row says afterwards: a broker may
     // leave an expired order's remainder on the row (KIS reads it from `rmn_qty`), so the row's filled
     // quantity is taken as final once the session has closed (`confirm_from_history`).
@@ -5597,8 +5616,8 @@ private:
   std::chrono::system_clock::time_point observed_at_{};
   // Whether a decision is kept from one phase into the next (`keep_decisions_across_phases`).
   bool keep_for_phase_{true};
-  // The phase last fed (`feed(MarketPhase)`), or none yet.
-  std::optional<strategy::MarketPhase> announced_phase_;
+  // The session last reported (`note_session`), or none yet.
+  std::optional<std::pair<strategy::MarketPhase, std::optional<Date>>> session_;
   // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.
