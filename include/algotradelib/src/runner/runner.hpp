@@ -1601,6 +1601,7 @@ public:
     retained_targets_ = std::move(kept);
     // Kept intents follow, in order, once the phase permits; each goes out only if the holding it was
     // decided against is unchanged (and, for a stop, no stop has come to rest meanwhile).
+    std::vector<KeptIntent> released_intents;
     if (phase_permits && !kept_intents_.empty()) {
       auto intents = std::move(kept_intents_);
       kept_intents_.clear();
@@ -1620,13 +1621,24 @@ public:
           ++kept_intents_dropped_;
           continue;
         }
-        context_.submit(std::move(entry.intent_));
+        context_.submit(entry.intent_);
+        released_intents.push_back(std::move(entry));
         released = true;
       }
     }
     if (!released) {
       return Report{};
     }
+    // **The released intents are the last instructions of this pass, in order**, so a plan withheld because the
+    // account aged during the pass (a released target's withdrawal can take long) puts its intent back as it was
+    // kept (`requeue_released_intent`), not drop it: an intent the age withholds is otherwise not kept again.
+    releasing_intents_ = std::move(released_intents);
+    struct ForgetReleased {
+      std::vector<KeptIntent>* releasing_;
+      ~ForgetReleased() {
+        releasing_->clear();
+      }
+    } forget_released{&releasing_intents_};
     return settle();
   }
 
@@ -2305,6 +2317,8 @@ private:
           if (data_is_missing) {
             if (retain_withheld(instruction)) {
               detail = "retained for the next holdings read";
+            } else if (requeue_released_intent(instruction, instructions)) {
+              detail = "kept again for the next fresh holdings read";
             } else if (
               *reason == WithheldPlanReason::PORTFOLIO_SUPERSEDED &&
               std::holds_alternative<strategy::OrderIntent>(instruction)
@@ -5126,6 +5140,29 @@ private:
     kept_intents_.push_back(KeptIntent{*intent, *held, after});
   }
 
+  // Puts back a kept intent that `retry_retained_targets` released into this pass, as it was kept (its holding and
+  // its wait for the broker), when its plan is withheld for the account; whether it did. The released intents are
+  // the last instructions of the pass, in order (`releasing_intents_`).
+  bool requeue_released_intent(const Instruction<Tag>& instruction, const std::vector<Instruction<Tag>>& instructions) {
+    if (releasing_intents_.empty() || !std::holds_alternative<strategy::OrderIntent>(instruction)) {
+      return false;
+    }
+    // Not kept under a hold that discards kept work, as `retain_withheld` keeps nothing then.
+    if (
+      guard_.halted(strategy::HaltReason::STOPPING) || guard_.halted(strategy::HaltReason::OPERATOR) ||
+      guard_.halted(strategy::HaltReason::LOCAL_FAILURE) || instructions.size() < releasing_intents_.size()
+    ) {
+      return false;
+    }
+    const auto first = instructions.size() - releasing_intents_.size();
+    const auto* const begin = instructions.data();
+    if (&instruction < begin + first || !(&instruction < begin + instructions.size())) {
+      return false;
+    }
+    kept_intents_.push_back(releasing_intents_[static_cast<std::size_t>(&instruction - begin) - first]);
+    return true;
+  }
+
   // Returns whether the portfolio lists an open stop order on `instrument`.
   bool stop_listed(const InstrumentId& instrument) const {
     for (const auto& working : context_.portfolio().working_) {
@@ -5820,6 +5857,8 @@ private:
     std::optional<std::chrono::system_clock::time_point> after_;
   };
   std::vector<KeptIntent> kept_intents_;
+  // The kept intents `retry_retained_targets` released into the pass in progress, in order; empty otherwise.
+  std::vector<KeptIntent> releasing_intents_;
   std::size_t kept_intents_dropped_{0};
   // The instructions kept for the phase in the current pass, so each is kept once.
   std::vector<const Instruction<Tag>*> kept_this_pass_;

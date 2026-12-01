@@ -3425,6 +3425,27 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
       }
     };
   }
+  SECTION("a withdrawal earlier in the release pass outlasting the age") {
+    // At 09:00 a queued withdrawal goes first in the pass that releases the stop, and takes two hours: the stop's
+    // plan is withheld for the account and kept again, not dropped.
+    rig.live_runner.set_wall_clock([&rig]() {
+      return rig.loop.clock().now();
+    });
+    rig.live_runner.context().set_phase(strategy::MarketPhase::OPEN);
+    rig.session.on_cancel_ = [&rig]() {
+      rig.loop.clock().advance(std::chrono::hours(2));
+    };
+    auto listed = rig.live_runner.context().portfolio();
+    const auto resting = listed_row("X", OrderSide::BUY, "1", "0", OrderType::LIMIT);
+    listed.working_.push_back(resting);
+    rig.live_runner.context().set_portfolio(listed);
+    rig.live_runner.context().cancel(resting.ref_, "earlier");
+    rig.live_runner.retry_retained_targets();
+    CHECK(rig.session.placed().size() == 1);
+    CHECK(rig.live_runner.intents_kept_for_phase() == 1);
+    rig.session.on_cancel_ = nullptr;
+    rig.live_runner.set_wall_clock({});
+  }
   rig.loop.run(rig.stop, 6);
   REQUIRE(rig.session.placed().size() == 2);
   CHECK(rig.session.placed()[1].type_ == OrderType::STOP_LIMIT);
