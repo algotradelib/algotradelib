@@ -2684,7 +2684,17 @@ private:
     const auto closing_at = clock_.now();
     runner_->context().set_phase(phase_at(closing_at));
     const auto watch = PhaseWatch{closing_at, phase_at(closing_at), runner_->guard().total_sent()};
+    // **The pass is aged at `closing_at`, when it sized its closes**, not when each goes out: the closes were
+    // sized above, before any withdrawal was sent, against the account as verified for this pass, and a slow
+    // withdrawal must not turn a flatten into a bare withdrawal. An account already too old at `closing_at` is
+    // still withheld.
+    runner_->set_wall_clock([closing_at]() {
+      return closing_at;
+    });
     const auto closing = runner_->settle_closing();
+    runner_->set_wall_clock([this]() {
+      return clock_.now();
+    });
     note_revised_phase("closing pass", watch, report);
     hold(strategy::HaltReason::STOPPING);
     // What the pass itself caused to be kept (a close the phase or the broker's hours refused) is not to

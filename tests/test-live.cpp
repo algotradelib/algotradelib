@@ -167,6 +167,9 @@ public:
   std::deque<std::string> order_ids_;
 
   Result<Placed> cancel(const Ref& ref, const AmendInstruction& instruction) {
+    if (on_cancel_) {
+      on_cancel_();
+    }
     canceled_.push_back(instruction);
     canceled_refs_.push_back(ref);
     if (error_) {
@@ -271,6 +274,9 @@ public:
   const std::vector<Ref>& canceled_refs() const noexcept {
     return canceled_refs_;
   }
+
+  /** Called as each cancellation is sent: one that takes time, when it moves a clock. */
+  std::function<void()> on_cancel_;
 
   // ---- the read side, which `SessionSource` polls ----
 
@@ -7979,6 +7985,28 @@ TEST_CASE("a flatten waits for a mark on what it has to close", "[serialized][cl
     // And nothing paced: the poll after the order-list read is made in this iteration, as without a wait.
     CHECK(source.working_polls_ == 1);
   }
+}
+
+TEST_CASE("a flatten whose withdrawal is slow still sends its close", "[serialized][closing-wait]") {
+  // Ten held behind a resting sell of four: the pass withdraws the four and closes six, sized before the
+  // withdrawal went out. The withdrawal takes two minutes, past the portfolio age: the close is aged when it was
+  // sized, not when it goes out, so the flatten does not become a bare withdrawal.
+  SerialRig rig;
+  rig.session.order_ids_ = {"S"};
+  rig.show(polled(1, "10", {listed_row("R", OrderSide::SELL, "4", "0", OrderType::LIMIT)}));
+  QuietSource source;
+  auto loop = loop_over(rig, source, 1);
+  loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  rig.session.on_cancel_ = [&loop]() {
+    loop.clock().advance(std::chrono::minutes(2));
+  };
+  runner::StopSource stop;
+  stop.request(runner::StopIntent::FLATTEN);
+  const auto report = loop.run(stop, 0);
+  CHECK(report.withdrawn_ == 1);
+  REQUIRE(rig.session.placed().size() == 1);
+  CHECK(rig.session.placed().front().side_ == OrderSide::SELL);
+  CHECK(rig.session.placed().front().quantity_ == Decimal64::parse("6"));
 }
 
 TEST_CASE("a flatten does not wait for an order held for an operator", "[serialized][closing-wait]") {
