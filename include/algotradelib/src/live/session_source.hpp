@@ -542,15 +542,22 @@ private:
       // runner would have stamped the decision with, so the decision is never dated ahead of the
       // clock either.
       //
-      // The instant is the later of the loop's (`Runner::observed_at`) and when this machine
-      // received the series (`BarSeries::received_at_`, which every shipped adapter stamps), so a
-      // source driven by hand still has one, and one a finished `run` left behind cannot hold back a
-      // bar received closed since; with neither, every bar is fed, as before. **Only where the
+      // **The instant is the loop's (`Runner::observed_at`), read before this poll's requests were
+      // sent**, and when this machine received the series (`BarSeries::received_at_`, which every
+      // shipped adapter stamps) only while no loop has given one. A reply cannot hold data from after
+      // it was asked for, but it can be received after a bar it holds has ended: KIS stamps its receipt
+      // after its last page, so a read begun at 09:10:58 and received at 09:11:02 carried the 09:10 bar
+      // as it stood two seconds before its end, and the receipt passed it as closed. A bar ending
+      // during the read waits for the next poll. A source driven by hand after a loop's `run` sets
+      // `Runner::set_observed_at` before its poll, or the loop's last reading holds later bars back;
+      // with neither instant, every bar is fed, as before. **Only where the
       // period end is known**: a close-stamped bar states it, and a day or an intraday bar stamped at its
       // open ends one interval later. A week, a month or a year stamped at its open is fed as
       // before, because no adapter's convention for those stamps has been observed and a wrong
       // guess would hold every closed week back by a week.
-      const auto instant = std::max(runner_instance.observed_at(), series.received_at_);
+      const auto instant = runner_instance.observed_at() != std::chrono::system_clock::time_point{} ?
+        runner_instance.observed_at() :
+        series.received_at_;
       const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval::ONE_DAY ||
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};

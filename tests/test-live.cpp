@@ -2463,6 +2463,9 @@ TEST_CASE("a bar whose period has not ended is not fed, and its close is fed onc
 TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "[forming]") {
   // KIS and Kiwoom stamp a minute bar with the start of its minute, and the newest row of a read is
   // the minute in progress. A minute's end comes from its interval's length, not from a daily rule.
+  // And from the loop's reading before the read, not from the receipt: a read that began inside the
+  // minute and was received after it ended (KIS stamps its receipt after its last page) carries the
+  // minute as it stood when asked.
   using LoopRunner =
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   const auto minutes = [](const char* second_close) {
@@ -2474,8 +2477,10 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
   // Thirty seconds into the second minute: the first has ended, the second has not.
   const auto inside = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 300) + std::chrono::minutes(1) +
     std::chrono::seconds(30);
+  auto received_late = minutes("71000");
+  received_late.received_at_ = inside + std::chrono::seconds(40);
   FakeSession<WithWorkingOrders> session;
-  session.set_bars(minutes("71000"));
+  session.set_bars(received_late);
   LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   live_runner.context().set_instrument(samsung_reference());
   live::SessionSource<FakeSession<WithWorkingOrders>> source(session, {samsung()});
