@@ -117,13 +117,14 @@ struct feeds_warmup
  *   holdings, orders, buying power, price bands and the calendar to a runner.
  *
  * Bars: each poll reads every instrument, then feeds the bars not fed before in period-end order
- * across instruments. A bar whose period has not ended by `Runner::observed_at()` (the loop's reading
- * before the poll's requests), or by the series' receipt time while no observation has been set, is
- * left for a later poll (a daily bar read during the session waits); this check applies to close-stamped
- * bars and to daily and intraday bars, and only once either instant is known (open-stamped weekly,
- * monthly and yearly bars are fed unchecked). A caller polling by hand sets `Runner::set_observed_at`
- * to an instant before its poll: the receipt time can pass a bar a reply carried while it was still
- * forming, and a loop's last observation, left behind, holds later bars back. Of the bars collected,
+ * across instruments. A bar whose period has not ended by the instant is left for a later poll (a daily
+ * bar read during the session waits). While a `runner::PollingLoop` runs (the runner has a wall clock,
+ * `Runner::has_wall_clock`), the instant is `Runner::observed_at()`, the loop's reading before the
+ * poll's requests, so a reply received after a bar it carried ended does not pass it as closed; driven
+ * by hand, it is the later of `observed_at()` and the series' receipt time, as a reply received late can
+ * then still carry a bar that was forming when asked (a caller can set a wall clock for the stricter
+ * rule). This check applies to close-stamped bars and to daily and intraday bars, and only once an
+ * instant is known (open-stamped weekly, monthly and yearly bars are fed unchecked). Of the bars collected,
  * only each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
  * only if it ended strictly after every older bar collected in the same poll, of any instrument (a
  * tie is history; instruments' newest bars are not compared with each other); and, on intraday bars,
@@ -591,21 +592,22 @@ private:
       // clock either.
       //
       // **The instant is the loop's (`Runner::observed_at`), read before this poll's requests were
-      // sent**, and when this machine received the series (`BarSeries::received_at_`, which every
-      // shipped adapter stamps) only while no loop has given one. A reply cannot hold data from after
-      // it was asked for, but it can be received after a bar it holds has ended: KIS stamps its receipt
-      // after its last page, so a read begun at 09:10:58 and received at 09:11:02 carried the 09:10 bar
-      // as it stood two seconds before its end, and the receipt passed it as closed. A bar ending
-      // during the read waits for the next poll. A source driven by hand after a loop's `run` sets
-      // `Runner::set_observed_at` before its poll, or the loop's last reading holds later bars back;
-      // with neither instant, every bar is fed, as before. **Only where the
+      // sent**, while a loop drives the runner (`Runner::has_wall_clock`: `PollingLoop::run` sets it and
+      // clears it when it returns). A reply cannot hold data from after it was asked for, but it can be
+      // received after a bar it holds has ended: KIS stamps its receipt after its last page, so a read
+      // begun at 09:10:58 and received at 09:11:02 carried the 09:10 bar as it stood two seconds before its
+      // end, and the receipt passed it as closed. A bar ending during the read waits for the next poll.
+      // Driven by hand (no wall clock), the instant is the later of the observation and the receipt
+      // (`BarSeries::received_at_`, which every shipped adapter stamps), so a loop's last observation,
+      // left behind, cannot hold a later bar back; with neither, every bar is fed. **Only where the
       // period end is known**: a close-stamped bar states it, and a day or an intraday bar stamped at its
       // open ends one interval later. A week, a month or a year stamped at its open is fed as
       // before, because no adapter's convention for those stamps has been observed and a wrong
       // guess would hold every closed week back by a week.
-      const auto instant = runner_instance.observed_at() != std::chrono::system_clock::time_point{} ?
-        runner_instance.observed_at() :
-        series.received_at_;
+      const auto observed = runner_instance.observed_at();
+      const auto instant = runner_instance.has_wall_clock() && observed != std::chrono::system_clock::time_point{} ?
+        observed :
+        std::max(observed, series.received_at_);
       const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval::ONE_DAY ||
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};

@@ -544,6 +544,17 @@ public:
   }
 
   /**
+   * @brief Tests whether a wall clock is set (`set_wall_clock`), as while a `PollingLoop` runs.
+   *
+   * `live::SessionSource` then admits a bar against `observed_at()` alone, the instant before its
+   * requests, rather than the later of it and the reply's receipt.
+   *
+   * @return Whether one is set.
+   */
+  bool has_wall_clock() const noexcept {
+    return static_cast<bool>(wall_clock_);
+  }
+  /**
    * @brief Lets this runner place orders before holdings have ever been read.
    *
    * `PollingLoop::allow_absent_portfolio` calls it. A plan that would cancel something is still held

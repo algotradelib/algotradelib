@@ -2482,6 +2482,18 @@ TEST_CASE("a bar whose period has not ended is not fed, and its close is fed onc
   loop.clock().advance(std::chrono::hours(22));
   loop.run(stop, 3);
   REQUIRE(live_runner.strategy().closes_ == std::vector<std::string>{"70500", "72000"});
+
+  // The loop has handed off: a poll by hand, on a reply received after the next day's bar ended, feeds it, though
+  // the loop's last observation is earlier (it bounds a poll only while a loop runs).
+  auto next_day = daily_with_forming("72000");
+  Bar third = next_day.bars_[1];
+  third.timestamp_ += std::chrono::hours(24);
+  third.close_ = Decimal64::parse("73000");
+  next_day.bars_.push_back(third);
+  next_day.received_at_ = third.timestamp_ + std::chrono::hours(25);
+  session.set_bars(next_day);
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(live_runner.strategy().closes_ == std::vector<std::string>{"70500", "72000", "73000"});
 }
 
 TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "[forming]") {
