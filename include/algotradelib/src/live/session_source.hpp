@@ -117,15 +117,20 @@ struct feeds_warmup
  *   holdings, orders, buying power, price bands and the calendar to a runner.
  *
  * Bars: each poll reads every instrument, then feeds the bars not fed before in period-end order
- * across instruments. A bar whose period has not ended by the later of `Runner::observed_at()` and
- * the series' receipt time is left for a later poll (a daily bar read during the session waits); this
- * check applies to close-stamped bars and to daily and minute bars, and only once either instant is
- * known (open-stamped weekly, monthly and yearly bars are fed unchecked). Of the bars collected, only
- * each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
+ * across instruments. A bar whose period has not ended by `Runner::observed_at()` (the loop's reading
+ * before the poll's requests), or by the series' receipt time while no observation has been set, is
+ * left for a later poll (a daily bar read during the session waits); this check applies to close-stamped
+ * bars and to daily and intraday bars, and only once either instant is known (open-stamped weekly,
+ * monthly and yearly bars are fed unchecked). A caller polling by hand sets `Runner::set_observed_at`
+ * to an instant before its poll: the receipt time can pass a bar a reply carried while it was still
+ * forming, and a loop's last observation, left behind, holds later bars back. Of the bars collected,
+ * only each instrument's newest (which may be yesterday's, if today's is still forming) is fed live, and
  * only if it ended strictly after every older bar collected in the same poll, of any instrument (a
- * tie is history; instruments' newest bars are not compared with each other). The rest go through
- * `Runner::feed_warmup`, so a restart does not act on the history it reads. This does not make the
- * newest bar recent.
+ * tie is history; instruments' newest bars are not compared with each other); and, on intraday bars,
+ * only if it began in the session the runner is in for the poll (its phase, market date and a phase
+ * `RiskLimits::permitted_phases_` names; the calendar's stated hours where the source states them, else
+ * the context's window). The rest go through `Runner::feed_warmup`, so a restart does not act on the
+ * history it reads. This does not make the newest bar recent.
  *
  * For a strategy declaring `on_bars`, the same bars are recorded in the same order and each period's
  * bars are delivered together (`Runner::feed` or `feed_warmup` of a `strategy::BarSlice`, one per
@@ -481,10 +486,11 @@ public:
 
 private:
   // Whether a read's newest bar may send. A bar of a day or longer may (its decision is meant for the
-  // next session). An intraday bar may when it began in the phase the runner is in for this poll, on the
-  // same market date as `instant` (when there is one), and that phase is one the guard's
-  // `RiskLimits::permitted_phases_` names (absent: any). The phase comes from the installed calendar and
-  // the context's session window, as `PollingLoop` takes it.
+  // next session). An intraday bar may when it began in the session the runner is in for this poll: the
+  // phase installed for the poll, on the same market date as `instant` (when there is one), and that phase
+  // is one the guard's `RiskLimits::permitted_phases_` names (absent: any). Phase and date come from the
+  // installed calendar's stated hours where this source states them, else from the context's session
+  // window, as `PollingLoop` takes them.
   template <typename Runner>
   static bool in_this_session(
     const Runner& runner_instance, BarInterval interval, const strategy::BarEvent& event,
@@ -501,16 +507,24 @@ private:
       return false;
     }
     const auto start = event.period_end_ - *length;
+    const auto& calendar = context.calendar();
     const auto& window = context.session();
-    if (
-      instant != std::chrono::system_clock::time_point{} && !(window.local_date(start) == window.local_date(instant))
-    ) {
+    const auto date_of = [&calendar, &window](std::chrono::system_clock::time_point at) -> std::optional<Date> {
+      if constexpr (states_calendar_sessions) {
+        static_cast<void>(window);
+        return strategy::stated_session_date(calendar, at);
+      } else {
+        static_cast<void>(calendar);
+        return window.local_date(at);
+      }
+    };
+    if (instant != std::chrono::system_clock::time_point{} && !(date_of(start) == date_of(instant))) {
       return false;
     }
     if constexpr (states_calendar_sessions) {
-      return strategy::stated_session_phase(context.calendar(), start) == now;
+      return strategy::stated_session_phase(calendar, start) == now;
     } else {
-      return window.phase(start, context.calendar().is_trading_day(window.local_date(start))) == now;
+      return window.phase(start, calendar.is_trading_day(window.local_date(start))) == now;
     }
   }
 

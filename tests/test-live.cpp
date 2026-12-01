@@ -2149,6 +2149,7 @@ class FreshHoldingsSource {
 public:
   static constexpr bool provides_working_orders = true;
   static constexpr bool reports_buying_power = Session::Caps::has_buying_power;
+  static constexpr bool states_calendar_sessions = Session::Caps::has_calendar_sessions;
 
   FreshHoldingsSource(Session& session, std::vector<InstrumentId> universe, const Clock* clock)
   : inner_(session, std::move(universe)), session_(&session), clock_(clock) {}
@@ -2825,6 +2826,54 @@ TEST_CASE("an intraday bar of another session or phase is fed as history", "[pha
   series.bars_.push_back(minute_bar(at(9 * 60)));
   session.set_bars(series);
   loop.clock().advance(std::chrono::seconds(30));
+  loop.run(stop, 1);
+  CHECK(session.placed().size() == 1);
+}
+
+namespace {
+/** A broker that states its session hours, as Alpaca's adapter does. */
+struct WithStatedHours : WithCalendar {
+  static constexpr bool has_calendar_sessions = true;
+};
+} // namespace
+
+TEST_CASE("an intraday bar of a stated session is dated by the session, not by a window", "[phase-retain]") {
+  // A US session, 14:30-21:00 UTC: its 14:59 UTC minute, read at 15:00:05 UTC, is the same session, though the
+  // default window (KST) turns the date at 15:00 UTC.
+  const auto day = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * trading_day);
+  TradingCalendar calendar;
+  calendar.country_ = Country::US;
+  for (int at = -1; at <= 1; ++at) {
+    TradingDay row{date_from_epoch_days(trading_day + at), true};
+    const auto open = day + std::chrono::hours(24 * at) + std::chrono::minutes(14 * 60 + 30);
+    row.regular_ = SessionHours{open, open + std::chrono::minutes(390)};
+    calendar.days_.push_back(row);
+  }
+  BarSeries series;
+  series.interval_ = BarInterval::ONE_MINUTE;
+  series.stamp_ = BarStamp::OPEN;
+  series.bars_ = {minute_bar(day + std::chrono::minutes(14 * 60 + 59))};
+  using Runner =
+    runner::Runner<HoldTen, WithStatedHours, FakeBroker, live::SessionExecutor<FakeSession<WithStatedHours>>>;
+  using Source = FreshHoldingsSource<FakeSession<WithStatedHours>, runner::ManualClock>;
+  FakeSession<WithStatedHours> session;
+  session.set_bars(series);
+  session.set_calendar(calendar);
+  Runner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(session));
+  live_runner.context().set_instrument(samsung_reference());
+  Source source(session, {samsung()}, nullptr);
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(10);
+  schedule.holdings_ = std::chrono::seconds(10);
+  schedule.working_orders_ = std::chrono::seconds(10);
+  schedule.calendar_ = std::chrono::hours(6);
+  schedule.tick_ = std::chrono::seconds(10);
+  runner::PollingLoop<Runner, Source, runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{day + std::chrono::hours(15) + std::chrono::seconds(5)}
+  );
+  source = Source(session, {samsung()}, &loop.clock());
+  loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  runner::StopSource stop;
   loop.run(stop, 1);
   CHECK(session.placed().size() == 1);
 }
