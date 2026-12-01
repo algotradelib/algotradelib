@@ -2143,7 +2143,7 @@ struct BuysHuge {
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
     ctx.submit(
       strategy::OrderIntent::market(
-        bar.instrument_, OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("1300000000000"))
+        bar.instrument_, OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("13000000000000"))
       )
         .with_tag("buys-huge")
     );
