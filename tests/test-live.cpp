@@ -2733,6 +2733,67 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
   }
 }
 
+namespace {
+
+/** A one-minute bar of 005930 starting at `start`, stamped at its open as KIS stamps it. */
+Bar minute_bar(std::chrono::system_clock::time_point start) {
+  Bar bar;
+  bar.timestamp_ = start;
+  bar.open_ = Decimal64::parse("70000");
+  bar.close_ = Decimal64::parse("70000");
+  bar.high_ = bar.close_;
+  bar.low_ = bar.close_;
+  return bar;
+}
+
+} // namespace
+
+TEST_CASE("an intraday bar of another session or phase is fed as history", "[phase-retain]") {
+  // A run started at the open reads yesterday's last minute, then a pre-open minute, as its newest
+  // bar; under the open phase it acted on them. Only a bar that began in the phase the loop is in, on
+  // the same date, may send.
+  const auto at = [](int minutes) {
+    return kst_midnight(trading_day) + std::chrono::minutes(minutes);
+  };
+  BarSeries series;
+  series.interval_ = BarInterval::ONE_MINUTE;
+  series.stamp_ = BarStamp::OPEN;
+  series.bars_ = {minute_bar(kst_midnight(trading_day - 1) + std::chrono::minutes(15 * 60 + 28))};
+  FakeSession<WithCalendar> session;
+  session.set_bars(series);
+  session.set_calendar(trading_around(trading_day));
+  PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+  live_runner.context().set_instrument(samsung_reference());
+  PhaseSource source(session, {samsung()}, nullptr);
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(10);
+  schedule.holdings_ = std::chrono::seconds(10);
+  schedule.working_orders_ = std::chrono::seconds(10);
+  schedule.calendar_ = std::chrono::hours(6);
+  schedule.tick_ = std::chrono::seconds(10);
+  runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{at(9 * 60) + std::chrono::seconds(30)}
+  );
+  source = PhaseSource(session, {samsung()}, &loop.clock());
+  loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  runner::StopSource stop;
+
+  // 09:00:30: yesterday's 15:28 minute, then today's 08:59 minute (begun before the open).
+  loop.run(stop, 1);
+  series.bars_.push_back(minute_bar(at(8 * 60 + 59)));
+  session.set_bars(series);
+  loop.run(stop, 1);
+  CHECK(session.placed().empty());
+  CHECK(live_runner.warmup_instructions_discarded() == 2);
+
+  // 09:01:10: the 09:00 minute has ended, began in the session, and sends.
+  series.bars_.push_back(minute_bar(at(9 * 60)));
+  session.set_bars(series);
+  loop.clock().advance(std::chrono::seconds(30));
+  loop.run(stop, 1);
+  CHECK(session.placed().size() == 1);
+}
+
 TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-retain]") {
   // Decided at midnight, waiting for the open: an operator who halts at 08:50 and resumes at 10:00
   // did not ask for a decision made before the halt to go out at 10:00.

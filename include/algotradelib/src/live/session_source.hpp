@@ -480,6 +480,40 @@ public:
   }
 
 private:
+  // Whether a read's newest bar may send. A bar of a day or longer may (its decision is meant for the
+  // next session). An intraday bar may when it began in the phase the runner is in for this poll, on the
+  // same market date as `instant` (when there is one), and that phase is one the guard's
+  // `RiskLimits::permitted_phases_` names (absent: any). The phase comes from the installed calendar and
+  // the context's session window, as `PollingLoop` takes it.
+  template <typename Runner>
+  static bool in_this_session(
+    const Runner& runner_instance, BarInterval interval, const strategy::BarEvent& event,
+    std::chrono::system_clock::time_point instant
+  ) {
+    const auto length = bar_interval_length(interval);
+    if (!length) {
+      return true;
+    }
+    const auto& context = runner_instance.context();
+    const auto now = context.phase();
+    const auto& permitted = runner_instance.guard().limits().permitted_phases_;
+    if (permitted && std::find(permitted->begin(), permitted->end(), now) == permitted->end()) {
+      return false;
+    }
+    const auto start = event.period_end_ - *length;
+    const auto& window = context.session();
+    if (
+      instant != std::chrono::system_clock::time_point{} && !(window.local_date(start) == window.local_date(instant))
+    ) {
+      return false;
+    }
+    if constexpr (states_calendar_sessions) {
+      return strategy::stated_session_phase(context.calendar(), start) == now;
+    } else {
+      return window.phase(start, context.calendar().is_trading_day(window.local_date(start))) == now;
+    }
+  }
+
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order
   // across the universe; only each instrument's newest may send (older ones are fed as history, see
   // `Runner::feed_warmup`).
@@ -585,8 +619,13 @@ private:
       // state evolves as a replay's does, and what it decides on them is discarded
       // (`Runner::feed_warmup`). Otherwise a restart acts on every signal in its history at today's
       // price, which for an event-triggered strategy is a trade nobody decided today.
+      //
+      // **And, on intraday bars, only a bar of the session the loop is in** (`in_this_session`): at a
+      // start before today's first bar, a run's newest bar is yesterday's or a pre-market one, and a
+      // bar read after the close belongs to a session that has ended. Fed as history, its decision is
+      // not acted on in a later phase.
       if (collected.size() > first) {
-        collected.back().newest_ = true;
+        collected.back().newest_ = in_this_session(runner_instance, series.interval_, collected.back().event_, instant);
       }
     }
 
