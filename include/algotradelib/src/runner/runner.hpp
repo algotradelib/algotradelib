@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -482,6 +483,21 @@ public:
    */
   std::chrono::system_clock::time_point observed_at() const noexcept {
     return observed_at_;
+  }
+
+  /**
+   * @brief Sets a clock the holdings' age is also measured against when a plan is made.
+   *
+   * `set_observed_at` is read once per iteration, before the polls; a poll that runs long (a bar
+   * read of many pages) can then plan against holdings older than `set_maximum_portfolio_age`
+   * allows. With a clock set, a plan is measured against the later of that instant and the clock's
+   * reading, so such a plan is withheld as `PORTFOLIO_STALE` and planned again with the next
+   * holdings. `PollingLoop::run` sets its own clock while it runs and clears it when it returns.
+   *
+   * @param clock Returns the current wall-clock instant; empty to measure without one.
+   */
+  void set_wall_clock(std::function<std::chrono::system_clock::time_point()> clock) {
+    wall_clock_ = std::move(clock);
   }
 
   /**
@@ -5114,7 +5130,7 @@ private:
     // 1970. The same sentinel the loop uses; both writers of `as_of_` in this library stamp it.
     const bool never_read = portfolio.as_of_ == std::chrono::system_clock::time_point{};
     const bool too_old =
-      !never_read && maximum_portfolio_age_ && freshness_instant() - portfolio.as_of_ > *maximum_portfolio_age_;
+      !never_read && maximum_portfolio_age_ && planning_instant() - portfolio.as_of_ > *maximum_portfolio_age_;
 
     if (never_read || too_old) {
       // **A plan that would withdraw something is stopped whatever was opted out of.** The opt-outs
@@ -5149,6 +5165,18 @@ private:
   // not spoken yet cannot erase the decision instant.
   std::chrono::system_clock::time_point freshness_instant() const {
     return observed_at_ > context_.now() ? observed_at_ : context_.now();
+  }
+
+  // Returns the instant a plan's holdings are aged against: the freshness instant, or the wall clock's
+  // reading when that is later. The loop reads its clock once per iteration, and a poll between that
+  // reading and this plan (a bar read of many pages) would otherwise not count.
+  std::chrono::system_clock::time_point planning_instant() const {
+    const auto at = freshness_instant();
+    if (!wall_clock_) {
+      return at;
+    }
+    const auto now = wall_clock_();
+    return now > at ? now : at;
   }
 
   // Returns the instant a send is counted at in the order-rate window: the later of the decision
@@ -5533,6 +5561,8 @@ private:
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
   // The last wall-clock instant a driving loop reported; see `set_observed_at`.
   std::chrono::system_clock::time_point observed_at_{};
+  // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
+  std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.
   bool allow_absent_portfolio_{false};
   // Whether a placement needs a portfolio that has actually been read; see the setter.

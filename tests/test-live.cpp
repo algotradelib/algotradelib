@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -2169,6 +2170,9 @@ public:
     if (kind == runner::PollKind::WORKING_ORDERS && listing_fails_) {
       return runner::PollOutcome::FAILED;
     }
+    if (kind == runner::PollKind::BARS && before_bars_) {
+      before_bars_();
+    }
     const auto outcome = inner_.poll(kind, runner_instance);
     if (kind == runner::PollKind::BARS && next_bars_) {
       session_->set_bars(*next_bars_);
@@ -2183,6 +2187,8 @@ public:
   std::optional<Decimal64> held_;
   /** What the session answers to bar queries after the next bar poll, once. */
   std::optional<BarSeries> next_bars_;
+  /** Called before each bar read: a read that takes time, when it moves the clock. */
+  std::function<void()> before_bars_;
 
   template <typename Runner>
   runner::PollOutcome read_order_list(Runner& runner_instance) {
@@ -2249,6 +2255,49 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   CHECK(live_runner.context().portfolio().working_.empty());
   CHECK(live_runner.unconfirmed_orders() == 0);
   CHECK(session.placed().size() == 1);
+}
+
+TEST_CASE("a bar read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
+  // The loop ages holdings at the start of an iteration, and bars are read last: a read of many pages
+  // planned against holdings older than the age allowed. The runner ages the plan on the loop's clock.
+  using LoopRunner =
+    runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
+  using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
+  FakeSession<WithWorkingOrders> session;
+  session.set_bars(history_bars(50));
+  strategy::RiskLimits any_phase;
+  any_phase.permitted_phases_ = std::nullopt;
+  LoopRunner live_runner(HoldTen{}, any_phase, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
+  live_runner.context().set_instrument(samsung_reference());
+  const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 200);
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(1);
+  schedule.holdings_ = std::chrono::seconds(1);
+  schedule.working_orders_ = std::chrono::seconds(1);
+  schedule.tick_ = std::chrono::seconds(1);
+  schedule.calendar_.reset();
+  Source source(session, {samsung()}, nullptr);
+  runner::PollingLoop<LoopRunner, Source, runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{start}
+  );
+  source = Source(session, {samsung()}, &loop.clock());
+  source.before_bars_ = [&loop]() {
+    loop.clock().advance(std::chrono::minutes(2));
+  };
+  loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  runner::StopSource stop;
+
+  // The read takes two minutes: the newest bar's target is withheld, nothing is placed or cancelled.
+  loop.run(stop, 1);
+  CHECK(session.placed().empty());
+  CHECK(session.canceled_refs().empty());
+  CHECK(live_runner.targets_retained() == 1);
+
+  // A quick read: the next iteration's holdings are fresh, and the kept target is placed once.
+  source.before_bars_ = nullptr;
+  loop.run(stop, 1);
+  REQUIRE(session.placed().size() == 1);
+  CHECK(session.placed()[0].quantity_ == Decimal64::parse("10"));
 }
 
 TEST_CASE("a run that polls no working-order listing holds, whatever its age policy", "[own-orders]") {
@@ -2422,6 +2471,9 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
     series.bars_[1].timestamp_ = series.bars_[0].timestamp_ + std::chrono::minutes(1);
     return series;
   };
+  // Thirty seconds into the second minute: the first has ended, the second has not.
+  const auto inside = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 300) + std::chrono::minutes(1) +
+    std::chrono::seconds(30);
   FakeSession<WithWorkingOrders> session;
   session.set_bars(minutes("71000"));
   LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
@@ -2431,9 +2483,6 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
   schedule.bars_ = std::chrono::seconds(10);
   schedule.tick_ = std::chrono::seconds(10);
   schedule.calendar_.reset();
-  // Thirty seconds into the second minute: the first has ended, the second has not.
-  const auto inside = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 300) + std::chrono::minutes(1) +
-    std::chrono::seconds(30);
   runner::PollingLoop<LoopRunner, decltype(source), runner::ManualClock> loop(
     live_runner, source, schedule, runner::ManualClock{inside}
   );

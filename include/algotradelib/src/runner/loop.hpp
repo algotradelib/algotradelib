@@ -1393,6 +1393,18 @@ public:
    */
   LoopReport run(StopSource& stop, std::size_t max_iterations = 0) {
     LoopReport report;
+    // **The runner ages a plan's holdings against this clock while the run lasts**, not only against the
+    // iteration's start: a poll can run long (a bar read of many pages) between the account reads and
+    // the plan its bars produce. Cleared on every way out, so the runner never calls a loop that has gone.
+    runner_->set_wall_clock([this]() {
+      return clock_.now();
+    });
+    struct ForgetClock {
+      Runner* runner_;
+      ~ForgetClock() {
+        runner_->set_wall_clock({});
+      }
+    } forget_clock{runner_};
     // Carried in rather than left false: the field says whether the order list has been read at
     // least once, and the loop remembers that across runs. A second `run` on the same loop had been
     // reporting it as unread, which reads as a startup gate that never opened.
