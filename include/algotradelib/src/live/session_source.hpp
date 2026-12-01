@@ -110,6 +110,25 @@ template <typename Runner>
 struct feeds_warmup
 : feeds_warmup_of<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {};
 
+// Whether `Runner` takes `Event` with the session it began in (`Runner::feed(event, began_in)`), which the intraday
+// policy needs. A runner of one's own forwarding only `feed(event)` is fed as before while the policy is off.
+template <typename Runner, typename Event, typename = void>
+struct feeds_with_session : std::false_type {};
+
+template <typename Runner, typename Event>
+struct feeds_with_session<
+  Runner, Event,
+  std::void_t<decltype(std::declval<Runner&>().feed(
+    std::declval<const Event&>(), std::declval<const strategy::MarketSession&>()
+  ))>
+> : std::true_type {};
+
+// Whether `Runner` takes the bars of the route it takes with their session.
+template <typename Runner>
+struct feeds_bars_with_session
+: feeds_with_session<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {
+};
+
 } // namespace session_source_detail
 
 /**
@@ -501,6 +520,10 @@ private:
     if (!began) {
       return true;
     }
+    // A runner that cannot be told the session a bar began in sends nothing intraday under the policy (fail closed).
+    if constexpr (!session_source_detail::feeds_bars_with_session<Runner>::value) {
+      return false;
+    }
     // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
     const auto now = runner_instance.session_now();
     if (!now) {
@@ -530,6 +553,20 @@ private:
     } else {
       return strategy::window_market_session(context.session(), context.calendar(), start);
     }
+  }
+
+  // Feeds a bar or a slice live, with the session it began in where it has one and the runner takes it.
+  template <typename Runner, typename Event>
+  static void feed_live(
+    Runner& runner_instance, const Event& event, const std::optional<strategy::MarketSession>& began
+  ) {
+    if constexpr (session_source_detail::feeds_with_session<Runner, Event>::value) {
+      if (began) {
+        runner_instance.feed(event, *began);
+        return;
+      }
+    }
+    runner_instance.feed(event);
   }
 
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order
@@ -760,11 +797,7 @@ private:
         // Under the policy the pass carries the session the bar began in: its sends are fenced against it.
         const auto began =
           runner_instance.intraday_live() ? session_began_in(runner_instance, item.event_) : std::nullopt;
-        if (began) {
-          runner_instance.feed(item.event_, *began);
-        } else {
-          runner_instance.feed(item.event_);
-        }
+        feed_live(runner_instance, item.event_, began);
         last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
       }
     }
@@ -791,10 +824,8 @@ private:
         std::nullopt;
       if (history || ended) {
         runner_instance.feed_warmup(slice);
-      } else if (began) {
-        runner_instance.feed(slice, *began);
       } else {
-        runner_instance.feed(slice);
+        feed_live(runner_instance, slice, began);
       }
     }
   }

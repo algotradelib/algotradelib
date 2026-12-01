@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -366,6 +367,22 @@ struct runner_counts_warmup : std::false_type {};
 template <typename Runner>
 struct runner_counts_warmup<
   Runner, std::void_t<decltype(std::declval<const Runner&>().warmup_instructions_discarded())>
+> : std::true_type {};
+
+/**
+ * @brief Detects whether a runner takes a phase with the session it was announced in,
+ *   `feed(phase, announced)`, which the intraday policy (`Runner::set_intraday_live`) requires.
+ * @tparam Runner The runner type.
+ */
+template <typename Runner, typename = void>
+struct runner_feeds_announced_session : std::false_type {};
+
+template <typename Runner>
+struct runner_feeds_announced_session<
+  Runner,
+  std::void_t<decltype(std::declval<Runner&>().feed(
+    std::declval<strategy::MarketPhase>(), std::declval<const strategy::MarketSession&>()
+  ))>
 > : std::true_type {};
 
 /**
@@ -1398,6 +1415,12 @@ public:
     // the close) between the account reads and the plan or callback it leads to. Cleared on every way out, so the
     // runner never calls a loop that has gone; never set otherwise, so a runner without the policy is unchanged.
     if (runner_->intraday_live()) {
+      if constexpr (!runner_feeds_announced_session<Runner>::value) {
+        throw std::logic_error(
+          "the runner turns the intraday policy on but takes no phase with its session (feed(phase, announced)): "
+          "a runner wrapping runner::Runner forwards the session feeds"
+        );
+      }
       runner_->set_wall_clock([this]() {
         return clock_.now();
       });
@@ -1851,7 +1874,17 @@ private:
       // Watched for the same reason a poll is: `Context::set_calendar` is public, so an `on_phase`
       // handler can revise the calendar and submit in one call, and `settle` runs before this returns.
       const auto watch = watch_phase(iteration);
-      runner_->feed(iteration.phase_);
+      // Under the intraday policy, with the whole session it was sampled in (its date and side of a stated span),
+      // not only the phase: an announcement whose session has ended sends nothing.
+      if constexpr (runner_feeds_announced_session<Runner>::value) {
+        if (announced_session_) {
+          runner_->feed(iteration.phase_, *announced_session_);
+        } else {
+          runner_->feed(iteration.phase_);
+        }
+      } else {
+        runner_->feed(iteration.phase_);
+      }
       note_revised_phase("on_phase handler", watch, report);
     }
 
@@ -1963,10 +1996,12 @@ private:
     runner_->context().set_phase(iteration.phase_);
     // Before any poll can act in it: under the policy the runner drops the last session's kept work here, not at
     // the announcement after the polls, which would drop this session's own retries.
+    announced_session_.reset();
     if (live) {
       auto session = session_at(at);
       session.phase_ = iteration.phase_;
       runner_->note_session(session);
+      announced_session_ = session;
     }
   }
 
@@ -3223,6 +3258,8 @@ private:
   // loop knows before its first calendar arrives -- and it means a run that starts knowing nothing and
   // then learns the market is open announces that as a change, which is exactly right.
   strategy::MarketPhase announced_{strategy::MarketPhase::UNKNOWN};
+  // The session the last `install_phase` sampled, under the intraday policy: what an announcement is fenced against.
+  std::optional<strategy::MarketSession> announced_session_;
   // Whether this loop has ever derived a phase that was not `UNKNOWN`, across every `run`.
   bool phase_ever_known_{false};
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;

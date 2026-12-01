@@ -519,8 +519,15 @@ public:
    * What the fence does not cover: an instruction whose dispatch has begun (its journal line, the
    * binding's own preparation, the request) may reach the broker after the session ends; a withdrawal
    * already forwarded can succeed while its replacement is fenced; an old run's cleanup, a stop's
-   * closing pass and `on_stop`'s parting pass are not session decisions and are not fenced. A caller
-   * that must not send after the close refuses in the session it binds.
+   * closing pass and `on_stop`'s parting pass are not session decisions and are not fenced (`stop`
+   * called inside a callback suspends the callback's fence and settles what it queued before with
+   * `on_stop`'s, unless its session has already ended); an executor that calls back into the runner
+   * during a send moves the session mid-pass, and the rest of the pass is planned under the phase
+   * that call found. A caller that must not send after the close refuses in the session it binds.
+   *
+   * A runner of one's own wrapping this one and turning the policy on forwards the session feeds,
+   * `feed(event, began_in)` and `feed(phase, announced)`: without them `live::SessionSource` feeds
+   * no intraday bar live and `PollingLoop::run` refuses to start.
    *
    * @param on Whether to turn it on.
    */
@@ -1957,6 +1964,7 @@ public:
    * @return The pass's report.
    */
   Report stop() {
+    const auto suspended = suspend_batch();
     dispatch::stop(strategy_, context_);
     return settle();
   }
@@ -1968,6 +1976,7 @@ public:
    * @return The pass's report.
    */
   Report notify_stop() {
+    const auto suspended = suspend_batch();
     dispatch::stop(strategy_, context_);
     return settle();
   }
@@ -2230,10 +2239,28 @@ public:
    * @return The pass's report.
    */
   Report feed(strategy::MarketPhase phase) {
+    return feed_phase(phase, nullptr);
+  }
+
+  /**
+   * @brief Feeds a market phase change announced in `announced`, under the intraday policy
+   *   (`set_intraday_live`): what `on_phase` asks for is sent only while the market is still in that
+   *   session. Otherwise as `feed(strategy::MarketPhase)`.
+   * @param phase The new phase.
+   * @param announced The session the phase was sampled in, its date and side of a stated span included.
+   * @return The pass's report.
+   */
+  Report feed(strategy::MarketPhase phase, const strategy::MarketSession& announced) {
+    return feed_phase(phase, &announced);
+  }
+
+private:
+  Report feed_phase(strategy::MarketPhase phase, const strategy::MarketSession* announced) {
     context_.set_phase(phase);
-    // Under the intraday policy the batch is the announced phase's: an announcement the market has already left
-    // never matches the clock, so nothing it asks for is sent; the context shows the phase now.
-    const auto batch = begin_batch();
+    // Under the intraday policy the batch is the announced phase's (the session it was sampled in where the caller
+    // gives one): an announcement the market has already left never matches the clock, so nothing it asks for is
+    // sent; the context shows the phase now.
+    const auto batch = begin_batch(announced);
     if (batch_session_) {
       batch_session_->phase_ = phase;
     }
@@ -2252,7 +2279,6 @@ public:
     return settle();
   }
 
-private:
   // Caches a bar in its series, or with no bar history kept, refuses it unless later than its series' last.
   void record_bar(const strategy::BarEvent& event) {
 #if defined(ATL_HAS_EIGEN)
@@ -5463,6 +5489,19 @@ private:
     note_session(now);
     batch_session_ = of_event != nullptr ? *of_event : now;
     context_.set_phase(now.phase_);
+    return scope;
+  }
+
+  // A stop is not a session decision. Called inside a callback whose batch has a session, it suspends that batch for
+  // `on_stop` and its pass and restores it on return, so the shutdown withdrawals go out; what the callback queued
+  // before is discarded if its session has already ended, as the rest of a crossed batch is, else settled with
+  // `on_stop`'s. Outside a batch, nothing changes.
+  [[nodiscard]] BatchScope suspend_batch() {
+    if (batch_crossed()) {
+      static_cast<void>(context_.drain());
+    }
+    BatchScope scope(&batch_session_, batch_session_);
+    batch_session_.reset();
     return scope;
   }
 

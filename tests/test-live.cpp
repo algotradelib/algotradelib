@@ -705,6 +705,33 @@ struct HoldTen {
 
 using LiveRunner = runner::Runner<HoldTen, WithoutKey, FakeBroker, live::SessionExecutor<FakeSession<WithoutKey>>>;
 
+// Records the session the last bar and the last announced phase were fed with.
+template <typename Base>
+struct RecordsSessions : Base {
+  using Base::Base;
+  using Base::feed;
+  std::optional<strategy::MarketSession> began_;
+  std::optional<strategy::MarketSession> announced_;
+  auto feed(const strategy::BarEvent& event, const strategy::MarketSession& began_in) {
+    began_ = began_in;
+    return Base::feed(event, began_in);
+  }
+  auto feed(strategy::MarketPhase phase, const strategy::MarketSession& announced) {
+    announced_ = announced;
+    return Base::feed(phase, announced);
+  }
+};
+
+// A wrapper written before the session feeds: its own `feed` hides the base's overloads and forwards only one argument.
+template <typename Base>
+struct ForwardsOneArgumentFeeds : Base {
+  using Base::Base;
+  template <typename Event>
+  auto feed(const Event& event) -> decltype(std::declval<Base&>().feed(event)) {
+    return Base::feed(event);
+  }
+};
+
 Instrument samsung_reference() {
   Instrument reference;
   reference.id_ = samsung();
@@ -2271,6 +2298,25 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   CHECK(live_runner.context().portfolio().working_.empty());
   CHECK(live_runner.unconfirmed_orders() == 0);
   CHECK(session.placed().size() == 1);
+
+  // A wrapper forwarding only the one-argument feeds still compiles and trades with the intraday policy off.
+  using Wrapped = ForwardsOneArgumentFeeds<LoopRunner>;
+  STATIC_REQUIRE_FALSE(live::session_source_detail::feeds_with_session<Wrapped, strategy::BarEvent>::value);
+  FakeSession<WithWorkingOrders> wrapped_session;
+  wrapped_session.set_bars(history_bars(50));
+  Wrapped wrapped(HoldTen{}, any_phase, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(wrapped_session));
+  wrapped.context().set_instrument(samsung_reference());
+  Source wrapped_source(wrapped_session, {samsung()}, clock);
+  runner::PollingLoop<Wrapped, Source, runner::ManualClock> wrapped_loop(
+    wrapped, wrapped_source, schedule, runner::ManualClock{start}
+  );
+  wrapped_source = Source(wrapped_session, {samsung()}, &wrapped_loop.clock());
+  wrapped_loop.set_maximum_portfolio_age(std::chrono::minutes(1));
+  wrapped_loop.run(stop, 1);
+  CHECK(wrapped_session.placed().size() == 1);
+  // Turning the policy on, it is refused rather than run without the sessions its sends are fenced against.
+  wrapped.set_intraday_live(true);
+  CHECK_THROWS_AS(wrapped_loop.run(stop, 1), std::logic_error);
 }
 
 TEST_CASE("a read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
@@ -2932,6 +2978,34 @@ struct SellsOnAny {
   }
 };
 
+/** Calls `inside_` from `on_bar` (a `stop` of its runner), queueing a target before and after it, and one in `on_stop`. */
+struct StopsFromBar {
+  std::function<void()>* inside_{nullptr};
+  const char* before_{nullptr};
+  const char* after_{nullptr};
+  const char* parting_{nullptr};
+
+  template <class Ctx>
+  static void hold(Ctx& ctx, const char* quantity) {
+    if (quantity != nullptr) {
+      strategy::TargetPosition target;
+      target.instrument_ = samsung();
+      target.target_quantity_ = Decimal64::parse(quantity);
+      ctx.submit(target);
+    }
+  }
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent&) {
+    hold(ctx, before_);
+    (*inside_)();
+    hold(ctx, after_);
+  }
+  template <class Ctx>
+  void on_stop(Ctx& ctx) {
+    hold(ctx, parting_);
+  }
+};
+
 /** Sells what it holds at its start. */
 struct SellsAtStart {
   template <class Ctx>
@@ -3192,7 +3266,11 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
   // event's session, not the one the clock gives when the pass begins.
   const strategy::MarketSession open{strategy::MarketPhase::OPEN, date_from_epoch_days(100), false};
   const strategy::MarketSession closed{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
-  for (const bool announced : {false, true}) {
+  // The third: the phase announced in the regular span's evening (stated hours), the clock in the gap after it; both are
+  // POST_CLOSE, but not one session.
+  const strategy::MarketSession evening{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
+  const strategy::MarketSession gap{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), true};
+  for (const int event : {0, 1, 2}) {
     FakeSession<WithCalendar> session;
     PhaseRunner<SellsOnAny> live_runner(
       SellsOnAny{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
@@ -3201,17 +3279,51 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
     live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
     live_runner.context().set_portfolio(held_position<WithCalendar>("10", "10"));
     live_runner.set_intraday_live(true);
+    live_runner.set_session_clock([&]() {
+      return event == 2 ? gap : closed;
+    });
+    live_runner.start();
+    if (event == 0) {
+      live_runner.feed(bar_at(1, "70000"), open);
+    } else if (event == 1) {
+      live_runner.feed(strategy::MarketPhase::OPEN);
+    } else {
+      live_runner.feed(strategy::MarketPhase::POST_CLOSE, evening);
+    }
+    INFO("event " << event);
+    CHECK(session.placed().empty());
+  }
+  // A `stop` called inside a callback whose session has ended: `on_stop`'s sale goes out, what the callback queued
+  // after it is still fenced, and what it queued before is discarded.
+  for (const bool queued_before : {false, true}) {
+    FakeSession<WithCalendar> session;
+    std::function<void()> inside;
+    StopsFromBar stopping{&inside};
+    if (queued_before) {
+      stopping.before_ = "0";
+    } else {
+      stopping.parting_ = "5";
+      stopping.after_ = "0";
+    }
+    PhaseRunner<StopsFromBar> live_runner(stopping, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    inside = [&live_runner]() {
+      live_runner.stop();
+    };
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+    live_runner.context().set_portfolio(held_position<WithCalendar>("10", "10"));
+    live_runner.set_intraday_live(true);
     live_runner.set_session_clock([&closed]() {
       return closed;
     });
-    live_runner.start();
-    if (announced) {
-      live_runner.feed(strategy::MarketPhase::OPEN);
+    live_runner.feed(bar_at(1, "70000"), open);
+    INFO("queued before " << queued_before);
+    if (queued_before) {
+      CHECK(session.placed().empty());
     } else {
-      live_runner.feed(bar_at(1, "70000"), open);
+      REQUIRE(session.placed().size() == 1);
+      CHECK(session.placed()[0].quantity_ == Decimal64::parse("5"));
     }
-    INFO("announced " << announced);
-    CHECK(session.placed().empty());
   }
   // And `on_start`'s pass, whose session ends while it decides.
   FakeSession<WithCalendar> session;
@@ -3284,7 +3396,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   FakeSession<WithStatedHours> session;
   session.set_bars(series);
   session.set_calendar(calendar);
-  Runner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(session));
+  RecordsSessions<Runner> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(session));
   live_runner.context().set_instrument(samsung_reference());
   live_runner.set_intraday_live(true);
   Source source(session, {samsung()}, nullptr);
@@ -3294,7 +3406,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   schedule.working_orders_ = std::chrono::seconds(10);
   schedule.calendar_ = std::chrono::hours(6);
   schedule.tick_ = std::chrono::seconds(10);
-  runner::PollingLoop<Runner, Source, runner::ManualClock> loop(
+  runner::PollingLoop<RecordsSessions<Runner>, Source, runner::ManualClock> loop(
     live_runner, source, schedule, runner::ManualClock{day + std::chrono::hours(15) + std::chrono::seconds(5)}
   );
   source = Source(session, {samsung()}, &loop.clock());
@@ -3302,6 +3414,10 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   runner::StopSource stop;
   loop.run(stop, 1);
   CHECK(session.placed().size() == 1);
+  // The source hands the runner the session the bar began in, which its sends are fenced against.
+  REQUIRE(live_runner.began_);
+  CHECK(live_runner.began_->phase_ == strategy::MarketPhase::OPEN);
+  CHECK(live_runner.began_->date_ == date_from_epoch_days(trading_day));
 
   // With post-market permitted, its last minute (19:59 New York) first read at 02:00 New York, in the gap after
   // the stated span: both are the day's POST_CLOSE, but not one session, so it is history.
@@ -3315,11 +3431,14 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   last.bars_ = {minute_bar(day + std::chrono::minutes(24 * 60 + 59))};
   late_session.set_bars(last);
   late_session.set_calendar(calendar);
-  Runner late_runner(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
+  // Its phase is announced with the session it was sampled in, the gap's, not only POST_CLOSE.
+  RecordsSessions<Runner> late_runner(
+    HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session)
+  );
   late_runner.context().set_instrument(samsung_reference());
   late_runner.set_intraday_live(true);
   Source late_source(late_session, {samsung()}, nullptr);
-  runner::PollingLoop<Runner, Source, runner::ManualClock> late_loop(
+  runner::PollingLoop<RecordsSessions<Runner>, Source, runner::ManualClock> late_loop(
     late_runner, late_source, schedule, runner::ManualClock{day + std::chrono::hours(31)}
   );
   late_source = Source(late_session, {samsung()}, &late_loop.clock());
@@ -3327,6 +3446,9 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   late_loop.run(stop, 1);
   CHECK(late_session.placed().empty());
   CHECK(late_runner.warmup_instructions_discarded() == 1);
+  REQUIRE(late_runner.announced_);
+  CHECK(late_runner.announced_->phase_ == strategy::MarketPhase::POST_CLOSE);
+  CHECK(late_runner.announced_->between_spans_);
 
   // Polled by hand, with no session clock to say which session it is, the same bar is history under the policy.
   Runner by_hand(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
