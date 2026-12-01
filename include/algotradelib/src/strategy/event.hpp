@@ -210,6 +210,26 @@ private:
   }
 };
 
+namespace event_detail {
+
+// Whether a day has stated hours: open, with a regular session that opens before it closes.
+inline bool has_stated_hours(const TradingDay& day) {
+  return day.open_ && day.regular_ && day.regular_->opens_at_ < day.regular_->closes_at_;
+}
+
+// A day's span: its extended hours when they contain the regular session, else the regular session.
+inline SessionHours stated_span(const TradingDay& day) {
+  const auto& regular = *day.regular_;
+  if (
+    day.extended_ && day.extended_->opens_at_ <= regular.opens_at_ && regular.closes_at_ <= day.extended_->closes_at_
+  ) {
+    return *day.extended_;
+  }
+  return regular;
+}
+
+} // namespace event_detail
+
 /**
  * @brief Returns the market phase at an instant from the session hours filled in a calendar.
  *
@@ -236,18 +256,8 @@ private:
  * @return The phase by the rules above.
  */
 inline MarketPhase stated_session_phase(const TradingCalendar& calendar, std::chrono::system_clock::time_point now) {
-  const auto has_hours = [](const TradingDay& day) {
-    return day.open_ && day.regular_ && day.regular_->opens_at_ < day.regular_->closes_at_;
-  };
-  const auto span_of = [](const TradingDay& day) {
-    const auto& regular = *day.regular_;
-    if (
-      day.extended_ && day.extended_->opens_at_ <= regular.opens_at_ && regular.closes_at_ <= day.extended_->closes_at_
-    ) {
-      return *day.extended_;
-    }
-    return regular;
-  };
+  const auto has_hours = event_detail::has_stated_hours;
+  const auto span_of = event_detail::stated_span;
   const auto& days = calendar.days_;
   for (std::size_t i = 0; i < days.size(); ++i) {
     if (!has_hours(days[i])) {
@@ -301,6 +311,35 @@ inline MarketPhase stated_session_phase(const TradingCalendar& calendar, std::ch
     return MarketPhase::UNKNOWN;
   }
   return closed_between ? MarketPhase::CLOSED : MarketPhase::POST_CLOSE;
+}
+
+/**
+ * @brief Returns the market date of the session an instant belongs to, from the session hours filled in a calendar.
+ *
+ * The date of the day with hours (as `stated_session_phase` reads them) whose span began last at or before `now`:
+ * inside a day's span and after it until the next day's span begins, that day's date, whatever the date is in any
+ * fixed offset, daylight saving included.
+ *
+ * @param calendar The calendar.
+ * @param now The instant.
+ * @return The date, or nothing before the first span the calendar states.
+ */
+inline std::optional<Date> stated_session_date(
+  const TradingCalendar& calendar, std::chrono::system_clock::time_point now
+) {
+  const TradingDay* latest = nullptr;
+  for (const auto& day : calendar.days_) {
+    if (!event_detail::has_stated_hours(day) || now < event_detail::stated_span(day).opens_at_) {
+      continue;
+    }
+    if (latest == nullptr || event_detail::stated_span(*latest).opens_at_ < event_detail::stated_span(day).opens_at_) {
+      latest = &day;
+    }
+  }
+  if (latest == nullptr) {
+    return std::nullopt;
+  }
+  return latest->date_;
 }
 
 /**
