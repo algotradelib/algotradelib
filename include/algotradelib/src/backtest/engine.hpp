@@ -1742,6 +1742,8 @@ private:
       // Stamped from the same reference data the ledger is given, so the two can never disagree
       // about what currency one fill was in.
       decision.execution_->currency_ = currency_for(order.instrument_);
+      // From the loop's own reference, not `entry`: the withdrawal above can move another order into its slot.
+      decision.execution_->fill_.order_id_ = ref.primary_;
       if (!ledger_.apply(*decision.execution_, currency_for(order.instrument_))) {
         // **A modelled fill the ledger cannot record halts the replay**, for the same reason a cost
         // it cannot compute does. `apply` is atomic, so nothing is half-written -- but the fill
