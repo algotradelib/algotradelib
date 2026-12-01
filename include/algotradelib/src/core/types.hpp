@@ -742,28 +742,92 @@ inline std::optional<Decimal64> decimal_multiply(const Decimal64& lhs, const Dec
  * @param lhs The dividend.
  * @param rhs The divisor.
  * @param scale The number of fractional digits to keep.
- * @return The normalized quotient, or `std::nullopt` if `rhs` is zero, or the rescaled operands or
- *   the dividend multiplied by `10^scale` do not fit.
+ * @return The normalized quotient, or `std::nullopt` if `rhs` is zero or the normalized quotient
+ *   does not fit.
  */
 inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decimal64& rhs, std::uint8_t scale) {
-  std::int64_t left = 0;
-  std::int64_t right = 0;
-  std::uint8_t common = 0;
-  if (!decimal_detail::align(lhs, rhs, left, right, common) || right == 0) {
+  // Magnitudes, so the smallest coefficient is 2^63 and the sign is applied once, at the end.
+  const auto magnitude = [](std::int64_t value) {
+    return value < 0 ? static_cast<std::uint64_t>(-(value + 1)) + 1 : static_cast<std::uint64_t>(value);
+  };
+  const std::uint64_t dividend = magnitude(lhs.coefficient());
+  const std::uint64_t divisor = magnitude(rhs.coefficient());
+  if (divisor == 0) {
     return std::nullopt;
   }
-  // Aligning cancels the scales, so `left / right` is the plain ratio. Each requested decimal
-  // place is one more factor of ten taken before the division.
-  for (std::uint8_t step = 0; step < scale; ++step) {
-    if (left > std::numeric_limits<std::int64_t>::max() / 10 || left < std::numeric_limits<std::int64_t>::min() / 10) {
+  const bool negative = (lhs.coefficient() < 0) != (rhs.coefficient() < 0);
+  const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
+
+  // The coefficient is `dividend x 10^shift / divisor`, truncated, at `scale` places. No rescaled
+  // operand is formed: the integer part comes first, then one digit per place from the remainder.
+  int shift = static_cast<int>(scale) + static_cast<int>(rhs.scale()) - static_cast<int>(lhs.scale());
+  std::uint64_t quotient = dividend / divisor;
+  // Zero digits owed to the end of `quotient`, kept as a count until a nonzero digit follows them,
+  // because normalization may remove them again.
+  int zeros = 0;
+  if (shift <= 0) {
+    for (; shift < 0 && quotient != 0; ++shift) {
+      quotient /= 10;
+    }
+  } else {
+    std::uint64_t remainder = dividend % divisor;
+    for (; shift > 0 && remainder != 0; --shift) {
+      // The next digit is `10 x remainder / divisor`, formed by ten additions reduced modulo the
+      // divisor; two residues sum to at most 2^64 - 2.
+      std::uint64_t next = 0;
+      std::uint64_t digit = 0;
+      for (int step = 0; step < 10; ++step) {
+        next += remainder;
+        if (next >= divisor) {
+          next -= divisor;
+          ++digit;
+        }
+      }
+      remainder = next;
+      if (digit == 0) {
+        ++zeros;
+        continue;
+      }
+      // Each step is checked before it is taken: past the limit, the result cannot fit.
+      for (; zeros > 0; --zeros) {
+        if (quotient > limit / 10) {
+          return std::nullopt;
+        }
+        quotient *= 10;
+      }
+      if (quotient > (limit - digit) / 10) {
+        return std::nullopt;
+      }
+      quotient = quotient * 10 + digit;
+    }
+    // A zero remainder leaves only zero digits.
+    zeros += shift;
+  }
+  if (quotient == 0) {
+    return Decimal64(0, 0);
+  }
+
+  // A pending zero within the scale lowers the scale; one beyond it is a digit of the integer part.
+  int places = scale;
+  const int dropped = zeros < places ? zeros : places;
+  places -= dropped;
+  zeros -= dropped;
+  for (; zeros > 0; --zeros) {
+    if (quotient > limit / 10) {
       return std::nullopt;
     }
-    left *= 10;
+    quotient *= 10;
   }
-  if (left == std::numeric_limits<std::int64_t>::min() && right == -1) {
+  while (places > 0 && quotient % 10 == 0) {
+    quotient /= 10;
+    --places;
+  }
+  if (quotient > limit) {
     return std::nullopt;
   }
-  return decimal_normalized(Decimal64(left / right, scale));
+  const auto coefficient =
+    negative ? -static_cast<std::int64_t>(quotient - 1) - 1 : static_cast<std::int64_t>(quotient);
+  return Decimal64(coefficient, static_cast<std::uint8_t>(places));
 }
 
 /**
