@@ -641,15 +641,17 @@ inline bool align(
  * leaving them, so a fit is one comparison.
  */
 struct PowersOfTen {
-  std::uint64_t power[20]{};
-  std::uint64_t limit[20]{};
+  std::uint64_t power_[20]{};
+  std::uint64_t limit_[20]{};
 
   constexpr PowersOfTen() {
     std::uint64_t value = 1;
     for (int k = 0; k < 20; ++k) {
-      power[k] = value;
-      limit[k] = std::numeric_limits<std::uint64_t>::max() / value;
-      value *= 10;
+      power_[k] = value;
+      limit_[k] = std::numeric_limits<std::uint64_t>::max() / value;
+      if (k < 19) {
+        value *= 10;
+      }
     }
   }
 };
@@ -790,11 +792,11 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
   if (shift <= 0) {
     // A divisor times 10^-shift that leaves 64 bits exceeds every dividend.
     const int places_dropped = -shift;
-    quotient = places_dropped < 20 && divisor <= powers.limit[places_dropped] ?
-      dividend / (divisor * powers.power[places_dropped]) :
+    quotient = places_dropped < 20 && divisor <= powers.limit_[places_dropped] ?
+      dividend / (divisor * powers.power_[places_dropped]) :
       0;
-  } else if (shift < 20 && dividend <= powers.limit[shift]) {
-    quotient = dividend * powers.power[shift] / divisor;
+  } else if (shift < 20 && dividend <= powers.limit_[shift]) {
+    quotient = dividend * powers.power_[shift] / divisor;
   } else {
     quotient = dividend / divisor;
     std::uint64_t remainder = dividend % divisor;
