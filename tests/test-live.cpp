@@ -2155,6 +2155,9 @@ public:
 
   template <typename Runner>
   runner::PollOutcome poll(runner::PollKind kind, Runner& runner_instance) {
+    if (before_poll_) {
+      before_poll_(kind);
+    }
     if (kind == runner::PollKind::HOLDINGS) {
       HoldingsSnapshot snapshot;
       snapshot.received_at_ = clock_->now();
@@ -2170,9 +2173,6 @@ public:
     if (kind == runner::PollKind::WORKING_ORDERS && listing_fails_) {
       return runner::PollOutcome::FAILED;
     }
-    if (kind == runner::PollKind::BARS && before_bars_) {
-      before_bars_();
-    }
     const auto outcome = inner_.poll(kind, runner_instance);
     if (kind == runner::PollKind::BARS && next_bars_) {
       session_->set_bars(*next_bars_);
@@ -2187,8 +2187,8 @@ public:
   std::optional<Decimal64> held_;
   /** What the session answers to bar queries after the next bar poll, once. */
   std::optional<BarSeries> next_bars_;
-  /** Called before each bar read: a read that takes time, when it moves the clock. */
-  std::function<void()> before_bars_;
+  /** Called before each poll with its kind: a read that takes time, when it moves the clock. */
+  std::function<void(runner::PollKind)> before_poll_;
 
   template <typename Runner>
   runner::PollOutcome read_order_list(Runner& runner_instance) {
@@ -2257,9 +2257,10 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   CHECK(session.placed().size() == 1);
 }
 
-TEST_CASE("a bar read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
-  // The loop ages holdings at the start of an iteration, and bars are read last: a read of many pages
-  // planned against holdings older than the age allowed. The runner ages the plan on the loop's clock.
+TEST_CASE("a read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
+  // The loop ages holdings and the listing at the start of an iteration, and bars are read last: a slow
+  // read planned against an account older than the age allowed. The runner ages the plan on the loop's
+  // clock, by the older of the holdings and the listing.
   using LoopRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
@@ -2281,20 +2282,36 @@ TEST_CASE("a bar read longer than the portfolio age withholds its decision until
     live_runner, source, schedule, runner::ManualClock{start}
   );
   source = Source(session, {samsung()}, &loop.clock());
-  source.before_bars_ = [&loop]() {
-    loop.clock().advance(std::chrono::minutes(2));
-  };
   loop.set_maximum_portfolio_age(std::chrono::minutes(1));
   runner::StopSource stop;
+  // Which read takes two minutes; every listing is stamped when it is read, as a live adapter stamps it.
+  auto slow = runner::PollKind::BARS;
+  SECTION("a bar read of two minutes") {
+    slow = runner::PollKind::BARS;
+  }
+  SECTION("fresh holdings read two minutes after the listing") {
+    slow = runner::PollKind::HOLDINGS;
+  }
+  bool slowly = true;
+  source.before_poll_ = [&](runner::PollKind kind) {
+    if (kind == runner::PollKind::WORKING_ORDERS) {
+      WorkingOrders<FakeBroker> listing;
+      listing.received_at_ = loop.clock().now();
+      session.set_working_orders(listing);
+    }
+    if (slowly && kind == slow) {
+      loop.clock().advance(std::chrono::minutes(2));
+    }
+  };
 
-  // The read takes two minutes: the newest bar's target is withheld, nothing is placed or cancelled.
+  // The newest bar's target is withheld: nothing is placed or cancelled.
   loop.run(stop, 1);
   CHECK(session.placed().empty());
   CHECK(session.canceled_refs().empty());
   CHECK(live_runner.targets_retained() == 1);
 
-  // A quick read: the next iteration's holdings are fresh, and the kept target is placed once.
-  source.before_bars_ = nullptr;
+  // Quick reads: the next iteration's account is fresh, and the kept target is placed once.
+  slowly = false;
   loop.run(stop, 1);
   REQUIRE(session.placed().size() == 1);
   CHECK(session.placed()[0].quantity_ == Decimal64::parse("10"));
@@ -2633,10 +2650,11 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
   CHECK(live_runner.targets_retained() == 0);
 }
 
-TEST_CASE("a runner that keeps no phase refusals places nothing at the open from the night", "[phase-retain]") {
-  // On intraday bars a decision made outside the session, kept for the phase, went out at the next
-  // open on a bar hours old. `keep_targets_refused_for_phase(false)` drops both kinds the phase keeps:
-  // the guard's refusal of an entry, and a broker's refusal of an exit let out of session.
+TEST_CASE("a runner that keeps no decision across phases places nothing at the open from before it", "[phase-retain]") {
+  // On intraday bars a decision kept past its session went out at the next open on a bar hours old.
+  // `keep_decisions_across_phases(false)` keeps neither kind the phase refuses (the guard's refusal of
+  // an entry, a broker's refusal of an exit let out of session), nor, across a phase change, a target
+  // kept for another reason (here stale holdings before the close).
   BrokerError closed;
   closed.category_ = ErrorCategory::INVALID_ARGUMENT;
   closed.broker_code_ = "40580000";
@@ -2647,7 +2665,7 @@ TEST_CASE("a runner that keeps no phase refusals places nothing at the open from
     session.set_calendar(trading_around(trading_day));
     PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_targets_refused_for_phase(false);
+    live_runner.keep_decisions_across_phases(false);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
@@ -2667,7 +2685,7 @@ TEST_CASE("a runner that keeps no phase refusals places nothing at the open from
     session.fail_place_with(closed);
     PhaseRunner<SellsAll> live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
     live_runner.context().set_instrument(samsung_reference());
-    live_runner.keep_targets_refused_for_phase(false);
+    live_runner.keep_decisions_across_phases(false);
     PhaseSource source(session, {samsung()}, nullptr);
     runner::PollingLoop<PhaseRunner<SellsAll>, PhaseSource, runner::ManualClock> loop(
       live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
@@ -2682,6 +2700,36 @@ TEST_CASE("a runner that keeps no phase refusals places nothing at the open from
     session.heal_place();
     loop.run(stop, 6);
     CHECK(session.placed().size() == 1);
+  }
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(kst_daily_before(trading_day));
+    session.set_calendar(trading_around(trading_day));
+    PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.keep_decisions_across_phases(false);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::hours(15)}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    source.before_poll_ = [&loop](runner::PollKind kind) {
+      if (kind == runner::PollKind::BARS) {
+        loop.clock().advance(std::chrono::minutes(40));
+      }
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(30));
+    runner::StopSource stop;
+    // 15:00: the bar read takes 40 minutes, past the age, and the target is kept for the holdings.
+    loop.run(stop, 1);
+    CHECK(live_runner.targets_retained() == 1);
+    // Every read stays slow until 09:10 the next day, so the kept target is never planned as far as the
+    // phase check: dropped at the close's phase change, not released at the open.
+    loop.run(stop, 15);
+    CHECK(live_runner.targets_retained() == 0);
+    source.before_poll_ = nullptr;
+    loop.run(stop, 4);
+    CHECK(session.placed().empty());
   }
 }
 

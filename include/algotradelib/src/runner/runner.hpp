@@ -486,18 +486,18 @@ public:
   }
 
   /**
-   * @brief Sets whether a target or intent refused for the market phase is kept until a permitted phase.
+   * @brief Sets whether a decision is kept from one market phase into the next.
    *
    * On by default: a daily strategy's bar arrives while the market is shut, and its decision goes
-   * out at the open. Off, it is dropped instead: the guard's phase refusal, and an exit let out of
-   * session that the broker or binding refused, are counted and not kept. A strategy on intraday
-   * bars turns it off, so a decision made on a bar outside the session, or released after the
-   * close, is not placed at the next open. Sends kept for the broker's rate limit or an unreachable
-   * broker are kept either way.
+   * out at the open. Off, for a strategy on intraday bars, a decision does not outlive its phase:
+   * one refused for the phase (by the guard, or an exit let out of session that the broker or
+   * binding refused) is counted and not kept, and when the phase changes every kept target and
+   * intent is dropped, whatever it was kept for and whatever hold is in force. Within a phase, sends
+   * kept for the broker's rate limit, an unreachable broker or stale holdings are retried as before.
    *
    * @param keep Whether to keep them.
    */
-  void keep_targets_refused_for_phase(bool keep) {
+  void keep_decisions_across_phases(bool keep) {
     keep_for_phase_ = keep;
   }
 
@@ -1480,7 +1480,7 @@ public:
    *   holdings are usable (any runner, a dry run included);
    * - a target or order intent refused for the market phase (a daily strategy deciding while the
    *   market is shut), until `RiskLimits::permitted_phases_` admits the phase, unless
-   *   `keep_targets_refused_for_phase(false)`;
+   *   `keep_decisions_across_phases(false)`;
    * - a target or order intent the broker could not be reached for, or refused for its rate limit,
    *   until a holdings read newer than the failure arrives;
    * - in a serialized runner, a target whose plan could only withdraw an order the runner still owes,
@@ -2087,6 +2087,14 @@ public:
    */
   Report feed(strategy::MarketPhase phase) {
     context_.set_phase(phase);
+    // A runner that keeps no decision across phases drops what it kept when the phase changes, before
+    // anything can release it: a decision of one session is not placed in the next. The first phase
+    // announced only records it, so a target kept earlier in the same iteration survives.
+    if (!keep_for_phase_ && announced_phase_ && *announced_phase_ != phase) {
+      retained_targets_.clear();
+      kept_intents_.clear();
+    }
+    announced_phase_ = phase;
     // A DAY order does not outlive its session, whatever its history row says afterwards: a broker may
     // leave an expired order's remainder on the row (KIS reads it from `rmn_qty`), so the row's filled
     // quantity is taken as final once the session has closed (`confirm_from_history`).
@@ -5150,8 +5158,13 @@ private:
     // A default-constructed `Portfolio` carries the epoch, and no broker reports a snapshot taken in
     // 1970. The same sentinel the loop uses; both writers of `as_of_` in this library stamp it.
     const bool never_read = portfolio.as_of_ == std::chrono::system_clock::time_point{};
+    // Aged by the older of the holdings and the listing: a plan sizes and withdraws against both, and a
+    // listing read before slow holdings can be past the age while the holdings are not.
+    const bool listing_older = portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
+      portfolio.working_as_of_ < portfolio.as_of_;
+    const auto read_at = listing_older ? portfolio.working_as_of_ : portfolio.as_of_;
     const bool too_old =
-      !never_read && maximum_portfolio_age_ && planning_instant() - portfolio.as_of_ > *maximum_portfolio_age_;
+      !never_read && maximum_portfolio_age_ && planning_instant() - read_at > *maximum_portfolio_age_;
 
     if (never_read || too_old) {
       // **A plan that would withdraw something is stopped whatever was opted out of.** The opt-outs
@@ -5582,8 +5595,10 @@ private:
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
   // The last wall-clock instant a driving loop reported; see `set_observed_at`.
   std::chrono::system_clock::time_point observed_at_{};
-  // Whether a phase refusal is kept for a permitted phase (`keep_targets_refused_for_phase`).
+  // Whether a decision is kept from one phase into the next (`keep_decisions_across_phases`).
   bool keep_for_phase_{true};
+  // The phase last fed (`feed(MarketPhase)`), or none yet.
+  std::optional<strategy::MarketPhase> announced_phase_;
   // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.
