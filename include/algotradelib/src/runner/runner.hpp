@@ -497,7 +497,9 @@ public:
    * kept target, kept intent and target waiting on a stop's withdrawal is dropped, whatever it was
    * kept for and whatever hold is in force (the orders this runner owes are not touched). Within a
    * session, sends kept for the broker's rate limit, an unreachable broker or stale holdings are
-   * retried as before.
+   * retried as before. So a flatten deferred behind its stop's withdrawal across the close does not
+   * go out in the next session: the stop's withdrawal is still accounted for, and the position stays
+   * until the strategy decides again.
    *
    * @param keep Whether to keep them.
    */
@@ -531,8 +533,11 @@ public:
    * `set_observed_at` is read once per iteration, before the polls; a poll that runs long (a bar
    * read of many pages) can then plan against holdings older than `set_maximum_portfolio_age`
    * allows. With a clock set, a plan is measured against the later of that instant and the clock's
-   * reading, so such a plan is withheld as `PORTFOLIO_STALE` and planned again with the next
-   * holdings. `PollingLoop::run` sets its own clock while it runs and clears it when it returns.
+   * reading, so such a plan is withheld as `PORTFOLIO_STALE`: a target is retained and an order
+   * intent kept, both planned again after the next fresh read (an intent under the holding and
+   * resting-stop checks of `retry_retained_targets`). Set the age above the longest read a poll
+   * takes, or every plan made after such a read is withheld. `PollingLoop::run` sets its own clock
+   * while it runs and clears it when it returns.
    *
    * @param clock Returns the current wall-clock instant; empty to measure without one.
    */
@@ -1631,7 +1636,7 @@ public:
     }
     // **The released intents are the last instructions of this pass, in order**, so a plan withheld because the
     // account aged during the pass (a released target's withdrawal can take long) puts its intent back as it was
-    // kept (`requeue_released_intent`), not drop it: an intent the age withholds is otherwise not kept again.
+    // kept (`keep_withheld_intent`), not drop it: an intent the age withholds is otherwise not kept again.
     releasing_intents_ = std::move(released_intents);
     struct ForgetReleased {
       std::vector<KeptIntent>* releasing_;
@@ -2263,6 +2268,10 @@ private:
     // Serialized: the instruments a plan in this pass places on, so a second plan for one of them is
     // withheld before its withdrawals go out (`serial_hold`).
     std::vector<InstrumentId> claimed;
+    // Order intents withheld for the account and kept for a fresh read, appended once the planning is over: a
+    // later instruction in this pass forgets what is kept on its instrument (`forget_retained`), and two intents
+    // of one pass on one instrument (a stop and a take-profit) are both kept, as a phase refusal keeps them.
+    std::vector<KeptIntent> kept_after_pass;
 
     for (const auto& instruction : instructions) {
       // **A later target or order replaces a retained target**: the strategy has spoken again about this
@@ -2317,8 +2326,8 @@ private:
           if (data_is_missing) {
             if (retain_withheld(instruction)) {
               detail = "retained for the next holdings read";
-            } else if (requeue_released_intent(instruction, instructions)) {
-              detail = "kept again for the next fresh holdings read";
+            } else if (keep_withheld_intent(instruction, instructions, *reason, kept_after_pass)) {
+              detail = "kept for the next fresh holdings read";
             } else if (
               *reason == WithheldPlanReason::PORTFOLIO_SUPERSEDED &&
               std::holds_alternative<strategy::OrderIntent>(instruction)
@@ -2407,6 +2416,10 @@ private:
         origin.push_back(&instruction);
       }
     }
+    kept_intents_.insert(
+      kept_intents_.end(), std::make_move_iterator(kept_after_pass.begin()),
+      std::make_move_iterator(kept_after_pass.end())
+    );
     // Placements below change the portfolio (`persist_reservation`), so the index ends with the planning.
     pass_rows_ = nullptr;
 
@@ -5140,26 +5153,41 @@ private:
     kept_intents_.push_back(KeptIntent{*intent, *held, after});
   }
 
-  // Puts back a kept intent that `retry_retained_targets` released into this pass, as it was kept (its holding and
-  // its wait for the broker), when its plan is withheld for the account; whether it did. The released intents are
-  // the last instructions of the pass, in order (`releasing_intents_`).
-  bool requeue_released_intent(const Instruction<Tag>& instruction, const std::vector<Instruction<Tag>>& instructions) {
-    if (releasing_intents_.empty() || !std::holds_alternative<strategy::OrderIntent>(instruction)) {
-      return false;
-    }
-    // Not kept under a hold that discards kept work, as `retain_withheld` keeps nothing then.
+  // Keeps, into `into`, an order intent whose plan is withheld for the account; whether it did. One that
+  // `retry_retained_targets` released into this pass (the pass's last instructions, in order, `releasing_intents_`)
+  // goes back as it was kept, its holding and its wait for the broker, whatever the reason. A fresh one withheld as
+  // `PORTFOLIO_STALE` is kept against the holding now, as a phase refusal keeps it, so it goes out after a fresh read
+  // under the same checks (`retry_retained_targets`): a read that outlasts the age must not lose a protective stop.
+  // An account never read gives no holding to keep it against, and one read out of order is dropped as before.
+  // Nothing is kept under a hold that discards kept work, as `retain_withheld` keeps nothing then.
+  struct KeptIntent;
+  bool keep_withheld_intent(
+    const Instruction<Tag>& instruction, const std::vector<Instruction<Tag>>& instructions, WithheldPlanReason reason,
+    std::vector<KeptIntent>& into
+  ) const {
+    const auto* intent = std::get_if<strategy::OrderIntent>(&instruction);
     if (
-      guard_.halted(strategy::HaltReason::STOPPING) || guard_.halted(strategy::HaltReason::OPERATOR) ||
-      guard_.halted(strategy::HaltReason::LOCAL_FAILURE) || instructions.size() < releasing_intents_.size()
+      intent == nullptr || guard_.halted(strategy::HaltReason::STOPPING) ||
+      guard_.halted(strategy::HaltReason::OPERATOR) || guard_.halted(strategy::HaltReason::LOCAL_FAILURE)
     ) {
       return false;
     }
-    const auto first = instructions.size() - releasing_intents_.size();
     const auto* const begin = instructions.data();
-    if (&instruction < begin + first || !(&instruction < begin + instructions.size())) {
+    if (!releasing_intents_.empty() && instructions.size() >= releasing_intents_.size()) {
+      const auto first = instructions.size() - releasing_intents_.size();
+      if (!(&instruction < begin + first) && &instruction < begin + instructions.size()) {
+        into.push_back(releasing_intents_[static_cast<std::size_t>(&instruction - begin) - first]);
+        return true;
+      }
+    }
+    if (reason != WithheldPlanReason::PORTFOLIO_STALE) {
       return false;
     }
-    kept_intents_.push_back(releasing_intents_[static_cast<std::size_t>(&instruction - begin) - first]);
+    const auto held = context_.portfolio().net_quantity_of(intent->instrument());
+    if (!held) {
+      return false;
+    }
+    into.push_back(KeptIntent{*intent, *held, std::nullopt});
     return true;
   }
 

@@ -3453,6 +3453,27 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
   CHECK(rig.live_runner.intents_kept_for_phase() == 0);
 }
 
+TEST_CASE("a protective stop decided after a read past the age is kept and rests at the open", "[kept-intents]") {
+  // The midnight read takes two hours: the stop's plan is too old when made and withheld before it is sent. Kept
+  // against the holding, it goes out at the open as a refused one does, not lost.
+  KeptRig<StopsWhatItHolds> rig;
+  rig.source.held_ = Decimal64::parse("10");
+  bool slowed = false;
+  rig.source.before_poll_ = [&rig, &slowed](runner::PollKind kind) {
+    if (kind == runner::PollKind::BARS && !slowed) {
+      slowed = true;
+      rig.loop.clock().advance(std::chrono::hours(2));
+    }
+  };
+  rig.loop.run(rig.stop, 1);
+  CHECK(rig.session.placed().empty());
+  CHECK(rig.live_runner.intents_kept_for_phase() == 1);
+  rig.loop.run(rig.stop, 20);
+  REQUIRE(rig.session.placed().size() == 1);
+  CHECK(rig.session.placed()[0].type_ == OrderType::STOP_LIMIT);
+  CHECK(rig.live_runner.intents_kept_for_phase() == 0);
+}
+
 TEST_CASE("an opening order decided at midnight is placed at the open, once", "[kept-intents]") {
   KeptRig<BuysOne> rig;
   rig.loop.run(rig.stop, 17);
@@ -3542,6 +3563,27 @@ TEST_CASE("a target, a stop and a take-profit kept together go out once, in orde
   rig.loop.run(rig.stop, 17);
   CHECK(rig.live_runner.intents_kept_for_phase() == 2);
   rig.session.heal_place();
+  SECTION("released on time") {}
+  SECTION("their release pass aged by a withdrawal before them") {
+    // Both are kept again, not the first forgotten by the second, which names the same instrument.
+    rig.live_runner.set_wall_clock([&rig]() {
+      return rig.loop.clock().now();
+    });
+    rig.live_runner.context().set_phase(strategy::MarketPhase::OPEN);
+    auto listed = rig.live_runner.context().portfolio();
+    const auto resting = listed_row("X", OrderSide::BUY, "1", "0", OrderType::LIMIT);
+    listed.working_.push_back(resting);
+    rig.live_runner.context().set_portfolio(listed);
+    rig.session.on_cancel_ = [&rig]() {
+      rig.loop.clock().advance(std::chrono::hours(2));
+    };
+    rig.live_runner.context().cancel(resting.ref_, "earlier");
+    rig.live_runner.retry_retained_targets();
+    CHECK(rig.session.placed().size() == 2);
+    CHECK(rig.live_runner.intents_kept_for_phase() == 2);
+    rig.session.on_cancel_ = nullptr;
+    rig.live_runner.set_wall_clock({});
+  }
   rig.loop.run(rig.stop, 6);
   // Two midnight attempts (the target needed no trade), then both at the open, in the order stated.
   REQUIRE(rig.session.placed().size() == 4);
