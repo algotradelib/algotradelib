@@ -871,7 +871,12 @@ struct DataEvent {
  *
  * Each execution is its own event, so a partial fill arrives as several; `quantity_` is this
  * execution's quantity, and the order's running total is in the portfolio. `order_id_` names the
- * order by the broker's id where the source states one; a replay's fills leave it empty, and live,
+ * order that traded: by the broker's id where the source states one, and in a `Backtester` by the
+ * id the replay issued the order, the one its `on_order_update` events carry. A replay's fill can
+ * come with no update at all (an order placed and filled between two observations), so the id
+ * joins a fill to its order, not necessarily to an update. A replay's ids are its own: another
+ * replay restarts them, so a chained result (`backtest::chain_results`) can repeat one across
+ * folds. A fill from `backtest::NextBarFillModel::decide` called directly has none, and live,
  * `on_fill` does not fire (`Runner::on_fill_never_fires`). Look orders up in `ctx.portfolio()`.
  *
  * @warning A backtest delivers fills, but the shipped live loop never does: no broker inquiry
@@ -879,7 +884,7 @@ struct DataEvent {
  *   does nothing live. Live, executions show up through `on_order_update` and the portfolio.
  */
 struct Fill {
-  /** @brief The broker's order id. */
+  /** @brief The id of the order that traded: the broker's, or in a backtest the replay's. */
   std::string order_id_;
   /** @brief The instrument traded. */
   InstrumentId instrument_;
