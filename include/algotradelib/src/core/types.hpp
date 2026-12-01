@@ -1,5 +1,7 @@
 #pragma once
 
+#include <boost/config.hpp>
+
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -658,6 +660,94 @@ struct PowersOfTen {
 
 inline constexpr PowersOfTen powers_of_ten{};
 
+/**
+ * The result for a truncated coefficient magnitude at `places`: trailing zeros removed as
+ * `decimal_normalized` does, the sign applied, or `std::nullopt` if it does not fit.
+ */
+inline std::optional<Decimal64> signed_quotient(std::uint64_t quotient, int places, bool negative) {
+  if (quotient == 0) {
+    return Decimal64(0, 0);
+  }
+  while (places > 0 && quotient % 10 == 0) {
+    quotient /= 10;
+    --places;
+  }
+  const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
+  if (quotient > limit) {
+    return std::nullopt;
+  }
+  const auto coefficient =
+    negative ? -static_cast<std::int64_t>(quotient - 1) - 1 : static_cast<std::int64_t>(quotient);
+  return Decimal64(coefficient, static_cast<std::uint8_t>(places));
+}
+
+/**
+ * `decimal_divide` when `dividend x 10^shift` (with `shift` positive) leaves 64 bits: the integer
+ * part first, then one digit per place from the remainder. Out of line, so the common path stays
+ * small enough for a compiler to inline.
+ */
+BOOST_NOINLINE inline std::optional<Decimal64> divide_by_digits(
+  std::uint64_t dividend, std::uint64_t divisor, int shift, int places, bool negative
+) {
+  const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
+  std::uint64_t quotient = dividend / divisor;
+  std::uint64_t remainder = dividend % divisor;
+  // Zero digits owed to the end of `quotient`, kept as a count until a nonzero digit follows them,
+  // because normalization may remove them again.
+  int zeros = 0;
+  for (; shift > 0 && remainder != 0; --shift) {
+    // The next digit is `10 x remainder / divisor`. When ten times the remainder would not fit, it
+    // is formed by ten additions reduced modulo the divisor; two residues sum to at most 2^64 - 2.
+    std::uint64_t digit = 0;
+    if (remainder <= std::numeric_limits<std::uint64_t>::max() / 10) {
+      const std::uint64_t tenfold = remainder * 10;
+      digit = tenfold / divisor;
+      remainder = tenfold % divisor;
+    } else {
+      std::uint64_t next = 0;
+      for (int step = 0; step < 10; ++step) {
+        next += remainder;
+        if (next >= divisor) {
+          next -= divisor;
+          ++digit;
+        }
+      }
+      remainder = next;
+    }
+    if (digit == 0) {
+      ++zeros;
+      continue;
+    }
+    // Each step is checked before it is taken: past the limit, the result cannot fit.
+    for (; zeros > 0; --zeros) {
+      if (quotient > limit / 10) {
+        return std::nullopt;
+      }
+      quotient *= 10;
+    }
+    if (quotient > (limit - digit) / 10) {
+      return std::nullopt;
+    }
+    quotient = quotient * 10 + digit;
+  }
+  // A zero remainder leaves only zero digits.
+  zeros += shift;
+  if (quotient == 0) {
+    return Decimal64(0, 0);
+  }
+  // A pending zero within the scale lowers the scale; one beyond it is a digit of the integer part.
+  const int dropped = zeros < places ? zeros : places;
+  places -= dropped;
+  zeros -= dropped;
+  for (; zeros > 0; --zeros) {
+    if (quotient > limit / 10) {
+      return std::nullopt;
+    }
+    quotient *= 10;
+  }
+  return signed_quotient(quotient, places, negative);
+}
+
 } // namespace decimal_detail
 
 /**
@@ -778,17 +868,13 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
     return std::nullopt;
   }
   const bool negative = (lhs.coefficient() < 0) != (rhs.coefficient() < 0);
-  const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
 
   // The coefficient is `dividend x 10^shift / divisor`, truncated, at `scale` places. When the
-  // dividend times 10^shift fits 64 bits, one division gives it; otherwise the integer part comes
-  // first, then one digit per place from the remainder, so no intermediate leaves 64 bits.
-  int shift = static_cast<int>(scale) + static_cast<int>(rhs.scale()) - static_cast<int>(lhs.scale());
+  // dividend times 10^shift fits 64 bits, one division gives it; otherwise the digits come from
+  // `divide_by_digits`, so no intermediate leaves 64 bits.
+  const int shift = static_cast<int>(scale) + static_cast<int>(rhs.scale()) - static_cast<int>(lhs.scale());
   constexpr const auto& powers = decimal_detail::powers_of_ten;
   std::uint64_t quotient = 0;
-  // Zero digits owed to the end of `quotient`, kept as a count until a nonzero digit follows them,
-  // because normalization may remove them again.
-  int zeros = 0;
   if (shift <= 0) {
     // A divisor times 10^-shift that leaves 64 bits exceeds every dividend.
     const int places_dropped = -shift;
@@ -798,71 +884,9 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
   } else if (shift < 20 && dividend <= powers.limit_[shift]) {
     quotient = dividend * powers.power_[shift] / divisor;
   } else {
-    quotient = dividend / divisor;
-    std::uint64_t remainder = dividend % divisor;
-    for (; shift > 0 && remainder != 0; --shift) {
-      // The next digit is `10 x remainder / divisor`. When ten times the remainder would not fit, it
-      // is formed by ten additions reduced modulo the divisor; two residues sum to at most 2^64 - 2.
-      std::uint64_t digit = 0;
-      if (remainder <= std::numeric_limits<std::uint64_t>::max() / 10) {
-        const std::uint64_t tenfold = remainder * 10;
-        digit = tenfold / divisor;
-        remainder = tenfold % divisor;
-      } else {
-        std::uint64_t next = 0;
-        for (int step = 0; step < 10; ++step) {
-          next += remainder;
-          if (next >= divisor) {
-            next -= divisor;
-            ++digit;
-          }
-        }
-        remainder = next;
-      }
-      if (digit == 0) {
-        ++zeros;
-        continue;
-      }
-      // Each step is checked before it is taken: past the limit, the result cannot fit.
-      for (; zeros > 0; --zeros) {
-        if (quotient > limit / 10) {
-          return std::nullopt;
-        }
-        quotient *= 10;
-      }
-      if (quotient > (limit - digit) / 10) {
-        return std::nullopt;
-      }
-      quotient = quotient * 10 + digit;
-    }
-    // A zero remainder leaves only zero digits.
-    zeros += shift;
+    return decimal_detail::divide_by_digits(dividend, divisor, shift, scale, negative);
   }
-  if (quotient == 0) {
-    return Decimal64(0, 0);
-  }
-
-  // A pending zero within the scale lowers the scale; one beyond it is a digit of the integer part.
-  int places = scale;
-  const int dropped = zeros < places ? zeros : places;
-  places -= dropped;
-  zeros -= dropped;
-  for (; zeros > 0; --zeros) {
-    if (quotient > limit / 10) {
-      return std::nullopt;
-    }
-    quotient *= 10;
-  }
-  while (places > 0 && quotient % 10 == 0) {
-    quotient /= 10;
-    --places;
-  }
-  if (quotient > limit) {
-    return std::nullopt;
-  }
-  const auto coefficient =
-    negative ? -static_cast<std::int64_t>(quotient - 1) - 1 : static_cast<std::int64_t>(quotient);
-  return Decimal64(coefficient, static_cast<std::uint8_t>(places));
+  return decimal_detail::signed_quotient(quotient, scale, negative);
 }
 
 /**
