@@ -636,6 +636,26 @@ inline bool align(
   return true;
 }
 
+/**
+ * The powers of ten that fit 64 bits, and for each the largest value it multiplies without
+ * leaving them, so a fit is one comparison.
+ */
+struct PowersOfTen {
+  std::uint64_t power[20]{};
+  std::uint64_t limit[20]{};
+
+  constexpr PowersOfTen() {
+    std::uint64_t value = 1;
+    for (int k = 0; k < 20; ++k) {
+      power[k] = value;
+      limit[k] = std::numeric_limits<std::uint64_t>::max() / value;
+      value *= 10;
+    }
+  }
+};
+
+inline constexpr PowersOfTen powers_of_ten{};
+
 } // namespace decimal_detail
 
 /**
@@ -758,18 +778,25 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
   const bool negative = (lhs.coefficient() < 0) != (rhs.coefficient() < 0);
   const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
 
-  // The coefficient is `dividend x 10^shift / divisor`, truncated, at `scale` places. No rescaled
-  // operand is formed: the integer part comes first, then one digit per place from the remainder.
+  // The coefficient is `dividend x 10^shift / divisor`, truncated, at `scale` places. When the
+  // dividend times 10^shift fits 64 bits, one division gives it; otherwise the integer part comes
+  // first, then one digit per place from the remainder, so no intermediate leaves 64 bits.
   int shift = static_cast<int>(scale) + static_cast<int>(rhs.scale()) - static_cast<int>(lhs.scale());
-  std::uint64_t quotient = dividend / divisor;
+  constexpr const auto& powers = decimal_detail::powers_of_ten;
+  std::uint64_t quotient = 0;
   // Zero digits owed to the end of `quotient`, kept as a count until a nonzero digit follows them,
   // because normalization may remove them again.
   int zeros = 0;
   if (shift <= 0) {
-    for (; shift < 0 && quotient != 0; ++shift) {
-      quotient /= 10;
-    }
+    // A divisor times 10^-shift that leaves 64 bits exceeds every dividend.
+    const int places_dropped = -shift;
+    quotient = places_dropped < 20 && divisor <= powers.limit[places_dropped] ?
+      dividend / (divisor * powers.power[places_dropped]) :
+      0;
+  } else if (shift < 20 && dividend <= powers.limit[shift]) {
+    quotient = dividend * powers.power[shift] / divisor;
   } else {
+    quotient = dividend / divisor;
     std::uint64_t remainder = dividend % divisor;
     for (; shift > 0 && remainder != 0; --shift) {
       // The next digit is `10 x remainder / divisor`. When ten times the remainder would not fit, it
