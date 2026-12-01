@@ -455,10 +455,11 @@ public:
    *   back (`WithheldPlanReason::PORTFOLIO_STALE`).
    *
    * It applies to every plan that would cancel something, and to placement-only plans while
-   * `require_known_portfolio` is on. It takes no hold on the guard. Age is that of the older of the
-   * holdings and the stamped working-order listing, measured when the plan is made against the later
-   * of `observed_at()`, `Context::now()` and the clock `set_wall_clock` gave, if any. `PollingLoop`
-   * sets it from its own configuration, and its clock while it runs.
+   * `require_known_portfolio` is on. It takes no hold on the guard. Age is that of the holdings,
+   * measured against the later of `observed_at()` and `Context::now()`; under the intraday policy
+   * (`set_intraday_live`), that of the older of the holdings and the stamped working-order listing,
+   * measured when the plan is made, against the later of those and the clock `set_wall_clock` gave.
+   * `PollingLoop` sets it from its own configuration, and under the policy its clock while it runs.
    *
    * @param age The maximum age, or `std::nullopt` for no limit.
    */
@@ -500,8 +501,10 @@ public:
    *   is dropped, whatever it was kept for and whatever hold is in force (the orders this runner owes,
    *   its reservations and its pending withdrawals are not touched); so a flatten deferred behind its
    *   stop's withdrawal across the close does not go out in the next session;
-   * - if the session changes while a pass is planning or sending (a slow withdrawal, a read across
-   *   the close), what is left of the pass is discarded, not sent and not kept;
+   * - each callback and release decides, and the guard checks, under the phase now (the session
+   *   clock's), and if the session changes while a pass is planning or sending (a slow withdrawal, a
+   *   sellable inquiry, a read across the close), what is left of the pass is discarded, each
+   *   withdrawal and placement being checked immediately before it goes: not sent and not kept;
    * - a plan is withheld while the holdings or the stamped working-order listing are older than
    *   `set_maximum_portfolio_age` at the clock `set_wall_clock` gives; a withheld target is retained,
    *   a kept intent released into the pass goes back as it was kept, and a new intent is kept only
@@ -2639,6 +2642,10 @@ private:
       // which `cancel_all` and every other instruction built from it restate -- and the report all
       // name the venue the broker was asked for, not the blank the strategy left.
       order.venue_ = requested_route(order.venue_);
+      // Checked again immediately before it goes: the preparation above (a sellable inquiry) can take long.
+      if (batch_crossed()) {
+        break;
+      }
       const auto outcome = place_order(order, baseline);
       // **Counted where the outcome is known, not where the exception was granted.** An admitted
       // order can still be refused by the sellable check, a buying-power limit or either ceiling and
@@ -5379,6 +5386,9 @@ private:
     const auto session = session_clock_();
     note_session(session);
     batch_session_ = session;
+    // The callback decides, and the guard checks, under the phase now, not the one installed when the iteration
+    // began: a read before this callback can have crossed the close.
+    context_.set_phase(session.phase_);
   }
 
   // Whether the session has changed since the current batch began (a slow withdrawal or read crossed the close):
@@ -5489,6 +5499,13 @@ private:
     if (working->reserved_ && serialized() && !cancellable_reservation(*working)) {
       ++cancels_rejected_;
       report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
+      return;
+    }
+    // Under the intraday policy, a withdrawal of a batch whose session has ended (an earlier withdrawal of the same
+    // plan took long) is not sent; it is reported as not sendable, as a local failure's is.
+    if (batch_crossed()) {
+      ++instructions_unavailable_;
+      report.unavailable_cancel_.push_back(ref);
       return;
     }
     const auto outcome = executor_.cancel(*working);

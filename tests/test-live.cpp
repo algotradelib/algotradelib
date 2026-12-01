@@ -185,6 +185,9 @@ public:
 
   /** Answers the sellable inquiry, counting how often it was asked. */
   Result<Decimal64> sellable_quantity(const InstrumentId& instrument) {
+    if (on_sellable_) {
+      on_sellable_();
+    }
     sellable_asked_.push_back(instrument);
     if (error_) {
       return Result<Decimal64>(*error_);
@@ -277,6 +280,8 @@ public:
 
   /** Called as each cancellation is sent: one that takes time, when it moves a clock. */
   std::function<void()> on_cancel_;
+  /** Called as each sellable inquiry is made, likewise. */
+  std::function<void()> on_sellable_;
 
   // ---- the read side, which `SessionSource` polls ----
 
@@ -2174,7 +2179,9 @@ public:
         position.quantity_ = *held_;
         snapshot.positions_.push_back(position);
       }
-      state_sellable(snapshot);
+      if (sellable_stated_) {
+        state_sellable(snapshot);
+      }
       session_->set_holdings(snapshot);
     }
     if (kind == runner::PollKind::WORKING_ORDERS && listing_fails_) {
@@ -2196,6 +2203,8 @@ public:
   std::optional<BarSeries> next_bars_;
   /** Called before each poll with its kind: a read that takes time, when it moves the clock. */
   std::function<void(runner::PollKind)> before_poll_;
+  /** Whether each holdings read states the sellable quantity; without it a sell asks the broker. */
+  bool sellable_stated_{true};
 
   template <typename Runner>
   runner::PollOutcome read_order_list(Runner& runner_instance) {
@@ -2861,6 +2870,31 @@ struct WithStatedHours : WithCalendar {
 } // namespace
 
 namespace {
+/** A calendar and an inquiry for the sellable quantity, as Toss has. */
+struct WithCalendarByInquiry : WithCalendar {
+  static constexpr SellableSource sellable_source = SellableSource::INQUIRY;
+  static constexpr SellableBasis sellable_inquiry_basis = SellableByInquiry::sellable_inquiry_basis;
+};
+
+/** Withdraws the listed order `X-<symbol>` of each bar's instrument. */
+struct WithdrawsOwn {
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
+    ctx.cancel(OrderRef<FakeBroker>{"X-" + bar.instrument_.symbol_, ""}, "own");
+  }
+};
+
+/** Buys ten on every quote. */
+struct BuysOnQuote {
+  template <class Ctx>
+  void on_quote(Ctx& ctx, const strategy::QuoteEvent& event) {
+    strategy::TargetPosition target;
+    target.instrument_ = event.quote_.instrument_;
+    target.target_quantity_ = Decimal64::parse("10");
+    ctx.submit(target);
+  }
+};
+
 /** Withdraws the listed order X and buys ten on every bar: a replacement whose withdrawal goes first. */
 struct ReplacesX {
   template <class Ctx>
@@ -2940,6 +2974,130 @@ TEST_CASE(
     session.on_cancel_ = nullptr;
     loop.clock().advance(std::chrono::hours(18));
     loop.run(stop, 2);
+    CHECK(session.placed().empty());
+  }
+  // A flat target withdrawing two resting buys: the first withdrawal crosses the close, the second is not sent.
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(series);
+    session.set_calendar(trading_around(trading_day));
+    WorkingOrders<FakeBroker> listing;
+    listing.orders_ = {
+      listed_row("X", OrderSide::BUY, "5", "0", OrderType::LIMIT),
+      listed_row("Y", OrderSide::BUY, "5", "0", OrderType::LIMIT)
+    };
+    session.set_working_orders(listing);
+    PhaseRunner<SellsAll> live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<SellsAll>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, schedule, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    session.on_cancel_ = [&loop]() {
+      loop.clock().advance(std::chrono::seconds(30));
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.canceled_refs().size() == 1);
+  }
+  // Two symbols read before the close: the first one's withdrawal crosses it, and the second bar is delivered as
+  // history, so its own withdrawal is not sent.
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars_for(samsung().symbol_, series);
+    auto other = series;
+    session.set_bars_for(hynix().symbol_, other);
+    session.set_calendar(trading_around(trading_day));
+    WorkingOrders<FakeBroker> listing;
+    auto own = listed_row("X-005930", OrderSide::BUY, "5", "0", OrderType::LIMIT);
+    auto theirs = listed_row("X-000660", OrderSide::BUY, "5", "0", OrderType::LIMIT);
+    theirs.order_.instrument_ = hynix();
+    listing.orders_ = {own, theirs};
+    session.set_working_orders(listing);
+    PhaseRunner<WithdrawsOwn> live_runner(
+      WithdrawsOwn{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
+    );
+    live_runner.context().set_instrument(samsung_reference());
+    auto second = samsung_reference();
+    second.id_ = hynix();
+    live_runner.context().set_instrument(second);
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung(), hynix()}, nullptr);
+    runner::PollingLoop<PhaseRunner<WithdrawsOwn>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, schedule, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung(), hynix()}, &loop.clock());
+    session.on_cancel_ = [&loop]() {
+      loop.clock().advance(std::chrono::seconds(30));
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.canceled_refs().size() == 1);
+  }
+  // A quote read that returns after the close: its callback and the guard both see the close, so no buy goes out.
+  {
+    FakeSession<WithCalendar> session;
+    session.set_calendar(trading_around(trading_day));
+    QuoteSnapshot quote;
+    quote.last_price_ = Decimal64::parse("70000");
+    session.set_quote(quote);
+    PhaseRunner<BuysOnQuote> live_runner(
+      BuysOnQuote{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
+    );
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung()}, nullptr);
+    auto quoted = schedule;
+    quoted.quotes_ = std::chrono::seconds(10);
+    runner::PollingLoop<PhaseRunner<BuysOnQuote>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, quoted, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    source.before_poll_ = [&loop](runner::PollKind kind) {
+      if (kind == runner::PollKind::QUOTES) {
+        loop.clock().advance(std::chrono::seconds(30));
+      }
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.placed().empty());
+  }
+  // A sell whose sellable inquiry returns after the close is not sent.
+  {
+    FakeSession<WithCalendarByInquiry> session;
+    session.set_bars(series);
+    session.set_calendar(trading_around(trading_day));
+    session.set_sellable("10");
+    runner::Runner<
+      SellsAll, WithCalendarByInquiry, FakeBroker, live::SessionExecutor<FakeSession<WithCalendarByInquiry>>
+    >
+      live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendarByInquiry>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.set_intraday_live(true);
+    FreshHoldingsSource<FakeSession<WithCalendarByInquiry>, runner::ManualClock> source(session, {samsung()}, nullptr);
+    runner::PollingLoop<
+      runner::Runner<
+        SellsAll, WithCalendarByInquiry, FakeBroker, live::SessionExecutor<FakeSession<WithCalendarByInquiry>>
+      >,
+      FreshHoldingsSource<FakeSession<WithCalendarByInquiry>, runner::ManualClock>, runner::ManualClock
+    >
+      loop(live_runner, source, schedule, runner::ManualClock{before_close});
+    source =
+      FreshHoldingsSource<FakeSession<WithCalendarByInquiry>, runner::ManualClock>(session, {samsung()}, &loop.clock());
+    source.held_ = Decimal64::parse("10");
+    source.sellable_stated_ = false;
+    session.on_sellable_ = [&loop]() {
+      loop.clock().advance(std::chrono::seconds(30));
+    };
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    CHECK(session.sellable_asked().size() == 1);
     CHECK(session.placed().empty());
   }
 }
@@ -3041,6 +3199,15 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   late_loop.run(stop, 1);
   CHECK(late_session.placed().empty());
   CHECK(late_runner.warmup_instructions_discarded() == 1);
+
+  // Polled by hand, with no session clock to say which session it is, the same bar is history under the policy.
+  Runner by_hand(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
+  by_hand.context().set_instrument(samsung_reference());
+  by_hand.set_intraday_live(true);
+  live::SessionSource<FakeSession<WithStatedHours>> direct(late_session, {samsung()});
+  direct.poll(runner::PollKind::BARS, by_hand);
+  CHECK(late_session.placed().empty());
+  CHECK(by_hand.warmup_instructions_discarded() == 1);
 }
 
 TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-retain]") {

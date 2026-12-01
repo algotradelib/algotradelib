@@ -134,7 +134,8 @@ struct feeds_warmup
  * if it began in the session the market is in when it is delivered, after every instrument was read
  * (`strategy::MarketSession`: phase, market date and, under stated hours, the same side of the day's
  * span's end; in a phase `RiskLimits::permitted_phases_` names; the session from `Runner::session_now`,
- * else from the phase installed for the poll).
+ * so never without a session clock), checked for the read and again at each bar's or slice's own
+ * delivery.
  *
  * For a strategy declaring `on_bars`, the same bars are recorded in the same order and each period's
  * bars are delivered together (`Runner::feed` or `feed_warmup` of a `strategy::BarSlice`, one per
@@ -490,10 +491,9 @@ public:
 
 private:
   // Whether an intraday bar may send under the intraday policy: it began in the session the market is in now
-  // (`Runner::session_now`, the loop's clock; without one, the phase installed for the poll and the date of
-  // `Runner::observed_at`), a `strategy::MarketSession` of the same phase, market date and, under stated hours,
-  // the same side of the day's span's end, and in a phase the guard's `RiskLimits::permitted_phases_` names
-  // (absent: any). A bar of a day or longer may (its decision is meant for the next session). The bar's session
+  // (`Runner::session_now`, the loop's clock; without one, never), a `strategy::MarketSession` of the same phase,
+  // market date and, under stated hours, the same side of the day's span's end, and in a phase the guard's
+  // `RiskLimits::permitted_phases_` names (absent: any). A bar of a day or longer may (its decision is meant for the next session). The bar's session
   // comes from the installed calendar's stated hours where this source states them, else the context's window.
   template <typename Runner>
   static bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
@@ -509,21 +509,16 @@ private:
         return strategy::window_market_session(context.session(), context.calendar(), at);
       }
     };
+    // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
     const auto now = runner_instance.session_now();
-    const auto phase = now ? now->phase_ : context.phase();
+    if (!now) {
+      return false;
+    }
     const auto& permitted = runner_instance.guard().limits().permitted_phases_;
-    if (permitted && std::find(permitted->begin(), permitted->end(), phase) == permitted->end()) {
+    if (permitted && std::find(permitted->begin(), permitted->end(), now->phase_) == permitted->end()) {
       return false;
     }
-    const auto bar = session_of(event.period_end_ - *length);
-    if (bar.phase_ != phase) {
-      return false;
-    }
-    if (now) {
-      return bar == *now;
-    }
-    const auto observed = runner_instance.observed_at();
-    return observed == std::chrono::system_clock::time_point{} || bar == session_of(observed);
+    return session_of(event.period_end_ - *length) == *now;
   }
 
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order
@@ -743,6 +738,13 @@ private:
           last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
           continue;
         }
+        // Checked again at its own delivery: an earlier bar's callback (a slow withdrawal) can have crossed the close.
+        if (runner_instance.intraday_live() && !in_this_session(runner_instance, item.event_)) {
+          runner_instance.feed_warmup(item.event_);
+          ++bars_fed_as_warmup_;
+          last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
+          continue;
+        }
         runner_instance.context().set_last_price(instrument, item.event_.bar_.close_);
         runner_instance.feed(item.event_);
         last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
@@ -760,7 +762,10 @@ private:
       // bar is (`BarSlice::find`); a runner offering an overload for a mutable slice must not be handed this one.
       const auto slice = bucket.take_first();
       delivered_through_ = slice.period_end_;
-      if (history) {
+      // Checked again at its own delivery, as a single bar is: an earlier slice's callback can have crossed the close.
+      const bool ended = runner_instance.intraday_live() && !slice.bars_.empty() &&
+        !in_this_session(runner_instance, slice.bars_.front());
+      if (history || ended) {
         runner_instance.feed_warmup(slice);
       } else {
         runner_instance.feed(slice);

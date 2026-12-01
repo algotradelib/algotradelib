@@ -1880,6 +1880,11 @@ private:
 
   // Records the phase and the send count, for comparison after a call into user code.
   PhaseWatch watch_phase(const IterationReport& iteration) const {
+    // Under the intraday policy the phase is the clock's now (`install_phase`), so the watch is taken at it too.
+    if (runner_->intraday_live()) {
+      const auto at = clock_.now();
+      return PhaseWatch{at, phase_at(at), runner_->guard().total_sent()};
+    }
     return PhaseWatch{iteration.at_, iteration.phase_, runner_->guard().total_sent()};
   }
 
@@ -1944,21 +1949,25 @@ private:
   // The instant is the iteration's own `at_` throughout, never re-read from the clock, so a poll that
   // took a second does not move the session boundary mid-iteration.
   void install_phase(IterationReport& iteration) {
-    iteration.phase_ = phase_at(iteration.at_);
+    // Under the intraday policy (`Runner::set_intraday_live`), at the clock's reading rather than the iteration's
+    // start: a poll may have crossed into another phase, which the runner's callbacks already read from the same
+    // clock (`Runner::set_session_clock`), so the phase the guard checks, the one announced and theirs agree.
+    const bool live = runner_->intraday_live();
+    const auto at = live ? clock_.now() : iteration.at_;
+    iteration.phase_ = phase_at(at);
     // Recorded here rather than derived later, and it outlives a `run` for the same reason `announced_`
     // does: "this loop has never known the phase" is a claim about the loop, not about one call.
     if (iteration.phase_ != strategy::MarketPhase::UNKNOWN) {
       phase_ever_known_ = true;
     }
     runner_->context().set_phase(iteration.phase_);
-    // Before any poll can act in it: a runner that keeps no decision across sessions drops the last
-    // session's here, not at the announcement after the polls, which would drop this session's own retries.
-    // At the clock's reading, not the iteration's start: a poll may have crossed into another session, which the
-    // runner's callbacks already read from the same clock (`Runner::set_session_clock`), and the two must agree.
-    const auto now = clock_.now();
-    auto session = session_at(now);
-    session.phase_ = phase_at(now);
-    runner_->note_session(session);
+    // Before any poll can act in it: under the policy the runner drops the last session's kept work here, not at
+    // the announcement after the polls, which would drop this session's own retries.
+    if (live) {
+      auto session = session_at(at);
+      session.phase_ = iteration.phase_;
+      runner_->note_session(session);
+    }
   }
 
   // The session `at` belongs to: from the calendar's stated hours where the source states them (daylight
