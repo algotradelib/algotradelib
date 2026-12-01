@@ -486,6 +486,22 @@ public:
   }
 
   /**
+   * @brief Sets whether a target or intent refused for the market phase is kept until a permitted phase.
+   *
+   * On by default: a daily strategy's bar arrives while the market is shut, and its decision goes
+   * out at the open. Off, it is dropped instead: the guard's phase refusal, and an exit let out of
+   * session that the broker or binding refused, are counted and not kept. A strategy on intraday
+   * bars turns it off, so a decision made on a bar outside the session, or released after the
+   * close, is not placed at the next open. Sends kept for the broker's rate limit or an unreachable
+   * broker are kept either way.
+   *
+   * @param keep Whether to keep them.
+   */
+  void keep_targets_refused_for_phase(bool keep) {
+    keep_for_phase_ = keep;
+  }
+
+  /**
    * @brief Sets a clock the holdings' age is also measured against when a plan is made.
    *
    * `set_observed_at` is read once per iteration, before the polls; a poll that runs long (a bar
@@ -1463,7 +1479,8 @@ public:
    * - a target withheld as `PORTFOLIO_ABSENT`, `PORTFOLIO_STALE` or `PORTFOLIO_SUPERSEDED`, until
    *   holdings are usable (any runner, a dry run included);
    * - a target or order intent refused for the market phase (a daily strategy deciding while the
-   *   market is shut), until `RiskLimits::permitted_phases_` admits the phase;
+   *   market is shut), until `RiskLimits::permitted_phases_` admits the phase, unless
+   *   `keep_targets_refused_for_phase(false)`;
    * - a target or order intent the broker could not be reached for, or refused for its rate limit,
    *   until a holdings read newer than the failure arrives;
    * - in a serialized runner, a target whose plan could only withdraw an order the runner still owes,
@@ -2480,7 +2497,7 @@ private:
           ++unclamped_orders_refused_;
         }
         ++orders_guard_refused_;
-        if (decision.rejection_->reason_ == strategy::GuardReason::PHASE_NOT_PERMITTED) {
+        if (decision.rejection_->reason_ == strategy::GuardReason::PHASE_NOT_PERMITTED && keep_for_phase_) {
           retain_for_phase(source_instruction);
         }
         report.refused_.push_back(std::move(*decision.rejection_));
@@ -2553,7 +2570,9 @@ private:
           // An exit the phase limit let out of session, refused by a broker not taking orders then:
           // the target waits for the session instead of for its next bar, which may be a day away.
           if (decision.admitted_outside_phase_) {
-            retain_for_phase(source_instruction, /*broker_answered=*/true);
+            if (keep_for_phase_) {
+              retain_for_phase(source_instruction, /*broker_answered=*/true);
+            }
           } else if (last_error_is(broker_rate_limited)) {
             // **Turned away for the broker's rate limit, which is about the moment.** Kept as an
             // unreachable send is, and offered again after a newer holdings read: dropped, a daily
@@ -2605,7 +2624,9 @@ private:
           // outlive the only record of which refusal this was.
           ++orders_binding_refused_;
           if (decision.admitted_outside_phase_) {
-            retain_for_phase(source_instruction);
+            if (keep_for_phase_) {
+              retain_for_phase(source_instruction);
+            }
           } else if (last_error_is(broker_unreachable)) {
             // **The broker could not be reached, so the decision is kept rather than lost.** Dropped,
             // a daily strategy's target or protective stop released at the open into a dropped
@@ -5561,6 +5582,8 @@ private:
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
   // The last wall-clock instant a driving loop reported; see `set_observed_at`.
   std::chrono::system_clock::time_point observed_at_{};
+  // Whether a phase refusal is kept for a permitted phase (`keep_targets_refused_for_phase`).
+  bool keep_for_phase_{true};
   // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.

@@ -2633,6 +2633,58 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
   CHECK(live_runner.targets_retained() == 0);
 }
 
+TEST_CASE("a runner that keeps no phase refusals places nothing at the open from the night", "[phase-retain]") {
+  // On intraday bars a decision made outside the session, kept for the phase, went out at the next
+  // open on a bar hours old. `keep_targets_refused_for_phase(false)` drops both kinds the phase keeps:
+  // the guard's refusal of an entry, and a broker's refusal of an exit let out of session.
+  BrokerError closed;
+  closed.category_ = ErrorCategory::INVALID_ARGUMENT;
+  closed.broker_code_ = "40580000";
+  closed.message_ = "not an order-acceptance time";
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(kst_daily_before(trading_day));
+    session.set_calendar(trading_around(trading_day));
+    PhaseRunner<HoldTen> live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.keep_targets_refused_for_phase(false);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<HoldTen>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    loop.set_maximum_portfolio_age(std::chrono::hours(1));
+    runner::StopSource stop;
+    loop.run(stop, 17);
+    CHECK(live_runner.targets_retained_for_phase() == 0);
+    loop.run(stop, 6);
+    CHECK(session.placed().empty());
+  }
+  {
+    FakeSession<WithCalendar> session;
+    session.set_bars(kst_daily_before(trading_day));
+    session.set_calendar(trading_around(trading_day));
+    session.fail_place_with(closed);
+    PhaseRunner<SellsAll> live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.keep_targets_refused_for_phase(false);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<SellsAll>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, half_hourly(), runner::ManualClock{kst_midnight(trading_day) + std::chrono::minutes(30)}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    source.held_ = Decimal64::parse("10");
+    loop.set_maximum_portfolio_age(std::chrono::hours(1));
+    runner::StopSource stop;
+    const auto night = loop.run(stop, 17);
+    CHECK(night.orders_broker_refused_ == 1);
+    CHECK(live_runner.targets_retained_for_phase() == 0);
+    session.heal_place();
+    loop.run(stop, 6);
+    CHECK(session.placed().size() == 1);
+  }
+}
+
 TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-retain]") {
   // Decided at midnight, waiting for the open: an operator who halts at 08:50 and resumes at 10:00
   // did not ask for a decision made before the halt to go out at 10:00.
