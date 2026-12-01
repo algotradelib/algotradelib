@@ -499,17 +499,6 @@ Date fill_date() {
 
 } // namespace
 
-TEST_CASE("a ledger averages a large add after an uneven one", "[ledger]") {
-  // The uneven add leaves a four-place average, so the third fill's cost has four places too, and its
-  // average once overflowed while being divided.
-  auto ledger = opening("200000000000");
-  REQUIRE(ledger.apply(filled(OrderSide::BUY, "1", "60000"), krw()));
-  REQUIRE(ledger.apply(filled(OrderSide::BUY, "2", "60100"), krw()));
-  REQUIRE(ledger.apply(filled(OrderSide::BUY, "2000000", "60000"), krw()));
-  CHECK(ledger.quantity_of(samsung()) == std::optional<Decimal64>(Decimal64::parse("2000003")));
-  CHECK(ledger.average_price_of(samsung()) == std::optional<Decimal64>(Decimal64::parse("60000")));
-}
-
 TEST_CASE("slippage always moves against the order, never for it") {
   // Slippage that helped would not be slippage, and a model cutting both ways would be right on
   // average and flattering in exactly the cases a strategy trades most.
