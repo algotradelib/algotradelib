@@ -2884,6 +2884,65 @@ struct WithdrawsOwn {
   }
 };
 
+/** Buys ten at 70,000 after its handler takes thirty seconds, on a bar or on a phase change, as told. */
+struct SlowBuyer {
+  runner::ManualClock* clock_{nullptr};
+  bool on_bar_{false};
+  bool on_phase_{false};
+
+  template <class Ctx>
+  void buy(Ctx& ctx) {
+    clock_->advance(std::chrono::seconds(30));
+    strategy::TargetPosition target;
+    target.instrument_ = samsung();
+    target.target_quantity_ = Decimal64::parse("10");
+    target.limit_ = *strategy::Price::checked(Decimal64::parse("70000"), krx::equity_price_rule());
+    ctx.submit(target);
+  }
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent&) {
+    if (on_bar_) {
+      buy(ctx);
+    }
+  }
+  template <class Ctx>
+  void on_phase(Ctx& ctx, strategy::MarketPhase) {
+    if (on_phase_) {
+      buy(ctx);
+    }
+  }
+};
+
+/** Sells what it holds on every bar and every phase change: a reduction the guard lets out in any phase. */
+struct SellsOnAny {
+  template <class Ctx>
+  void sell(Ctx& ctx) {
+    strategy::TargetPosition target;
+    target.instrument_ = samsung();
+    target.target_quantity_ = Decimal64::parse("0");
+    ctx.submit(target);
+  }
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent&) {
+    sell(ctx);
+  }
+  template <class Ctx>
+  void on_phase(Ctx& ctx, strategy::MarketPhase) {
+    sell(ctx);
+  }
+};
+
+/** Sells what it holds at its start. */
+struct SellsAtStart {
+  template <class Ctx>
+  void on_start(Ctx& ctx) {
+    strategy::TargetPosition target;
+    target.instrument_ = samsung();
+    target.target_quantity_ = Decimal64::parse("0");
+    ctx.submit(target);
+  }
+};
+
 /** Buys ten on every quote. */
 struct BuysOnQuote {
   template <class Ctx>
@@ -3067,6 +3126,31 @@ TEST_CASE(
     loop.run(stop, 1);
     CHECK(session.placed().empty());
   }
+  // A handler that takes long enough for the close to pass while it decides sends nothing: on a bar delivered
+  // before the close (its pass carries the bar's session) and on the phase announced before it (the announcement's).
+  for (const int handler : {0, 1}) {
+    FakeSession<WithCalendar> session;
+    session.set_bars(series);
+    session.set_calendar(trading_around(trading_day));
+    SlowBuyer buyer;
+    buyer.on_bar_ = handler == 0;
+    buyer.on_phase_ = handler == 1;
+    PhaseRunner<SlowBuyer> live_runner(buyer, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+    live_runner.set_intraday_live(true);
+    PhaseSource source(session, {samsung()}, nullptr);
+    runner::PollingLoop<PhaseRunner<SlowBuyer>, PhaseSource, runner::ManualClock> loop(
+      live_runner, source, schedule, runner::ManualClock{before_close}
+    );
+    source = PhaseSource(session, {samsung()}, &loop.clock());
+    live_runner.strategy().clock_ = &loop.clock();
+    loop.set_maximum_portfolio_age(std::chrono::minutes(5));
+    runner::StopSource stop;
+    loop.run(stop, 1);
+    INFO("handler " << handler);
+    CHECK(session.placed().empty());
+  }
   // A sell whose sellable inquiry returns after the close is not sent.
   {
     FakeSession<WithCalendarByInquiry> session;
@@ -3100,6 +3184,50 @@ TEST_CASE(
     CHECK(session.sellable_asked().size() == 1);
     CHECK(session.placed().empty());
   }
+}
+
+TEST_CASE("under the intraday policy a pass is fenced against its event's own session", "[phase-retain]") {
+  // The clock already says the session has ended; the bar began, and the phase was announced, in the session before.
+  // A sale (which the guard lets out in any phase) decided on either is not sent: the pass is fenced against the
+  // event's session, not the one the clock gives when the pass begins.
+  const strategy::MarketSession open{strategy::MarketPhase::OPEN, date_from_epoch_days(100), false};
+  const strategy::MarketSession closed{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
+  for (const bool announced : {false, true}) {
+    FakeSession<WithCalendar> session;
+    PhaseRunner<SellsOnAny> live_runner(
+      SellsOnAny{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
+    );
+    live_runner.context().set_instrument(samsung_reference());
+    live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+    live_runner.context().set_portfolio(held_position<WithCalendar>("10", "10"));
+    live_runner.set_intraday_live(true);
+    live_runner.set_session_clock([&closed]() {
+      return closed;
+    });
+    live_runner.start();
+    if (announced) {
+      live_runner.feed(strategy::MarketPhase::OPEN);
+    } else {
+      live_runner.feed(bar_at(1, "70000"), open);
+    }
+    INFO("announced " << announced);
+    CHECK(session.placed().empty());
+  }
+  // And `on_start`'s pass, whose session ends while it decides.
+  FakeSession<WithCalendar> session;
+  PhaseRunner<SellsAtStart> starting(
+    SellsAtStart{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
+  );
+  starting.context().set_instrument(samsung_reference());
+  starting.context().set_last_price(samsung(), Decimal64::parse("70000"));
+  starting.context().set_portfolio(held_position<WithCalendar>("10", "10"));
+  starting.set_intraday_live(true);
+  int reads = 0;
+  starting.set_session_clock([&]() {
+    return ++reads == 1 ? open : closed;
+  });
+  starting.start();
+  CHECK(session.placed().empty());
 }
 
 TEST_CASE(
@@ -6982,6 +7110,25 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
     CHECK(next.runner_instance.run_recovery()->opened_);
     CHECK(ledger_lines(next.journal) == 2);
     CHECK(cash_of(next) == "1000000");
+  }
+
+  SECTION("under the intraday policy an old run's cancellation is not fenced by a session ending in the pass") {
+    auto old = opened_run();
+    old->session.order_ids_ = {"R"};
+    old->bar(1, {limit_target("10", "70000")});
+    SerialRig next(old->journal.records(), true, budgeted());
+    REQUIRE(next.runner_instance.run_recovery()->closing_);
+    next.show(polled(2, "0", {listed_row("R", OrderSide::BUY, "10", "0", OrderType::LIMIT)}));
+    next.runner_instance.set_intraday_live(true);
+    int reads = 0;
+    next.runner_instance.set_session_clock([&reads]() {
+      ++reads;
+      return strategy::MarketSession{
+        reads == 1 ? strategy::MarketPhase::OPEN : strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false
+      };
+    });
+    next.bar(3, {});
+    CHECK(next.session.canceled_refs().size() == 1);
   }
 
   SECTION("a released old-run order waits for its booking before the new run opens, across a restart") {

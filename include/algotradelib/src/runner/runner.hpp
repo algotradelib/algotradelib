@@ -502,9 +502,10 @@ public:
    *   its reservations and its pending withdrawals are not touched); so a flatten deferred behind its
    *   stop's withdrawal across the close does not go out in the next session;
    * - each callback and release decides, and the guard checks, under the phase now (the session
-   *   clock's), and if the session changes while a pass is planning or sending (a slow withdrawal, a
-   *   sellable inquiry, a read across the close), what is left of the pass is discarded, each
-   *   withdrawal and placement being checked immediately before it goes: not sent and not kept;
+   *   clock's); the pass has one session, its event's where it has one (the session a bar began in,
+   *   the phase announced), else the session when it began, and each placement and each withdrawal
+   *   it asks for is compared with it immediately before the executor is asked: one whose session
+   *   has ended is not sent and not kept, nor is what is left of the pass;
    * - a plan is withheld while the holdings or the stamped working-order listing are older than
    *   `set_maximum_portfolio_age` at the clock `set_wall_clock` gives; a withheld target is retained,
    *   a kept intent released into the pass goes back as it was kept, and a new intent is kept only
@@ -514,6 +515,12 @@ public:
    *   and began in the session the market is in when it is delivered.
    * Within a session, sends kept for the broker's rate limit, an unreachable broker or stale holdings
    * are retried as before. `PollingLoop` gives the clocks while it runs.
+   *
+   * What the fence does not cover: an instruction whose dispatch has begun (its journal line, the
+   * binding's own preparation, the request) may reach the broker after the session ends; a withdrawal
+   * already forwarded can succeed while its replacement is fenced; an old run's cleanup, a stop's
+   * closing pass and `on_stop`'s parting pass are not session decisions and are not fenced. A caller
+   * that must not send after the close refuses in the session it binds.
    *
    * @param on Whether to turn it on.
    */
@@ -1583,7 +1590,7 @@ public:
    * @return The report of the settlement, empty if nothing was released.
    */
   Report retry_retained_targets() {
-    begin_batch();
+    const auto batch = begin_batch();
     // Once per iteration, so the context shows what this iteration's holdings confirmed even when no
     // pass runs (`unconfirmed_orders`).
     confirm_reservations();
@@ -1923,6 +1930,7 @@ public:
       return Report{};
     }
     started_ = true;
+    const auto batch = begin_batch();
     dispatch::start(strategy_, context_);
     // A pass only for what `on_start` asked for: a settlement with nothing to place still observes
     // and confirms, and moving that one step earlier would change a run whose `on_start` asks nothing.
@@ -1995,7 +2003,40 @@ public:
    *   cached series' newest bar.
    */
   Report feed(const strategy::BarEvent& event) {
-    begin_batch();
+    const auto batch = begin_batch();
+    return feed_bar(event);
+  }
+
+  /**
+   * @brief Feeds one bar under the intraday policy (`set_intraday_live`), as `feed(const strategy::BarEvent&)`
+   *   does, with the session it began in: every send of the pass is compared with that session immediately before
+   *   the executor is asked, so a bar whose session ends while it is decided sends nothing.
+   * @param event The bar.
+   * @param began_in The session the bar began in (`strategy::stated_market_session` or
+   *   `strategy::window_market_session` at its start).
+   * @return The pass's report.
+   */
+  Report feed(const strategy::BarEvent& event, const strategy::MarketSession& began_in) {
+    const auto batch = begin_batch(&began_in);
+    return feed_bar(event);
+  }
+
+  /**
+   * @brief Feeds one period's bars with the session they began in; see the `strategy::BarEvent` overload.
+   * @param slice The period's bars.
+   * @param began_in The session they began in.
+   * @return The pass's report.
+   */
+  Report feed(const strategy::BarSlice& slice, const strategy::MarketSession& began_in) {
+    const auto batch = begin_batch(&began_in);
+    confirm_reservations();
+    dispatch::bars(strategy_, context_, slice);
+    return settle();
+  }
+
+private:
+  // `feed(const strategy::BarEvent&)`'s pass, inside the batch its caller opened.
+  Report feed_bar(const strategy::BarEvent& event) {
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
     context_.set_now(event.period_end_);
@@ -2004,6 +2045,7 @@ public:
     return settle();
   }
 
+public:
   /**
    * @brief Feeds one bar as history: like `feed`, but whatever the strategy asks for is discarded
    *   (counted in `warmup_instructions_discarded`).
@@ -2073,7 +2115,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::BarSlice& slice) {
-    begin_batch();
+    const auto batch = begin_batch();
     confirm_reservations();
     dispatch::bars(strategy_, context_, slice);
     return settle();
@@ -2126,7 +2168,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::QuoteEvent& event) {
-    begin_batch();
+    const auto batch = begin_batch();
     context_.set_last_price(event.quote_.instrument_, event.quote_.last_price_);
     context_.set_now(event.quote_.received_at_);
     confirm_reservations();
@@ -2146,7 +2188,7 @@ public:
    */
   template <typename T>
   Report feed(const strategy::DataEvent<T>& event) {
-    begin_batch();
+    const auto batch = begin_batch();
     static_assert(
       strategy::strategy_detail::declares_on_data<Strategy>,
       "a record fed to a strategy that declares no on_data would vanish: declare on_data, or feed no records"
@@ -2164,7 +2206,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::Fill& event) {
-    begin_batch();
+    const auto batch = begin_batch();
     confirm_reservations();
     dispatch::fill(strategy_, context_, event);
     return settle();
@@ -2176,7 +2218,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const OrderSnapshot& event) {
-    begin_batch();
+    const auto batch = begin_batch();
     confirm_reservations();
     dispatch::order_update(strategy_, context_, event);
     return settle();
@@ -2188,8 +2230,13 @@ public:
    * @return The pass's report.
    */
   Report feed(strategy::MarketPhase phase) {
-    begin_batch();
     context_.set_phase(phase);
+    // Under the intraday policy the batch is the announced phase's: an announcement the market has already left
+    // never matches the clock, so nothing it asks for is sent; the context shows the phase now.
+    const auto batch = begin_batch();
+    if (batch_session_) {
+      batch_session_->phase_ = phase;
+    }
     // A DAY order does not outlive its session, whatever its history row says afterwards: a broker may
     // leave an expired order's remainder on the row (KIS reads it from `rmn_qty`), so the row's filled
     // quantity is taken as final once the session has closed (`confirm_from_history`).
@@ -2314,6 +2361,14 @@ private:
           }
         }
         attempted.push_back(ref);
+      }
+      // Under the intraday policy, a withdrawal of a batch whose session has ended (an earlier withdrawal of the
+      // same plan took long) is not sent; it is reported as not sendable, as a local failure's is. Here, not in
+      // `send_cancel`, which also serves an old run's cleanup, never fenced.
+      if (batch_crossed()) {
+        ++instructions_unavailable_;
+        report.unavailable_cancel_.push_back(ref);
+        return;
       }
       send_cancel(ref, report);
     };
@@ -2533,10 +2588,6 @@ private:
       run_pass_inputs(view(), inputs);
     }
     for (std::size_t at = 0; at < pending.size(); ++at) {
-      // Nothing more is placed once the session has ended under the batch (a slow withdrawal before it).
-      if (batch_crossed()) {
-        break;
-      }
       auto& order = pending[at];
       const auto& source_instruction = *origin[at];
       // Checked before the guards, because an unresolved instrument is a safety hold rather than a
@@ -4963,7 +5014,7 @@ private:
   // The release loop behind `retry_deferred` and `retry_deferred_on_one_snapshot`. `evidence` is the
   // broker's history, or null for a caller whose own ledger decided every stop.
   Report release_deferred(const std::vector<OrderSnapshot>* evidence) {
-    begin_batch();
+    const auto batch = begin_batch();
     bool released = false;
     for (auto at = deferred_targets_.begin(); at != deferred_targets_.end();) {
       // Serialized, a stop this runner placed is not done until it is accounted for (`serialized`).
@@ -5376,19 +5427,43 @@ private:
     return maximum_portfolio_age_ && at - read_at > *maximum_portfolio_age_;
   }
 
-  // Under the intraday policy, the session now: recorded (`note_session`, which drops the last session's kept
-  // work) before a callback or a release extracts any, and kept as the batch's (`batch_crossed`).
-  void begin_batch() {
+  // The batch a callback or a release opened (`begin_batch`): restores the session of the batch around it, if any,
+  // when it ends, so no batch's session outlives it.
+  struct BatchScope {
+    std::optional<strategy::MarketSession>* slot_;
+    std::optional<strategy::MarketSession> previous_;
+
+    BatchScope(std::optional<strategy::MarketSession>* slot, std::optional<strategy::MarketSession> previous)
+    : slot_(slot), previous_(std::move(previous)) {}
+    BatchScope(const BatchScope&) = delete;
+    BatchScope& operator=(const BatchScope&) = delete;
+    BatchScope(BatchScope&& other) noexcept : slot_(other.slot_), previous_(std::move(other.previous_)) {
+      other.slot_ = nullptr;
+    }
+    BatchScope& operator=(BatchScope&&) = delete;
+    ~BatchScope() {
+      if (slot_ != nullptr) {
+        *slot_ = std::move(previous_);
+      }
+    }
+  };
+
+  // Under the intraday policy, opens a batch: the session now is recorded (`note_session`, which drops the last
+  // session's kept work) before the callback or release extracts any, the context takes its phase, so the callback
+  // decides and the guard checks under the phase now, and the batch's own session is the event's where it has one
+  // (the session a bar began in, the phase announced), else the session now. Every send of the batch is fenced
+  // against it (`batch_crossed`). Otherwise opens no session.
+  [[nodiscard]] BatchScope begin_batch(const strategy::MarketSession* of_event = nullptr) {
+    BatchScope scope(&batch_session_, batch_session_);
     batch_session_.reset();
     if (!intraday_live_ || !session_clock_) {
-      return;
+      return scope;
     }
-    const auto session = session_clock_();
-    note_session(session);
-    batch_session_ = session;
-    // The callback decides, and the guard checks, under the phase now, not the one installed when the iteration
-    // began: a read before this callback can have crossed the close.
-    context_.set_phase(session.phase_);
+    const auto now = session_clock_();
+    note_session(now);
+    batch_session_ = of_event != nullptr ? *of_event : now;
+    context_.set_phase(now.phase_);
+    return scope;
   }
 
   // Whether the session has changed since the current batch began (a slow withdrawal or read crossed the close):
@@ -5499,13 +5574,6 @@ private:
     if (working->reserved_ && serialized() && !cancellable_reservation(*working)) {
       ++cancels_rejected_;
       report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
-      return;
-    }
-    // Under the intraday policy, a withdrawal of a batch whose session has ended (an earlier withdrawal of the same
-    // plan took long) is not sent; it is reported as not sendable, as a local failure's is.
-    if (batch_crossed()) {
-      ++instructions_unavailable_;
-      report.unavailable_cancel_.push_back(ref);
       return;
     }
     const auto outcome = executor_.cancel(*working);

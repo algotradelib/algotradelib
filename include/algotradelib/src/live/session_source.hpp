@@ -497,18 +497,10 @@ private:
   // comes from the installed calendar's stated hours where this source states them, else the context's window.
   template <typename Runner>
   static bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
-    const auto length = bar_interval_length(event.interval_);
-    if (!length) {
+    const auto began = session_began_in(runner_instance, event);
+    if (!began) {
       return true;
     }
-    const auto& context = runner_instance.context();
-    const auto session_of = [&context](std::chrono::system_clock::time_point at) {
-      if constexpr (states_calendar_sessions) {
-        return strategy::stated_market_session(context.calendar(), at);
-      } else {
-        return strategy::window_market_session(context.session(), context.calendar(), at);
-      }
-    };
     // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
     const auto now = runner_instance.session_now();
     if (!now) {
@@ -518,7 +510,26 @@ private:
     if (permitted && std::find(permitted->begin(), permitted->end(), now->phase_) == permitted->end()) {
       return false;
     }
-    return session_of(event.period_end_ - *length) == *now;
+    return *began == *now;
+  }
+
+  // The session an intraday bar began in, from the installed calendar's stated hours where this source states them,
+  // else the context's window; nothing for a day or longer.
+  template <typename Runner>
+  static std::optional<strategy::MarketSession> session_began_in(
+    const Runner& runner_instance, const strategy::BarEvent& event
+  ) {
+    const auto length = bar_interval_length(event.interval_);
+    if (!length) {
+      return std::nullopt;
+    }
+    const auto& context = runner_instance.context();
+    const auto start = event.period_end_ - *length;
+    if constexpr (states_calendar_sessions) {
+      return strategy::stated_market_session(context.calendar(), start);
+    } else {
+      return strategy::window_market_session(context.session(), context.calendar(), start);
+    }
   }
 
   // Fetches bars for each instrument and feeds only those not seen before, in period-end order
@@ -746,7 +757,14 @@ private:
           continue;
         }
         runner_instance.context().set_last_price(instrument, item.event_.bar_.close_);
-        runner_instance.feed(item.event_);
+        // Under the policy the pass carries the session the bar began in: its sends are fenced against it.
+        const auto began =
+          runner_instance.intraday_live() ? session_began_in(runner_instance, item.event_) : std::nullopt;
+        if (began) {
+          runner_instance.feed(item.event_, *began);
+        } else {
+          runner_instance.feed(item.event_);
+        }
         last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
       }
     }
@@ -765,8 +783,16 @@ private:
       // Checked again at its own delivery, as a single bar is: an earlier slice's callback can have crossed the close.
       const bool ended = runner_instance.intraday_live() && !slice.bars_.empty() &&
         !in_this_session(runner_instance, slice.bars_.front());
+      if (ended && !history) {
+        bars_fed_as_warmup_ += slice.bars_.size();
+      }
+      const auto began = runner_instance.intraday_live() && !slice.bars_.empty() ?
+        session_began_in(runner_instance, slice.bars_.front()) :
+        std::nullopt;
       if (history || ended) {
         runner_instance.feed_warmup(slice);
+      } else if (began) {
+        runner_instance.feed(slice, *began);
       } else {
         runner_instance.feed(slice);
       }
