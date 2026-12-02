@@ -1,12 +1,16 @@
+#include <algotradelib/src/network/order_stream_base.hpp>
 #include <algotradelib/src/network/ws_session.hpp>
 #include <algotradelib/src/network/wss_session.hpp>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -276,5 +280,106 @@ TEST_CASE(
       CHECK(tls->stage_ == "sni");
       CHECK(tls->gave_up_ == 1);
     }
+  }
+}
+
+namespace {
+
+/** A trading client, with or without a rate-limit budget. */
+struct StreamClient {
+  bool paced_{true};
+};
+
+} // namespace
+
+namespace algotradelib {
+
+/** Only what a stream's admission reads. */
+template <>
+struct BrokerTraits<StreamClient> {
+  static const StreamClient* rate_limit_stats(const StreamClient& client) {
+    return client.paced_ ? &client : nullptr;
+  }
+};
+
+} // namespace algotradelib
+
+namespace {
+
+/** A session on a stream's thread that tells the host when it has closed. */
+class HostedSession : public network::WsSession {
+public:
+  HostedSession(net::io_context& ioc, std::string port, network::StreamThread& host)
+  : WsSession(ioc, "127.0.0.1", std::move(port)), host_(&host) {}
+
+protected:
+  void on_message(std::string_view) override {}
+  void on_closed() override {
+    host_->closed();
+  }
+
+private:
+  network::StreamThread* host_;
+};
+
+/** Seconds since `began`. */
+double seconds_since(std::chrono::steady_clock::time_point began) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+}
+
+} // namespace
+
+TEST_CASE("a stream thread stops in bounded time with work pending", "[websocket][stream]") {
+  using std::chrono::steady_clock;
+  // A listener that never accepts: the kernel completes the TCP connect, and the upgrade waits for ever.
+  net::io_context listening;
+  tcp::acceptor acceptor(listening, tcp::endpoint(net::ip::make_address_v4("127.0.0.1"), 0));
+  const auto port = std::to_string(acceptor.local_endpoint().port());
+
+  SECTION("a session that closes ends the wait for it") {
+    network::StreamThread host;
+    OrderNoticeInbox inbox;
+    std::shared_ptr<HostedSession> session;
+    REQUIRE(host.start(StreamClient{}, inbox, [&] {
+      session = std::make_shared<HostedSession>(host.context(), port, host);
+      session->connect();
+    }));
+    const auto began = steady_clock::now();
+    host.stop([&] {
+      session->close();
+    });
+    CHECK(seconds_since(began) < 1.5);
+    CHECK_FALSE(host.running());
+    CHECK_FALSE(inbox.given_up());
+    session.reset();
+  }
+
+  SECTION("a close that never comes is waited for 2 s") {
+    network::StreamThread host;
+    OrderNoticeInbox inbox;
+    net::steady_timer pending(host.context(), std::chrono::hours(1));
+    REQUIRE(host.start(StreamClient{}, inbox, [&] {
+      pending.async_wait([](beast::error_code) {});
+    }));
+    const auto began = steady_clock::now();
+    host.stop([] {});
+    CHECK(seconds_since(began) >= 1.9);
+    CHECK(seconds_since(began) < 5);
+    CHECK_FALSE(host.running());
+  }
+
+  SECTION("a handler that throws gives up and ends the thread") {
+    network::StreamThread host;
+    OrderNoticeInbox inbox;
+    REQUIRE(host.start(StreamClient{}, inbox, [&] {
+      net::post(host.context(), [] {
+        throw std::runtime_error("handler failed");
+      });
+    }));
+    const auto began = steady_clock::now();
+    host.stop([] {});
+    CHECK(seconds_since(began) < 1.5);
+    CHECK(inbox.given_up());
+    CHECK(inbox.reason() == "handler failed");
   }
 }

@@ -1,0 +1,157 @@
+#pragma once
+
+#include "../core/broker_traits.hpp"
+#include "../core/order_stream.hpp"
+
+#include <boost/asio/executor_work_guard.hpp>
+#include <boost/asio/io_context.hpp>
+
+#include <chrono>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace algotradelib {
+namespace network {
+
+/**
+ * @brief The thread a broker's order stream runs its `io_context` on.
+ *
+ * Hold it as the stream's last member, so it stops and is destroyed before anything its handlers use; the inbox
+ * given to `start` must outlive it. Its destructor stops it without waiting for a close.
+ */
+class StreamThread {
+public:
+  /** @brief Constructs a thread host that runs nothing yet. */
+  StreamThread() = default;
+  StreamThread(const StreamThread&) = delete;
+  StreamThread& operator=(const StreamThread&) = delete;
+
+  /** @brief Stops the context and joins the thread, without waiting for a close. */
+  ~StreamThread() {
+    halt();
+  }
+
+  /**
+   * @brief Returns the context the stream's session runs on.
+   * @return The context.
+   */
+  boost::asio::io_context& context() noexcept {
+    return context_;
+  }
+
+  /**
+   * @brief Returns whether the thread was started and not yet joined.
+   * @return `true` while it runs.
+   */
+  bool running() const noexcept {
+    return thread_.joinable();
+  }
+
+  /**
+   * @brief Runs `setup` on the calling thread (create the session, `connect()`), then starts the thread, once.
+   *
+   * Refuses a client without a rate-limit budget (`BrokerTraits<Client>::rate_limit_stats` null), so the reads a
+   * notice triggers are paced like every poll. A refusal, or an exception from `setup`, the launch or a handler on
+   * the thread (which then ends), is reported to `inbox.gave_up`.
+   *
+   * @tparam Client The broker client.
+   * @tparam Setup A callable taking nothing.
+   * @param client The trading client the stream is bound to.
+   * @param inbox The stream's inbox.
+   * @param setup What to do before the thread starts.
+   * @return Whether the thread runs.
+   */
+  template <typename Client, typename Setup>
+  bool start(const Client& client, OrderNoticeInbox& inbox, Setup&& setup) {
+    if (started_ || inbox.given_up()) {
+      return running();
+    }
+    started_ = true;
+    if (BrokerTraits<Client>::rate_limit_stats(client) == nullptr) {
+      inbox.gave_up("the client has no rate-limit budget, so the reads a notice triggers could not be paced");
+      return false;
+    }
+    try {
+      setup();
+      work_.emplace(context_.get_executor());
+      thread_ = std::thread([this, &inbox] {
+        try {
+          context_.run();
+        } catch (const std::exception& error) {
+          inbox.gave_up(error.what());
+        } catch (...) {
+          inbox.gave_up("the order stream's thread failed");
+        }
+        closed();
+      });
+    } catch (const std::exception& error) {
+      work_.reset();
+      inbox.gave_up(error.what());
+    } catch (...) {
+      work_.reset();
+      inbox.gave_up("the order stream failed to start");
+    }
+    return running();
+  }
+
+  /** @brief Says the session has closed; call it from the session's `on_closed`, on the stream's thread. */
+  void closed() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      closed_ = true;
+    }
+    closed_signal_.notify_all();
+  }
+
+  /**
+   * @brief Calls `close` (which asks the session to close), waits at most 2 s for `closed()`, then stops the
+   *   context and joins the thread. Not from the stream's own thread.
+   *
+   * The context's destructor still joins Asio's resolver thread, which waits for a DNS lookup blocked in the
+   * system: stop the stream after the run's closing pass, journal and report.
+   *
+   * @tparam Close A callable taking nothing.
+   * @param close What asks the session to close.
+   */
+  template <typename Close>
+  void stop(Close&& close) {
+    if (!thread_.joinable()) {
+      return;
+    }
+    try {
+      close();
+      std::unique_lock<std::mutex> lock(mutex_);
+      closed_signal_.wait_for(lock, std::chrono::seconds(2), [this] {
+        return closed_;
+      });
+    } catch (...) {
+      // The context is stopped below either way.
+    }
+    halt();
+  }
+
+private:
+  // Stops the context and joins the thread, if it runs.
+  void halt() {
+    if (thread_.joinable()) {
+      work_.reset();
+      context_.stop();
+      thread_.join();
+    }
+  }
+
+  boost::asio::io_context context_;
+  std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
+  std::mutex mutex_;
+  std::condition_variable closed_signal_;
+  bool closed_{false};
+  bool started_{false};
+  // Last, so it is joined before anything above is destroyed.
+  std::thread thread_;
+};
+
+} // namespace network
+} // namespace algotradelib

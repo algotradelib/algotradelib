@@ -50,6 +50,7 @@ endif()
 
 find_package(Boost 1.87.0 REQUIRED COMPONENTS json)
 find_package(OpenSSL 3.0 REQUIRED)
+find_package(Threads REQUIRED)
 
 # Header-only library
 add_library(algotradelib INTERFACE)
@@ -193,6 +194,7 @@ endif()
 target_link_libraries(algotradelib INTERFACE
     OpenSSL::SSL
     OpenSSL::Crypto
+    Threads::Threads
 )
 
 if(ATL_BUILD_EXAMPLES)

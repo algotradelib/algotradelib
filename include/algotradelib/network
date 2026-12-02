@@ -5,6 +5,7 @@
 #include "src/network/file_token_store.hpp"
 #include "src/network/http_client.hpp"
 #include "src/network/oauth.hpp"
+#include "src/network/order_stream_base.hpp"
 #include "src/network/token_store.hpp"
 #include "src/network/ws_session.hpp"
 #include "src/network/wss_session.hpp"

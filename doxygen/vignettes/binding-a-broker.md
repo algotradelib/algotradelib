@@ -269,6 +269,15 @@ handler and buy nothing. Holding by value is also what lets a caller read the st
 What *is* held by pointer is the session, because `SessionExecutor` borrows a connection it does not
 own. The rule is ownership rather than size.
 
+## An order stream
+
+A broker that pushes order notices names its stream type in its traits, `BrokerTraits<Client>::OrderStream`; without one, `order_stream_t<Session>` is `NoStream` and nothing changes.
+The type is constructed as `Stream(ssl::context&, std::shared_ptr<Client>, const Account&)` and provides `start()`, `stop()` (also from its destructor), `inbox()`, `prepare()` and `static constexpr settle`.
+Its notices go to an `OrderNoticeInbox`, which holds one flag: a notice means only "read now".
+`prepare()` runs on the loop's thread before each poll and reads what the stream needs from the client (a token, for instance) without waiting; the stream's own thread never touches the client.
+Run the stream on a `network::StreamThread`, held as its last member: its `start` refuses a client without a rate-limit budget, contains a failure as `gave_up`, and its `stop` waits at most 2 s for the session to close.
+Pass the stream to the source, `live::SessionSource<Session, Journal, Session, Stream> source(session, stream, universe)`, and stop it after the run.
+
 ## What each broker will tell you about the account
 
 Three questions, and the brokers do not answer them the same way. `BrokerCaps` says which you can
