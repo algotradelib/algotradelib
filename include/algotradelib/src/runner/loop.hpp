@@ -320,10 +320,10 @@ struct source_reports_buying_power<Source, std::void_t<decltype(Source::reports_
 
 /**
  * @brief Detects whether a source declares `static constexpr bool streams_order_notices = true`, meaning it
- *   forwards a broker's order stream (`order_notice_pending()`, `take_order_notices()`, `order_notice_settle()`).
+ *   forwards a broker's order stream (`take_order_notices()`, `order_notice_settle()`).
  *
  * `false` when undeclared: `PollingLoop` then waits exactly as without a stream. A source that wraps a
- * `live::SessionSource` by composition must forward the constant and the three calls.
+ * `live::SessionSource` by composition must forward the constant and the two calls.
  *
  * @tparam Source The source type.
  */
@@ -336,12 +336,13 @@ struct source_streams_order_notices<Source, std::void_t<decltype(Source::streams
 
 namespace loop_detail {
 
-// For a streaming source: whether notices trigger a read, and when the triggered read is due (monotonic). An empty
-// base otherwise, so a loop without a stream is laid out as before.
+// For a streaming source: whether notices trigger a read, when the triggered read is due, and when the current
+// iteration began (monotonic). An empty base otherwise, so a loop without a stream is laid out as before.
 template <bool Streams>
 struct TriggerState {
   bool trigger_on_{false};
   std::optional<std::chrono::steady_clock::time_point> trigger_due_;
+  std::chrono::steady_clock::time_point step_began_{};
 };
 
 template <>
@@ -1096,10 +1097,11 @@ private:
  *
  * Over a source with a broker order stream (`source_streams_order_notices`), once an iteration has read both working
  * orders and holdings, a notice during the wait makes the loop read the listing, then holdings, the source's settle
- * time after it, under the same phase and gate as an iteration and nothing else; the iteration cadence is unchanged.
- * A failed or refused triggered read turns this off until an iteration reads both again; it is not counted by the
- * `FailurePolicy` or in `LoopReport::attempted_`. A waiting stop and the wait after the last permitted iteration
- * ignore the stream.
+ * time after it (and after the last account read), under the same phase and gate as an iteration and nothing else;
+ * the iteration cadence is unchanged, and an iteration due then that reads both kinds takes its place. The control
+ * file is read first, and a stop ends the wait and the triggered read. A failed or refused triggered read turns this
+ * off until an iteration reads both again; it is not counted by the `FailurePolicy` or in `LoopReport::attempted_`.
+ * A waiting stop and the wait after the last permitted iteration ignore the stream.
  *
  * Placements are held through holds on the runner's `strategy::RiskGuard`: `ORDER_LIST_UNREAD`,
  * `PORTFOLIO_ABSENT`, `PORTFOLIO_STALE`, `BUYING_POWER_UNREAD` and `POLL_FAILING` are data holds,
@@ -1551,7 +1553,7 @@ public:
 
     while (max_iterations == 0 || report.iterations_ < max_iterations) {
       if constexpr (source_streams_order_notices<Source>::value) {
-        take_notices_before(clock_.now());
+        this->step_began_ = clock_.monotonic_now();
       }
       const auto iteration = step(stop, report);
       if constexpr (source_streams_order_notices<Source>::value) {
@@ -3348,15 +3350,9 @@ private:
     return wait > std::chrono::nanoseconds::zero() ? wait : std::chrono::nanoseconds::zero();
   }
 
-  // An iteration about to read both account kinds covers every notice so far.
-  void take_notices_before(std::chrono::system_clock::time_point at) {
-    if (is_due(PollKind::WORKING_ORDERS, at) && is_due(PollKind::HOLDINGS, at)) {
-      source_->take_order_notices();
-      this->trigger_due_.reset();
-    }
-  }
-
-  // An ordinary iteration that read both account kinds turns the trigger on; a failed or refused one turns it off.
+  // After an ordinary iteration: a failed or refused account read turns the trigger off; reading both kinds turns it on,
+  // and covers a notice whose read was due by the time the iteration began.
+  template <typename S = Source>
   void note_account_reads(const IterationReport& iteration) {
     int read = 0;
     for (const auto& poll : iteration.polls_) {
@@ -3372,54 +3368,70 @@ private:
     }
     if (read == 2) {
       this->trigger_on_ = true;
+      if (this->trigger_due_ && *this->trigger_due_ <= this->step_began_) {
+        this->trigger_due_.reset();
+      }
     }
   }
 
-  // Waits `wait`, as `clock_.wait_for` would, in slices, and returns at once at a stop. A pending notice sets the
-  // triggered read `settle` after the later of now and the last account read; at it, `read_after_notice` runs, and
-  // the wait goes on to its own end. The inbox is looked at before the stop, so a stop wins over a due read.
+  // Waits `wait`, as `clock_.wait_for` would, in slices, and returns at once at a stop. A notice taken from the source
+  // arms the triggered read `settle` later, and never sooner than `settle` after the last account read; at it,
+  // `read_after_notice` runs and the wait goes on, unless the iteration ending the wait then reads both kinds itself.
+  template <typename S = Source>
   void wait_with_trigger(StopSource& stop, LoopReport& report, std::chrono::nanoseconds wait) {
     using Steady = std::chrono::steady_clock;
     const auto wake = clock_.monotonic_now() + std::chrono::duration_cast<Steady::duration>(wait);
     const auto settle = std::chrono::duration_cast<Steady::duration>(source_->order_notice_settle());
     for (;;) {
       const auto now = clock_.monotonic_now();
-      if (this->trigger_on_ && !this->trigger_due_ && source_->order_notice_pending()) {
-        auto last = now;
-        for (const auto* asked : {&working_asked_at_, &holdings_asked_at_}) {
-          if (*asked && **asked > last) {
-            last = **asked;
-          }
-        }
-        this->trigger_due_ = last + settle;
+      if (this->trigger_on_ && !this->trigger_due_ && source_->take_order_notices()) {
+        this->trigger_due_ = now + settle;
       }
       if (stop.requested()) {
         return;
       }
-      if (this->trigger_on_ && this->trigger_due_ && now >= *this->trigger_due_) {
-        this->trigger_due_.reset();
-        source_->take_order_notices();
-        read_after_notice(stop, report);
-        continue;
+      auto until = wake;
+      if (this->trigger_on_ && this->trigger_due_) {
+        auto due = *this->trigger_due_;
+        for (const auto* asked : {&working_asked_at_, &holdings_asked_at_}) {
+          if (*asked && **asked + settle > due) {
+            due = **asked + settle;
+          }
+        }
+        if (now >= due) {
+          const auto at = clock_.now();
+          if (now >= wake && is_due(PollKind::WORKING_ORDERS, at) && is_due(PollKind::HOLDINGS, at)) {
+            return;
+          }
+          this->trigger_due_.reset();
+          read_after_notice(stop, report);
+          continue;
+        }
+        until = std::min(until, due);
       }
       if (now >= wake) {
         return;
       }
-      const auto until = this->trigger_on_ && this->trigger_due_ ? std::min(wake, *this->trigger_due_) : wake;
       clock_.wait_for(std::min<std::chrono::nanoseconds>(until - now, trigger_slice_));
     }
   }
 
-  // The triggered read: the listing, then holdings, each under the phase and gate `step` installs before a poll,
-  // with a fresh clock reading. Not rescheduled and not counted by the failure policy; a failed or refused read
-  // skips the rest and turns the trigger off.
+  // The triggered read: the listing, then holdings, each under the phase and gate `step` installs before a poll, with
+  // a fresh clock reading. The control file is read first, as `step` reads it, and a stop ends the read before any
+  // poll. Not rescheduled and not counted by the failure policy; a failed or refused read skips the rest and turns the
+  // trigger off.
+  template <typename S = Source>
   void read_after_notice(StopSource& stop, LoopReport& report) {
+    check_control_file(stop, report);
     IterationReport iteration;
     iteration.at_ = clock_.now();
     runner_->set_observed_at(iteration.at_);
     for (const auto kind : {PollKind::WORKING_ORDERS, PollKind::HOLDINGS}) {
       install_phase(iteration);
       hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
+      if (stop.requested()) {
+        break;
+      }
       const auto watch = watch_phase(iteration);
       const auto placements_before_poll = runner_->placements_at_broker();
       const auto outcome = source_->poll(kind, *runner_);

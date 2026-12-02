@@ -2967,7 +2967,7 @@ namespace {
 
 /**
  * A source with an order stream whose every account read leaves a notice pending, as an order moving would. It
- * requests a stop when the inbox is first looked at after `stop_after_` listing polls.
+ * requests a stop when the inbox is first taken from after `stop_after_` listing polls.
  */
 class StreamSource : public InertSource {
 public:
@@ -2978,14 +2978,10 @@ public:
     return InertSource::poll(kind, runner_instance);
   }
 
-  bool order_notice_pending() {
+  bool take_order_notices() {
     if (stop_ != nullptr && polls(runner::PollKind::WORKING_ORDERS) == stop_after_) {
       stop_->request(StopIntent::QUIESCE);
     }
-    return notice_;
-  }
-
-  bool take_order_notices() {
     const bool was = notice_;
     notice_ = false;
     return was;
@@ -3003,6 +2999,9 @@ private:
 };
 
 } // namespace
+
+// As on main: a loop over a source without a stream instantiates explicitly.
+template class algotradelib::runner::PollingLoop<RecordsRunner, BarPerPoll, runner::ManualClock>;
 
 TEST_CASE(
   "a notice reads the listing and holdings alone, and a failed read ends notices until an iteration", "[stream]"

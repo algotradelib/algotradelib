@@ -712,7 +712,8 @@ A source built with a broker's order stream (`live::SessionSource<Session, Journ
 A notice means only "read now": it carries nothing into the runner, and the REST reads stay the only truth.
 The loop reads the listing, then holdings, the stream's `settle` time after the notice, under the same phase and gate as an iteration; nothing else runs, and the iteration cadence keeps its times.
 It starts once an iteration has read both kinds; a failed or refused triggered read turns it off until an iteration reads both again, and is not counted by `FailurePolicy`.
-A stop ends the wait at once, and a waiting stop reads on its own floor, not on notices.
+The control file is read before a triggered read, as an iteration reads it; a stop ends the wait at once, and a waiting stop reads on its own floor, not on notices.
+A triggered read never comes sooner than `settle` after the last account read, and an iteration due at the same time that reads both kinds takes its place.
 The stream starts only over a client with a rate-limit budget, so the reads it triggers are paced like every poll; a stream that fails or gives up leaves the run polling as before.
 Its owner stops it after the run, the journal and the report.
 
