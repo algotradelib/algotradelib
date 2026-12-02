@@ -337,9 +337,10 @@ TEST_CASE("a stream thread stops in bounded time with work pending", "[websocket
   const auto port = std::to_string(acceptor.local_endpoint().port());
 
   SECTION("a session that closes ends the wait for it") {
-    network::StreamThread host;
-    OrderNoticeInbox inbox;
+    // As a broker stream lays them out: the session before the host, dropped after the host's stop.
     std::shared_ptr<HostedSession> session;
+    OrderNoticeInbox inbox;
+    network::StreamThread host;
     REQUIRE(host.start(StreamClient{}, inbox, [&] {
       session = std::make_shared<HostedSession>(host.context(), port, host);
       session->connect();

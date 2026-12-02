@@ -20,7 +20,8 @@ namespace network {
  * @brief The thread a broker's order stream runs its `io_context` on.
  *
  * Hold it as the stream's last member, so it stops and is destroyed before anything its handlers use; the inbox
- * given to `start` must outlive it. Its destructor stops it without waiting for a close.
+ * given to `start` must outlive it. The stream's own `stop()` drops its session after this `stop`, so the session
+ * is not destroyed after the context. Its destructor stops it without waiting for a close.
  */
 class StreamThread {
 public:
@@ -85,7 +86,11 @@ public:
         } catch (...) {
           inbox.gave_up("the order stream's thread failed");
         }
-        closed();
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+          ended_ = true;
+        }
+        closed_signal_.notify_all();
       });
     } catch (const std::exception& error) {
       work_.reset();
@@ -122,10 +127,14 @@ public:
       return;
     }
     try {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = false;
+      }
       close();
       std::unique_lock<std::mutex> lock(mutex_);
       closed_signal_.wait_for(lock, std::chrono::seconds(2), [this] {
-        return closed_;
+        return closed_ || ended_;
       });
     } catch (...) {
       // The context is stopped below either way.
@@ -147,7 +156,9 @@ private:
   std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
   std::mutex mutex_;
   std::condition_variable closed_signal_;
+  // A close since `stop` began, and the thread's end.
   bool closed_{false};
+  bool ended_{false};
   bool started_{false};
   // Last, so it is joined before anything above is destroyed.
   std::thread thread_;

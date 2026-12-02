@@ -276,6 +276,7 @@ The type is constructed as `Stream(ssl::context&, std::shared_ptr<Client>, const
 Its notices go to an `OrderNoticeInbox`, which holds one flag: a notice means only "read now".
 `prepare()` runs on the loop's thread before each poll and reads what the stream needs from the client (a token, for instance) without waiting; the stream's own thread never touches the client.
 Run the stream on a `network::StreamThread`, held as its last member: its `start` refuses a client without a rate-limit budget, contains a failure as `gave_up`, and its `stop` waits at most 2 s for the session to close.
+The stream's `stop()` calls the host's `stop`, then drops its session, so the session is not destroyed after the context.
 Pass the stream to the source, `live::SessionSource<Session, Journal, Session, Stream> source(session, stream, universe)`, and stop it after the run.
 
 ## What each broker will tell you about the account
