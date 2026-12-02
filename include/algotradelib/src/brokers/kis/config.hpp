@@ -77,8 +77,8 @@ static inline std::chrono::system_clock::time_point parse_expiry(const char* s) 
 /**
  * @brief KIS credentials (app key and secret), demo or real account, and the market-data tape.
  *
- * Load with `from_env()` (`KIS_APP_KEY`, `KIS_APP_SECRET`, `KIS_DEMO`), `from_json(filename)` or
- * `from_json_text(text, origin)`.
+ * Load with `from_env()` (`KIS_APP_KEY`, `KIS_APP_SECRET`, `KIS_DEMO`, optionally `KIS_HTS_ID`),
+ * `from_json(filename)` or `from_json_text(text, origin)`.
  */
 struct KisConfig : public network::ClientCredentials<KisConfig> {
   // std::string grant_type = "client_credentials"; // length = 18
@@ -102,8 +102,15 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
   MarketTape market_tape_ = MarketTape::CONSOLIDATED;
 
   /**
-   * @brief Reads the credentials from `KIS_APP_KEY` and `KIS_APP_SECRET`, and the environment from
-   *   `KIS_DEMO` (see `demo_from_env`); called by `from_env()`. Nothing changes if it throws.
+   * @brief The HTS ID, which KIS's order-notice stream subscribes with (`KisOrderStream`); empty for none, and
+   *   then the stream does not start. Not a secret, but not logged.
+   */
+  std::string hts_id_;
+
+  /**
+   * @brief Reads the credentials from `KIS_APP_KEY` and `KIS_APP_SECRET`, the environment from
+   *   `KIS_DEMO` (see `demo_from_env`) and the HTS ID from `KIS_HTS_ID` (empty if unset); called by
+   *   `from_env()`. Nothing changes if it throws.
    * @throws std::runtime_error if a key variable is missing or `KIS_DEMO` is invalid.
    */
   void from_env_impl() {
@@ -114,21 +121,23 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
     }
     // Read before anything is assigned, so a refused load leaves this config as it was.
     const bool demo = demo_from_env();
+    const char* hts_id = std::getenv("KIS_HTS_ID");
     key_ = key;
     secret_ = secret;
     is_demo_ = demo;
+    hts_id_ = hts_id ? hts_id : "";
   }
 
   /**
    * @brief Reads the credentials from a JSON file; called by `from_json(filename)`. Nothing changes
    *   if it throws.
    *
-   * Format: `{ "app_key": "...", "app_secret": "...", "demo": false }`; without `"demo"` the config
-   * is demo.
+   * Format: `{ "app_key": "...", "app_secret": "...", "demo": false, "hts_id": "..." }`; without
+   * `"demo"` the config is demo, and without `"hts_id"` it has no HTS ID.
    *
    * @param filename The file.
    * @throws std::runtime_error if the file cannot be read or parsed, a key is missing or not a
-   *   string, or `"demo"` is not a boolean.
+   *   string, `"demo"` is not a boolean, or `"hts_id"` is not a string.
    */
   void from_json_impl(const std::string& filename) {
     std::ifstream ifs(filename);
@@ -144,8 +153,8 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
    *   Nothing changes if it throws.
    * @param text The JSON document.
    * @param origin What error messages call the source (`"file creds.json"`); not a secret.
-   * @throws std::runtime_error if the text cannot be parsed, a key is missing or not a string, or
-   *   `"demo"` is not a boolean.
+   * @throws std::runtime_error if the text cannot be parsed, a key is missing or not a string,
+   *   `"demo"` is not a boolean, or `"hts_id"` is not a string.
    */
   void from_json_text_impl(std::string_view text, const std::string& origin) {
     boost::system::error_code ec;
@@ -165,9 +174,14 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
     // Everything is read and checked before anything is assigned, so a refused document leaves this
     // config -- and the endpoint it already selected -- exactly as it was.
     const bool demo = demo_from_json(doc, origin);
+    const json::value* hts_id = doc.if_contains("hts_id");
+    if (hts_id && !hts_id->is_string()) {
+      throw std::runtime_error("KIS credential " + origin + " has an \"hts_id\" that is not a string");
+    }
     key_ = key->get_string().c_str();
     secret_ = secret->get_string().c_str();
     is_demo_ = demo;
+    hts_id_ = hts_id ? hts_id->get_string().c_str() : "";
   }
 
   /**
