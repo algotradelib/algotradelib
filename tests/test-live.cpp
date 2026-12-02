@@ -3426,6 +3426,8 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
       return flipped ? closed : open;
     });
     inside = [&]() {
+      // The outer pass's own session, which an executor reads during a send.
+      CHECK(live_runner.batch_session() == std::optional<strategy::MarketSession>(open));
       if (nested == 0) {
         flipped = true;
         live_runner.feed(strategy::MarketPhase::POST_CLOSE, closed);
