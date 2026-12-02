@@ -897,6 +897,9 @@ TEST_CASE(
   CHECK(kis::classify_frame(reply("(null)", "9", "OPSP8996"), "H0STCNI9") == KisFrame::KEY_IN_USE);
   CHECK(kis::classify_frame(reply("H0STCNI9", "1", "OPSP0011"), "H0STCNI9") == KisFrame::REFUSED);
   CHECK(kis::classify_frame("not json", "H0STCNI9") == KisFrame::OTHER);
+  CHECK(kis::approval_key_from(200, R"({"approval_key":"0b1c2d"})"));
+  CHECK_FALSE(kis::approval_key_from(200, R"({"approval_key":""})"));
+  CHECK_FALSE(kis::approval_key_from(403, R"({"approval_key":"0b1c2d"})"));
 
   kis::KisConfig config;
   config.from_json_text(R"({"app_key":"k","app_secret":"s","hts_id":"HTSID01"})", "text");

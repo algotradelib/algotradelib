@@ -9,8 +9,10 @@
 
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -77,6 +79,35 @@ inline KisFrame classify_frame(std::string_view frame, std::string_view tr_id) {
     return KisFrame::SUBSCRIBED;
   }
   return !result.empty() && result != "0" ? KisFrame::REFUSED : KisFrame::OTHER;
+}
+
+/**
+ * @brief Reads an approval-key reply: a 2xx status and a key of 1-1024 printable ASCII characters, or nothing.
+ * @param status The HTTP status.
+ * @param body The reply body (never kept or reported).
+ * @return The key, or nothing for any other reply.
+ */
+inline std::optional<KisWebsocket> approval_key_from(int status, std::string_view body) {
+  if (status < 200 || status >= 300) {
+    return std::nullopt;
+  }
+  boost::system::error_code error;
+  const auto value = json::parse(body, error);
+  const auto* doc = !error ? value.if_object() : nullptr;
+  const auto* field = doc ? doc->if_contains("approval_key") : nullptr;
+  if (!field || !field->is_string()) {
+    return std::nullopt;
+  }
+  const std::string_view key = field->get_string();
+  const bool printable = std::all_of(key.begin(), key.end(), [](char c) {
+    return c > ' ' && c < 0x7f;
+  });
+  if (key.empty() || key.size() > 1024 || !printable) {
+    return std::nullopt;
+  }
+  KisWebsocket parsed;
+  parsed.from_json(*doc);
+  return parsed;
 }
 
 /**
@@ -204,10 +235,10 @@ protected:
   }
 
 private:
-  // A terminal refusal: no reconnect, polling goes on.
+  // A terminal refusal: polling goes on. The close is queued on the strand before the next read is started, so the
+  // EOF KIS sends next arms no reconnect.
   void give_up(const char* reason) {
     inbox_->gave_up(reason);
-    stop_requested_ = true;
     close();
   }
 
@@ -224,8 +255,9 @@ private:
  *   read the account soon; nothing in it is read or kept.
  *
  * Inert without an HTS ID (`KisConfig::hts_id_`): `start()` gives up at once, with no thread and no request. The
- * approval key is requested by the first `prepare()` on the loop's thread (one bounded request outside the client's
- * pacing) and again only once it is a day old; every reconnect subscribes with it. KIS keeps one notice connection
+ * first `prepare()` starts the approval-key request on the stream's thread and returns; the key is requested again
+ * only once it is a day old, and a failed request gives up. It is outside the client's pacing, one per key. Every
+ * reconnect subscribes with the key. KIS keeps one notice connection
  * per app key, so a second program streaming on the same key is refused and this stream gives up.
  *
  * @tparam Client The blocking KIS client (it provides `config()` and `rate_limit_stats()`).
@@ -270,23 +302,35 @@ public:
     });
   }
 
-  /** @brief On the loop's thread: requests an approval key when the running stream has none or it is a day old. */
+  /**
+   * @brief On the loop's thread, without waiting: starts an approval-key request on the stream's thread when the
+   *   running stream has no key, or one a day old, and none is in flight.
+   */
   void prepare() {
-    if (!host_.running() || inbox_.given_up() || key_.valid()) {
+    if (!host_.running() || inbox_.given_up()) {
       return;
     }
-    auto key = request_key();
-    if (!key) {
-      inbox_.gave_up("the KIS approval-key request failed, so no KIS order stream");
-      session_->close();
-      return;
+    {
+      std::lock_guard<std::mutex> lock(key_mutex_);
+      if (requesting_ || key_.valid()) {
+        return;
+      }
+      requesting_ = true;
     }
-    key_ = std::move(*key);
-    session_->use_key(key_.approval_key_);
-    if (!connect_requested_) {
-      connect_requested_ = true;
-      session_->connect();
-    }
+    const auto& config = client_->config();
+    network::HttpClientOptions options;
+    options.timeout_ = std::chrono::seconds(10);
+    http_ = std::make_shared<network::AsyncHttpClient>(
+      host_.context().get_executor(), *tls_, config.rest_host(), config.rest_port(), options
+    );
+    network::HttpRequest request;
+    request.method_ = http::verb::post;
+    request.target_ = "/oauth2/Approval";
+    request.body_ = config.ws_to_jsonbody();
+    request.headers_ = {{"content-type", "utf-8"}};
+    http_->async_request(std::move(request), [this](Result<network::HttpResponse> reply) {
+      use_reply(reply ? approval_key_from(reply.value().result_int(), reply.value().body()) : std::nullopt);
+    });
   }
 
   /** @brief Closes the connection (waiting at most 2 s) and joins the thread. */
@@ -297,6 +341,7 @@ public:
       }
     });
     session_.reset();
+    http_.reset();
   }
 
   /**
@@ -308,44 +353,34 @@ public:
   }
 
 private:
-  // One POST to /oauth2/Approval on a private context, each stage bounded by 10 s; nothing of the reply is kept but
-  // the key.
-  std::optional<KisWebsocket> request_key() {
-    const auto& config = client_->config();
-    net::io_context context;
-    network::HttpClientOptions options;
-    options.timeout_ = std::chrono::seconds(10);
-    auto http = std::make_shared<network::AsyncHttpClient>(
-      context.get_executor(), *tls_, config.rest_host(), config.rest_port(), options
-    );
-    network::HttpRequest request;
-    request.method_ = http::verb::post;
-    request.target_ = "/oauth2/Approval";
-    request.body_ = config.ws_to_jsonbody();
-    request.headers_ = {{"content-type", "utf-8"}};
-    std::optional<Result<network::HttpResponse>> reply;
-    http->async_request(std::move(request), [&reply](Result<network::HttpResponse> value) {
-      reply.emplace(std::move(value));
-    });
-    context.run();
-    if (!reply || !*reply || reply->value().result_int() < 200 || reply->value().result_int() >= 300) {
-      return std::nullopt;
+  // On the stream's thread: subscribes with a new key, connecting the first time; without one, gives up.
+  void use_reply(std::optional<KisWebsocket> key) {
+    if (!key) {
+      inbox_.gave_up("the KIS approval-key request failed, so no KIS order stream");
+      session_->close();
+      return;
     }
-    try {
-      KisWebsocket key;
-      key.from_json(json::parse(reply->value().body()).as_object());
-      return key;
-    } catch (...) {
-      return std::nullopt;
+    session_->use_key(key->approval_key_);
+    if (!connect_requested_) {
+      connect_requested_ = true;
+      session_->connect();
     }
+    std::lock_guard<std::mutex> lock(key_mutex_);
+    key_ = std::move(*key);
+    requesting_ = false;
   }
 
   ssl::context* tls_;
   std::shared_ptr<Client> client_;
   OrderNoticeInbox inbox_;
-  // The approval key, on the loop's thread only.
+  std::mutex key_mutex_;
+  // The approval key and whether a request is in flight, under `key_mutex_`.
   KisWebsocket key_;
+  bool requesting_{false};
   std::shared_ptr<KisNoticeSession> session_;
+  // The approval request's client, on the stream's context; set on the loop's thread.
+  std::shared_ptr<network::AsyncHttpClient> http_;
+  // On the stream's thread only.
   bool connect_requested_{false};
   // Last: stopped and destroyed first.
   network::StreamThread host_;
