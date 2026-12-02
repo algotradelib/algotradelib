@@ -495,10 +495,12 @@ public:
    * - each placement and withdrawal is sent only if the market is still in the session its pass was
    *   decided in (`batch_session`), checked just before the executor is asked;
    * - kept targets and intents are dropped when the session changes, not carried into the next one;
-   * - a plan is withheld while the holdings or the working-order listing are older than
+   * - a plan is withheld while the holdings or the stamped working-order listing are older than
    *   `set_maximum_portfolio_age` at `set_wall_clock`'s reading.
    *
-   * `PollingLoop` gives the clocks while it runs. Not checked: a send already passed to the executor,
+   * `PollingLoop` gives the clocks while it runs; a direct caller sets `set_session_clock` (without it
+   * nothing is fenced) and, before each `SessionSource` poll, `set_observed_at` (without it a forming
+   * bar is not held back). Not checked: a send already passed to the executor,
    * an old run's cleanup, a stop's closing pass and `on_stop`'s pass. A runner wrapping this one and
    * turning the policy on forwards `feed(event, began_in)`, `feed(phase, announced)`, `session_now`,
    * `set_wall_clock`, `set_session_clock` and `note_session`.
@@ -564,7 +566,8 @@ public:
   /**
    * @brief Returns the session the pass being settled was decided in, under the intraday policy; an
    *   executor can compare it with `session_now` after its own reads.
-   * @return The session, or nothing outside a pass, with the policy off, and in `stop`'s pass.
+   * @return The session, or nothing outside a pass, with the policy off, and in `stop`'s pass; a
+   *   closing pass or an old run's cleanup run from inside a callback sees the callback's.
    */
   const std::optional<strategy::MarketSession>& batch_session() const noexcept {
     return batch_session_;
@@ -1986,8 +1989,9 @@ public:
   }
 
   /**
-   * @brief Feeds one bar with the session it began in: under the intraday policy, nothing the pass
-   *   decides is sent once that session has ended.
+   * @brief Feeds one bar with the session it began in: under the intraday policy with a session clock,
+   *   nothing the pass decides is passed to the executor once that session has ended (a send already
+   *   passed to it can still reach the broker after).
    * @param event The bar.
    * @param began_in The session the bar began in.
    * @return The pass's report.
@@ -2210,7 +2214,8 @@ public:
 
   /**
    * @brief Feeds a market phase change with the session it was announced in: under the intraday
-   *   policy, nothing `on_phase` asks for is sent once that session has ended.
+   *   policy with a session clock, nothing `on_phase` asks for is passed to the executor once that
+   *   session has ended (a send already passed to it can still reach the broker after).
    * @param phase The new phase.
    * @param announced The session the phase was sampled in.
    * @return The pass's report.
