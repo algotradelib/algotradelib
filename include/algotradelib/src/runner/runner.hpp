@@ -612,7 +612,8 @@ public:
    * @brief Returns the market session the pass being settled was decided in, under the intraday policy: what each of
    *   its sends is compared with before the executor is asked (`set_intraday_live`). An executor reads it during a
    *   send to check the session again after its own reads.
-   * @return The session, or nothing outside a pass, without the policy, and in a stop's passes.
+   * @return The session, or nothing outside a pass, without the policy, and in `stop`'s pass; a closing pass or an
+   *   old run's cleanup run from inside a callback sees the callback's.
    */
   const std::optional<strategy::MarketSession>& batch_session() const noexcept {
     return batch_session_;

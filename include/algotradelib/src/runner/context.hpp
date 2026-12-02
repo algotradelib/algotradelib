@@ -130,6 +130,18 @@ class PortfolioAccess {
     return context.prices_.insert_or_assign(id, price).first->second;
   }
 
+  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order; with
+  // `keep_later` false, in place of it, which is dropped.
+  template <typename Ctx, typename Queue>
+  static void restore_queued(Ctx& context, Queue earlier, bool keep_later) {
+    if (keep_later) {
+      earlier.insert(
+        earlier.end(), std::make_move_iterator(context.queued_.begin()), std::make_move_iterator(context.queued_.end())
+      );
+    }
+    context.queued_.swap(earlier);
+  }
+
 #if defined(ATL_HAS_EIGEN)
   // The series a bar of `event`'s instrument and interval goes into, made if it is the first; it stays where it
   // is for the context's life, as `Context::bars` promises.
@@ -152,18 +164,6 @@ class PortfolioAccess {
       throw std::invalid_argument("a series buffer observation must be later than the last");
     }
     newest = event.bar_.timestamp_;
-  }
-
-  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order; with
-  // `keep_later` false, in place of it, which is dropped.
-  template <typename Ctx, typename Queue>
-  static void restore_queued(Ctx& context, Queue earlier, bool keep_later) {
-    if (keep_later) {
-      earlier.insert(
-        earlier.end(), std::make_move_iterator(context.queued_.begin()), std::make_move_iterator(context.queued_.end())
-      );
-    }
-    context.queued_.swap(earlier);
   }
 
   // For a runner whose strategy declares it reads no bar history: `Context::bars` throws from now on.
