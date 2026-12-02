@@ -55,6 +55,25 @@ struct WebSocketSessionOptions {
   std::chrono::seconds reconnect_initial_{1};
   /** @brief The longest reconnect delay (before jitter). */
   std::chrono::seconds reconnect_max_{30};
+  /**
+   * @brief Reconnects in a row after which the session calls `on_gave_up` instead; 0 for no limit. With a limit, the
+   *   count resets once a confirmed connection has held 30 s; without one, as soon as it is confirmed.
+   */
+  unsigned int max_reconnect_attempts_{0};
+  /**
+   * @brief How long after the upgrade the derived class has to call `confirm_open()` before the connection fails at
+   *   stage `"subscribe"`; 0 for no deadline, and then the upgrade confirms the connection.
+   */
+  std::chrono::milliseconds subscribe_deadline_{0};
+  /** @brief The largest message accepted, in bytes; a larger one fails the read. 0 keeps Beast's limit. */
+  std::size_t max_message_size_{0};
+  /**
+   * @brief The most messages waiting on the strand to be sent; 0 for no limit (see `send`). A message being resent
+   *   after a failed write can exceed it by one, and sends still being posted to the strand are not counted.
+   */
+  std::size_t max_queued_writes_{0};
+  /** @brief Whether each connection starts with an empty queue instead of resending what the previous one left. */
+  bool clear_writes_on_disconnect_{false};
 };
 
 /**
@@ -63,7 +82,8 @@ struct WebSocketSessionOptions {
  *
  * To use a session, derive from `WsSession` or `WssSession`, override `on_message` (and optionally
  * `on_open`, `on_error`, `on_closed`), create it with `std::make_shared`, and call `connect()`. All
- * handlers run on the session's strand.
+ * handlers run on the session's strand. `connect`, `send` and `close` may be called from any thread; `fail`,
+ * `confirm_open` and the protected members only on the strand.
  *
  * @tparam Derived The transport class (`WsSession` or `WssSession`).
  * @tparam Stream The WebSocket stream type.
@@ -87,12 +107,19 @@ public:
    * @brief Queues a message; messages are sent in order once connected.
    *
    * A message whose write failed, or was in progress when the connection ended, stays queued and is sent again
-   * after a reconnect, so the server may receive it twice. `close()` does not clear the queue.
+   * after a reconnect, so the server may receive it twice; `close()` does not clear the queue. With
+   * `clear_writes_on_disconnect_` set, a connection's end clears it instead. Past `max_queued_writes_` the message
+   * is dropped and `on_error("send", no_buffer_space)` is called.
    *
    * @param message The message.
    */
   void send(std::string message) {
     net::post(strand_, [self = shared_derived(), message = std::move(message)]() mutable {
+      const auto limit = self->options_.max_queued_writes_;
+      if (limit > 0 && self->write_queue_.size() >= limit) {
+        self->on_error("send", net::error::no_buffer_space);
+        return;
+      }
       self->write_queue_.push_back(std::move(message));
       if (self->connected_ && !self->closing_ && !self->writing_) {
         self->do_write();
@@ -152,8 +179,9 @@ protected:
 
   /**
    * @brief Called after a failed stage has torn the connection down; the session then reconnects if
-   *   `automatic_reconnect_` is set and `close()` was not called.
-   * @param stage The stage, such as `"connect"`, `"handshake"`, `"read"` or `"write"`.
+   *   `automatic_reconnect_` is set and `close()` was not called. A message refused by `max_queued_writes_`
+   *   (stage `"send"`) tears nothing down.
+   * @param stage The stage, such as `"connect"`, `"handshake"`, `"subscribe"`, `"read"`, `"write"` or `"send"`.
    * @param error The error.
    */
   virtual void on_error(std::string_view stage, beast::error_code error) {
@@ -163,15 +191,19 @@ protected:
   /** @brief Called once when the session has closed (by `close()` or by the server). */
   virtual void on_closed() {}
 
+  /** @brief Called when a connection ends after `max_reconnect_attempts_` reconnects in a row; none is armed. */
+  virtual void on_gave_up() {}
+
   /** @brief One connection's storage, held by every handler of its operations so it outlives each of them. */
   struct Connection {
     /**
-     * @brief Constructs the stream on the session's strand.
+     * @brief Constructs the stream and the timer on the session's strand.
      * @param strand The strand.
      * @param args The stream's other constructor arguments (the TLS context for `WssSession`).
      */
     template <typename... Args>
-    explicit Connection(net::strand<net::io_context::executor_type>& strand, Args&... args) : ws_(strand, args...) {}
+    explicit Connection(net::strand<net::io_context::executor_type>& strand, Args&... args)
+    : ws_(strand, args...), timer_(strand) {}
 
     /** @brief The stream. */
     Stream ws_;
@@ -181,6 +213,10 @@ protected:
     websocket::response_type response_;
     /** @brief The message being written. */
     std::string payload_;
+    /** @brief The subscription deadline, then the confirmed connection's hold (see `confirm_open()`). */
+    net::steady_timer timer_;
+    /** @brief Whether the connection is confirmed. */
+    bool confirmed_{false};
   };
 
   /** @brief The strand every handler runs on. */
@@ -211,7 +247,7 @@ protected:
   bool stop_requested_{false};
   /** @brief The armed reconnect wait, if any; a wait's handler acts only while it is this one. */
   std::shared_ptr<net::steady_timer> reconnect_;
-  /** @brief Reconnect attempts since the last successful connect. */
+  /** @brief Reconnect attempts since the count last reset (see `max_reconnect_attempts_`). */
   unsigned int reconnect_attempt_{0};
   /** @brief The random source for reconnect jitter. */
   std::minstd_rand reconnect_rng_;
@@ -227,6 +263,9 @@ protected:
   /** @brief Starts the DNS lookup; called by the transport class's `do_connect()` once `conn_` is ready. */
   void start_resolve() {
     connecting_ = true;
+    if (options_.max_message_size_ > 0) {
+      conn_->ws_.read_message_max(options_.max_message_size_);
+    }
     resolver_.async_resolve(
       host_, port_, beast::bind_front_handler(&WebSocketSessionBase::on_resolve, shared_derived(), conn_)
     );
@@ -253,6 +292,28 @@ protected:
   }
 
   /**
+   * @brief Confirms the open connection, for example once its subscription is acknowledged: ends the subscription
+   *   deadline and resets the reconnect count (see `max_reconnect_attempts_`). Call it on the strand.
+   */
+  void confirm_open() {
+    if (!connected_ || conn_->confirmed_) {
+      return;
+    }
+    conn_->confirmed_ = true;
+    conn_->timer_.cancel();
+    if (options_.max_reconnect_attempts_ == 0) {
+      reconnect_attempt_ = 0;
+      return;
+    }
+    conn_->timer_.expires_after(std::chrono::seconds(30));
+    conn_->timer_.async_wait([self = shared_derived(), conn = conn_](beast::error_code error) {
+      if (!error && conn == self->conn_) {
+        self->reconnect_attempt_ = 0;
+      }
+    });
+  }
+
+  /**
    * @brief Tears the connection down after a failure, calls `on_error` (and `on_closed` if closing),
    *   and schedules a reconnect if configured.
    * @param stage The stage that failed.
@@ -273,8 +334,9 @@ private:
   void teardown(std::string_view stage, beast::error_code error, bool closed) {
     const bool closing = closing_;
     if (conn_) {
+      conn_->timer_.cancel();
       beast::get_lowest_layer(conn_->ws_).close();
-      if (writing_) {
+      if (writing_ && !options_.clear_writes_on_disconnect_) {
         // A copy: the cancelled write still reads the payload until its handler runs.
         write_queue_.push_front(conn_->payload_);
       }
@@ -285,6 +347,9 @@ private:
     connecting_ = false;
     closing_ = false;
     writing_ = false;
+    if (options_.clear_writes_on_disconnect_) {
+      write_queue_.clear();
+    }
     if (error || !closed) {
       on_error(stage, error);
     }
@@ -318,7 +383,19 @@ private:
     }
     connecting_ = false;
     connected_ = true;
-    reconnect_attempt_ = 0;
+    if (options_.clear_writes_on_disconnect_) {
+      write_queue_.clear();
+    }
+    if (options_.subscribe_deadline_.count() > 0) {
+      conn->timer_.expires_after(options_.subscribe_deadline_);
+      conn->timer_.async_wait([self = shared_derived(), conn](beast::error_code waited) {
+        if (!waited && conn == self->conn_ && !conn->confirmed_) {
+          self->fail("subscribe", beast::error::timeout);
+        }
+      });
+    } else {
+      confirm_open();
+    }
     on_open();
     if (conn != conn_) {
       return;
@@ -404,6 +481,10 @@ private:
 
   void schedule_reconnect() {
     if (stop_requested_ || !options_.automatic_reconnect_ || reconnect_) {
+      return;
+    }
+    if (options_.max_reconnect_attempts_ > 0 && reconnect_attempt_ >= options_.max_reconnect_attempts_) {
+      on_gave_up();
       return;
     }
     const auto shift = std::min(reconnect_attempt_, 16U);

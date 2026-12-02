@@ -50,6 +50,11 @@ struct WebSocketSessionTestAccess {
   }
 
   template <typename Session>
+  static bool writing(const Session& session) {
+    return session.writing_;
+  }
+
+  template <typename Session>
   static bool idle(const Session& session) {
     return !session.connected_ && !session.connecting_ && !session.closing_ && !session.conn_;
   }
@@ -70,20 +75,33 @@ public:
   int opened_{0};
   int closed_{0};
   int errors_{0};
+  int gave_up_{0};
+  int reconnect_by_hand_{0};
+  std::string stage_;
   std::string first_;
 
 protected:
   void on_message(std::string_view) override {}
   void on_open() override {
     if (++opened_ == 1 && !first_.empty()) {
+      // Small buffers on both ends keep the large first write in flight.
+      beast::get_lowest_layer(this->conn_->ws_).socket().set_option(net::socket_base::send_buffer_size(16 << 10));
       this->send(first_);
     }
   }
-  void on_error(std::string_view, beast::error_code) override {
+  void on_error(std::string_view stage, beast::error_code) override {
     ++errors_;
+    stage_ = stage;
+    if (reconnect_by_hand_ > 0) {
+      --reconnect_by_hand_;
+      this->connect();
+    }
   }
   void on_closed() override {
     ++closed_;
+  }
+  void on_gave_up() override {
+    ++gave_up_;
   }
 };
 
@@ -110,7 +128,13 @@ void check_stage(net::io_context& ioc, const std::shared_ptr<Session>& session, 
 
 /** A WebSocket server on 127.0.0.1, on the test's context: each upgraded connection goes to `accepted_`. */
 struct LoopbackServer {
-  explicit LoopbackServer(net::io_context& ioc) : acceptor_(ioc, {net::ip::make_address_v4("127.0.0.1"), 0}) {
+  explicit LoopbackServer(net::io_context& ioc) : acceptor_(ioc) {
+    const tcp::endpoint endpoint(net::ip::make_address_v4("127.0.0.1"), 0);
+    acceptor_.open(endpoint.protocol());
+    // Accepted sockets inherit the small receive buffer, which keeps a client's large write in flight.
+    acceptor_.set_option(net::socket_base::receive_buffer_size(16 << 10));
+    acceptor_.bind(endpoint);
+    acceptor_.listen();
     accept();
   }
 
@@ -170,15 +194,23 @@ TEST_CASE(
   SECTION("a write in flight when the server drops is sent again after one reconnect") {
     auto session = std::make_shared<Probe<network::WsSession>>(ioc, "127.0.0.1", server.port(), options);
     // Larger than both sockets' buffers, so the write is still in flight when the server drops.
-    session->first_ = std::string(std::size_t{24} << 20, 'x');
+    session->first_ = std::string(std::size_t{4} << 20, 'x');
     std::string received;
-    net::steady_timer drop(ioc);
+    net::steady_timer poll(ioc);
+    std::function<void()> drop_once_writing;
     server.accepted_ = [&](const std::shared_ptr<Socket>& ws) {
       if (server.held_.size() == 1) {
-        drop.expires_after(std::chrono::milliseconds(200));
-        drop.async_wait([ws](beast::error_code) {
-          beast::get_lowest_layer(*ws).close();
-        });
+        drop_once_writing = [&, ws] {
+          if (WebSocketSessionTestAccess::writing(*session)) {
+            beast::get_lowest_layer(*ws).close();
+            return;
+          }
+          poll.expires_after(std::chrono::milliseconds(5));
+          poll.async_wait([&](beast::error_code) {
+            drop_once_writing();
+          });
+        };
+        drop_once_writing();
         return;
       }
       auto buffer = std::make_shared<beast::flat_buffer>();
@@ -198,5 +230,51 @@ TEST_CASE(
     CHECK(session->errors_ == 1);
     CHECK(session->closed_ == 1);
     CHECK(WebSocketSessionTestAccess::idle(*session));
+  }
+
+  SECTION("a server that upgrades but never confirms the subscription is retried only up to the cap") {
+    options.max_reconnect_attempts_ = 2;
+    options.subscribe_deadline_ = std::chrono::milliseconds(20);
+    options.reconnect_initial_ = std::chrono::seconds(10);
+    auto session = std::make_shared<Probe<network::WsSession>>(ioc, "127.0.0.1", server.port(), options);
+    // Each connect() from on_error replaces the armed 10 s reconnect; the attempts still count.
+    session->reconnect_by_hand_ = 2;
+    server.accepted_ = [&](const std::shared_ptr<Socket>&) {
+      if (server.held_.size() == 3) {
+        server.acceptor_.close();
+      }
+    };
+    session->connect();
+    ioc.run_for(std::chrono::seconds(20));
+    CHECK(session->opened_ == 3);
+    CHECK(session->errors_ == 3);
+    CHECK(session->stage_ == "subscribe");
+    CHECK(session->gave_up_ == 1);
+    CHECK(WebSocketSessionTestAccess::idle(*session));
+
+    // A connect that fails at once (a TLS host name over 255 bytes) after a manual connect() counts the same: the
+    // replaced wait's completion neither disarms the new wait nor hides it from a later connect(), which cancels it.
+    // The 1 s waits keep each one pending until it is replaced.
+    options.reconnect_initial_ = std::chrono::seconds(1);
+    options.reconnect_max_ = std::chrono::seconds(1);
+    ssl::context context(ssl::context::tls_client);
+    for (const bool later : {false, true}) {
+      CAPTURE(later);
+      auto tls = std::make_shared<Probe<network::WssSession>>(ioc, context, std::string(256, 'h'), "1", options);
+      tls->reconnect_by_hand_ = 1;
+      net::steady_timer second(ioc);
+      if (later) {
+        second.expires_after(std::chrono::milliseconds(300));
+        second.async_wait([tls](beast::error_code) {
+          tls->connect();
+        });
+      }
+      tls->connect();
+      ioc.restart();
+      ioc.run_for(std::chrono::seconds(20));
+      CHECK(tls->errors_ == 3);
+      CHECK(tls->stage_ == "sni");
+      CHECK(tls->gave_up_ == 1);
+    }
   }
 }

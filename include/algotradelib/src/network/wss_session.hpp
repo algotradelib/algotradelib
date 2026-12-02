@@ -27,8 +27,8 @@ public:
   /**
    * @brief Constructs a session.
    * @param ioc The I/O context.
-   * @param context The TLS context; borrowed, and must outlive the session (see the class
-   *   description on peer verification).
+   * @param context The TLS context; borrowed, must outlive the session and must not be changed after `connect()`
+   *   (see the class description on peer verification).
    * @param host The host.
    * @param port The port.
    * @param options The options.
@@ -41,8 +41,8 @@ public:
   /**
    * @brief Constructs a session with default options except the target and headers.
    * @param ioc The I/O context.
-   * @param context The TLS context; borrowed, and must outlive the session (see the class
-   *   description on peer verification).
+   * @param context The TLS context; borrowed, must outlive the session and must not be changed after `connect()`
+   *   (see the class description on peer verification).
    * @param host The host.
    * @param port The port.
    * @param target The path of the upgrade request.
