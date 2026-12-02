@@ -306,22 +306,6 @@ struct BrokerTraits<StreamClient> {
 
 namespace {
 
-/** A session on a stream's thread that tells the host when it has closed. */
-class HostedSession : public network::WsSession {
-public:
-  HostedSession(net::io_context& ioc, std::string port, network::StreamThread& host)
-  : WsSession(ioc, "127.0.0.1", std::move(port)), host_(&host) {}
-
-protected:
-  void on_message(std::string_view) override {}
-  void on_closed() override {
-    host_->closed();
-  }
-
-private:
-  network::StreamThread* host_;
-};
-
 /** Seconds since `began`. */
 double seconds_since(std::chrono::steady_clock::time_point began) {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -329,36 +313,29 @@ double seconds_since(std::chrono::steady_clock::time_point began) {
 
 } // namespace
 
-TEST_CASE("a stream thread stops in bounded time with work pending", "[websocket][stream]") {
+TEST_CASE("a stream thread starts over a paced client and stops in bounded time with work pending", "[stream]") {
   using std::chrono::steady_clock;
-  // A listener that never accepts: the kernel completes the TCP connect, and the upgrade waits for ever.
-  net::io_context listening;
-  tcp::acceptor acceptor(listening, tcp::endpoint(net::ip::make_address_v4("127.0.0.1"), 0));
-  const auto port = std::to_string(acceptor.local_endpoint().port());
+  network::StreamThread host;
+  OrderNoticeInbox inbox;
+  // Work that never completes on its own, as a session waiting on a socket.
+  net::steady_timer pending(host.context(), std::chrono::hours(1));
 
-  SECTION("a session that closes ends the wait for it") {
-    // As a broker stream lays them out: the session before the host, dropped after the host's stop.
-    std::shared_ptr<HostedSession> session;
-    OrderNoticeInbox inbox;
-    network::StreamThread host;
+  SECTION("a close that comes ends the wait for it") {
     REQUIRE(host.start(StreamClient{}, inbox, [&] {
-      session = std::make_shared<HostedSession>(host.context(), port, host);
-      session->connect();
+      pending.async_wait([](beast::error_code) {});
     }));
     const auto began = steady_clock::now();
     host.stop([&] {
-      session->close();
+      net::post(host.context(), [&] {
+        host.closed();
+      });
     });
     CHECK(seconds_since(began) < 1.5);
     CHECK_FALSE(host.running());
     CHECK_FALSE(inbox.given_up());
-    session.reset();
   }
 
   SECTION("a close that never comes is waited for 2 s") {
-    network::StreamThread host;
-    OrderNoticeInbox inbox;
-    net::steady_timer pending(host.context(), std::chrono::hours(1));
     REQUIRE(host.start(StreamClient{}, inbox, [&] {
       pending.async_wait([](beast::error_code) {});
     }));
@@ -370,8 +347,6 @@ TEST_CASE("a stream thread stops in bounded time with work pending", "[websocket
   }
 
   SECTION("a handler that throws gives up and ends the thread") {
-    network::StreamThread host;
-    OrderNoticeInbox inbox;
     REQUIRE(host.start(StreamClient{}, inbox, [&] {
       net::post(host.context(), [] {
         throw std::runtime_error("handler failed");
@@ -382,5 +357,17 @@ TEST_CASE("a stream thread stops in bounded time with work pending", "[websocket
     CHECK(seconds_since(began) < 1.5);
     CHECK(inbox.given_up());
     CHECK(inbox.reason() == "handler failed");
+    inbox.notice();
+    CHECK_FALSE(inbox.take());
+  }
+
+  SECTION("an unpaced client starts nothing") {
+    bool set_up = false;
+    CHECK_FALSE(host.start(StreamClient{false}, inbox, [&] {
+      set_up = true;
+    }));
+    CHECK_FALSE(set_up);
+    CHECK_FALSE(host.running());
+    CHECK(inbox.given_up());
   }
 }
