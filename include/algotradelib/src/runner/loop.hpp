@@ -370,8 +370,7 @@ struct runner_counts_warmup<
 > : std::true_type {};
 
 /**
- * @brief Detects whether a runner says whether its intraday policy is on (`Runner::intraday_live`), whatever else of
- *   the policy's interface it offers.
+ * @brief Detects whether a runner has `intraday_live()`.
  * @tparam Runner The runner type.
  */
 template <typename Runner, typename = void>
@@ -382,8 +381,8 @@ struct runner_reports_intraday_live<Runner, std::void_t<decltype(std::declval<co
 : std::true_type {};
 
 /**
- * @brief Detects whether a runner offers the intraday policy's interface (`Runner::set_intraday_live`): a
- *   runner of one's own without it runs as one with the policy off.
+ * @brief Detects whether a runner offers the intraday policy's interface (`Runner::set_intraday_live`);
+ *   one without it runs as with the policy off.
  * @tparam Runner The runner type.
  */
 template <typename Runner, typename = void>
@@ -401,8 +400,7 @@ struct runner_has_intraday_policy<
 > : std::true_type {};
 
 /**
- * @brief Detects whether a runner takes a phase with the session it was announced in,
- *   `feed(phase, announced)`, which the intraday policy (`Runner::set_intraday_live`) requires.
+ * @brief Detects whether a runner has `feed(phase, announced)`, which the intraday policy requires.
  * @tparam Runner The runner type.
  */
 template <typename Runner, typename = void>
@@ -1441,12 +1439,8 @@ public:
    */
   LoopReport run(StopSource& stop, std::size_t max_iterations = 0) {
     LoopReport report;
-    // **Under the intraday policy (`Runner::set_intraday_live`), the runner reads this loop's clock and session while
-    // the run lasts**, not only the iteration's start: a poll can run long (a bar read of many pages, a read across
-    // the close) between the account reads and the plan or callback it leads to. Cleared on every way out, so the
-    // runner never calls a loop that has gone; never set otherwise, so a runner without the policy is unchanged.
-    // A runner that says the policy is on but lacks the clocks and sessions it runs on is refused, not run as one with
-    // the policy off.
+    // Under the intraday policy the runner reads this loop's clocks while the run lasts; cleared on every way out. A
+    // runner that turns the policy on without its interface is refused.
     if constexpr (runner_reports_intraday_live<Runner>::value && !runner_has_intraday_policy<Runner>::value) {
       if (runner_->intraday_live()) {
         throw std::logic_error(
@@ -1906,8 +1900,7 @@ private:
       // Watched for the same reason a poll is: `Context::set_calendar` is public, so an `on_phase`
       // handler can revise the calendar and submit in one call, and `settle` runs before this returns.
       const auto watch = watch_phase(iteration);
-      // Under the intraday policy, with the whole session it was sampled in (its date and side of a stated span),
-      // not only the phase: an announcement whose session has ended sends nothing.
+      // Under the intraday policy, with the session the phase was sampled in.
       if constexpr (runner_feeds_announced_session<Runner>::value) {
         if (announced_session_) {
           runner_->feed(iteration.phase_, *announced_session_);
@@ -1945,7 +1938,7 @@ private:
 
   // Records the phase and the send count, for comparison after a call into user code.
   PhaseWatch watch_phase(const IterationReport& iteration) const {
-    // Under the intraday policy the phase is the clock's now (`install_phase`), so the watch is taken at it too.
+    // Under the intraday policy, at the clock's reading now (`install_phase`).
     if (intraday_live()) {
       const auto at = clock_.now();
       return PhaseWatch{at, phase_at(at), runner_->guard().total_sent()};
@@ -2014,9 +2007,7 @@ private:
   // The instant is the iteration's own `at_` throughout, never re-read from the clock, so a poll that
   // took a second does not move the session boundary mid-iteration.
   void install_phase(IterationReport& iteration) {
-    // Under the intraday policy (`Runner::set_intraday_live`), at the clock's reading rather than the iteration's
-    // start: a poll may have crossed into another phase, which the runner's callbacks already read from the same
-    // clock (`Runner::set_session_clock`), so the phase the guard checks, the one announced and theirs agree.
+    // Under the intraday policy, at the clock's reading, which the runner's callbacks read too.
     const bool live = intraday_live();
     const auto at = live ? clock_.now() : iteration.at_;
     iteration.phase_ = phase_at(at);
@@ -2026,8 +2017,7 @@ private:
       phase_ever_known_ = true;
     }
     runner_->context().set_phase(iteration.phase_);
-    // Before any poll can act in it: under the policy the runner drops the last session's kept work here, not at
-    // the announcement after the polls, which would drop this session's own retries.
+    // Under the policy the runner drops the last session's kept work here, before any poll acts.
     announced_session_.reset();
     if (live) {
       auto session = session_at(at);
@@ -2039,7 +2029,7 @@ private:
     }
   }
 
-  // Whether the runner's intraday policy is on; never for a runner without its interface (`runner_has_intraday_policy`).
+  // Whether the runner's intraday policy is on; false for a runner without its interface.
   bool intraday_live() const {
     if constexpr (runner_has_intraday_policy<Runner>::value) {
       return runner_->intraday_live();
@@ -2048,8 +2038,7 @@ private:
     }
   }
 
-  // Gives the runner this loop's wall clock and session clock (`Runner::set_wall_clock`, `Runner::set_session_clock`),
-  // or takes them back; nothing for a runner without the policy's interface.
+  // Gives the runner this loop's clocks, or takes them back; nothing for a runner without the policy's interface.
   void set_runner_clocks(bool give) {
     if constexpr (runner_has_intraday_policy<Runner>::value) {
       if (!give) {
@@ -2071,8 +2060,7 @@ private:
     }
   }
 
-  // The session `at` belongs to: from the calendar's stated hours where the source states them (daylight
-  // saving included, the gap after a day's span told apart from the span), else the window.
+  // The session `at` belongs to: from the calendar's stated hours where the source states them, else the window.
   strategy::MarketSession session_at(std::chrono::system_clock::time_point at) const {
     if constexpr (source_states_calendar_sessions<Source>::value) {
       return strategy::stated_market_session(runner_->context().calendar(), at);
@@ -2809,10 +2797,7 @@ private:
     const auto closing_at = clock_.now();
     runner_->context().set_phase(phase_at(closing_at));
     const auto watch = PhaseWatch{closing_at, phase_at(closing_at), runner_->guard().total_sent()};
-    // **Under the intraday policy the pass is aged at `closing_at`, when it sized its closes**, not when each goes out: the closes were
-    // sized above, before any withdrawal was sent, against the account as verified for this pass, and a slow
-    // withdrawal must not turn a flatten into a bare withdrawal. An account already too old at `closing_at` is
-    // still withheld.
+    // Under the intraday policy the closes are aged at `closing_at`, when they were sized.
     if constexpr (runner_has_intraday_policy<Runner>::value) {
       if (intraday_live()) {
         runner_->set_wall_clock([closing_at]() {
@@ -3328,7 +3313,7 @@ private:
   // loop knows before its first calendar arrives -- and it means a run that starts knowing nothing and
   // then learns the market is open announces that as a change, which is exactly right.
   strategy::MarketPhase announced_{strategy::MarketPhase::UNKNOWN};
-  // The session the last `install_phase` sampled, under the intraday policy: what an announcement is fenced against.
+  // The session the last `install_phase` sampled, under the intraday policy.
   std::optional<strategy::MarketSession> announced_session_;
   // Whether this loop has ever derived a phase that was not `UNKNOWN`, across every `run`.
   bool phase_ever_known_{false};

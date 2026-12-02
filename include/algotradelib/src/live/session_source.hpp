@@ -110,8 +110,7 @@ template <typename Runner>
 struct feeds_warmup
 : feeds_warmup_of<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {};
 
-// Whether `Runner` takes `Event` with the session it began in (`Runner::feed(event, began_in)`), which the intraday
-// policy needs. A runner of one's own forwarding only `feed(event)` is fed as before while the policy is off.
+// Whether `Runner` takes `Event` with the session it began in (`Runner::feed(event, began_in)`).
 template <typename Runner, typename Event, typename = void>
 struct feeds_with_session : std::false_type {};
 
@@ -123,8 +122,7 @@ struct feeds_with_session<
   ))>
 > : std::true_type {};
 
-// Whether `Runner` gives the session the market is in now (`Runner::session_now`), which the intraday policy's bar
-// admission needs.
+// Whether `Runner` gives the session now (`Runner::session_now`).
 template <typename Runner, typename = void>
 struct tells_session_now : std::false_type {};
 
@@ -155,15 +153,10 @@ struct feeds_bars_with_session
  * `Runner::feed_warmup`, so a restart does not act on the history it reads. This does not make the
  * newest bar recent.
  *
- * Under the runner's intraday policy (`Runner::set_intraday_live`), two vetoes on an intraday bar:
- * an instrument's newest that ended after `Runner::observed_at()` (the loop's reading before the
- * poll's requests: a reply received after a bar it carried ended can hold it as it stood when asked)
- * is left unseen for the next read, the bars before it staying history; and a newest bar sends only
- * if it began in the session the market is in when it is delivered, after every instrument was read
- * (`strategy::MarketSession`: phase, market date and, under stated hours, the same side of the day's
- * span's end; in a phase `RiskLimits::permitted_phases_` names; the session from `Runner::session_now`,
- * so never without a session clock), checked for the read and again at each bar's or slice's own
- * delivery.
+ * Under the runner's intraday policy (`Runner::set_intraday_live`), an instrument's newest intraday
+ * bar that ended after `Runner::observed_at()` is left for the next read, and a newest bar sends only
+ * if it began in the session the market is in when it is delivered (`Runner::session_now`, in a phase
+ * `RiskLimits::permitted_phases_` names); otherwise it is history.
  *
  * For a strategy declaring `on_bars`, the same bars are recorded in the same order and each period's
  * bars are delivered together (`Runner::feed` or `feed_warmup` of a `strategy::BarSlice`, one per
@@ -329,10 +322,8 @@ public:
   }
 
   /**
-   * @brief Returns how many intraday bars were fed as history because the runner turned the intraday policy on
-   *   but gives no session now (`Runner::session_now`) or takes no bar with its session
-   *   (`Runner::feed(event, began_in)`): a runner of one's own wrapping `runner::Runner` that does not forward
-   *   them. Nonzero means that wrapper never trades intraday.
+   * @brief Returns how many intraday bars were fed as history because the runner turned the intraday
+   *   policy on without `session_now` or `feed(event, began_in)`.
    * @return The count over the source's life.
    */
   std::size_t bars_without_session_feed() const noexcept {
@@ -529,11 +520,8 @@ public:
   }
 
 private:
-  // Whether an intraday bar may send under the intraday policy: it began in the session the market is in now
-  // (`Runner::session_now`, the loop's clock; without one, never), a `strategy::MarketSession` of the same phase,
-  // market date and, under stated hours, the same side of the day's span's end, and in a phase the guard's
-  // `RiskLimits::permitted_phases_` names (absent: any). A bar of a day or longer may (its decision is meant for the next session). The bar's session
-  // comes from the installed calendar's stated hours where this source states them, else the context's window.
+  // Whether an intraday bar may send under the intraday policy: it began in the session now, in a permitted phase.
+  // A bar of a day or longer always may.
   template <typename Runner>
   bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
     const auto began = session_began_in(runner_instance, event);
@@ -546,12 +534,11 @@ private:
       !session_source_detail::tells_session_now<Runner>::value ||
       !session_source_detail::feeds_bars_with_session<Runner>::value
     ) {
-      // A runner that turns the policy on but cannot say the session now or be told the session a bar began in sends
-      // nothing intraday (fail closed), and is counted, so the wrapper that forwards neither is found.
+      // Without the session now or the session feed, nothing intraday sends; counted.
       ++bars_without_session_feed_;
       return false;
     } else {
-      // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
+      // Without a session clock, nothing intraday sends.
       const auto now = runner_instance.session_now();
       if (!now) {
         return false;
@@ -564,8 +551,7 @@ private:
     }
   }
 
-  // Whether the runner's intraday policy is on, as the runner says (`runner::runner_reports_intraday_live`); never for
-  // a runner that does not say, which is fed as before the policy existed.
+  // Whether the runner says its intraday policy is on; false for a runner that does not say.
   template <typename Runner>
   static bool intraday_live(const Runner& runner_instance) {
     if constexpr (runner::runner_reports_intraday_live<Runner>::value) {
@@ -576,8 +562,7 @@ private:
     }
   }
 
-  // The session an intraday bar began in, from the installed calendar's stated hours where this source states them,
-  // else the context's window; nothing for a day or longer.
+  // The session an intraday bar began in; nothing for a day or longer.
   template <typename Runner>
   static std::optional<strategy::MarketSession> session_began_in(
     const Runner& runner_instance, const strategy::BarEvent& event
@@ -595,7 +580,7 @@ private:
     }
   }
 
-  // Feeds a bar or a slice live, with the session it began in where it has one and the runner takes it.
+  // Feeds a bar or a slice live, with the session it began in where the runner takes it.
   template <typename Runner, typename Event>
   static void feed_live(
     Runner& runner_instance, const Event& event, const std::optional<strategy::MarketSession>& began
@@ -709,12 +694,8 @@ private:
       // (`Runner::feed_warmup`). Otherwise a restart acts on every signal in its history at today's
       // price, which for an event-triggered strategy is a trade nobody decided today.
       //
-      // **Under the intraday policy (`Runner::set_intraday_live`), not a bar that ended during the read.** A reply
-      // cannot hold data from after it was asked for, but it can be received after a bar it holds has ended: KIS
-      // stamps its receipt after its last page, so a read begun at 09:10:58 and received at 09:11:02 carried the
-      // 09:10 bar as it stood two seconds before its end, and the receipt passed it as closed. Such a candidate is
-      // left unseen for the next read, which has it whole, and the bars before it stay history; a candidate that
-      // ended before the read began (the forming row after it already held back) sends as before.
+      // Under the intraday policy, a candidate that ended after the read began may be a partial bar: left for the
+      // next read, and the bars before it stay history.
       if (collected.size() > first) {
         const auto& candidate = collected.back().event_;
         if (
@@ -736,10 +717,7 @@ private:
     std::stable_sort(collected.begin(), collected.end(), [](const Collected& a, const Collected& b) {
       return a.event_.period_end_ < b.event_.period_end_;
     });
-    // **Under the intraday policy, an intraday bar sends only in the session it began in** (`in_this_session`),
-    // checked now, after every instrument was read, against the session the market is in when it is delivered: at
-    // a start before today's first bar the newest is yesterday's or a pre-market one, and a read that crossed the
-    // close returns a bar of a session that has ended. It is history, so nothing decided on it is sent.
+    // Under the intraday policy, a newest bar from another session is history.
     if (intraday_live(runner_instance)) {
       for (auto& item : collected) {
         if (item.newest_ && !in_this_session(runner_instance, item.event_)) {
@@ -826,7 +804,7 @@ private:
           last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
           continue;
         }
-        // Checked again at its own delivery: an earlier bar's callback (a slow withdrawal) can have crossed the close.
+        // Checked again at delivery: an earlier bar's callback can have crossed the close.
         if (intraday_live(runner_instance) && !in_this_session(runner_instance, item.event_)) {
           runner_instance.feed_warmup(item.event_);
           ++bars_fed_as_warmup_;
@@ -834,7 +812,6 @@ private:
           continue;
         }
         runner_instance.context().set_last_price(instrument, item.event_.bar_.close_);
-        // Under the policy the pass carries the session the bar began in: its sends are fenced against it.
         const auto began =
           intraday_live(runner_instance) ? session_began_in(runner_instance, item.event_) : std::nullopt;
         feed_live(runner_instance, item.event_, began);
@@ -853,7 +830,7 @@ private:
       // bar is (`BarSlice::find`); a runner offering an overload for a mutable slice must not be handed this one.
       const auto slice = bucket.take_first();
       delivered_through_ = slice.period_end_;
-      // Checked again at its own delivery, as a single bar is: an earlier slice's callback can have crossed the close.
+      // Checked again at delivery, as a single bar is.
       const bool ended = !history && intraday_live(runner_instance) && !slice.bars_.empty() &&
         !in_this_session(runner_instance, slice.bars_.front());
       if (ended) {

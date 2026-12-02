@@ -130,8 +130,7 @@ class PortfolioAccess {
     return context.prices_.insert_or_assign(id, price).first->second;
   }
 
-  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order; with
-  // `keep_later` false, in place of it, which is dropped.
+  // Puts requests taken out earlier back in front of what is queued now, or with `keep_later` false in its place.
   template <typename Ctx, typename Queue>
   static void restore_queued(Ctx& context, Queue earlier, bool keep_later) {
     if (keep_later) {

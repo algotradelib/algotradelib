@@ -458,9 +458,8 @@ public:
    * It applies to every plan that would cancel something, and to placement-only plans while
    * `require_known_portfolio` is on. It takes no hold on the guard. Age is that of the holdings,
    * measured against the later of `observed_at()` and `Context::now()`; under the intraday policy
-   * (`set_intraday_live`), that of the older of the holdings and the stamped working-order listing,
-   * measured when the plan is made, against the later of those and the clock `set_wall_clock` gave.
-   * `PollingLoop` sets it from its own configuration, and under the policy its clock while it runs.
+   * (`set_intraday_live`), that of the older of the holdings and the working-order listing, measured
+   * when the plan is made.
    *
    * @param age The maximum age, or `std::nullopt` for no limit.
    */
@@ -490,50 +489,19 @@ public:
   }
 
   /**
-   * @brief Turns on the policy for a strategy trading intraday bars; off by default, which is the
-   *   behaviour of a runner before it existed.
+   * @brief Turns on the policy for a strategy trading intraday bars; off by default.
    *
-   * On, a decision belongs to its market session and to the account as it is when the decision is
-   * planned:
-   * - a decision refused for the phase (by the guard, or an exit let out of session that the broker
-   *   or binding refused) is counted and not kept for a later phase;
-   * - when the session changes (`note_session`, or the session clock at a callback or a release,
-   *   `set_session_clock`), every kept target, kept intent and target waiting on a stop's withdrawal
-   *   is dropped, whatever it was kept for and whatever hold is in force (the orders this runner owes,
-   *   its reservations and its pending withdrawals are not touched); so a flatten deferred behind its
-   *   stop's withdrawal across the close does not go out in the next session;
-   * - each callback and release decides, and the guard checks, under the phase now (the session
-   *   clock's); the pass has one session, its event's where it has one (the session a bar began in,
-   *   the phase announced), else the session when it began, and each placement and each withdrawal
-   *   it asks for is compared with it immediately before the executor is asked: one whose session
-   *   has ended is not sent and not kept, nor is what is left of the pass;
-   * - a plan is withheld while the holdings or the stamped working-order listing are older than
-   *   `set_maximum_portfolio_age` at the clock `set_wall_clock` gives; a withheld target is retained,
-   *   a kept intent released into the pass goes back as it was kept, and a new intent is kept only
-   *   when the account was fresh at its decision and time alone made it stale; nothing kept is
-   *   released while the account is that old;
-   * - `live::SessionSource` feeds an intraday bar live only if it ended before the poll's requests
-   *   and began in the session the market is in when it is delivered.
-   * Within a session, sends kept for the broker's rate limit, an unreachable broker or stale holdings
-   * are retried as before. `PollingLoop` gives the clocks while it runs.
+   * On:
+   * - each placement and withdrawal is sent only if the market is still in the session its pass was
+   *   decided in (`batch_session`), checked just before the executor is asked;
+   * - kept targets and intents are dropped when the session changes, not carried into the next one;
+   * - a plan is withheld while the holdings or the working-order listing are older than
+   *   `set_maximum_portfolio_age` at `set_wall_clock`'s reading.
    *
-   * What the fence does not cover: an instruction whose dispatch has begun (its journal line, the
-   * binding's own preparation, the request) may reach the broker after the session ends; a withdrawal
-   * already forwarded can succeed while its replacement is fenced; an old run's cleanup, a stop's
-   * closing pass and `on_stop`'s parting pass are not session decisions and are not fenced (`stop`
-   * called inside a callback suspends the callback's fence and settles what it queued before with
-   * `on_stop`'s, unless its session has already ended); an executor that calls back into the runner
-   * during a send moves the session mid-pass, and the rest of the pass is planned under the phase
-   * that call found. A caller that must not send after the close refuses in the session it binds.
-   *
-   * A runner of one's own without `intraday_live` runs as this one does with the policy off. One
-   * wrapping this one and turning the policy on forwards the rest of it: the session feeds,
-   * `feed(event, began_in)` and `feed(phase, announced)`, `session_now`, `set_wall_clock`,
-   * `set_session_clock` and `note_session`. Without them `live::SessionSource` feeds no intraday bar
-   * live that it cannot admit by session (`bars_without_session_feed` counts them) and
-   * `PollingLoop::run` refuses to start. A feed called from inside a callback settles only what it
-   * queued itself: what the callback queued before is set aside and sent, or not, with the
-   * callback's own pass, and what a feed left by an exception queued is dropped.
+   * `PollingLoop` gives the clocks while it runs. Not checked: a send already passed to the executor,
+   * an old run's cleanup, a stop's closing pass and `on_stop`'s pass. A runner wrapping this one and
+   * turning the policy on forwards `feed(event, began_in)`, `feed(phase, announced)`, `session_now`,
+   * `set_wall_clock`, `set_session_clock` and `note_session`.
    *
    * @param on Whether to turn it on.
    */
@@ -551,14 +519,8 @@ public:
   }
 
   /**
-   * @brief Reports the market session the next callbacks act in (`strategy::MarketSession`).
-   *
-   * `PollingLoop` calls it each time it installs the phase, before any poll of the iteration. Under
-   * the intraday policy, a session other than the last one reported drops what `set_intraday_live`
-   * names, so a decision of one session is never released in another, even when the loop never saw
-   * the phase between them (a process suspended overnight, an open followed by the next day's
-   * open). The first report only records the session. Otherwise it records only.
-   *
+   * @brief Reports the market session the next callbacks act in; under the intraday policy a session
+   *   other than the last one reported drops what was kept for a later phase.
    * @param session The session (`strategy::stated_market_session` or `strategy::window_market_session`).
    */
   void note_session(const strategy::MarketSession& session) {
@@ -571,14 +533,8 @@ public:
   }
 
   /**
-   * @brief Sets the clock the intraday policy ages a plan's account against (`set_intraday_live`).
-   *
-   * `set_observed_at` is read once per iteration, before the polls; a poll that runs long can then
-   * plan against an account older than `set_maximum_portfolio_age` allows. Set the age above the
-   * longest read a poll takes, or every plan made after such a read is withheld. Unused while the
-   * policy is off. `PollingLoop::run` sets its own clock while it runs under the policy and clears
-   * it when it returns.
-   *
+   * @brief Sets the clock the intraday policy ages a plan's account against; unused with the policy off.
+   *   `PollingLoop::run` sets it while it runs.
    * @param clock Returns the current wall-clock instant; empty for none.
    */
   void set_wall_clock(std::function<std::chrono::system_clock::time_point()> clock) {
@@ -586,11 +542,8 @@ public:
   }
 
   /**
-   * @brief Sets the lookup of the market session now, read under the intraday policy at each
-   *   callback and release (`set_intraday_live`).
-   *
-   * `PollingLoop::run` sets it while it runs under the policy and clears it when it returns.
-   *
+   * @brief Sets the lookup of the market session now, read under the intraday policy;
+   *   `PollingLoop::run` sets it while it runs.
    * @param clock Returns the session at this instant; empty for none.
    */
   void set_session_clock(std::function<strategy::MarketSession()> clock) {
@@ -609,11 +562,9 @@ public:
   }
 
   /**
-   * @brief Returns the market session the pass being settled was decided in, under the intraday policy: what each of
-   *   its sends is compared with before the executor is asked (`set_intraday_live`). An executor reads it during a
-   *   send to check the session again after its own reads.
-   * @return The session, or nothing outside a pass, without the policy, and in `stop`'s pass; a closing pass or an
-   *   old run's cleanup run from inside a callback sees the callback's.
+   * @brief Returns the session the pass being settled was decided in, under the intraday policy; an
+   *   executor can compare it with `session_now` after its own reads.
+   * @return The session, or nothing outside a pass, with the policy off, and in `stop`'s pass.
    */
   const std::optional<strategy::MarketSession>& batch_session() const noexcept {
     return batch_session_;
@@ -1637,9 +1588,7 @@ public:
     for (const auto& queued : context_.queued()) {
       forget_retained(instruction_instrument(queued));
     }
-    // **Nor while the account is older than the age allows.** A released intent the age then withholds is not
-    // kept again, so a protective stop refused overnight would be lost to one slow poll at the open; kept here, it
-    // goes out at the first fresh retry, under the holding and resting-stop checks below.
+    // Nor while the account is older than the age allows, so an intent the age withholds is not lost.
     if (
       (retained_targets_.empty() && kept_intents_.empty()) ||
       context_.portfolio().as_of_ == std::chrono::system_clock::time_point{} ||
@@ -1690,8 +1639,7 @@ public:
           ++kept_intents_dropped_;
           continue;
         }
-        // Under the intraday policy the intent is kept beside its instruction, so a plan the account's age withholds
-        // puts it back as it was kept; otherwise it is moved, as before the policy.
+        // Under the intraday policy the intent is also kept, to go back as it was if the plan is withheld.
         if (intraday_live_) {
           context_.submit(entry.intent_);
           released_intents.push_back(std::move(entry));
@@ -1704,9 +1652,7 @@ public:
     if (!released) {
       return Report{};
     }
-    // **The released intents are the last instructions of this pass, in order**, so a plan withheld because the
-    // account aged during the pass (a released target's withdrawal can take long) puts its intent back as it was
-    // kept (`keep_withheld_intent`), not drop it: an intent the age withholds is otherwise not kept again.
+    // Last in the pass, so a plan withheld for the account's age puts its intent back (`keep_withheld_intent`).
     releasing_intents_ = std::move(released_intents);
     struct ForgetReleased {
       std::vector<KeptIntent>* releasing_;
@@ -2040,12 +1986,10 @@ public:
   }
 
   /**
-   * @brief Feeds one bar under the intraday policy (`set_intraday_live`), as `feed(const strategy::BarEvent&)`
-   *   does, with the session it began in: every send of the pass is compared with that session immediately before
-   *   the executor is asked, so a bar whose session ends while it is decided sends nothing.
+   * @brief Feeds one bar with the session it began in: under the intraday policy, nothing the pass
+   *   decides is sent once that session has ended.
    * @param event The bar.
-   * @param began_in The session the bar began in (`strategy::stated_market_session` or
-   *   `strategy::window_market_session` at its start).
+   * @param began_in The session the bar began in.
    * @return The pass's report.
    */
   Report feed(const strategy::BarEvent& event, const strategy::MarketSession& began_in) {
@@ -2067,7 +2011,6 @@ public:
   }
 
 private:
-  // `feed(const strategy::BarEvent&)`'s pass, inside the batch its caller opened.
   Report feed_bar(const strategy::BarEvent& event) {
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
@@ -2266,11 +2209,10 @@ public:
   }
 
   /**
-   * @brief Feeds a market phase change announced in `announced`, under the intraday policy
-   *   (`set_intraday_live`): what `on_phase` asks for is sent only while the market is still in that
-   *   session. Otherwise as `feed(strategy::MarketPhase)`.
+   * @brief Feeds a market phase change with the session it was announced in: under the intraday
+   *   policy, nothing `on_phase` asks for is sent once that session has ended.
    * @param phase The new phase.
-   * @param announced The session the phase was sampled in, its date and side of a stated span included.
+   * @param announced The session the phase was sampled in.
    * @return The pass's report.
    */
   Report feed(strategy::MarketPhase phase, const strategy::MarketSession& announced) {
@@ -2280,9 +2222,6 @@ public:
 private:
   Report feed_phase(strategy::MarketPhase phase, const strategy::MarketSession* announced) {
     context_.set_phase(phase);
-    // Under the intraday policy the batch is the announced phase's (the session it was sampled in where the caller
-    // gives one): an announcement the market has already left never matches the clock, so nothing it asks for is
-    // sent; the context shows the phase now.
     const auto batch = begin_batch(announced);
     if (batch_session_) {
       batch_session_->phase_ = phase;
@@ -2358,8 +2297,7 @@ private:
     pass_rows_ = rows ? &*rows : nullptr;
     auto instructions = context_.drain();
     kept_this_pass_.clear();
-    // Under the intraday policy, a batch whose session ended before it is sent (a callback or a read that crossed
-    // the close) is discarded whole: decided in one session, it is not sent or kept in the next.
+    // A batch whose session has ended is discarded whole.
     if (batch_crossed()) {
       instructions.clear();
     }
@@ -2416,13 +2354,10 @@ private:
     // Serialized: the instruments a plan in this pass places on, so a second plan for one of them is
     // withheld before its withdrawals go out (`serial_hold`).
     std::vector<InstrumentId> claimed;
-    // Order intents withheld for the account and kept for a fresh read, appended once the planning is over: a
-    // later instruction in this pass forgets what is kept on its instrument (`forget_retained`), and two intents
-    // of one pass on one instrument (a stop and a take-profit) are both kept, as a phase refusal keeps them.
+    // Intents withheld for the account, kept once planning is over.
     std::vector<KeptIntent> kept_after_pass;
 
     for (const auto& instruction : instructions) {
-      // And what is left of it, once a withdrawal it sent took the session past its end.
       if (batch_crossed()) {
         break;
       }
@@ -2734,7 +2669,6 @@ private:
       // which `cancel_all` and every other instruction built from it restate -- and the report all
       // name the venue the broker was asked for, not the blank the strategy left.
       order.venue_ = requested_route(order.venue_);
-      // Checked again immediately before it goes: the preparation above (a sellable inquiry) can take long.
       if (batch_crossed()) {
         break;
       }
@@ -5310,13 +5244,8 @@ private:
     kept_intents_.push_back(KeptIntent{*intent, *held, after});
   }
 
-  // Keeps, into `into`, an order intent whose plan is withheld for the account; whether it did. One that
-  // `retry_retained_targets` released into this pass (the pass's last instructions, in order, `releasing_intents_`)
-  // goes back as it was kept, its holding and its wait for the broker, whatever the reason. A fresh one withheld as
-  // `PORTFOLIO_STALE` is kept against the holding now, as a phase refusal keeps it, so it goes out after a fresh read
-  // under the same checks (`retry_retained_targets`): a read that outlasts the age must not lose a protective stop.
-  // An account never read gives no holding to keep it against, and one read out of order is dropped as before.
-  // Nothing is kept under a hold that discards kept work, as `retain_withheld` keeps nothing then.
+  // Keeps an intent whose plan is withheld for the account: a released one as it was kept, a fresh one only when
+  // time alone made the account stale; whether it did.
   struct KeptIntent;
   bool keep_withheld_intent(
     const Instruction<Tag>& instruction, const std::vector<Instruction<Tag>>& instructions, WithheldPlanReason reason,
@@ -5337,8 +5266,6 @@ private:
         return true;
       }
     }
-    // A new intent only when the account was fresh at its decision and time alone made it stale: an account
-    // already stale, never read or read out of order gives nothing to replay.
     if (reason != WithheldPlanReason::PORTFOLIO_STALE || account_too_old_at(freshness_instant())) {
       return false;
     }
@@ -5451,15 +5378,13 @@ private:
     return observed_at_ > context_.now() ? observed_at_ : context_.now();
   }
 
-  // Whether the account is older than `set_maximum_portfolio_age` allows at `planning_instant()`: aged by the older
-  // of the holdings and the listing, since a plan sizes and withdraws against both, and a listing read before slow
-  // holdings can be past the age while the holdings are not. False with no limit.
+  // Whether the account is older than the age allows at `planning_instant()`.
   bool account_too_old() const {
     return account_too_old_at(planning_instant());
   }
 
   // Whether the account is older than the age allows at `at`: under the intraday policy, by the older of the
-  // holdings and the stamped listing; otherwise by the holdings alone, as before the policy existed.
+  // holdings and the listing; otherwise by the holdings.
   bool account_too_old_at(std::chrono::system_clock::time_point at) const {
     const auto& portfolio = context_.portfolio();
     const bool listing_older = intraday_live_ && portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
@@ -5468,10 +5393,8 @@ private:
     return maximum_portfolio_age_ && at - read_at > *maximum_portfolio_age_;
   }
 
-  // The batch a callback or a release opened (`begin_batch`): restores the session of the batch around it, if any,
-  // when it ends, so no batch's session outlives it, and puts back in front of the queue what that batch had queued
-  // and this one set aside. A nested batch left by an exception drops what it queued itself and left unsettled: it
-  // was decided in its own session, and the enclosing batch's pass must not send it under the enclosing session.
+  // Restores the enclosing batch's session and queue when a batch ends; a nested batch left by an exception drops
+  // what it queued.
   struct BatchScope {
     std::optional<strategy::MarketSession>* slot_;
     std::optional<strategy::MarketSession> previous_;
@@ -5504,15 +5427,8 @@ private:
     }
   };
 
-  // Under the intraday policy, opens a batch: the session now is recorded (`note_session`, which drops the last
-  // session's kept work) before the callback or release extracts any, the context takes its phase, so the callback
-  // decides and the guard checks under the phase now, and the batch's own session is the event's where it has one
-  // (the session a bar began in, the phase announced), else the session now. Every send of the batch is fenced
-  // against it (`batch_crossed`). Otherwise opens no session.
-  //
-  // Opened inside a batch that has a session (a callback feeding the runner again), it sets aside what the enclosing
-  // batch has queued, so this batch's pass neither sends it under this batch's session nor discards it with this
-  // batch: it goes back in front of the queue when this batch ends, for the enclosing batch's own pass.
+  // Under the intraday policy, opens a batch whose session is the event's, else the session now; a batch nested in
+  // another sets the enclosing queue aside until it ends.
   [[nodiscard]] BatchScope begin_batch(const strategy::MarketSession* of_event = nullptr) {
     BatchScope scope(&batch_session_, batch_session_);
     if (batch_session_) {
@@ -5530,10 +5446,7 @@ private:
     return scope;
   }
 
-  // A stop is not a session decision. Called inside a callback whose batch has a session, it suspends that batch for
-  // `on_stop` and its pass and restores it on return, so the shutdown withdrawals go out; what the callback queued
-  // before is discarded if its session has already ended, as the rest of a crossed batch is, else settled with
-  // `on_stop`'s. Outside a batch, nothing changes.
+  // Suspends the enclosing batch for `on_stop` and its pass; what a crossed batch queued is discarded.
   [[nodiscard]] BatchScope suspend_batch() {
     if (batch_crossed()) {
       static_cast<void>(context_.drain());
@@ -5543,15 +5456,12 @@ private:
     return scope;
   }
 
-  // Whether the session has changed since the current batch began (a slow withdrawal or read crossed the close):
-  // what is left of the batch is then discarded. Never for a stop's closing pass.
+  // Whether the session has changed since the current batch began; never in a closing pass.
   bool batch_crossed() const {
     return !closing_pass_ && batch_session_ && session_clock_ && session_clock_() != *batch_session_;
   }
 
-  // Returns the instant a plan's holdings are aged against: the freshness instant, or the wall clock's
-  // reading when that is later. The loop reads its clock once per iteration, and a poll between that
-  // reading and this plan (a bar read of many pages) would otherwise not count.
+  // The instant a plan's account is aged against: the freshness instant, or the wall clock when later.
   std::chrono::system_clock::time_point planning_instant() const {
     const auto at = freshness_instant();
     if (!intraday_live_ || !wall_clock_) {
@@ -5599,8 +5509,7 @@ private:
     return {};
   }
 
-  // `fenced`: a withdrawal of a batch, compared with the batch's session immediately before the executor is asked
-  // (an old run's cleanup is not).
+  // `fenced`: checked against the batch's session (an old run's cleanup is not).
   void send_cancel(const OrderRef<Tag>& ref, Report& report, bool fenced = false) {
     // Gated like a placement, and in the same order. A cancellation is the one instruction that
     // cannot make an unresolved *position* worse, which is why the ledger does not gate it -- but it
@@ -5655,9 +5564,7 @@ private:
       report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
       return;
     }
-    // Under the intraday policy, after the row is resolved: a withdrawal of a batch whose session has ended (an
-    // earlier withdrawal of the same plan, or resolving this one in a long book, took long) is not sent; it is
-    // reported as not sendable, as a local failure's is.
+    // After the row is resolved: not sent once the batch's session has ended.
     if (fenced && batch_crossed()) {
       ++instructions_unavailable_;
       report.unavailable_cancel_.push_back(ref);
@@ -5953,19 +5860,13 @@ private:
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
   // The last wall-clock instant a driving loop reported; see `set_observed_at`.
   std::chrono::system_clock::time_point observed_at_{};
-  // Whether the intraday policy is on (`set_intraday_live`).
   bool intraday_live_{false};
-  // The session lookup the policy reads at callbacks and releases (`set_session_clock`); empty without one.
   std::function<strategy::MarketSession()> session_clock_;
-  // The session the current batch began in, under the policy (`begin_batch`); empty otherwise.
   std::optional<strategy::MarketSession> batch_session_;
-  // True only inside `settle_closing`, whose stop is not discarded at a session change.
   bool closing_pass_{false};
-  // Whether a decision is kept from one phase into the next (off under the intraday policy).
   bool keep_for_phase_{true};
-  // The session last reported (`note_session`), or none yet.
+  // The session last reported (`note_session`).
   std::optional<strategy::MarketSession> session_;
-  // The clock a plan's holdings are also aged against (`set_wall_clock`); empty without one.
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
   // Whether the caller stated this runner may act with no snapshot at all; see the setter.
   bool allow_absent_portfolio_{false};
@@ -6150,7 +6051,7 @@ private:
     std::optional<std::chrono::system_clock::time_point> after_;
   };
   std::vector<KeptIntent> kept_intents_;
-  // The kept intents `retry_retained_targets` released into the pass in progress, in order; empty otherwise.
+  // The intents `retry_retained_targets` released into the pass in progress.
   std::vector<KeptIntent> releasing_intents_;
   std::size_t kept_intents_dropped_{0};
   // The instructions kept for the phase in the current pass, so each is kept once.

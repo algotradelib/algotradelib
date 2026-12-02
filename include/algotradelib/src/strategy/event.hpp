@@ -314,12 +314,8 @@ inline MarketPhase stated_session_phase(const TradingCalendar& calendar, std::ch
 }
 
 /**
- * @brief Which market session an instant belongs to: its phase, its market date and, under stated session hours,
- *   whether it lies after a day's stated span and before the next day's (a gap that is `POST_CLOSE`, as the span's
- *   own after-hours part is).
- *
- * Two instants of one session compare equal; an instant of another day, of another phase, or of the gap after a
- * span against the span itself, does not.
+ * @brief Which market session an instant belongs to: its phase, its market date and, under stated
+ *   session hours, whether it lies in the gap after a day's span. Two instants of one session compare equal.
  */
 struct MarketSession {
   /** @brief The phase. */
@@ -352,11 +348,6 @@ inline bool operator!=(const MarketSession& a, const MarketSession& b) {
 
 /**
  * @brief Returns the session an instant belongs to, from the session hours filled in a calendar.
- *
- * The phase is `stated_session_phase`'s. The date is that of the day with hours whose span (as `stated_session_phase`
- * reads it) began last at or before `now`, whatever the date is in any fixed offset, daylight saving included; after
- * that span's end, until the next span begins, the instant is between spans.
- *
  * @param calendar The calendar.
  * @param now The instant.
  * @return The session; no date before the first span the calendar states.
