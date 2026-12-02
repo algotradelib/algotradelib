@@ -881,6 +881,44 @@ TEST_CASE("A KIS credential file is demo unless its demo key says false", "[brok
   }
 }
 
+TEST_CASE(
+  "KIS's order stream knows a notice by its prefix and stays inert without an HTS ID", "[broker][kis][stream]"
+) {
+  using kis::KisFrame;
+  const auto reply = [](const char* tr_id, const char* result, const char* code) {
+    return std::string(R"({"header":{"tr_id":")") + tr_id + R"("},"body":{"rt_cd":")" + result + R"(","msg_cd":")" +
+      code + R"("}})";
+  };
+  CHECK(kis::classify_frame("1|H0STCNI9|001|encrypted", "H0STCNI9") == KisFrame::NOTICE);
+  CHECK(kis::classify_frame("0|H0STCNT0|001|005930^093015", "H0STCNI9") == KisFrame::OTHER);
+  CHECK(kis::classify_frame(R"({"header":{"tr_id":"PINGPONG"}})", "H0STCNI9") == KisFrame::PINGPONG);
+  CHECK(kis::classify_frame(reply("H0STCNI9", "0", "OPSP0000"), "H0STCNI9") == KisFrame::SUBSCRIBED);
+  CHECK(kis::classify_frame(reply("(null)", "9", "OPSP0017"), "H0STCNI9") == KisFrame::BAD_HTS_ID);
+  CHECK(kis::classify_frame(reply("(null)", "9", "OPSP8996"), "H0STCNI9") == KisFrame::KEY_IN_USE);
+  CHECK(kis::classify_frame(reply("H0STCNI9", "1", "OPSP0011"), "H0STCNI9") == KisFrame::REFUSED);
+  CHECK(kis::classify_frame("not json", "H0STCNI9") == KisFrame::OTHER);
+
+  kis::KisConfig config;
+  config.from_json_text(R"({"app_key":"k","app_secret":"s","hts_id":"HTSID01"})", "text");
+  CHECK(config.hts_id_ == "HTSID01");
+  CHECK_FALSE(refusal_of([&] {
+    config.from_json_text(R"({"app_key":"k","app_secret":"s","hts_id":1})", "text");
+  }).empty());
+
+  // Without an HTS ID: gives up at start, no thread, and no approval-key request.
+  config.hts_id_.clear();
+  ssl::context context(ssl::context::tls_client);
+  static_assert(
+    std::is_same_v<order_stream_t<BlockingSession<kis::KisBlockingClient>>, kis::KisOrderStream<kis::KisBlockingClient>>
+  );
+  kis::KisOrderStream<kis::KisBlockingClient> stream(
+    context, std::make_shared<kis::KisBlockingClient>(context, config), kis::KisAccount{}
+  );
+  stream.start();
+  stream.prepare();
+  CHECK(stream.inbox().given_up());
+}
+
 TEST_CASE("A KIS credential file also selects the account", "[broker][kis][config][json]") {
   const TempCredentialFile full(
     "kis-account", R"({"app_key":"k","app_secret":"s","account_number":"12345678","account_product_code":"22"})"

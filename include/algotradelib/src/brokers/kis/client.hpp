@@ -4536,6 +4536,14 @@ public:
   }
 
   /**
+   * @brief Returns the credentials and environment the client was built with.
+   * @return The config; it holds the app secret, so do not log it.
+   */
+  const KisConfig& config() const noexcept {
+    return client_->config_;
+  }
+
+  /**
    * @brief Returns the access token; see `KisClient::token`.
    * @return The token, empty until a request has obtained one.
    */

@@ -8,6 +8,7 @@
 #define ATL_BROKER_ADAPTER_PRESENT 1
 
 #include "./client.hpp"
+#include "./stream.hpp"
 
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
@@ -678,6 +679,9 @@ struct BrokerTraits<kis::KisBlockingClient> : kis::traits_detail::Normalizers, k
 
   /** @brief The working-order result type. */
   using WorkingOrdersResult = kis::KisOpenOrderPage;
+
+  /** @brief The order-notice stream; inert without an HTS ID (`kis::KisOrderStream`). */
+  using OrderStream = kis::KisOrderStream<kis::KisBlockingClient>;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = kis::Broker::name;

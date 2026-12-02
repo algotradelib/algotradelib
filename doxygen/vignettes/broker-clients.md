@@ -91,7 +91,7 @@ call KIS (not the offline `example-kis-place-order`), or
 `ATL_CREDENTIALS_DIR`, which `example-portable-*` and `example-strategy-live` also read. They then read
 `DIR/kis/demo.json`, or `DIR/kis/real.json` when `KIS_DEMO=0`, with `KisConfig::from_json` and
 `KisAccount::from_json` (`app_key`, `app_secret`, `account_number`, `account_product_code`,
-`demo`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
+`demo`, and optionally `hts_id`, the HTS ID that KIS's order stream subscribes with; `from_env` reads it from `KIS_HTS_ID`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
 stops the program rather than falling back to the environment. Keep the files `chmod 600`.
 
 A KIS demo host refuses reference data (`CTPF1002R`) and the holiday calendar (`CTCA0903R`) with
