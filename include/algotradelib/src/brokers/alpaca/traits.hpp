@@ -19,6 +19,11 @@
 #include <vector>
 
 namespace algotradelib {
+namespace alpaca {
+
+class AlpacaOrderStream;
+
+} // namespace alpaca
 
 /**
  * @brief The `BrokerSession` adapter for `alpaca::AlpacaBlockingClient`.
@@ -57,6 +62,9 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
 
   /** @brief The open orders, before normalizing. */
   using WorkingOrdersResult = alpaca::AlpacaOpenOrders;
+
+  /** @brief The order stream, `trade_updates` (`stream.hpp`). */
+  using OrderStream = alpaca::AlpacaOrderStream;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = alpaca::Broker::name;
@@ -449,3 +457,6 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
 };
 
 } // namespace algotradelib
+
+// After the specialization, which the stream's start() instantiates.
+#include "./stream.hpp"
