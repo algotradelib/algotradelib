@@ -32,6 +32,7 @@ namespace algotradelib {
  * | `buying_power`, `sellable_quantity`, `commissions`, `working_orders` and `normalize_working_orders`, `instrument`, `calendar` and `validate_calendar`, `price_limits`, `trades`, `prices`, `depth`, `order_by_id`, `accounts` with `selector_of`, `display_of` and `type_of` (each taking a listing row) | where the capability that gates it is claimed |
  * | `display_of(const Account&)`, the account's number | where `has_account_discovery` is not claimed and `resolve_account` is used |
  * | `no_account()`, an `Account` for a session that reads market data only | optional: only where every account path refuses that value before I/O |
+ * | `OrderStream`, the broker's order-notice stream (`core/order_stream.hpp`) | optional: without it, `order_stream_t` is `NoStream` |
  *
  * A blocking client (`blocking = true`) returns each result; an asynchronous one takes a
  * completion handler as its last argument. A market-data vendor can inherit `DataOnlyTraits<Tag>`,

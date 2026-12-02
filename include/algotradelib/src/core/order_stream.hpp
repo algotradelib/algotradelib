@@ -1,0 +1,155 @@
+#pragma once
+
+#include <mutex>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace algotradelib {
+
+/**
+ * @brief What a broker's order stream tells the live loop: only that it should read the account now.
+ *
+ * A notice carries nothing else. The stream's thread calls `notice`, `resync`, `ready` and `gave_up`; the loop's
+ * thread calls `pending` and `take`. Every call is thread-safe.
+ */
+class OrderNoticeInbox {
+public:
+  /** @brief Records that an order notice arrived. */
+  void notice() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pending_ = true;
+  }
+
+  /** @brief Records a subscription restored after a loss; notices may have been missed, so it counts as one. */
+  void resync() {
+    notice();
+  }
+
+  /**
+   * @brief Records whether the subscription is confirmed now.
+   * @param confirmed `true` once confirmed, `false` once lost.
+   */
+  void ready(bool confirmed) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ready_ = confirmed;
+  }
+
+  /**
+   * @brief Records that the stream stopped for the rest of the run; polling goes on as without a stream.
+   * @param reason Why, for a diagnostic (never a secret or a frame).
+   */
+  void gave_up(std::string reason) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ready_ = false;
+    if (!given_up_) {
+      given_up_ = true;
+      reason_ = std::move(reason);
+    }
+  }
+
+  /**
+   * @brief Returns whether a notice arrived since the last `take`.
+   * @return `true` if one did.
+   */
+  bool pending() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pending_;
+  }
+
+  /**
+   * @brief Clears the pending notice.
+   * @return Whether one was pending.
+   */
+  bool take() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool was = pending_;
+    pending_ = false;
+    return was;
+  }
+
+  /**
+   * @brief Returns whether the subscription is confirmed.
+   * @return `true` while confirmed.
+   */
+  bool is_ready() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return ready_;
+  }
+
+  /**
+   * @brief Returns whether the stream gave up for the run.
+   * @return `true` once `gave_up` was called.
+   */
+  bool given_up() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return given_up_;
+  }
+
+  /**
+   * @brief Returns the first reason given to `gave_up`.
+   * @return The reason, or empty.
+   */
+  std::string reason() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return reason_;
+  }
+
+private:
+  mutable std::mutex mutex_;
+  bool pending_{false};
+  bool ready_{false};
+  bool given_up_{false};
+  std::string reason_;
+};
+
+/**
+ * @brief The order stream of a broker without one: a `live::SessionSource` over it polls exactly as before.
+ *
+ * Its constructor takes and ignores the arguments a stream type is constructed with.
+ */
+struct NoStream {
+  /**
+   * @brief Constructs nothing.
+   * @tparam Args Whatever a stream type is constructed with.
+   */
+  template <typename... Args>
+  explicit NoStream(const Args&...) noexcept {}
+};
+
+namespace order_stream_detail {
+
+template <typename Session, typename = void>
+struct Of {
+  using type = NoStream;
+};
+
+template <typename Session>
+struct Of<Session, std::void_t<typename Session::Traits::OrderStream>> {
+  using type = typename Session::Traits::OrderStream;
+};
+
+} // namespace order_stream_detail
+
+/**
+ * @brief The order stream type of a session's broker: `Session::Traits::OrderStream` where both exist, else
+ *   `NoStream`.
+ *
+ * A stream type `S` is constructed as `S(ssl::context&, std::shared_ptr<Client>, const Account&)` and provides
+ * `start()` (refusing a client without a rate-limit budget), `stop()` (also from its destructor), `inbox()`,
+ * `prepare()` (on the loop's thread, between REST calls; it reads what the stream needs from the client and never
+ * waits), and `static constexpr settle`, the broker's REST lag after a notice (at least 1 s).
+ *
+ * @tparam Session The trading session.
+ */
+template <typename Session>
+using order_stream_t = typename order_stream_detail::Of<Session>::type;
+
+/**
+ * @brief `true` for a stream type, `false` for `NoStream`.
+ * @tparam Stream The type.
+ */
+template <typename Stream>
+constexpr bool is_order_stream = !std::is_same_v<Stream, NoStream>;
+
+} // namespace algotradelib
