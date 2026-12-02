@@ -2987,6 +2987,10 @@ public:
     return was;
   }
 
+  bool order_stream_given_up() const {
+    return false;
+  }
+
   std::chrono::nanoseconds order_notice_settle() const {
     return 1s;
   }

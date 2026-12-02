@@ -333,6 +333,15 @@ public:
   }
 
   /**
+   * @brief Returns whether the stream gave up for the run (with an order stream only).
+   * @return `true` once it did.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  bool order_stream_given_up() const {
+    return this->stream_->inbox().given_up();
+  }
+
+  /**
    * @brief Returns how long after a notice the broker's REST reads show it (`Stream::settle`; with a stream only).
    * @return The delay.
    */
@@ -615,6 +624,9 @@ private:
       if (!this->stream_started_) {
         this->stream_started_ = true;
         this->stream_->start();
+        if (this->stream_->inbox().given_up()) {
+          return;
+        }
       }
       this->stream_->prepare();
     } catch (const std::exception& error) {

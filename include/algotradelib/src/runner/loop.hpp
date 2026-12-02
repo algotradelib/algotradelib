@@ -320,10 +320,10 @@ struct source_reports_buying_power<Source, std::void_t<decltype(Source::reports_
 
 /**
  * @brief Detects whether a source declares `static constexpr bool streams_order_notices = true`, meaning it
- *   forwards a broker's order stream (`take_order_notices()`, `order_notice_settle()`).
+ *   forwards a broker's order stream (`take_order_notices()`, `order_stream_given_up()`, `order_notice_settle()`).
  *
  * `false` when undeclared: `PollingLoop` then waits exactly as without a stream. A source that wraps a
- * `live::SessionSource` by composition must forward the constant and the two calls.
+ * `live::SessionSource` by composition must forward the constant and the three calls.
  *
  * @tparam Source The source type.
  */
@@ -3399,6 +3399,12 @@ private:
           }
         }
         if (now >= due) {
+          // A stream that gave up after the read was armed is heard no more.
+          if (source_->order_stream_given_up()) {
+            this->trigger_on_ = false;
+            this->trigger_due_.reset();
+            continue;
+          }
           const auto at = clock_.now();
           if (now >= wake && is_due(PollKind::WORKING_ORDERS, at) && is_due(PollKind::HOLDINGS, at)) {
             return;

@@ -9960,13 +9960,16 @@ TEST_CASE("a live source hands a runner its slices only as const", "[warmup]") {
 
 namespace {
 
-/** An order stream counting what the source asks of it; `prepare` raises notices, or throws. */
+/** An order stream counting what the source asks of it; it raises notices, throws, or gives up when told to. */
 class CountingStream {
 public:
   static constexpr std::chrono::seconds settle{2};
 
   void start() {
     ++starts_;
+    if (give_up_at_start_) {
+      inbox_.gave_up("refused");
+    }
   }
 
   void prepare() {
@@ -9980,7 +9983,11 @@ public:
     }
   }
 
+  // Gives up once the loop's clock reaches `give_up_at_`, as a connection lost while the loop waits.
   OrderNoticeInbox& inbox() {
+    if (clock_ != nullptr && give_up_at_ && clock_->monotonic_now() >= *give_up_at_) {
+      inbox_.gave_up("lost");
+    }
     return inbox_;
   }
 
@@ -9988,6 +9995,9 @@ public:
   int prepares_{0};
   int notices_at_prepare_{0};
   bool throw_at_prepare_{false};
+  bool give_up_at_start_{false};
+  const runner::ManualClock* clock_{nullptr};
+  std::optional<std::chrono::steady_clock::time_point> give_up_at_;
 
 private:
   OrderNoticeInbox inbox_;
@@ -10039,14 +10049,25 @@ TEST_CASE("a source's order stream makes the loop read soon after a notice, unti
   CHECK(loop.clock().now() == start + std::chrono::seconds(3));
   CHECK(stream.starts_ == 1);
 
-  // A stream whose prepare throws gives up; the poll is unaffected, and the stream is neither prepared nor heard again.
-  stream.throw_at_prepare_ = true;
-  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
-  CHECK(stream.inbox().given_up());
-  stream.throw_at_prepare_ = false;
+  // A stream that gives up 250 ms after its notice armed a read is heard no more: holdings only at the iteration.
+  stream.clock_ = &loop.clock();
+  stream.give_up_at_ = loop.clock().monotonic_now() + std::chrono::milliseconds(250);
   stream.notices_at_prepare_ = 1;
-  const auto prepares = stream.prepares_;
   loop.run(stop, 3);
-  CHECK(session.holdings_calls() == 4);
-  CHECK(stream.prepares_ == prepares);
+  CHECK(session.holdings_calls() == 3);
+  CHECK(stream.inbox().given_up());
+
+  // A stream that gives up in start(), or whose prepare throws: the poll is unaffected, and prepare is not called again.
+  CountingStream refused;
+  refused.give_up_at_start_ = true;
+  StreamingSource refused_source(session, session, refused, {samsung()});
+  CHECK(refused_source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(refused.prepares_ == 0);
+  CountingStream throwing;
+  throwing.throw_at_prepare_ = true;
+  StreamingSource throwing_source(session, session, throwing, {samsung()});
+  CHECK(throwing_source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(throwing.inbox().given_up());
+  CHECK(throwing_source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(throwing.prepares_ == 1);
 }
