@@ -2,7 +2,6 @@
 #include <algotradelib/kis>
 #include <algotradelib/krx>
 #include <algotradelib/live>
-#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 
 #include "live_program.hpp"
@@ -9961,39 +9960,20 @@ TEST_CASE("a live source hands a runner its slices only as const", "[warmup]") {
 
 namespace {
 
-/** A trading client without a rate-limit budget. */
-struct UnpacedClient {};
-
-} // namespace
-
-namespace algotradelib {
-
-/** Only what a stream's admission reads. */
-template <>
-struct BrokerTraits<UnpacedClient> {
-  static const network::RateLimitStats* rate_limit_stats(const UnpacedClient&) {
-    return nullptr;
-  }
-};
-
-} // namespace algotradelib
-
-namespace {
-
-/** An order stream on the library's thread host, counting what the source asks of it; `prepare` can raise notices. */
+/** An order stream counting what the source asks of it; `prepare` raises notices, or throws. */
 class CountingStream {
 public:
   static constexpr std::chrono::seconds settle{2};
 
   void start() {
     ++starts_;
-    thread_.start(client_, inbox_, [this] {
-      ++setups_;
-    });
   }
 
   void prepare() {
     ++prepares_;
+    if (throw_at_prepare_) {
+      throw std::runtime_error("prepare failed");
+    }
     if (notices_at_prepare_ > 0) {
       --notices_at_prepare_;
       inbox_.notice();
@@ -10004,48 +9984,41 @@ public:
     return inbox_;
   }
 
-  bool running() const {
-    return thread_.running();
-  }
-
   int starts_{0};
-  int setups_{0};
   int prepares_{0};
   int notices_at_prepare_{0};
+  bool throw_at_prepare_{false};
 
 private:
-  UnpacedClient client_;
   OrderNoticeInbox inbox_;
-  network::StreamThread thread_;
 };
+
+using StreamingSource = live::SessionSource<
+  FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, CountingStream
+>;
+static_assert(StreamingSource::streams_order_notices, "a source with a stream says so");
+// A streaming source cannot be built without its stream.
+static_assert(!std::is_constructible_v<StreamingSource, FakeSession<WithWorkingOrders>&, std::vector<InstrumentId>>);
+static_assert(
+  std::is_constructible_v<StreamingSource, FakeSession<WithWorkingOrders>&, CountingStream&, std::vector<InstrumentId>>
+);
 
 } // namespace
 
-TEST_CASE("a source's order stream starts only over a paced client, and its notice makes the loop read", "[stream]") {
+// As on main: a source without a stream instantiates explicitly.
+template class algotradelib::live::SessionSource<FakeSession<WithWorkingOrders>>;
+
+TEST_CASE("a source's order stream makes the loop read soon after a notice, until the stream gives up", "[stream]") {
   using LoopRunner =
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   FakeSession<WithWorkingOrders> session;
   LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
+  // As on main: deduced from a market-data session, not taken for a stream.
+  live::SessionSource deduced(session, session, std::vector<InstrumentId>{samsung()});
+  static_assert(std::is_same_v<decltype(deduced), live::SessionSource<FakeSession<WithWorkingOrders>>>);
+  (void)deduced;
   CountingStream stream;
-  live::SessionSource<
-    FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, CountingStream
-  >
-    source(session, stream, {samsung()});
-  static_assert(decltype(source)::streams_order_notices, "a source with a stream says so");
-
-  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
-  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
-  CHECK_FALSE(source.last_error());
-  CHECK(stream.starts_ == 1);
-  CHECK(stream.prepares_ == 2);
-  CHECK(stream.setups_ == 0);
-  CHECK_FALSE(stream.running());
-  CHECK(stream.inbox().given_up());
-  CHECK(source.order_notice_settle() == std::chrono::seconds(2));
-  stream.inbox().notice();
-  CHECK(source.order_notice_pending());
-  CHECK(source.take_order_notices());
-  CHECK_FALSE(source.order_notice_pending());
+  StreamingSource source(session, session, stream, {samsung()});
 
   // A notice raised during the first iteration's reads is read 2 s later, past the 1 s tick: holdings at 0 s and 2 s.
   runner::PollSchedule schedule;
@@ -10054,15 +10027,26 @@ TEST_CASE("a source's order stream starts only over a paced client, and its noti
   schedule.tick_ = std::chrono::seconds(1);
   schedule.calendar_.reset();
   const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 301 + 3);
-  runner::PollingLoop<LoopRunner, decltype(source), runner::ManualClock> loop(
+  runner::PollingLoop<LoopRunner, StreamingSource, runner::ManualClock> loop(
     live_runner, source, schedule, runner::ManualClock{start}
   );
   loop.allow_unbounded_portfolio_age();
   loop.allow_absent_portfolio();
   stream.notices_at_prepare_ = 1;
-  const auto holdings_before = session.holdings_calls();
   runner::StopSource stop;
   loop.run(stop, 3);
-  CHECK(session.holdings_calls() - holdings_before == 2);
+  CHECK(session.holdings_calls() == 2);
   CHECK(loop.clock().now() == start + std::chrono::seconds(3));
+  CHECK(stream.starts_ == 1);
+
+  // A stream whose prepare throws gives up; the poll is unaffected, and the stream is neither prepared nor heard again.
+  stream.throw_at_prepare_ = true;
+  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(stream.inbox().given_up());
+  stream.throw_at_prepare_ = false;
+  stream.notices_at_prepare_ = 1;
+  const auto prepares = stream.prepares_;
+  loop.run(stop, 3);
+  CHECK(session.holdings_calls() == 4);
+  CHECK(stream.prepares_ == prepares);
 }

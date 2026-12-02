@@ -148,6 +148,12 @@ struct StreamSlot {
 template <>
 struct StreamSlot<NoStream> {};
 
+// `Stream` in a constructor's parameter, kept out of class template argument deduction.
+template <typename T>
+struct NotDeduced {
+  using type = T;
+};
+
 } // namespace session_source_detail
 
 /**
@@ -266,6 +272,7 @@ public:
    * @param session The session; borrowed, and must outlive the source.
    * @param universe The instruments to poll.
    */
+  template <typename S = Stream, std::enable_if_t<!is_order_stream<S>, int> = 0>
   SessionSource(Session& session, std::vector<InstrumentId> universe)
   : session_(&session), market_data_(&session), universe_(std::move(universe)) {}
 
@@ -276,6 +283,7 @@ public:
    *   own capabilities allow); borrowed. No order or cancellation is sent through either session.
    * @param universe The instruments to poll.
    */
+  template <typename S = Stream, std::enable_if_t<!is_order_stream<S>, int> = 0>
   SessionSource(Session& session, MarketData& market_data, std::vector<InstrumentId> universe)
   : session_(&session), market_data_(&market_data), universe_(std::move(universe)) {}
 
@@ -286,7 +294,10 @@ public:
    * @param universe The instruments to poll.
    */
   template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
-  SessionSource(Session& session, Stream& stream, std::vector<InstrumentId> universe)
+  SessionSource(
+    Session& session, typename session_source_detail::NotDeduced<Stream>::type& stream,
+    std::vector<InstrumentId> universe
+  )
   : session_source_detail::StreamSlot<Stream>{&stream},
     session_(&session),
     market_data_(&session),
@@ -300,7 +311,10 @@ public:
    * @param universe The instruments to poll.
    */
   template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
-  SessionSource(Session& session, MarketData& market_data, Stream& stream, std::vector<InstrumentId> universe)
+  SessionSource(
+    Session& session, MarketData& market_data, typename session_source_detail::NotDeduced<Stream>::type& stream,
+    std::vector<InstrumentId> universe
+  )
   : session_source_detail::StreamSlot<Stream>{&stream},
     session_(&session),
     market_data_(&market_data),
@@ -308,15 +322,6 @@ public:
 
   /** @brief `true` with an order stream: `runner::PollingLoop` then reads the account soon after its notices. */
   static constexpr bool streams_order_notices = is_order_stream<Stream>;
-
-  /**
-   * @brief Returns whether the stream has a notice the loop has not taken (with an order stream only).
-   * @return `true` if one is pending.
-   */
-  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
-  bool order_notice_pending() const {
-    return this->stream_->inbox().pending();
-  }
 
   /**
    * @brief Takes the stream's pending notice (with an order stream only).
@@ -599,8 +604,13 @@ public:
   }
 
 private:
-  // Starts the stream once, then lets it read what it needs from the client; whatever it throws makes it give up.
+  // Starts the stream once, then lets it read what it needs from the client; whatever it throws makes it give up, and
+  // a stream that gave up is left alone.
+  template <typename S = Stream>
   void prepare_stream() {
+    if (this->stream_->inbox().given_up()) {
+      return;
+    }
     try {
       if (!this->stream_started_) {
         this->stream_started_ = true;

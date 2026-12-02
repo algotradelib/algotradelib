@@ -15,10 +15,10 @@ namespace algotradelib {
  */
 class OrderNoticeInbox {
 public:
-  /** @brief Records that an order notice arrived. */
+  /** @brief Records that an order notice arrived; ignored once the stream gave up. */
   void notice() {
     std::lock_guard<std::mutex> lock(mutex_);
-    pending_ = true;
+    pending_ = !given_up_;
   }
 
   /** @brief Records a subscription restored after a loss; notices may have been missed, so it counts as one. */
@@ -36,12 +36,14 @@ public:
   }
 
   /**
-   * @brief Records that the stream stopped for the rest of the run; polling goes on as without a stream.
+   * @brief Records that the stream stopped for the rest of the run, dropping any pending notice; polling goes on as
+   *   without a stream.
    * @param reason Why, for a diagnostic (never a secret or a frame).
    */
   void gave_up(std::string reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     ready_ = false;
+    pending_ = false;
     if (!given_up_) {
       given_up_ = true;
       reason_ = std::move(reason);
