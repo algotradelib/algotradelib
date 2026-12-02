@@ -114,7 +114,7 @@ inline std::optional<KisWebsocket> approval_key_from(int status, std::string_vie
  * @brief KIS's order-notice connection: subscribes with the HTS ID on every connect and tells the inbox only that an
  *   order notice arrived.
  *
- * Runs on a `network::StreamThread`; `use_key` must deliver an approval key before `connect()`. `OPSP0017` and
+ * Runs on a `network::StreamThread`; `open_with` connects with the first approval key, `use_key` sets a later one. `OPSP0017` and
  * `OPSP8996` give up for the run; any other refusal, and a subscription unacknowledged for 15 s, reconnect (2-30 s,
  * at most 5 in a row). A restored subscription counts as a notice (`resync`).
  */
@@ -141,12 +141,34 @@ public:
     thread_(&thread) {}
 
   /**
+   * @brief Sets the approval key and connects, unless `shut()` came first; from any thread.
+   * @param key The approval key.
+   */
+  void open_with(std::string key) {
+    net::post(strand_, [self = shared_notice(), key = std::move(key)] {
+      if (self->shut_) {
+        return;
+      }
+      self->key_ = key;
+      self->connect();
+    });
+  }
+
+  /**
    * @brief Sets the approval key the next subscription uses; from any thread.
    * @param key The approval key.
    */
   void use_key(std::string key) {
-    net::post(strand_, [self = std::static_pointer_cast<KisNoticeSession>(shared_from_this()), key = std::move(key)] {
+    net::post(strand_, [self = shared_notice(), key = std::move(key)] {
       self->key_ = key;
+    });
+  }
+
+  /** @brief Closes for good: a later `open_with` connects nothing; from any thread. */
+  void shut() {
+    net::post(strand_, [self = shared_notice()] {
+      self->shut_ = true;
+      self->close();
     });
   }
 
@@ -235,6 +257,10 @@ protected:
   }
 
 private:
+  std::shared_ptr<KisNoticeSession> shared_notice() {
+    return std::static_pointer_cast<KisNoticeSession>(shared_from_this());
+  }
+
   // A terminal refusal: polling goes on. The close is queued on the strand before the next read is started, so the
   // EOF KIS sends next arms no reconnect.
   void give_up(const char* reason) {
@@ -248,6 +274,8 @@ private:
   OrderNoticeInbox* inbox_;
   network::StreamThread* thread_;
   bool subscribed_before_{false};
+  // Set by `shut()`, on the strand.
+  bool shut_{false};
 };
 
 /**
@@ -337,7 +365,7 @@ public:
   void stop() {
     host_.stop([this] {
       if (session_) {
-        session_->close();
+        session_->shut();
       }
     });
     session_.reset();
@@ -357,13 +385,15 @@ private:
   void use_reply(std::optional<KisWebsocket> key) {
     if (!key) {
       inbox_.gave_up("the KIS approval-key request failed, so no KIS order stream");
-      session_->close();
+      session_->shut();
       return;
     }
-    session_->use_key(key->approval_key_);
+    // On the session's strand, so a reply after `stop()` began connects nothing.
     if (!connect_requested_) {
       connect_requested_ = true;
-      session_->connect();
+      session_->open_with(key->approval_key_);
+    } else {
+      session_->use_key(key->approval_key_);
     }
     std::lock_guard<std::mutex> lock(key_mutex_);
     key_ = std::move(*key);
