@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/order_stream.hpp"
 #include "../runner/loop.hpp"
 #include "../runner/order_updates.hpp"
 #include "../runner/reconcile_orders.hpp"
@@ -9,6 +10,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <exception>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -136,6 +138,16 @@ struct feeds_bars_with_session
 : feeds_with_session<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {
 };
 
+// Where a source keeps its order stream; an empty base, so nothing, for `NoStream`.
+template <typename Stream>
+struct StreamSlot {
+  Stream* stream_{nullptr};
+  bool stream_started_{false};
+};
+
+template <>
+struct StreamSlot<NoStream> {};
+
 } // namespace session_source_detail
 
 /**
@@ -179,12 +191,19 @@ struct feeds_bars_with_session
  * account cannot read the calendar, so it is read through a session built from a real account's keys
  * and an empty `KisAccount` (which refuses every account request and order before any I/O).
  *
+ * With an order stream (`Stream`, see `order_stream_t`), the first poll starts it and every poll first calls its
+ * `prepare()`; `runner::PollingLoop` then reads working orders and holdings soon after a notice. A stream's failure
+ * is the stream's (it gives up, and polling goes on as without it), never a poll's.
+ *
  * @tparam Session The broker session for the account (not a market-data-only source).
  * @tparam Journal The journal type, if one is set.
  * @tparam MarketData The session market data is read from (`Session` by default).
+ * @tparam Stream The broker's order stream; `NoStream` (the default) for none.
  */
-template <typename Session, typename Journal = runner::MemoryJournal, typename MarketData = Session>
-class SessionSource {
+template <
+  typename Session, typename Journal = runner::MemoryJournal, typename MarketData = Session, typename Stream = NoStream
+>
+class SessionSource : private session_source_detail::StreamSlot<Stream> {
 public:
   /** @brief One charge figure of one order, and the filled quantity it was recorded at. */
   struct ObservedFigure {
@@ -259,6 +278,63 @@ public:
    */
   SessionSource(Session& session, MarketData& market_data, std::vector<InstrumentId> universe)
   : session_(&session), market_data_(&market_data), universe_(std::move(universe)) {}
+
+  /**
+   * @brief Constructs a source that reads everything from one session, with an order stream.
+   * @param session The session; borrowed, and must outlive the source.
+   * @param stream The broker's order stream; borrowed, and must outlive the source. Its owner stops it.
+   * @param universe The instruments to poll.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  SessionSource(Session& session, Stream& stream, std::vector<InstrumentId> universe)
+  : session_source_detail::StreamSlot<Stream>{&stream},
+    session_(&session),
+    market_data_(&session),
+    universe_(std::move(universe)) {}
+
+  /**
+   * @brief Constructs a source that reads market data from a second session, with an order stream.
+   * @param session The account session; borrowed, and must outlive the source.
+   * @param market_data The session market data is read from; borrowed.
+   * @param stream The account broker's order stream; borrowed, and must outlive the source. Its owner stops it.
+   * @param universe The instruments to poll.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  SessionSource(Session& session, MarketData& market_data, Stream& stream, std::vector<InstrumentId> universe)
+  : session_source_detail::StreamSlot<Stream>{&stream},
+    session_(&session),
+    market_data_(&market_data),
+    universe_(std::move(universe)) {}
+
+  /** @brief `true` with an order stream: `runner::PollingLoop` then reads the account soon after its notices. */
+  static constexpr bool streams_order_notices = is_order_stream<Stream>;
+
+  /**
+   * @brief Returns whether the stream has a notice the loop has not taken (with an order stream only).
+   * @return `true` if one is pending.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  bool order_notice_pending() const {
+    return this->stream_->inbox().pending();
+  }
+
+  /**
+   * @brief Takes the stream's pending notice (with an order stream only).
+   * @return Whether one was pending.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  bool take_order_notices() {
+    return this->stream_->inbox().take();
+  }
+
+  /**
+   * @brief Returns how long after a notice the broker's REST reads show it (`Stream::settle`; with a stream only).
+   * @return The delay.
+   */
+  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  std::chrono::nanoseconds order_notice_settle() const {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(S::settle);
+  }
 
   /**
    * @brief Sets the journal each order listing is checked against.
@@ -417,6 +493,9 @@ public:
    */
   template <typename Runner>
   runner::PollOutcome poll(runner::PollKind kind, Runner& runner_instance) {
+    if constexpr (is_order_stream<Stream>) {
+      prepare_stream();
+    }
     switch (kind) {
       case runner::PollKind::CALENDAR:
         return poll_calendar(runner_instance);
@@ -520,6 +599,21 @@ public:
   }
 
 private:
+  // Starts the stream once, then lets it read what it needs from the client; whatever it throws makes it give up.
+  void prepare_stream() {
+    try {
+      if (!this->stream_started_) {
+        this->stream_started_ = true;
+        this->stream_->start();
+      }
+      this->stream_->prepare();
+    } catch (const std::exception& error) {
+      this->stream_->inbox().gave_up(error.what());
+    } catch (...) {
+      this->stream_->inbox().gave_up("the order stream failed");
+    }
+  }
+
   // Whether an intraday bar may send under the intraday policy: it began in the session now, in a permitted phase.
   // A bar of a day or longer always may.
   template <typename Runner>

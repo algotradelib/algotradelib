@@ -2,6 +2,7 @@
 #include <algotradelib/kis>
 #include <algotradelib/krx>
 #include <algotradelib/live>
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 
 #include "live_program.hpp"
@@ -9956,4 +9957,84 @@ TEST_CASE("a live source hands a runner its slices only as const", "[warmup]") {
   CHECK(counted.const_warmups_ == 3);
   CHECK(counted.const_feeds_ == 1);
   CHECK(counted.strategy().seen_.size() == 4);
+}
+
+namespace {
+
+/** A trading client without a rate-limit budget. */
+struct UnpacedClient {};
+
+} // namespace
+
+namespace algotradelib {
+
+/** Only what a stream's admission reads. */
+template <>
+struct BrokerTraits<UnpacedClient> {
+  static const network::RateLimitStats* rate_limit_stats(const UnpacedClient&) {
+    return nullptr;
+  }
+};
+
+} // namespace algotradelib
+
+namespace {
+
+/** An order stream on the library's thread host, counting what the source asks of it. */
+class CountingStream {
+public:
+  static constexpr std::chrono::seconds settle{1};
+
+  void start() {
+    ++starts_;
+    thread_.start(client_, inbox_, [this] {
+      ++setups_;
+    });
+  }
+
+  void prepare() {
+    ++prepares_;
+  }
+
+  OrderNoticeInbox& inbox() {
+    return inbox_;
+  }
+
+  bool running() const {
+    return thread_.running();
+  }
+
+  int starts_{0};
+  int setups_{0};
+  int prepares_{0};
+
+private:
+  UnpacedClient client_;
+  OrderNoticeInbox inbox_;
+  network::StreamThread thread_;
+};
+
+} // namespace
+
+TEST_CASE("an order stream over an unpaced client is not started, and the polls are as without it", "[stream]") {
+  using LoopRunner =
+    runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
+  FakeSession<WithWorkingOrders> session;
+  LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
+  CountingStream stream;
+  live::SessionSource<
+    FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, CountingStream
+  >
+    source(session, stream, {samsung()});
+  static_assert(decltype(source)::streams_order_notices, "a source with a stream says so");
+
+  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  CHECK_FALSE(source.last_error());
+  CHECK(stream.starts_ == 1);
+  CHECK(stream.prepares_ == 2);
+  CHECK(stream.setups_ == 0);
+  CHECK_FALSE(stream.running());
+  CHECK(stream.inbox().given_up());
+  CHECK(source.order_notice_settle() == std::chrono::seconds(1));
 }
