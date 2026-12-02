@@ -500,7 +500,7 @@ public:
    *
    * `PollingLoop` gives the clocks while it runs; a direct caller sets `set_session_clock` (without it
    * nothing is fenced) and, before each `SessionSource` poll, `set_observed_at` (without it a forming
-   * bar is not held back). Not checked: a send already passed to the executor,
+   * bar is held back only by when the reply arrived). Not checked: a send already passed to the executor,
    * an old run's cleanup, a stop's closing pass and `on_stop`'s pass. A runner wrapping this one and
    * turning the policy on forwards `feed(event, began_in)`, `feed(phase, announced)`, `session_now`,
    * `set_wall_clock`, `set_session_clock` and `note_session`.
