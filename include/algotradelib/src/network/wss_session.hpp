@@ -68,37 +68,39 @@ private:
     if (connected_ || connecting_ || closing_ || stop_requested_) {
       return;
     }
-    ws_ = std::make_unique<Stream>(strand_, context_);
-    buffer_.consume(buffer_.size());
-    if (!SSL_set_tlsext_host_name(ws_->next_layer().native_handle(), host_.c_str())) {
+    conn_ = std::make_shared<Connection>(strand_, context_);
+    auto& tls = conn_->ws_.next_layer();
+    if (!SSL_set_tlsext_host_name(tls.native_handle(), host_.c_str())) {
       fail("sni", beast::error_code(static_cast<int>(::ERR_get_error()), net::error::get_ssl_category()));
       return;
     }
-    ws_->next_layer().set_verify_callback(ssl::host_name_verification(host_));
+    tls.set_verify_callback(ssl::host_name_verification(host_));
     start_resolve();
   }
 
-  void on_connect(beast::error_code error, tcp::resolver::results_type::endpoint_type endpoint) {
+  void on_connect(
+    std::shared_ptr<Connection> conn, beast::error_code error, tcp::resolver::results_type::endpoint_type endpoint
+  ) {
+    if (conn != conn_) {
+      return;
+    }
     if (error) {
       fail("connect", error);
       return;
     }
-    if (abandon_if_closing()) {
-      return;
-    }
     host_header_ = host_ + ":" + std::to_string(endpoint.port());
-    beast::get_lowest_layer(*ws_).expires_after(options_.operation_timeout_);
-    ws_->next_layer().async_handshake(
-      ssl::stream_base::client, beast::bind_front_handler(&WssSession::on_ssl_handshake, shared_derived())
+    beast::get_lowest_layer(conn->ws_).expires_after(options_.operation_timeout_);
+    conn->ws_.next_layer().async_handshake(
+      ssl::stream_base::client, beast::bind_front_handler(&WssSession::on_ssl_handshake, shared_derived(), conn)
     );
   }
 
-  void on_ssl_handshake(beast::error_code error) {
-    if (error) {
-      fail("ssl_handshake", error);
+  void on_ssl_handshake(std::shared_ptr<Connection> conn, beast::error_code error) {
+    if (conn != conn_) {
       return;
     }
-    if (abandon_if_closing()) {
+    if (error) {
+      fail("ssl_handshake", error);
       return;
     }
     start_ws_handshake();
