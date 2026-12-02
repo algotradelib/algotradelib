@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -525,12 +526,14 @@ public:
    * during a send moves the session mid-pass, and the rest of the pass is planned under the phase
    * that call found. A caller that must not send after the close refuses in the session it binds.
    *
-   * A runner of one's own without this policy's members runs as this one does with it off. One
-   * wrapping this one and turning the policy on forwards the session feeds, `feed(event, began_in)`
-   * and `feed(phase, announced)`: without them `live::SessionSource` feeds no intraday bar live
-   * (`bars_without_session_feed` counts them) and `PollingLoop::run` refuses to start. A feed called
-   * from inside a callback settles only what it queued itself: what the callback queued before is
-   * set aside and sent, or not, with the callback's own pass.
+   * A runner of one's own without `intraday_live` runs as this one does with the policy off. One
+   * wrapping this one and turning the policy on forwards the rest of it: the session feeds,
+   * `feed(event, began_in)` and `feed(phase, announced)`, `session_now`, `set_wall_clock`,
+   * `set_session_clock` and `note_session`. Without them `live::SessionSource` feeds no intraday bar
+   * live that it cannot admit by session (`bars_without_session_feed` counts them) and
+   * `PollingLoop::run` refuses to start. A feed called from inside a callback settles only what it
+   * queued itself: what the callback queued before is set aside and sent, or not, with the
+   * callback's own pass, and what a feed left by an exception queued is dropped.
    *
    * @param on Whether to turn it on.
    */
@@ -5456,12 +5459,14 @@ private:
 
   // The batch a callback or a release opened (`begin_batch`): restores the session of the batch around it, if any,
   // when it ends, so no batch's session outlives it, and puts back in front of the queue what that batch had queued
-  // and this one set aside.
+  // and this one set aside. A nested batch left by an exception drops what it queued itself and left unsettled: it
+  // was decided in its own session, and the enclosing batch's pass must not send it under the enclosing session.
   struct BatchScope {
     std::optional<strategy::MarketSession>* slot_;
     std::optional<strategy::MarketSession> previous_;
     Context* context_{nullptr};
     decltype(std::declval<Context&>().drain()) held_{};
+    int exceptions_{std::uncaught_exceptions()};
 
     BatchScope(std::optional<strategy::MarketSession>* slot, std::optional<strategy::MarketSession> previous)
     : slot_(slot), previous_(std::move(previous)) {}
@@ -5471,7 +5476,8 @@ private:
     : slot_(other.slot_),
       previous_(std::move(other.previous_)),
       context_(other.context_),
-      held_(std::move(other.held_)) {
+      held_(std::move(other.held_)),
+      exceptions_(other.exceptions_) {
       other.slot_ = nullptr;
       other.context_ = nullptr;
     }
@@ -5481,7 +5487,8 @@ private:
         *slot_ = std::move(previous_);
       }
       if (context_ != nullptr) {
-        context_detail::PortfolioAccess::restore_queued(*context_, std::move(held_));
+        const bool unwinding = std::uncaught_exceptions() > exceptions_;
+        context_detail::PortfolioAccess::restore_queued(*context_, std::move(held_), /*keep_later=*/!unwinding);
       }
     }
   };

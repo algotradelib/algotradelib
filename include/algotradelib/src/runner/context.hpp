@@ -154,12 +154,15 @@ class PortfolioAccess {
     newest = event.bar_.timestamp_;
   }
 
-  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order.
+  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order; with
+  // `keep_later` false, in place of it, which is dropped.
   template <typename Ctx, typename Queue>
-  static void restore_queued(Ctx& context, Queue earlier) {
-    earlier.insert(
-      earlier.end(), std::make_move_iterator(context.queued_.begin()), std::make_move_iterator(context.queued_.end())
-    );
+  static void restore_queued(Ctx& context, Queue earlier, bool keep_later) {
+    if (keep_later) {
+      earlier.insert(
+        earlier.end(), std::make_move_iterator(context.queued_.begin()), std::make_move_iterator(context.queued_.end())
+      );
+    }
     context.queued_.swap(earlier);
   }
 

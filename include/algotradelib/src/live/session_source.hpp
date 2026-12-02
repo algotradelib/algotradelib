@@ -123,6 +123,15 @@ struct feeds_with_session<
   ))>
 > : std::true_type {};
 
+// Whether `Runner` gives the session the market is in now (`Runner::session_now`), which the intraday policy's bar
+// admission needs.
+template <typename Runner, typename = void>
+struct tells_session_now : std::false_type {};
+
+template <typename Runner>
+struct tells_session_now<Runner, std::void_t<decltype(std::declval<const Runner&>().session_now())>> : std::true_type {
+};
+
 // Whether `Runner` takes the bars of the route it takes with their session.
 template <typename Runner>
 struct feeds_bars_with_session
@@ -321,8 +330,9 @@ public:
 
   /**
    * @brief Returns how many intraday bars were fed as history because the runner turned the intraday policy on
-   *   but takes no bar with its session (`Runner::feed(event, began_in)`): a runner of one's own wrapping
-   *   `runner::Runner` that does not forward the session feeds. Nonzero means that wrapper never trades intraday.
+   *   but gives no session now (`Runner::session_now`) or takes no bar with its session
+   *   (`Runner::feed(event, began_in)`): a runner of one's own wrapping `runner::Runner` that does not forward
+   *   them. Nonzero means that wrapper never trades intraday.
    * @return The count over the source's life.
    */
   std::size_t bars_without_session_feed() const noexcept {
@@ -530,11 +540,14 @@ private:
     if (!began) {
       return true;
     }
-    if constexpr (!runner::runner_has_intraday_policy<Runner>::value) {
+    if constexpr (!runner::runner_reports_intraday_live<Runner>::value) {
       return false;
-    } else if constexpr (!session_source_detail::feeds_bars_with_session<Runner>::value) {
-      // A runner that cannot be told the session a bar began in sends nothing intraday under the policy (fail
-      // closed), and is counted, so the wrapper that forwards no session feed is found.
+    } else if constexpr (
+      !session_source_detail::tells_session_now<Runner>::value ||
+      !session_source_detail::feeds_bars_with_session<Runner>::value
+    ) {
+      // A runner that turns the policy on but cannot say the session now or be told the session a bar began in sends
+      // nothing intraday (fail closed), and is counted, so the wrapper that forwards neither is found.
       ++bars_without_session_feed_;
       return false;
     } else {
@@ -551,11 +564,11 @@ private:
     }
   }
 
-  // Whether the runner's intraday policy is on; never for a runner without its interface
-  // (`runner::runner_has_intraday_policy`), which is fed as before the policy existed.
+  // Whether the runner's intraday policy is on, as the runner says (`runner::runner_reports_intraday_live`); never for
+  // a runner that does not say, which is fed as before the policy existed.
   template <typename Runner>
   static bool intraday_live(const Runner& runner_instance) {
-    if constexpr (runner::runner_has_intraday_policy<Runner>::value) {
+    if constexpr (runner::runner_reports_intraday_live<Runner>::value) {
       return runner_instance.intraday_live();
     } else {
       static_cast<void>(runner_instance);
@@ -841,9 +854,9 @@ private:
       const auto slice = bucket.take_first();
       delivered_through_ = slice.period_end_;
       // Checked again at its own delivery, as a single bar is: an earlier slice's callback can have crossed the close.
-      const bool ended = intraday_live(runner_instance) && !slice.bars_.empty() &&
+      const bool ended = !history && intraday_live(runner_instance) && !slice.bars_.empty() &&
         !in_this_session(runner_instance, slice.bars_.front());
-      if (ended && !history) {
+      if (ended) {
         bars_fed_as_warmup_ += slice.bars_.size();
       }
       const auto began = intraday_live(runner_instance) && !slice.bars_.empty() ?

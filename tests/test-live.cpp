@@ -737,6 +737,13 @@ struct WithoutPolicy : Base {
   void note_session() = delete;
 };
 
+// A runner of one's own with the session feeds and `session_now` but not the loop's clocks.
+template <typename Base>
+struct WithoutWallClock : Base {
+  using Base::Base;
+  void set_wall_clock() = delete;
+};
+
 // A wrapper written before the session feeds: its own `feed` hides the base's overloads and forwards only one argument.
 template <typename Base>
 struct ForwardsOneArgumentFeeds : Base {
@@ -2347,6 +2354,18 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   old_loop.set_maximum_portfolio_age(std::chrono::minutes(1));
   old_loop.run(stop, 1);
   CHECK(old_session.placed().size() == 1);
+
+  // One that turns the policy on without the clocks it runs on is refused.
+  using Partial = WithoutWallClock<LoopRunner>;
+  STATIC_REQUIRE_FALSE(runner::runner_has_intraday_policy<Partial>::value);
+  FakeSession<WithWorkingOrders> partial_session;
+  Partial partial(HoldTen{}, any_phase, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(partial_session));
+  partial.set_intraday_live(true);
+  Source partial_source(partial_session, {samsung()}, clock);
+  runner::PollingLoop<Partial, Source, runner::ManualClock> partial_loop(
+    partial, partial_source, schedule, runner::ManualClock{start}
+  );
+  CHECK_THROWS_AS(partial_loop.run(stop, 1), std::logic_error);
 }
 
 TEST_CASE("a read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
@@ -3036,9 +3055,13 @@ struct StopsFromBar {
   }
 };
 
-/** Withdraws X on a bar and then calls `inside_` once (a nested feed); withdraws Z on any other bar and Y on a phase. */
+/**
+ * Withdraws X on a bar and then calls `inside_` once (a nested feed); withdraws Z on any other bar and Y on a phase,
+ * then throws if `throws_` says so.
+ */
 struct NestsAFeed {
   std::function<void()>* inside_{nullptr};
+  bool throws_{false};
 
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent&) {
@@ -3054,6 +3077,9 @@ struct NestsAFeed {
   template <class Ctx>
   void on_phase(Ctx& ctx, strategy::MarketPhase) {
     ctx.cancel(OrderRef<FakeBroker>{"Y", ""}, "nested");
+    if (throws_) {
+      throw std::runtime_error("nested");
+    }
   }
 };
 
@@ -3321,6 +3347,7 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
   // POST_CLOSE, but not one session.
   const strategy::MarketSession evening{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
   const strategy::MarketSession gap{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), true};
+  const strategy::MarketSession yesterday{strategy::MarketPhase::OPEN, date_from_epoch_days(99), false};
   for (const int event : {0, 1, 2}) {
     FakeSession<WithCalendar> session;
     PhaseRunner<SellsOnAny> live_runner(
@@ -3378,12 +3405,14 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
   }
   // A feed nested in a callback settles only its own instructions: the outer callback's withdrawal is fenced against
   // the outer batch's session, whether the nested feed's session is current (the outer crossed the close first: only
-  // the nested phase's withdrawal goes) or has ended (only the outer's goes).
-  for (const bool outer_crossed : {true, false}) {
+  // the nested phase's withdrawal goes) or has ended (only the outer's goes). A nested announcement that throws after
+  // queueing, caught by the outer callback, leaves its withdrawal unsent: only the outer's goes.
+  for (const int nested : {0, 1, 2}) {
+    const bool outer_crossed = nested == 0;
     FakeSession<WithCalendar> session;
     std::function<void()> inside;
     PhaseRunner<NestsAFeed> live_runner(
-      NestsAFeed{&inside}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
+      NestsAFeed{&inside, nested == 2}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
     );
     live_runner.context().set_instrument(samsung_reference());
     auto portfolio = held_position<WithCalendar>("0", "0");
@@ -3397,15 +3426,20 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
       return flipped ? closed : open;
     });
     inside = [&]() {
-      if (outer_crossed) {
+      if (nested == 0) {
         flipped = true;
         live_runner.feed(strategy::MarketPhase::POST_CLOSE, closed);
-      } else {
+      } else if (nested == 1) {
         live_runner.feed(bar_at(2, "70000"), evening);
+      } else {
+        try {
+          live_runner.feed(strategy::MarketPhase::OPEN, yesterday);
+        } catch (const std::runtime_error&) {
+        }
       }
     };
     live_runner.feed(bar_at(1, "70000"), open);
-    INFO("outer crossed " << outer_crossed);
+    INFO("nested " << nested);
     REQUIRE(session.canceled_refs().size() == 1);
     CHECK(session.canceled_refs()[0].primary_ == (outer_crossed ? "Y" : "X"));
   }
@@ -3545,6 +3579,22 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   forwarded.poll(runner::PollKind::BARS, phase_only);
   CHECK(late_session.placed().empty());
   CHECK(forwarded.bars_without_session_feed() == 1);
+
+  // So is one that says the policy is on and gives the session now but lacks the loop's clocks: the source still
+  // admits by session, and the evening minute is history in the gap.
+  WithoutWallClock<Runner> partial(
+    HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session)
+  );
+  partial.context().set_instrument(samsung_reference());
+  partial.context().set_calendar(calendar);
+  partial.set_intraday_live(true);
+  partial.set_session_clock([&calendar, day]() {
+    return strategy::stated_market_session(calendar, day + std::chrono::hours(31));
+  });
+  live::SessionSource<FakeSession<WithStatedHours>> partial_direct(late_session, {samsung()});
+  partial_direct.poll(runner::PollKind::BARS, partial);
+  CHECK(late_session.placed().empty());
+  CHECK(partial.warmup_instructions_discarded() == 1);
 
   // Polled by hand, with no session clock to say which session it is, the same bar is history under the policy.
   Runner by_hand(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));

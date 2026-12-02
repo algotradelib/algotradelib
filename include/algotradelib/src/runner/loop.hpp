@@ -370,6 +370,18 @@ struct runner_counts_warmup<
 > : std::true_type {};
 
 /**
+ * @brief Detects whether a runner says whether its intraday policy is on (`Runner::intraday_live`), whatever else of
+ *   the policy's interface it offers.
+ * @tparam Runner The runner type.
+ */
+template <typename Runner, typename = void>
+struct runner_reports_intraday_live : std::false_type {};
+
+template <typename Runner>
+struct runner_reports_intraday_live<Runner, std::void_t<decltype(std::declval<const Runner&>().intraday_live())>>
+: std::true_type {};
+
+/**
  * @brief Detects whether a runner offers the intraday policy's interface (`Runner::set_intraday_live`): a
  *   runner of one's own without it runs as one with the policy off.
  * @tparam Runner The runner type.
@@ -1433,6 +1445,16 @@ public:
     // the run lasts**, not only the iteration's start: a poll can run long (a bar read of many pages, a read across
     // the close) between the account reads and the plan or callback it leads to. Cleared on every way out, so the
     // runner never calls a loop that has gone; never set otherwise, so a runner without the policy is unchanged.
+    // A runner that says the policy is on but lacks the clocks and sessions it runs on is refused, not run as one with
+    // the policy off.
+    if constexpr (runner_reports_intraday_live<Runner>::value && !runner_has_intraday_policy<Runner>::value) {
+      if (runner_->intraday_live()) {
+        throw std::logic_error(
+          "the runner turns the intraday policy on but lacks its clocks and sessions (set_wall_clock, "
+          "set_session_clock, note_session, session_now): a runner wrapping runner::Runner forwards them"
+        );
+      }
+    }
     if (intraday_live()) {
       if constexpr (!runner_feeds_announced_session<Runner>::value) {
         throw std::logic_error(
