@@ -26,6 +26,8 @@ namespace algotradelib {
 
 namespace kiwoom {
 
+class KiwoomOrderStream;
+
 /**
  * @brief The Kiwoom broker tag: order references are typed by it, so a Kiwoom reference works with
  *   both Kiwoom clients and with no other broker.
@@ -865,6 +867,9 @@ struct BrokerTraits<kiwoom::KiwoomBlockingClient>
 
   /** @brief Kiwoom amendable-order result. */
   using WorkingOrdersResult = kiwoom::KiwoomOpenOrderPage;
+
+  /** @brief The order stream, `00` 주문체결 (`kiwoom/stream.hpp`). */
+  using OrderStream = kiwoom::KiwoomOrderStream;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = kiwoom::Broker::name;
