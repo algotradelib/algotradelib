@@ -318,7 +318,34 @@ template <typename Source>
 struct source_reports_buying_power<Source, std::void_t<decltype(Source::reports_buying_power)>>
 : std::bool_constant<Source::reports_buying_power> {};
 
+/**
+ * @brief Detects whether a source declares `static constexpr bool streams_order_notices = true`, meaning it
+ *   forwards a broker's order stream (`order_notice_pending()`, `take_order_notices()`, `order_notice_settle()`).
+ *
+ * `false` when undeclared: `PollingLoop` then waits exactly as without a stream. A source that wraps a
+ * `live::SessionSource` by composition must forward the constant and the three calls.
+ *
+ * @tparam Source The source type.
+ */
+template <typename Source, typename = void>
+struct source_streams_order_notices : std::false_type {};
+
+template <typename Source>
+struct source_streams_order_notices<Source, std::void_t<decltype(Source::streams_order_notices)>>
+: std::bool_constant<Source::streams_order_notices> {};
+
 namespace loop_detail {
+
+// For a streaming source: whether notices trigger a read, and when the triggered read is due (monotonic). An empty
+// base otherwise, so a loop without a stream is laid out as before.
+template <bool Streams>
+struct TriggerState {
+  bool trigger_on_{false};
+  std::optional<std::chrono::steady_clock::time_point> trigger_due_;
+};
+
+template <>
+struct TriggerState<false> {};
 
 // Whether a source declares `reports_buying_power` at all, which only words the loop's note.
 template <typename Source, typename = void>
@@ -1067,6 +1094,13 @@ private:
  * has been read once (until it has, placements are held); poll whatever is due, in `all_poll_kinds`
  * order, deriving the phase again before each poll; announce a phase change; retry retained targets.
  *
+ * Over a source with a broker order stream (`source_streams_order_notices`), once an iteration has read both working
+ * orders and holdings, a notice during the wait makes the loop read the listing, then holdings, the source's settle
+ * time after it, under the same phase and gate as an iteration and nothing else; the iteration cadence is unchanged.
+ * A failed or refused triggered read turns this off until an iteration reads both again; it is not counted by the
+ * `FailurePolicy` or in `LoopReport::attempted_`. A waiting stop and the wait after the last permitted iteration
+ * ignore the stream.
+ *
  * Placements are held through holds on the runner's `strategy::RiskGuard`: `ORDER_LIST_UNREAD`,
  * `PORTFOLIO_ABSENT`, `PORTFOLIO_STALE`, `BUYING_POWER_UNREAD` and `POLL_FAILING` are data holds,
  * under which named cancellations still go (see `strategy::halt_blocks`), so a stop can withdraw
@@ -1100,7 +1134,7 @@ private:
  *   `wait_for(std::chrono::nanoseconds)`.
  */
 template <typename Runner, typename Source, typename Clock = SteadyClock>
-class PollingLoop {
+class PollingLoop : private loop_detail::TriggerState<source_streams_order_notices<Source>::value> {
 public:
   /**
    * @brief Constructs a loop.
@@ -1506,13 +1540,23 @@ public:
       count = 0;
     }
     closing_.reset();
+    if constexpr (source_streams_order_notices<Source>::value) {
+      this->trigger_on_ = false;
+      this->trigger_due_.reset();
+    }
     warmup_discarded_at_start_ = warmup_discarded();
     if constexpr (runner_counts_kept_drops<Runner>::value) {
       kept_dropped_at_start_ = runner_->kept_intents_dropped();
     }
 
     while (max_iterations == 0 || report.iterations_ < max_iterations) {
+      if constexpr (source_streams_order_notices<Source>::value) {
+        take_notices_before(clock_.now());
+      }
       const auto iteration = step(stop, report);
+      if constexpr (source_streams_order_notices<Source>::value) {
+        note_account_reads(iteration);
+      }
       ++report.iterations_;
       if (iteration.gate_) {
         ++report.blocked_;
@@ -1563,6 +1607,13 @@ public:
         finish_stop(*intent, report);
         report.stopped_by_ = intent;
         break;
+      }
+      if constexpr (source_streams_order_notices<Source>::value) {
+        // Not after the last permitted iteration: its wait only ends the run.
+        if (this->trigger_on_ && (max_iterations == 0 || report.iterations_ < max_iterations)) {
+          wait_with_trigger(stop, report, until_next(iteration.at_));
+          continue;
+        }
       }
       clock_.wait_for(until_next(iteration.at_));
     }
@@ -3297,6 +3348,95 @@ private:
     return wait > std::chrono::nanoseconds::zero() ? wait : std::chrono::nanoseconds::zero();
   }
 
+  // An iteration about to read both account kinds covers every notice so far.
+  void take_notices_before(std::chrono::system_clock::time_point at) {
+    if (is_due(PollKind::WORKING_ORDERS, at) && is_due(PollKind::HOLDINGS, at)) {
+      source_->take_order_notices();
+      this->trigger_due_.reset();
+    }
+  }
+
+  // An ordinary iteration that read both account kinds turns the trigger on; a failed or refused one turns it off.
+  void note_account_reads(const IterationReport& iteration) {
+    int read = 0;
+    for (const auto& poll : iteration.polls_) {
+      if (poll.first != PollKind::WORKING_ORDERS && poll.first != PollKind::HOLDINGS) {
+        continue;
+      }
+      if (poll.second == PollOutcome::FAILED || poll.second == PollOutcome::RATE_LIMITED) {
+        this->trigger_on_ = false;
+        this->trigger_due_.reset();
+        return;
+      }
+      ++read;
+    }
+    if (read == 2) {
+      this->trigger_on_ = true;
+    }
+  }
+
+  // Waits `wait`, as `clock_.wait_for` would, in slices, and returns at once at a stop. A pending notice sets the
+  // triggered read `settle` after the later of now and the last account read; at it, `read_after_notice` runs, and
+  // the wait goes on to its own end. The inbox is looked at before the stop, so a stop wins over a due read.
+  void wait_with_trigger(StopSource& stop, LoopReport& report, std::chrono::nanoseconds wait) {
+    using Steady = std::chrono::steady_clock;
+    const auto wake = clock_.monotonic_now() + std::chrono::duration_cast<Steady::duration>(wait);
+    const auto settle = std::chrono::duration_cast<Steady::duration>(source_->order_notice_settle());
+    for (;;) {
+      const auto now = clock_.monotonic_now();
+      if (this->trigger_on_ && !this->trigger_due_ && source_->order_notice_pending()) {
+        auto last = now;
+        for (const auto* asked : {&working_asked_at_, &holdings_asked_at_}) {
+          if (*asked && **asked > last) {
+            last = **asked;
+          }
+        }
+        this->trigger_due_ = last + settle;
+      }
+      if (stop.requested()) {
+        return;
+      }
+      if (this->trigger_on_ && this->trigger_due_ && now >= *this->trigger_due_) {
+        this->trigger_due_.reset();
+        source_->take_order_notices();
+        read_after_notice(stop, report);
+        continue;
+      }
+      if (now >= wake) {
+        return;
+      }
+      const auto until = this->trigger_on_ && this->trigger_due_ ? std::min(wake, *this->trigger_due_) : wake;
+      clock_.wait_for(std::min<std::chrono::nanoseconds>(until - now, trigger_slice_));
+    }
+  }
+
+  // The triggered read: the listing, then holdings, each under the phase and gate `step` installs before a poll,
+  // with a fresh clock reading. Not rescheduled and not counted by the failure policy; a failed or refused read
+  // skips the rest and turns the trigger off.
+  void read_after_notice(StopSource& stop, LoopReport& report) {
+    IterationReport iteration;
+    iteration.at_ = clock_.now();
+    runner_->set_observed_at(iteration.at_);
+    for (const auto kind : {PollKind::WORKING_ORDERS, PollKind::HOLDINGS}) {
+      install_phase(iteration);
+      hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
+      const auto watch = watch_phase(iteration);
+      const auto placements_before_poll = runner_->placements_at_broker();
+      const auto outcome = source_->poll(kind, *runner_);
+      (kind == PollKind::WORKING_ORDERS ? working_asked_at_ : holdings_asked_at_) = clock_.monotonic_now();
+      note_revised_phase(std::string(poll_kind_name(kind)) + " poll", watch, report);
+      if (outcome == PollOutcome::FAILED || outcome == PollOutcome::RATE_LIMITED) {
+        this->trigger_on_ = false;
+        break;
+      }
+      if (kind == PollKind::WORKING_ORDERS) {
+        note_working_orders_read(iteration.at_, placements_before_poll);
+      }
+    }
+    install_phase(iteration);
+    hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
+  }
+
   Runner* runner_;
   Source* source_;
   // The data poll, if installed; see `set_data_poll`.
@@ -3335,6 +3475,7 @@ private:
   // the startup order-list read (the working-order endpoint), or by a closing wait.
   std::optional<std::chrono::steady_clock::time_point> working_asked_at_;
   std::optional<std::chrono::steady_clock::time_point> holdings_asked_at_;
+  static constexpr std::chrono::milliseconds trigger_slice_{250};
   // Whether the missing-band-policy note has been said; it is said once per loop.
   bool said_no_band_age_policy_{false};
   // Whether the operator stated that any snapshot age is acceptable; see the setter.

@@ -706,6 +706,16 @@ It is deliberately **not** a halt: a halt would also stop cancellations, which `
 `RiskGuard` already refuses every *placement that opens a position* with `PHASE_NOT_PERMITTED`, and permits one that closes a held position — which is the case a halt would wrongly stop, for the same reason it would wrongly stop a cancellation.
 So there is nothing a halt would add and something it would take away.
 
+## Reading soon after an order notice
+
+A source built with a broker's order stream (`live::SessionSource<Session, Journal, MarketData, Stream>`, with `Stream` from `order_stream_t<Session>`) reads working orders and holdings soon after the broker says an order moved, instead of at their next due time.
+A notice means only "read now": it carries nothing into the runner, and the REST reads stay the only truth.
+The loop reads the listing, then holdings, the stream's `settle` time after the notice, under the same phase and gate as an iteration; nothing else runs, and the iteration cadence keeps its times.
+It starts once an iteration has read both kinds; a failed or refused triggered read turns it off until an iteration reads both again, and is not counted by `FailurePolicy`.
+A stop ends the wait at once, and a waiting stop reads on its own floor, not on notices.
+The stream starts only over a client with a rate-limit budget, so the reads it triggers are paced like every poll; a stream that fails or gives up leaves the run polling as before.
+Its owner stops it after the run, the journal and the report.
+
 ## Poll failures are not send failures
 
 A poll that fails sent nothing, so nothing needs reconciling and no ledger entry is owed. A quote that
@@ -1175,7 +1185,7 @@ Both apply when both are set, as does `max_order_notional_`, which caps one orde
   before today's stop is in the history. The second sell is then one the broker should refuse for want
   of shares.
 - **Run several budgets on one account.** One account journal keeps one run ("The run budget", above).
-- **Stream.** It polls; streaming would plug into the same source seam.
+- **Act on what a stream says.** An order stream only makes the loop read sooner ("Reading soon after an order notice", above); fills, holdings and orders still come from the REST reads.
 - **Run more than one loop.** One loop, one thread.
 - **Tell you whether the sellable figure already excludes your resting orders.** No broker this
   library binds is known to document it, so the guard subtracts them — safe, and possibly twice. Turn on

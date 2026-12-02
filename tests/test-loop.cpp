@@ -2962,3 +2962,85 @@ TEST_CASE("without a data poll no record is read whatever the schedule says", "[
   CHECK(report.attempted(runner::PollKind::DATA) == 0);
   CHECK(runner_instance.strategy().events_ == std::vector<std::string>{"bar", "bar"});
 }
+
+namespace {
+
+/**
+ * A source with an order stream whose every account read leaves a notice pending, as an order moving would. It
+ * requests a stop when the inbox is first looked at after `stop_after_` listing polls.
+ */
+class StreamSource : public InertSource {
+public:
+  static constexpr bool streams_order_notices = true;
+
+  runner::PollOutcome poll(runner::PollKind kind, InertRunner& runner_instance) {
+    notice_ = notice_ || kind == runner::PollKind::WORKING_ORDERS || kind == runner::PollKind::HOLDINGS;
+    return InertSource::poll(kind, runner_instance);
+  }
+
+  bool order_notice_pending() {
+    if (stop_ != nullptr && polls(runner::PollKind::WORKING_ORDERS) == stop_after_) {
+      stop_->request(StopIntent::QUIESCE);
+    }
+    return notice_;
+  }
+
+  bool take_order_notices() {
+    const bool was = notice_;
+    notice_ = false;
+    return was;
+  }
+
+  std::chrono::nanoseconds order_notice_settle() const {
+    return 1s;
+  }
+
+  StopSource* stop_{nullptr};
+  std::size_t stop_after_{0};
+
+private:
+  bool notice_{false};
+};
+
+} // namespace
+
+TEST_CASE(
+  "a notice reads the listing and holdings alone, and a failed read ends notices until an iteration", "[stream]"
+) {
+  InertRunner runner_instance;
+  StreamSource source;
+  runner::PollSchedule schedule;
+  schedule.bars_ = 10s;
+  schedule.working_orders_ = 10s;
+  schedule.holdings_ = 10s;
+  schedule.tick_ = 10s;
+  runner::PollingLoop<InertRunner, StreamSource, runner::ManualClock> loop(
+    runner_instance, source, schedule, test_clock()
+  );
+  // One failure fed to the policy would abandon the run.
+  runner::FailurePolicy policy;
+  policy.consecutive_limit_ = 1;
+  loop.set_failure_policy(policy);
+  StopSource stop;
+  source.stop_ = &stop;
+  source.stop_after_ = 4;
+  // The first iteration's listing, the triggered one at 1 s, then the follow-up at 2 s fails.
+  source.queue(runner::PollKind::WORKING_ORDERS, runner::PollOutcome::UNCHANGED);
+  source.queue(runner::PollKind::WORKING_ORDERS, runner::PollOutcome::UNCHANGED);
+  source.queue(runner::PollKind::WORKING_ORDERS, runner::PollOutcome::FAILED);
+
+  const auto report = loop.run(stop, 5);
+
+  // Iterations at 0 s and 10 s; batches at 1 s (both) and 2 s (the failed listing, no holdings); nothing from the
+  // notices between 2 s and 10 s; the stop raised at the wait after 10 s ends it before the due batch.
+  CHECK(source.polls(runner::PollKind::WORKING_ORDERS) == 4);
+  CHECK(source.polls(runner::PollKind::HOLDINGS) == 3);
+  CHECK(source.polls(runner::PollKind::BARS) == 2);
+  CHECK(source.polls(runner::PollKind::CALENDAR) == 1);
+  CHECK(report.attempted(runner::PollKind::WORKING_ORDERS) == 2);
+  CHECK(report.failed(runner::PollKind::WORKING_ORDERS) == 0);
+  CHECK_FALSE(report.abandoned_);
+  CHECK(report.stopped_by_ == StopIntent::QUIESCE);
+  CHECK(report.iterations_ == 3);
+  CHECK(loop.clock().now() == base_time() + 10s);
+}
