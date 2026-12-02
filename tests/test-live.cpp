@@ -9980,10 +9980,10 @@ struct BrokerTraits<UnpacedClient> {
 
 namespace {
 
-/** An order stream on the library's thread host, counting what the source asks of it. */
+/** An order stream on the library's thread host, counting what the source asks of it; `prepare` can raise notices. */
 class CountingStream {
 public:
-  static constexpr std::chrono::seconds settle{1};
+  static constexpr std::chrono::seconds settle{2};
 
   void start() {
     ++starts_;
@@ -9994,6 +9994,10 @@ public:
 
   void prepare() {
     ++prepares_;
+    if (notices_at_prepare_ > 0) {
+      --notices_at_prepare_;
+      inbox_.notice();
+    }
   }
 
   OrderNoticeInbox& inbox() {
@@ -10007,6 +10011,7 @@ public:
   int starts_{0};
   int setups_{0};
   int prepares_{0};
+  int notices_at_prepare_{0};
 
 private:
   UnpacedClient client_;
@@ -10016,7 +10021,7 @@ private:
 
 } // namespace
 
-TEST_CASE("an order stream over an unpaced client is not started, and the polls are as without it", "[stream]") {
+TEST_CASE("a source's order stream starts only over a paced client, and its notice makes the loop read", "[stream]") {
   using LoopRunner =
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   FakeSession<WithWorkingOrders> session;
@@ -10036,5 +10041,28 @@ TEST_CASE("an order stream over an unpaced client is not started, and the polls 
   CHECK(stream.setups_ == 0);
   CHECK_FALSE(stream.running());
   CHECK(stream.inbox().given_up());
-  CHECK(source.order_notice_settle() == std::chrono::seconds(1));
+  CHECK(source.order_notice_settle() == std::chrono::seconds(2));
+  stream.inbox().notice();
+  CHECK(source.order_notice_pending());
+  CHECK(source.take_order_notices());
+  CHECK_FALSE(source.order_notice_pending());
+
+  // A notice raised during the first iteration's reads is read 2 s later, past the 1 s tick: holdings at 0 s and 2 s.
+  runner::PollSchedule schedule;
+  schedule.working_orders_ = std::chrono::seconds(10);
+  schedule.holdings_ = std::chrono::seconds(10);
+  schedule.tick_ = std::chrono::seconds(1);
+  schedule.calendar_.reset();
+  const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 301 + 3);
+  runner::PollingLoop<LoopRunner, decltype(source), runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{start}
+  );
+  loop.allow_unbounded_portfolio_age();
+  loop.allow_absent_portfolio();
+  stream.notices_at_prepare_ = 1;
+  const auto holdings_before = session.holdings_calls();
+  runner::StopSource stop;
+  loop.run(stop, 3);
+  CHECK(session.holdings_calls() - holdings_before == 2);
+  CHECK(loop.clock().now() == start + std::chrono::seconds(3));
 }
