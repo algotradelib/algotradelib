@@ -525,9 +525,12 @@ public:
    * during a send moves the session mid-pass, and the rest of the pass is planned under the phase
    * that call found. A caller that must not send after the close refuses in the session it binds.
    *
-   * A runner of one's own wrapping this one and turning the policy on forwards the session feeds,
-   * `feed(event, began_in)` and `feed(phase, announced)`: without them `live::SessionSource` feeds
-   * no intraday bar live and `PollingLoop::run` refuses to start.
+   * A runner of one's own without this policy's members runs as this one does with it off. One
+   * wrapping this one and turning the policy on forwards the session feeds, `feed(event, began_in)`
+   * and `feed(phase, announced)`: without them `live::SessionSource` feeds no intraday bar live
+   * (`bars_without_session_feed` counts them) and `PollingLoop::run` refuses to start. A feed called
+   * from inside a callback settles only what it queued itself: what the callback queued before is
+   * set aside and sent, or not, with the callback's own pass.
    *
    * @param on Whether to turn it on.
    */
@@ -1673,8 +1676,14 @@ public:
           ++kept_intents_dropped_;
           continue;
         }
-        context_.submit(entry.intent_);
-        released_intents.push_back(std::move(entry));
+        // Under the intraday policy the intent is kept beside its instruction, so a plan the account's age withholds
+        // puts it back as it was kept; otherwise it is moved, as before the policy.
+        if (intraday_live_) {
+          context_.submit(entry.intent_);
+          released_intents.push_back(std::move(entry));
+        } else {
+          context_.submit(std::move(entry.intent_));
+        }
         released = true;
       }
     }
@@ -2388,15 +2397,7 @@ private:
         }
         attempted.push_back(ref);
       }
-      // Under the intraday policy, a withdrawal of a batch whose session has ended (an earlier withdrawal of the
-      // same plan took long) is not sent; it is reported as not sendable, as a local failure's is. Here, not in
-      // `send_cancel`, which also serves an old run's cleanup, never fenced.
-      if (batch_crossed()) {
-        ++instructions_unavailable_;
-        report.unavailable_cancel_.push_back(ref);
-        return;
-      }
-      send_cancel(ref, report);
+      send_cancel(ref, report, /*fenced=*/true);
     };
     // Serialized: the instruments a plan in this pass places on, so a second plan for one of them is
     // withheld before its withdrawals go out (`serial_hold`).
@@ -5454,22 +5455,33 @@ private:
   }
 
   // The batch a callback or a release opened (`begin_batch`): restores the session of the batch around it, if any,
-  // when it ends, so no batch's session outlives it.
+  // when it ends, so no batch's session outlives it, and puts back in front of the queue what that batch had queued
+  // and this one set aside.
   struct BatchScope {
     std::optional<strategy::MarketSession>* slot_;
     std::optional<strategy::MarketSession> previous_;
+    Context* context_{nullptr};
+    decltype(std::declval<Context&>().drain()) held_{};
 
     BatchScope(std::optional<strategy::MarketSession>* slot, std::optional<strategy::MarketSession> previous)
     : slot_(slot), previous_(std::move(previous)) {}
     BatchScope(const BatchScope&) = delete;
     BatchScope& operator=(const BatchScope&) = delete;
-    BatchScope(BatchScope&& other) noexcept : slot_(other.slot_), previous_(std::move(other.previous_)) {
+    BatchScope(BatchScope&& other) noexcept
+    : slot_(other.slot_),
+      previous_(std::move(other.previous_)),
+      context_(other.context_),
+      held_(std::move(other.held_)) {
       other.slot_ = nullptr;
+      other.context_ = nullptr;
     }
     BatchScope& operator=(BatchScope&&) = delete;
     ~BatchScope() {
       if (slot_ != nullptr) {
         *slot_ = std::move(previous_);
+      }
+      if (context_ != nullptr) {
+        context_detail::PortfolioAccess::restore_queued(*context_, std::move(held_));
       }
     }
   };
@@ -5479,8 +5491,16 @@ private:
   // decides and the guard checks under the phase now, and the batch's own session is the event's where it has one
   // (the session a bar began in, the phase announced), else the session now. Every send of the batch is fenced
   // against it (`batch_crossed`). Otherwise opens no session.
+  //
+  // Opened inside a batch that has a session (a callback feeding the runner again), it sets aside what the enclosing
+  // batch has queued, so this batch's pass neither sends it under this batch's session nor discards it with this
+  // batch: it goes back in front of the queue when this batch ends, for the enclosing batch's own pass.
   [[nodiscard]] BatchScope begin_batch(const strategy::MarketSession* of_event = nullptr) {
     BatchScope scope(&batch_session_, batch_session_);
+    if (batch_session_) {
+      scope.context_ = &context_;
+      scope.held_ = context_.drain();
+    }
     batch_session_.reset();
     if (!intraday_live_ || !session_clock_) {
       return scope;
@@ -5561,7 +5581,9 @@ private:
     return {};
   }
 
-  void send_cancel(const OrderRef<Tag>& ref, Report& report) {
+  // `fenced`: a withdrawal of a batch, compared with the batch's session immediately before the executor is asked
+  // (an old run's cleanup is not).
+  void send_cancel(const OrderRef<Tag>& ref, Report& report, bool fenced = false) {
     // Gated like a placement, and in the same order. A cancellation is the one instruction that
     // cannot make an unresolved *position* worse, which is why the ledger does not gate it -- but it
     // still goes through the journal, and a journal that cannot record it must not let it be sent
@@ -5613,6 +5635,14 @@ private:
     if (working->reserved_ && serialized() && !cancellable_reservation(*working)) {
       ++cancels_rejected_;
       report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
+      return;
+    }
+    // Under the intraday policy, after the row is resolved: a withdrawal of a batch whose session has ended (an
+    // earlier withdrawal of the same plan, or resolving this one in a long book, took long) is not sent; it is
+    // reported as not sendable, as a local failure's is.
+    if (fenced && batch_crossed()) {
+      ++instructions_unavailable_;
+      report.unavailable_cancel_.push_back(ref);
       return;
     }
     const auto outcome = executor_.cancel(*working);

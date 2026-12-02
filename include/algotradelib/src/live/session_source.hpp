@@ -320,6 +320,16 @@ public:
   }
 
   /**
+   * @brief Returns how many intraday bars were fed as history because the runner turned the intraday policy on
+   *   but takes no bar with its session (`Runner::feed(event, began_in)`): a runner of one's own wrapping
+   *   `runner::Runner` that does not forward the session feeds. Nonzero means that wrapper never trades intraday.
+   * @return The count over the source's life.
+   */
+  std::size_t bars_without_session_feed() const noexcept {
+    return bars_without_session_feed_;
+  }
+
+  /**
    * @brief Returns how many bars were fed as history (`Runner::feed_warmup`), so their decisions
    *   were discarded.
    * @return The count over the source's life.
@@ -515,25 +525,42 @@ private:
   // `RiskLimits::permitted_phases_` names (absent: any). A bar of a day or longer may (its decision is meant for the next session). The bar's session
   // comes from the installed calendar's stated hours where this source states them, else the context's window.
   template <typename Runner>
-  static bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
+  bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
     const auto began = session_began_in(runner_instance, event);
     if (!began) {
       return true;
     }
-    // A runner that cannot be told the session a bar began in sends nothing intraday under the policy (fail closed).
-    if constexpr (!session_source_detail::feeds_bars_with_session<Runner>::value) {
+    if constexpr (!runner::runner_has_intraday_policy<Runner>::value) {
+      return false;
+    } else if constexpr (!session_source_detail::feeds_bars_with_session<Runner>::value) {
+      // A runner that cannot be told the session a bar began in sends nothing intraday under the policy (fail
+      // closed), and is counted, so the wrapper that forwards no session feed is found.
+      ++bars_without_session_feed_;
+      return false;
+    } else {
+      // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
+      const auto now = runner_instance.session_now();
+      if (!now) {
+        return false;
+      }
+      const auto& permitted = runner_instance.guard().limits().permitted_phases_;
+      if (permitted && std::find(permitted->begin(), permitted->end(), now->phase_) == permitted->end()) {
+        return false;
+      }
+      return *began == *now;
+    }
+  }
+
+  // Whether the runner's intraday policy is on; never for a runner without its interface
+  // (`runner::runner_has_intraday_policy`), which is fed as before the policy existed.
+  template <typename Runner>
+  static bool intraday_live(const Runner& runner_instance) {
+    if constexpr (runner::runner_has_intraday_policy<Runner>::value) {
+      return runner_instance.intraday_live();
+    } else {
+      static_cast<void>(runner_instance);
       return false;
     }
-    // Without a session clock there is no session now to compare with: nothing intraday sends (fail closed).
-    const auto now = runner_instance.session_now();
-    if (!now) {
-      return false;
-    }
-    const auto& permitted = runner_instance.guard().limits().permitted_phases_;
-    if (permitted && std::find(permitted->begin(), permitted->end(), now->phase_) == permitted->end()) {
-      return false;
-    }
-    return *began == *now;
   }
 
   // The session an intraday bar began in, from the installed calendar's stated hours where this source states them,
@@ -678,7 +705,7 @@ private:
       if (collected.size() > first) {
         const auto& candidate = collected.back().event_;
         if (
-          runner_instance.intraday_live() && observed != std::chrono::system_clock::time_point{} &&
+          intraday_live(runner_instance) && observed != std::chrono::system_clock::time_point{} &&
           bar_interval_length(candidate.interval_) && observed < candidate.period_end_
         ) {
           auto& held = held_bar_[instrument.symbol_];
@@ -700,7 +727,7 @@ private:
     // checked now, after every instrument was read, against the session the market is in when it is delivered: at
     // a start before today's first bar the newest is yesterday's or a pre-market one, and a read that crossed the
     // close returns a bar of a session that has ended. It is history, so nothing decided on it is sent.
-    if (runner_instance.intraday_live()) {
+    if (intraday_live(runner_instance)) {
       for (auto& item : collected) {
         if (item.newest_ && !in_this_session(runner_instance, item.event_)) {
           item.newest_ = false;
@@ -787,7 +814,7 @@ private:
           continue;
         }
         // Checked again at its own delivery: an earlier bar's callback (a slow withdrawal) can have crossed the close.
-        if (runner_instance.intraday_live() && !in_this_session(runner_instance, item.event_)) {
+        if (intraday_live(runner_instance) && !in_this_session(runner_instance, item.event_)) {
           runner_instance.feed_warmup(item.event_);
           ++bars_fed_as_warmup_;
           last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
@@ -796,7 +823,7 @@ private:
         runner_instance.context().set_last_price(instrument, item.event_.bar_.close_);
         // Under the policy the pass carries the session the bar began in: its sends are fenced against it.
         const auto began =
-          runner_instance.intraday_live() ? session_began_in(runner_instance, item.event_) : std::nullopt;
+          intraday_live(runner_instance) ? session_began_in(runner_instance, item.event_) : std::nullopt;
         feed_live(runner_instance, item.event_, began);
         last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
       }
@@ -814,12 +841,12 @@ private:
       const auto slice = bucket.take_first();
       delivered_through_ = slice.period_end_;
       // Checked again at its own delivery, as a single bar is: an earlier slice's callback can have crossed the close.
-      const bool ended = runner_instance.intraday_live() && !slice.bars_.empty() &&
+      const bool ended = intraday_live(runner_instance) && !slice.bars_.empty() &&
         !in_this_session(runner_instance, slice.bars_.front());
       if (ended && !history) {
         bars_fed_as_warmup_ += slice.bars_.size();
       }
-      const auto began = runner_instance.intraday_live() && !slice.bars_.empty() ?
+      const auto began = intraday_live(runner_instance) && !slice.bars_.empty() ?
         session_began_in(runner_instance, slice.bars_.front()) :
         std::nullopt;
       if (history || ended) {
@@ -1717,6 +1744,7 @@ private:
   BarInterval interval_{BarInterval::ONE_DAY};
   int count_{100};
   std::size_t bars_not_yet_closed_{0};
+  std::size_t bars_without_session_feed_{0};
   std::size_t bars_fed_as_warmup_{0};
   // For a strategy declaring `on_bars`: bars not delivered (a period already delivered, or a second bar
   // of one instrument in a period), and the last period end delivered, over the source's life.

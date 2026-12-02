@@ -370,6 +370,25 @@ struct runner_counts_warmup<
 > : std::true_type {};
 
 /**
+ * @brief Detects whether a runner offers the intraday policy's interface (`Runner::set_intraday_live`): a
+ *   runner of one's own without it runs as one with the policy off.
+ * @tparam Runner The runner type.
+ */
+template <typename Runner, typename = void>
+struct runner_has_intraday_policy : std::false_type {};
+
+template <typename Runner>
+struct runner_has_intraday_policy<
+  Runner,
+  std::void_t<
+    decltype(std::declval<const Runner&>().intraday_live()), decltype(std::declval<const Runner&>().session_now()),
+    decltype(std::declval<Runner&>().set_wall_clock(std::function<std::chrono::system_clock::time_point()>{})),
+    decltype(std::declval<Runner&>().set_session_clock(std::function<strategy::MarketSession()>{})),
+    decltype(std::declval<Runner&>().note_session(std::declval<const strategy::MarketSession&>()))
+  >
+> : std::true_type {};
+
+/**
  * @brief Detects whether a runner takes a phase with the session it was announced in,
  *   `feed(phase, announced)`, which the intraday policy (`Runner::set_intraday_live`) requires.
  * @tparam Runner The runner type.
@@ -1414,30 +1433,21 @@ public:
     // the run lasts**, not only the iteration's start: a poll can run long (a bar read of many pages, a read across
     // the close) between the account reads and the plan or callback it leads to. Cleared on every way out, so the
     // runner never calls a loop that has gone; never set otherwise, so a runner without the policy is unchanged.
-    if (runner_->intraday_live()) {
+    if (intraday_live()) {
       if constexpr (!runner_feeds_announced_session<Runner>::value) {
         throw std::logic_error(
           "the runner turns the intraday policy on but takes no phase with its session (feed(phase, announced)): "
           "a runner wrapping runner::Runner forwards the session feeds"
         );
       }
-      runner_->set_wall_clock([this]() {
-        return clock_.now();
-      });
-      runner_->set_session_clock([this]() {
-        const auto at = clock_.now();
-        auto session = session_at(at);
-        session.phase_ = phase_at(at);
-        return session;
-      });
+      set_runner_clocks(true);
     }
     struct ForgetClock {
-      Runner* runner_;
+      PollingLoop* loop_;
       ~ForgetClock() {
-        runner_->set_wall_clock({});
-        runner_->set_session_clock({});
+        loop_->set_runner_clocks(false);
       }
-    } forget_clock{runner_};
+    } forget_clock{this};
     // Carried in rather than left false: the field says whether the order list has been read at
     // least once, and the loop remembers that across runs. A second `run` on the same loop had been
     // reporting it as unread, which reads as a startup gate that never opened.
@@ -1914,7 +1924,7 @@ private:
   // Records the phase and the send count, for comparison after a call into user code.
   PhaseWatch watch_phase(const IterationReport& iteration) const {
     // Under the intraday policy the phase is the clock's now (`install_phase`), so the watch is taken at it too.
-    if (runner_->intraday_live()) {
+    if (intraday_live()) {
       const auto at = clock_.now();
       return PhaseWatch{at, phase_at(at), runner_->guard().total_sent()};
     }
@@ -1985,7 +1995,7 @@ private:
     // Under the intraday policy (`Runner::set_intraday_live`), at the clock's reading rather than the iteration's
     // start: a poll may have crossed into another phase, which the runner's callbacks already read from the same
     // clock (`Runner::set_session_clock`), so the phase the guard checks, the one announced and theirs agree.
-    const bool live = runner_->intraday_live();
+    const bool live = intraday_live();
     const auto at = live ? clock_.now() : iteration.at_;
     iteration.phase_ = phase_at(at);
     // Recorded here rather than derived later, and it outlives a `run` for the same reason `announced_`
@@ -2000,8 +2010,42 @@ private:
     if (live) {
       auto session = session_at(at);
       session.phase_ = iteration.phase_;
-      runner_->note_session(session);
+      if constexpr (runner_has_intraday_policy<Runner>::value) {
+        runner_->note_session(session);
+      }
       announced_session_ = session;
+    }
+  }
+
+  // Whether the runner's intraday policy is on; never for a runner without its interface (`runner_has_intraday_policy`).
+  bool intraday_live() const {
+    if constexpr (runner_has_intraday_policy<Runner>::value) {
+      return runner_->intraday_live();
+    } else {
+      return false;
+    }
+  }
+
+  // Gives the runner this loop's wall clock and session clock (`Runner::set_wall_clock`, `Runner::set_session_clock`),
+  // or takes them back; nothing for a runner without the policy's interface.
+  void set_runner_clocks(bool give) {
+    if constexpr (runner_has_intraday_policy<Runner>::value) {
+      if (!give) {
+        runner_->set_wall_clock({});
+        runner_->set_session_clock({});
+        return;
+      }
+      runner_->set_wall_clock([this]() {
+        return clock_.now();
+      });
+      runner_->set_session_clock([this]() {
+        const auto at = clock_.now();
+        auto session = session_at(at);
+        session.phase_ = phase_at(at);
+        return session;
+      });
+    } else {
+      static_cast<void>(give);
     }
   }
 
@@ -2747,16 +2791,20 @@ private:
     // sized above, before any withdrawal was sent, against the account as verified for this pass, and a slow
     // withdrawal must not turn a flatten into a bare withdrawal. An account already too old at `closing_at` is
     // still withheld.
-    if (runner_->intraday_live()) {
-      runner_->set_wall_clock([closing_at]() {
-        return closing_at;
-      });
+    if constexpr (runner_has_intraday_policy<Runner>::value) {
+      if (intraday_live()) {
+        runner_->set_wall_clock([closing_at]() {
+          return closing_at;
+        });
+      }
     }
     const auto closing = runner_->settle_closing();
-    if (runner_->intraday_live()) {
-      runner_->set_wall_clock([this]() {
-        return clock_.now();
-      });
+    if constexpr (runner_has_intraday_policy<Runner>::value) {
+      if (intraday_live()) {
+        runner_->set_wall_clock([this]() {
+          return clock_.now();
+        });
+      }
     }
     note_revised_phase("closing pass", watch, report);
     hold(strategy::HaltReason::STOPPING);

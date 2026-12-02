@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -151,6 +152,15 @@ class PortfolioAccess {
       throw std::invalid_argument("a series buffer observation must be later than the last");
     }
     newest = event.bar_.timestamp_;
+  }
+
+  // Puts requests taken out earlier (`Context::drain`) back in front of what is queued now, in their order.
+  template <typename Ctx, typename Queue>
+  static void restore_queued(Ctx& context, Queue earlier) {
+    earlier.insert(
+      earlier.end(), std::make_move_iterator(context.queued_.begin()), std::make_move_iterator(context.queued_.end())
+    );
+    context.queued_.swap(earlier);
   }
 
   // For a runner whose strategy declares it reads no bar history: `Context::bars` throws from now on.
