@@ -90,9 +90,21 @@ enum class FlowGap {
 /** @brief How many `FlowGap` values there are. */
 inline constexpr std::size_t flow_gap_count = 10;
 
+/**
+ * @brief Tests whether a flow's buy, sell and unknown volume sum to a bar's volume.
+ * @param flow The flow.
+ * @param volume The bar's volume.
+ * @return `true` when the sum is exact and equal.
+ */
+inline bool trade_flow_matches(const TradeFlow& flow, const Decimal64& volume) {
+  const auto both = decimal_add(flow.buy_, flow.sell_);
+  const auto total = both ? decimal_add(*both, flow.unknown_) : std::nullopt;
+  return total && !decimal_less(*total, volume) && !decimal_less(volume, *total);
+}
+
 /** @brief A minute's flow, or why it has none. */
 struct FlowVerdict {
-  /** @brief The flow; meaningful only when `gap_` is `NONE`. */
+  /** @brief The chain's flow in the minute; meaningful when `gap_` is `NONE` or `VOLUME_MISMATCH`. */
   TradeFlow flow_;
   /** @brief Why there is none, or `NONE`. */
   FlowGap gap_{FlowGap::NOT_CLOSED};
@@ -101,13 +113,15 @@ struct FlowVerdict {
 /**
  * @brief Sums each lane's trades into one-minute flow, and answers a minute only when the trades prove it complete.
  *
- * A trade extends a lane's chain when its range starts at the previous trade's `cumulative_` and its side's total
- * advances by its volume (the other by zero); anything else, or a loss, breaks the chain over every unclosed minute
- * from the previous trade's through its own. A minute is closed, and its flow frozen, when a later-stamped chain trade
- * that is not an auction print arrives over it on a chain that held a trade before it (or started at day volume zero).
- * A chain stamp earlier than the previous one disqualifies the lane for the day. A row that may merge trades makes
- * every minute from the previous row's through its own ambiguous (only its own and the one before it, for a broker
- * qualified to merge across at most one boundary); a row inside the minute of the previous one leaves it alone.
+ * A row with a positive volume extends a lane's chain when its range starts at the previous row's `cumulative_` and
+ * its side's total advances by its volume (the other by zero); anything else, a row without a positive volume, or a
+ * loss, breaks the chain over every unclosed minute from the previous row's through its own. A minute is closed, and
+ * its flow frozen, when a later-stamped chain row that is not an auction print arrives over it on a chain that held a
+ * row before it (or started at day volume zero); an auction print marks its minute even when closed. A non-auction row
+ * whose range lies after the previous one's (across a hole too) but whose stamp is a minute earlier than the previous
+ * non-auction row's disqualifies the lane for the day. A row that may merge trades makes every minute from the
+ * previous non-auction row's through its own ambiguous (only its own and the one before it, for a broker qualified
+ * to merge across at most one boundary); a row inside the minute of that row leaves it alone.
  *
  * The stream's thread calls `add`, `lost`, `acknowledged` and `give_up`; the loop's thread calls `flow`. Every call
  * takes one lock, and memory is fixed by `set_lanes`: a ring of `ring_minutes` minutes per lane.
@@ -141,7 +155,8 @@ public:
       return;
     }
     Lane& lane = lanes_[row.lane_];
-    if (lane.seen_ && row.day_ < lane.day_) {
+    const Decimal64 zero;
+    if (!decimal_less(zero, row.volume_) || (lane.seen_ && row.day_ < lane.day_)) {
       lose(lane);
       return;
     }
@@ -152,25 +167,29 @@ public:
       lane.day_ = row.day_;
     }
     const auto minute = minute_of(row.stamp_);
-    const Decimal64 zero;
     const auto& buy_move = row.side_ == TradeSide::BUY ? row.volume_ : zero;
     const auto& sell_move = row.side_ == TradeSide::SELL ? row.volume_ : zero;
     const auto start = decimal_subtract(row.cumulative_, row.volume_);
     const auto buy_before = decimal_subtract(row.buy_total_, buy_move);
     const auto sell_before = decimal_subtract(row.sell_total_, sell_move);
     const bool readable = start && buy_before && sell_before;
-    const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
-      same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
+    // A range at or after the last one is a later trade, across a hole too: a stamp before the previous ordered
+    // row's minute proves the broker's ordering broken.
+    const bool forward = lane.seen_ && readable && !decimal_less(*start, lane.cumulative_);
+    const bool extends = forward && !lane.lost_ && same(*start, lane.cumulative_) && same(*buy_before, lane.buy_) &&
+      same(*sell_before, lane.sell_);
     advance(lane, minute);
+    const auto previous = lane.ordered_;
+    if (forward && !row.auction_ && previous != none && minute < previous) {
+      lane.disqualified_ = true;
+    }
+    if (!row.auction_) {
+      lane.ordered_ = minute;
+    }
     if (extends) {
-      if (!row.auction_) {
-        if (lane.ordered_ != none && minute < lane.ordered_) {
-          lane.disqualified_ = true;
-        }
-        lane.ordered_ = minute;
-      }
-      if (row.may_hold_several_ && lane.last_ < minute) {
-        for_each(lane, merges_one_boundary_ ? minute - 1 : lane.last_, minute, [](Cell& cell) {
+      // Members reach back to the previous ordered row, never to an auction stamp.
+      if (row.may_hold_several_ && previous < minute) {
+        for_each(lane, merges_one_boundary_ ? minute - 1 : previous, minute, [](Cell& cell) {
           cell.ambiguous_ = true;
         });
       }
@@ -191,7 +210,6 @@ public:
         });
       }
       lane.open_from_ = anchored ? none : minute;
-      lane.ordered_ = row.auction_ ? none : minute;
     }
     lane.seen_ = true;
     lane.lost_ = false;
@@ -199,8 +217,11 @@ public:
     lane.cumulative_ = row.cumulative_;
     lane.buy_ = row.buy_total_;
     lane.sell_ = row.sell_total_;
-    if (Cell* cell = at(lane, minute); cell != nullptr && !cell->closed_) {
+    Cell* cell = at(lane, minute);
+    if (cell != nullptr) {
       cell->auction_ = cell->auction_ || row.auction_;
+    }
+    if (cell != nullptr && !cell->closed_) {
       auto& total = row.side_ == TradeSide::BUY ?
         cell->flow_.buy_ :
         (row.side_ == TradeSide::SELL ? cell->flow_.sell_ : cell->flow_.unknown_);
@@ -255,37 +276,21 @@ public:
   }
 
   /**
-   * @brief Answers whether a minute is covered, without REST's volume.
-   * @param lane The lane.
-   * @param day The minute's trading day.
-   * @param minute The minute's start.
-   * @return The chain's flow in the minute, or why it is not covered (never `VOLUME_MISMATCH`).
-   */
-  FlowVerdict coverage(std::size_t lane, const Date& day, std::chrono::system_clock::time_point minute) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return cover(lane, day, minute);
-  }
-
-  /**
    * @brief Answers a minute's flow for the REST bar just read, and counts the answer.
    * @param lane The lane.
    * @param day The minute's trading day.
    * @param minute The minute's start.
    * @param rest_volume The REST bar's volume.
-   * @return The flow, when the minute is covered and its volume equals `rest_volume`; otherwise why not.
+   * @return The flow, when the minute is covered and its volume equals `rest_volume`; otherwise why not (with the
+   *   chain's flow kept on `VOLUME_MISMATCH`, so a changed REST volume can be checked again).
    */
   FlowVerdict flow(
     std::size_t lane, const Date& day, std::chrono::system_clock::time_point minute, const Decimal64& rest_volume
   ) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto verdict = cover(lane, day, minute);
-    if (verdict.gap_ == FlowGap::NONE) {
-      const auto& flow = verdict.flow_;
-      const auto both = decimal_add(flow.buy_, flow.sell_);
-      const auto total = both ? decimal_add(*both, flow.unknown_) : std::nullopt;
-      if (!total || !same(*total, rest_volume)) {
-        verdict.gap_ = FlowGap::VOLUME_MISMATCH;
-      }
+    if (verdict.gap_ == FlowGap::NONE && !trade_flow_matches(verdict.flow_, rest_volume)) {
+      verdict.gap_ = FlowGap::VOLUME_MISMATCH;
     }
     ++counts_[static_cast<std::size_t>(verdict.gap_)];
     return verdict;

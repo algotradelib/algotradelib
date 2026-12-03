@@ -148,6 +148,19 @@ struct StreamSlot {
 template <>
 struct StreamSlot<NoStream> {};
 
+// Each lane's flow verdict, frozen at its symbol's REST result and kept across failed polls; nothing without trades.
+template <typename Stream, bool = is_trade_stream<Stream>>
+struct FlowSlot {};
+
+template <typename Stream>
+struct FlowSlot<Stream, true> {
+  struct Frozen {
+    std::optional<std::chrono::system_clock::time_point> minute_;
+    FlowVerdict verdict_;
+  };
+  std::vector<Frozen> frozen_;
+};
+
 // `Stream` in a constructor's parameter, kept out of class template argument deduction.
 template <typename T>
 struct NotDeduced {
@@ -212,7 +225,9 @@ struct NotDeduced {
 template <
   typename Session, typename Journal = runner::MemoryJournal, typename MarketData = Session, typename Stream = NoStream
 >
-class SessionSource : private session_source_detail::StreamSlot<Stream> {
+class SessionSource
+: private session_source_detail::StreamSlot<Stream>,
+  private session_source_detail::FlowSlot<Stream> {
 public:
   /** @brief One charge figure of one order, and the filled quantity it was recorded at. */
   struct ObservedFigure {
@@ -662,16 +677,51 @@ private:
     }
   }
 
-  // Freezes a newest one-minute bar's flow as its symbol's REST result arrives, before the next symbol is read.
+  // At a symbol's REST result, before its series is walked: freezes the flow of the one-minute bar the walk will make
+  // newest, once per minute, so a later poll (after a failed one) reuses the verdict instead of asking again.
   template <typename Runner>
-  void attach_flow(const Runner& runner_instance, std::size_t lane, strategy::BarEvent& event) {
-    if (event.interval_ != BarInterval::ONE_MINUTE) {
+  void freeze_flow(
+    const Runner& runner_instance, std::size_t lane, const BarSeries& series,
+    const std::optional<std::chrono::system_clock::time_point>& seen, std::chrono::system_clock::time_point instant,
+    bool timed, std::chrono::system_clock::time_point observed
+  ) {
+    if (series.interval_ != BarInterval::ONE_MINUTE) {
       return;
     }
-    const auto minute = event.period_end_ - std::chrono::minutes(1);
-    const auto day = runner_instance.context().session().local_date(minute);
-    const auto verdict = this->stream_->flow().flow(lane, day, minute, event.bar_.volume_);
-    if (verdict.gap_ == FlowGap::NONE) {
+    for (auto bar = series.bars_.rbegin(); bar != series.bars_.rend(); ++bar) {
+      if (seen && bar->timestamp_ <= *seen) {
+        return;
+      }
+      const auto end = strategy::bar_period_end(*bar, series.interval_, series.stamp_);
+      if (timed && instant < end) {
+        continue;
+      }
+      if (intraday_live(runner_instance) && observed != std::chrono::system_clock::time_point{} && observed < end) {
+        return;
+      }
+      this->frozen_.resize(universe_.size());
+      auto& frozen = this->frozen_[lane];
+      const auto minute = end - std::chrono::minutes(1);
+      if (frozen.minute_ != minute) {
+        frozen.minute_ = minute;
+        const auto day = runner_instance.context().session().local_date(minute);
+        frozen.verdict_ = this->stream_->flow().flow(lane, day, minute, bar->volume_);
+      }
+      return;
+    }
+  }
+
+  // Attaches a newest bar's frozen flow, checked again against this read's REST volume.
+  template <typename S = Stream>
+  void attach_flow(std::size_t lane, strategy::BarEvent& event) {
+    if (lane >= this->frozen_.size() || this->frozen_[lane].minute_ != event.period_end_ - std::chrono::minutes(1)) {
+      return;
+    }
+    const auto& verdict = this->frozen_[lane].verdict_;
+    const bool covered = verdict.gap_ == FlowGap::NONE || verdict.gap_ == FlowGap::VOLUME_MISMATCH;
+    if (
+      event.interval_ == BarInterval::ONE_MINUTE && covered && trade_flow_matches(verdict.flow_, event.bar_.volume_)
+    ) {
       event.flow_ = verdict.flow_;
     }
   }
@@ -826,6 +876,9 @@ private:
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};
       const auto& seen = last_bar_[instrument.symbol_];
+      if constexpr (is_trade_stream<Stream>) {
+        freeze_flow(runner_instance, at, series, seen, instant, timed, observed);
+      }
       const auto first = collected.size();
       for (const auto& bar : series.bars_) {
         if (seen && bar.timestamp_ <= *seen) {
@@ -867,7 +920,7 @@ private:
         } else {
           collected.back().newest_ = true;
           if constexpr (is_trade_stream<Stream>) {
-            attach_flow(runner_instance, at, collected.back().event_);
+            attach_flow(at, collected.back().event_);
           }
         }
       }

@@ -415,7 +415,7 @@ struct BarEvent {
    * @brief The minute's volume by side, from a broker's trade stream; empty unless `live::SessionSource` reads one
    *   and the trades proved this one-minute bar complete (`FlowBuckets::flow`). Replays leave it empty.
    */
-  std::optional<TradeFlow> flow_;
+  std::optional<TradeFlow> flow_{};
 };
 
 /**

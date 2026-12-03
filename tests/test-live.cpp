@@ -10192,30 +10192,48 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   flow.add(bought(1, day, 0, 1));
   flow.add(bought(1, day, 1, 2));
   flow.add(bought(1, day, 2, 3));
-  // Samsung's minute 1 closes while Hynix's bars are read: too late for Samsung's bar, read first.
+  // Samsung's minute 1 closes while Hynix's bars are read, and that read fails: too late for Samsung's bar, read
+  // first, in this poll and in the next.
+  bool close_samsung = true;
+  bool fail_hynix = true;
   session.on_bars_ = [&](const BarQuery& query) {
-    if (query.instrument_.symbol_ == hynix().symbol_) {
+    if (query.instrument_.symbol_ != hynix().symbol_) {
+      return;
+    }
+    if (close_samsung) {
+      close_samsung = false;
       flow.add(bought(0, day, 2, 3));
+    }
+    if (fail_hynix) {
+      fail_hynix = false;
+      session.fail_with(ErrorCategory::HTTP, 500);
     }
   };
   session.set_bars_for(samsung().symbol_, minute_bar(day, 1, 1));
   session.set_bars_for(hynix().symbol_, minute_bar(day, 1, 1));
-  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
   const auto& flows = live_runner.strategy().flows_;
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
+  CHECK(flows.empty());
+  session.succeed();
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
   REQUIRE(flows.size() == 2);
   CHECK_FALSE(flows[0]);
   REQUIRE(flows[1]);
   CHECK(flows[1]->buy_ == Decimal64(1, 0));
 
-  // Minute 2: Samsung's volume matches and attaches; Hynix's REST bar disagrees with the trades.
-  session.on_bars_ = nullptr;
+  // Minute 2: Samsung's volume matches at its read, but Hynix's read fails and the retry's Samsung row has changed;
+  // Hynix's REST bar disagrees with the trades.
   flow.add(bought(0, day, 3, 4));
   flow.add(bought(1, day, 3, 4));
   session.set_bars_for(samsung().symbol_, minute_bar(day, 2, 1));
   session.set_bars_for(hynix().symbol_, minute_bar(day, 2, 2));
+  fail_hynix = true;
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
+  session.succeed();
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 2, 2));
   REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
   REQUIRE(flows.size() == 4);
-  CHECK(flows[2]);
+  CHECK_FALSE(flows[2]);
   CHECK_FALSE(flows[3]);
   CHECK(flow.count(FlowGap::NONE) == 2);
   CHECK(flow.count(FlowGap::NOT_CLOSED) == 1);

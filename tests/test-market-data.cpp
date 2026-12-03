@@ -350,6 +350,14 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     tape.trade(2, 1, BUY);
     tape.trade(4, 1, BUY);
     REQUIRE(tape.gap(1, 0) == FlowGap::DISQUALIFIED);
+    // Across a hole, a later range stamped a minute back proves it too.
+    Tape other{buckets, 1};
+    other.trade(0, 5, BUY);
+    other.trade(1, 10, BUY);
+    other.trade(2, 1, SELL);
+    other.next(2, 2, BUY);
+    other.trade(1, 7, SELL);
+    REQUIRE(other.gap(1, 10) == FlowGap::DISQUALIFIED);
     tape.day_ = Date{2026, 12, 4};
     ++tape.days_;
     tape.cumulative_ = tape.buy_ = tape.sell_ = 0;
@@ -379,6 +387,15 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(6, 0) == FlowGap::AMBIGUOUS);
     REQUIRE(tape.gap(7, 3) == FlowGap::AMBIGUOUS);
     REQUIRE(tape.gap(8, 3) == FlowGap::NONE);
+    // An auction stamp is no lower bound: merged rows after auctions stamped 12 still withhold 10 to 12.
+    tape.trade(10, 1, BUY);
+    tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
+    tape.trade(11, 7, BUY, true);
+    tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
+    tape.trade(12, 7, SELL, true);
+    tape.trade(13, 1, BUY);
+    REQUIRE(tape.gap(10, 1) == FlowGap::AMBIGUOUS);
+    REQUIRE(tape.gap(11, 7) == FlowGap::AMBIGUOUS);
     // A broker qualified to merge across at most one edge loses only the row's minute and the one before.
     FlowBuckets qualified;
     qualified.set_lanes(1, true);
@@ -410,6 +427,9 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     buckets.lost(1);
     tape.trade(7, 1, BUY);
     REQUIRE(tape.gap(6, 1) == FlowGap::NONE);
+    // A row without a positive volume is a loss, never a closing trade.
+    tape.trade(8, 0, BUY);
+    REQUIRE(tape.gap(7, 1) == FlowGap::BROKEN);
   }
 
   SECTION("a replayed trade breaks the open minute and leaves the closed one as it was") {
@@ -442,6 +462,9 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 50) == FlowGap::AUCTION);
     REQUIRE(tape.gap(3, 1) == FlowGap::NONE);
+    // An auction stamped in a minute already closed still withholds it.
+    tape.trade(3, 7, TradeSide::UNKNOWN, false, true);
+    REQUIRE(tape.gap(3, 1) == FlowGap::AUCTION);
   }
 
   SECTION("trades that gave up answer nothing") {
