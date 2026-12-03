@@ -87,6 +87,19 @@ enum class FlowGap {
   VOLUME_MISMATCH,
 };
 
+/** @brief What a lab qualified about a feed's rows that may merge several exchange trades. */
+enum class MergeQualification {
+  /** @brief Nothing: a merged row withholds every minute from the previous row's through its own. */
+  NONE,
+  /**
+   * @brief Constituent executions obey cumulative ordering across rows: a merged row in its previous row's minute
+   *   withholds nothing.
+   */
+  CONSTITUENTS_ORDERED,
+  /** @brief As `CONSTITUENTS_ORDERED`, and a row merges across at most one minute boundary. */
+  ONE_BOUNDARY,
+};
+
 /** @brief How many `FlowGap` values there are. */
 inline constexpr std::size_t flow_gap_count = 10;
 
@@ -104,7 +117,7 @@ inline bool trade_flow_matches(const TradeFlow& flow, const Decimal64& volume) {
 
 /** @brief A minute's flow, or why it has none. */
 struct FlowVerdict {
-  /** @brief The chain's flow in the minute; meaningful when `gap_` is `NONE` or `VOLUME_MISMATCH`. */
+  /** @brief The chain's flow in the minute; meaningful only when `gap_` is `NONE`. */
   TradeFlow flow_;
   /** @brief Why there is none, or `NONE`. */
   FlowGap gap_{FlowGap::NOT_CLOSED};
@@ -115,13 +128,13 @@ struct FlowVerdict {
  *
  * A row with a positive volume extends a lane's chain when its range starts exactly at the chain's end and its side's
  * total advances by its volume (the other by zero). Any other row (a hole, an overlap, a duplicate), a row without a
- * positive volume, or a loss breaks the chain and withholds every minute of the lane whose verdict `flow` has not taken
+ * positive volume, or a loss breaks the chain and withholds every minute of the lane whose flow `flow` has not given
  * yet, closed or not; a new chain starts at that row. A minute is closed when a later-stamped non-auction row of its
  * chain arrives and the chain holds a non-auction row stamped before it (or started at day volume zero): an auction row
- * never bounds a minute, and marks its own minute even when closed. Within a chain, a non-auction row stamped a minute
- * before the previous one disqualifies the lane for the day. A row that may merge trades makes every minute from the
- * chain's previous non-auction row's through its own ambiguous (only its own and the one before it, for a broker
- * qualified to merge across at most one boundary); a row inside that row's minute leaves it alone.
+ * never bounds a minute, and marks its own minute even when closed. Every row, auctions included, is ordered: one that
+ * extends the chain stamped before the previous row, one ending beyond the furthest last execution seen today stamped
+ * before it, or one ending at it stamped otherwise, disqualifies the lane for the day. A row that may merge trades makes every minute from the
+ * previous row's through its own ambiguous; `MergeQualification` narrows that for a qualified feed.
  *
  * The stream's thread calls `add`, `lost`, `acknowledged` and `give_up`; the loop's thread calls `flow`. Every call
  * takes one lock, and memory is fixed by `set_lanes`: a ring of `ring_minutes` minutes per lane.
@@ -134,12 +147,13 @@ public:
   /**
    * @brief Sizes the lanes and clears everything; call before the stream starts.
    * @param lanes How many lanes (symbols) the stream carries.
-   * @param merges_one_boundary Whether the broker is qualified to merge trades across at most one minute boundary.
+   * @param merges What the lab qualified about the feed's merged rows, for every lane (see `qualify`).
    */
-  void set_lanes(std::size_t lanes, bool merges_one_boundary = false) {
+  void set_lanes(std::size_t lanes, MergeQualification merges = MergeQualification::NONE) {
     std::lock_guard<std::mutex> lock(mutex_);
-    lanes_.assign(lanes, Lane{});
-    merges_one_boundary_ = merges_one_boundary;
+    Lane lane;
+    lane.merges_ = merges;
+    lanes_.assign(lanes, lane);
     given_up_ = false;
     reason_ = nullptr;
     counts_.fill(0);
@@ -161,10 +175,11 @@ public:
       return;
     }
     if (!lane.seen_ || lane.day_ < row.day_) {
-      const bool acknowledged = lane.acknowledged_;
-      lane = Lane{};
-      lane.acknowledged_ = acknowledged;
-      lane.day_ = row.day_;
+      Lane fresh;
+      fresh.acknowledged_ = lane.acknowledged_;
+      fresh.merges_ = lane.merges_;
+      fresh.day_ = row.day_;
+      lane = fresh;
     }
     const auto minute = minute_of(row.stamp_);
     const auto& buy_move = row.side_ == TradeSide::BUY ? row.volume_ : zero;
@@ -176,36 +191,43 @@ public:
     const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
       same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
     advance(lane, minute);
+    // Ordering, auction rows included, against the furthest last execution seen today: a row ending beyond it stamped
+    // earlier, or ending at it stamped otherwise, proves it broken for the day; so does a chain row stamped before the
+    // previous one.
+    const bool beyond = lane.front_ != none && decimal_less(lane.front_end_, row.cumulative_);
+    const bool at_front = lane.front_ != none && same(row.cumulative_, lane.front_end_);
+    if ((beyond && minute < lane.front_) || (at_front && minute != lane.front_) || (extends && minute < lane.last_)) {
+      lane.disqualified_ = true;
+    }
+    if (lane.front_ == none || beyond) {
+      lane.front_ = minute;
+      lane.front_end_ = row.cumulative_;
+    }
     if (extends) {
-      if (!row.auction_) {
-        // Within one chain, cumulative order is receive order: a stamp before the previous non-auction row's breaks
-        // the broker's ordering.
-        if (lane.ordered_ != none && minute < lane.ordered_) {
-          lane.disqualified_ = true;
-        }
-        // A merged row's members reach back to the previous non-auction row of the chain.
-        if (row.may_hold_several_ && lane.ordered_ < minute) {
-          for_each(lane, merges_one_boundary_ ? minute - 1 : lane.ordered_, minute, [](Cell& cell) {
-            cell.ambiguous_ = true;
-          });
-        }
-        if (lane.bounded_) {
-          for_each(lane, lane.open_from_, minute - 1, [](Cell& cell) {
-            cell.closed_ = !cell.broken_;
-          });
-        } else {
-          // The chain's first non-auction row bounds the minutes after it, never its own.
-          lane.bounded_ = true;
-          for_each(lane, minute, minute, [](Cell& cell) {
-            cell.broken_ = true;
-          });
-        }
+      // A merged row's members lie between the previous row's stamp and its own (its own minute too, unless the
+      // feed's constituents are ordered across rows).
+      if (row.may_hold_several_ && (lane.last_ < minute || lane.merges_ == MergeQualification::NONE)) {
+        const auto from = lane.merges_ == MergeQualification::ONE_BOUNDARY ? minute - 1 : lane.last_;
+        for_each(lane, from, minute, [](Cell& cell) {
+          cell.ambiguous_ = true;
+        });
+      }
+      if (!row.auction_ && lane.bounded_) {
+        for_each(lane, lane.open_from_, minute - 1, [](Cell& cell) {
+          cell.closed_ = !cell.broken_;
+        });
         lane.open_from_ = minute;
-        lane.ordered_ = minute;
+      } else if (!row.auction_) {
+        // The chain's first non-auction row bounds the minutes after it, never its own.
+        lane.bounded_ = true;
+        lane.open_from_ = minute;
+        for_each(lane, minute, minute, [](Cell& cell) {
+          cell.broken_ = true;
+        });
       }
     } else {
-      // A row that does not extend the chain may contradict what closed any unasked minute: withhold them all and
-      // start a new chain, bounded only by a non-auction row or a start at day volume zero.
+      // A row that does not extend the chain may contradict what closed any minute not yet decided: withhold them all
+      // and start a new chain, bounded only by a non-auction row or a start at day volume zero.
       const bool anchored = !lane.seen_ && readable && same(*start, zero) && same(*buy_before, zero) &&
         same(*sell_before, zero) && !row.may_hold_several_ && !row.auction_;
       if (!anchored) {
@@ -213,7 +235,6 @@ public:
       }
       lane.bounded_ = !row.auction_;
       lane.open_from_ = anchored ? none : minute;
-      lane.ordered_ = row.auction_ ? none : minute;
     }
     lane.seen_ = true;
     lane.lost_ = false;
@@ -234,6 +255,18 @@ public:
       } else {
         cell->broken_ = true;
       }
+    }
+  }
+
+  /**
+   * @brief Sets one lane's merged-row qualification (a tape qualified apart from the others).
+   * @param lane The lane; out of range is ignored.
+   * @param merges The qualification.
+   */
+  void qualify(std::size_t lane, MergeQualification merges) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (lane < lanes_.size()) {
+      lanes_[lane].merges_ = merges;
     }
   }
 
@@ -280,14 +313,13 @@ public:
   }
 
   /**
-   * @brief Answers a minute's flow for the REST bar just read, takes the minute's verdict (a later break no longer
-   *   withholds it) and counts the answer.
+   * @brief Answers a minute's flow for the REST bar just read and counts the answer; a flow given is taken, so a later
+   *   break no longer withholds it, and a refusal shields nothing.
    * @param lane The lane.
    * @param day The minute's trading day.
    * @param minute The minute's start.
    * @param rest_volume The REST bar's volume.
-   * @return The flow, when the minute is covered and its volume equals `rest_volume`; otherwise why not (with the
-   *   chain's flow kept on `VOLUME_MISMATCH`, so a changed REST volume can be checked again).
+   * @return The flow, when the minute is covered and its volume equals `rest_volume`; otherwise why not.
    */
   FlowVerdict flow(
     std::size_t lane, const Date& day, std::chrono::system_clock::time_point minute, const Decimal64& rest_volume
@@ -295,7 +327,11 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     auto verdict = cover(lane, day, minute);
     if (verdict.gap_ == FlowGap::NONE && !trade_flow_matches(verdict.flow_, rest_volume)) {
-      verdict.gap_ = FlowGap::VOLUME_MISMATCH;
+      verdict = FlowVerdict{TradeFlow{}, FlowGap::VOLUME_MISMATCH};
+    }
+    if (verdict.gap_ == FlowGap::NONE) {
+      // Taken: a later break no longer withholds it.
+      at(lanes_[lane], minute_of(minute))->asked_ = true;
     }
     ++counts_[static_cast<std::size_t>(verdict.gap_)];
     return verdict;
@@ -373,10 +409,13 @@ private:
     Decimal64 cumulative_;
     Decimal64 buy_;
     Decimal64 sell_;
-    // The previous row's minute, the chain's previous non-auction row's, and the first minute not closed.
+    // The previous row's minute, and the first minute not closed.
     std::int64_t last_{none};
-    std::int64_t ordered_{none};
     std::int64_t open_from_{none};
+    // The furthest last execution seen today: its cumulative volume and its minute.
+    std::int64_t front_{none};
+    Decimal64 front_end_;
+    MergeQualification merges_{MergeQualification::NONE};
     // The chain holds a non-auction row (or started at day volume zero), so its later minutes can close.
     bool bounded_{false};
   };
@@ -446,8 +485,7 @@ private:
     lane.lost_ = true;
   }
 
-  // The minute's verdict; the minute's cell is marked asked, so a later break leaves it as it was.
-  FlowVerdict cover(std::size_t index, const Date& day, std::chrono::system_clock::time_point at_minute) {
+  FlowVerdict cover(std::size_t index, const Date& day, std::chrono::system_clock::time_point at_minute) const {
     FlowVerdict verdict;
     if (index >= lanes_.size()) {
       verdict.gap_ = FlowGap::NOT_ACKNOWLEDGED;
@@ -457,7 +495,7 @@ private:
       verdict.gap_ = FlowGap::GIVEN_UP;
       return verdict;
     }
-    Lane& lane = lanes_[index];
+    const Lane& lane = lanes_[index];
     if (!lane.acknowledged_) {
       verdict.gap_ = FlowGap::NOT_ACKNOWLEDGED;
       return verdict;
@@ -471,12 +509,11 @@ private:
       verdict.gap_ = lane.seen_ && lane.lost_ && lane.day_ == day ? FlowGap::BROKEN : FlowGap::NOT_CLOSED;
       return verdict;
     }
-    Cell* cell = at(lane, minute);
+    const Cell* cell = at(lane, minute);
     if (cell == nullptr) {
       verdict.gap_ = FlowGap::EVICTED;
       return verdict;
     }
-    cell->asked_ = true;
     if (cell->auction_) {
       verdict.gap_ = FlowGap::AUCTION;
     } else if (lane.disqualified_) {
@@ -496,7 +533,6 @@ private:
 
   mutable std::mutex mutex_;
   std::vector<Lane> lanes_;
-  bool merges_one_boundary_{false};
   bool given_up_{false};
   const char* reason_{nullptr};
   std::array<std::size_t, flow_gap_count> counts_{};

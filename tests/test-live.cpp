@@ -10276,6 +10276,17 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   REQUIRE(flows.size() == 7);
   CHECK_FALSE(flows[6]);
 
+  // A refusal at the cutoff stays one: Samsung's minute 6 mismatches REST at its read (8 against 1), Hynix's read
+  // fails, and the retry's row agrees with the trades but gets none.
+  failures = 1;
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 6, 8));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
+  session.succeed();
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 6, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(flows.size() == 8);
+  CHECK_FALSE(flows[7]);
+
   // Without a trade stream the same bar carries no flow.
   FlowRunner plain_runner(RecordsFlow{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   plain_runner.context().set_instrument(samsung_reference());

@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -378,27 +379,38 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(5, 2) == FlowGap::AMBIGUOUS);
     REQUIRE(tape.gap(6, 0) == FlowGap::AMBIGUOUS);
     REQUIRE(tape.gap(7, 3) == FlowGap::AMBIGUOUS);
-    REQUIRE(tape.gap(8, 3) == FlowGap::NONE);
-    // An auction stamp is no lower bound: merged rows after auctions stamped 12 still withhold 10 to 12.
+    // Unqualified, a merged row inside its previous row's minute withholds that minute too (Codex round 4).
+    REQUIRE(tape.gap(8, 3) == FlowGap::AMBIGUOUS);
+    // Auctions are ordered too: a merged row stamped before an auction it follows disqualifies the lane.
     tape.trade(10, 1, BUY);
     tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
     tape.trade(11, 7, BUY, true);
     tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
     tape.trade(12, 7, SELL, true);
     tape.trade(13, 1, BUY);
-    REQUIRE(tape.gap(10, 1) == FlowGap::AMBIGUOUS);
-    REQUIRE(tape.gap(11, 7) == FlowGap::AMBIGUOUS);
-    // A broker qualified to merge across at most one edge loses only the row's minute and the one before.
+    REQUIRE(tape.gap(10, 1) == FlowGap::DISQUALIFIED);
+    REQUIRE(tape.gap(11, 7) == FlowGap::DISQUALIFIED);
+    // A feed qualified to merge across at most one edge loses only the row's minute and the one before; one whose
+    // constituents are ordered across rows keeps a merged row inside its previous row's minute.
     FlowBuckets qualified;
-    qualified.set_lanes(1, true);
+    qualified.set_lanes(2, MergeQualification::ONE_BOUNDARY);
+    qualified.qualify(1, MergeQualification::CONSTITUENTS_ORDERED);
     qualified.acknowledged(0);
+    qualified.acknowledged(1);
     Tape other{qualified};
-    other.trade(4, 1, BUY);
-    other.trade(5, 2, SELL);
-    other.trade(7, 3, BUY, true);
-    other.trade(8, 1, BUY);
+    Tape ordered{qualified, 1};
+    for (auto* one : {&other, &ordered}) {
+      one->trade(4, 1, BUY);
+      one->trade(5, 2, SELL);
+      one->trade(7, 3, BUY, true);
+      one->trade(8, 1, BUY);
+      one->trade(8, 2, SELL, true);
+      one->trade(9, 1, BUY);
+    }
     REQUIRE(other.gap(5, 2) == FlowGap::NONE);
     REQUIRE(other.gap(6, 0) == FlowGap::AMBIGUOUS);
+    REQUIRE(ordered.gap(5, 2) == FlowGap::AMBIGUOUS);
+    REQUIRE(ordered.gap(8, 3) == FlowGap::NONE);
   }
 
   SECTION("a loss withholds every minute not yet asked and keeps the verdicts taken") {
@@ -441,9 +453,9 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     // later row a minute back, an earlier row behind the left witness, an overlapping aggregate) or bounds it with an
     // auction (after a hole, or at the start); none gives flow.
     FlowBuckets fresh;
-    fresh.set_lanes(8);
+    fresh.set_lanes(10);
     std::vector<Tape> lanes;
-    for (std::size_t lane = 0; lane < 8; ++lane) {
+    for (std::size_t lane = 0; lane < 10; ++lane) {
       fresh.acknowledged(lane);
       lanes.push_back(Tape{fresh, lane});
     }
@@ -489,12 +501,34 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
       lanes[lane].trade(2, 10, BUY);
       lanes[lane].trade(3, 1, SELL);
     }
+    // A refused verdict shields nothing: asked before its closer, minute 1 is then withheld by a duplicate.
+    lanes[8].trade(0, 5, BUY);
+    lanes[8].trade(1, 10, BUY);
+    REQUIRE(lanes[8].gap(1, 10) == FlowGap::NOT_CLOSED);
+    const auto closer = lanes[8].trade(2, 1, SELL);
+    fresh.add(closer);
+    // A restart stamped before the furthest row seen proves an inversion across the gap.
+    lanes[9].trade(2, 5, BUY);
+    lanes[9].next(4, 7, SELL);
+    lanes[9].trade(1, 1, BUY);
+    lanes[9].trade(4, 10, BUY);
+    lanes[9].trade(5, 1, SELL);
+    const std::array<FlowGap, 6> expected{
+      FlowGap::DISQUALIFIED,
+      FlowGap::DISQUALIFIED,
+      FlowGap::BROKEN,
+      FlowGap::BROKEN,
+      FlowGap::BROKEN,
+      FlowGap::DISQUALIFIED,
+    };
     for (std::size_t lane = 0; lane < 6; ++lane) {
       INFO("lane " << lane);
-      REQUIRE(lanes[lane].gap(1, 10) == FlowGap::BROKEN);
+      REQUIRE(lanes[lane].gap(1, 10) == expected[lane]);
     }
     REQUIRE(lanes[6].gap(2, 10) == FlowGap::BROKEN);
     REQUIRE(lanes[7].gap(2, 10) == FlowGap::BROKEN);
+    REQUIRE(lanes[8].gap(1, 10) == FlowGap::BROKEN);
+    REQUIRE(lanes[9].gap(4, 10) == FlowGap::DISQUALIFIED);
   }
 
   SECTION("an empty minute the chain runs across has zero flow, and the ring forgets old minutes") {
@@ -515,7 +549,8 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     tape.trade(4, 1, SELL);
     REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 50) == FlowGap::AUCTION);
-    // An auction stamped in a minute already closed, not yet asked, withholds it.
+    // An auction stamped in a minute already closed, not yet asked, withholds it (and, stamped before the previous row,
+    // disqualifies the lane).
     tape.trade(3, 7, TradeSide::UNKNOWN, false, true);
     REQUIRE(tape.gap(3, 1) == FlowGap::AUCTION);
   }

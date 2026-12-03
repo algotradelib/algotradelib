@@ -733,9 +733,10 @@ private:
       return;
     }
     const auto& verdict = this->frozen_[lane][this->slot(minute)].verdict_;
-    const bool covered = verdict.gap_ == FlowGap::NONE || verdict.gap_ == FlowGap::VOLUME_MISMATCH;
+    // A refusal at the cutoff stays one; a flow given then is checked again against this read's row.
     if (
-      event.interval_ == BarInterval::ONE_MINUTE && covered && trade_flow_matches(verdict.flow_, event.bar_.volume_)
+      event.interval_ == BarInterval::ONE_MINUTE && verdict.gap_ == FlowGap::NONE &&
+      trade_flow_matches(verdict.flow_, event.bar_.volume_)
     ) {
       event.flow_ = verdict.flow_;
     }
