@@ -113,15 +113,15 @@ struct FlowVerdict {
 /**
  * @brief Sums each lane's trades into one-minute flow, and answers a minute only when the trades prove it complete.
  *
- * A row with a positive volume extends a lane's chain when its range starts at the previous row's `cumulative_` and
- * its side's total advances by its volume (the other by zero); anything else, a row without a positive volume, or a
- * loss, breaks the chain over every unclosed minute from the previous row's through its own. A minute is closed, and
- * its flow frozen, when a later-stamped chain row that is not an auction print arrives over it on a chain that held a
- * row before it (or started at day volume zero); an auction print marks its minute even when closed. A non-auction row
- * whose range starts at or after the end of a non-auction row stamped in a later minute (across a hole too) disqualifies
- * the lane for the day. A row that may merge trades makes every minute from the
- * previous non-auction row's through its own ambiguous (only its own and the one before it, for a broker qualified
- * to merge across at most one boundary); a row inside the minute of that row leaves it alone.
+ * A row with a positive volume extends a lane's chain when its range starts exactly at the chain's end and its side's
+ * total advances by its volume (the other by zero). Any other row (a hole, an overlap, a duplicate), a row without a
+ * positive volume, or a loss breaks the chain and withholds every minute of the lane whose verdict `flow` has not taken
+ * yet, closed or not; a new chain starts at that row. A minute is closed when a later-stamped non-auction row of its
+ * chain arrives and the chain holds a non-auction row stamped before it (or started at day volume zero): an auction row
+ * never bounds a minute, and marks its own minute even when closed. Within a chain, a non-auction row stamped a minute
+ * before the previous one disqualifies the lane for the day. A row that may merge trades makes every minute from the
+ * chain's previous non-auction row's through its own ambiguous (only its own and the one before it, for a broker
+ * qualified to merge across at most one boundary); a row inside that row's minute leaves it alone.
  *
  * The stream's thread calls `add`, `lost`, `acknowledged` and `give_up`; the loop's thread calls `flow`. Every call
  * takes one lock, and memory is fixed by `set_lanes`: a ring of `ring_minutes` minutes per lane.
@@ -176,47 +176,44 @@ public:
     const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
       same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
     advance(lane, minute);
-    // Ordering, over non-auction rows only: a range starting at or after the end of the earliest row stamped with the
-    // highest minute seen, but stamped before that minute, proves it broken. Replays and auctions never move the record.
-    if (!row.auction_ && readable) {
-      if (lane.top_ != none && minute < lane.top_ && !decimal_less(*start, lane.top_end_)) {
-        lane.disqualified_ = true;
-      }
-      if (lane.top_ == none || lane.top_ < minute) {
-        lane.top_ = minute;
-        lane.top_end_ = row.cumulative_;
-      } else if (minute == lane.top_ && decimal_less(row.cumulative_, lane.top_end_)) {
-        lane.top_end_ = row.cumulative_;
-      }
-    }
-    const auto previous = lane.ordered_;
-    if (!row.auction_) {
-      lane.ordered_ = minute;
-    }
     if (extends) {
-      // Members reach back to the previous ordered row, never to an auction stamp.
-      if (row.may_hold_several_ && previous < minute) {
-        for_each(lane, merges_one_boundary_ ? minute - 1 : previous, minute, [](Cell& cell) {
-          cell.ambiguous_ = true;
-        });
-      }
-      if (!row.auction_ && lane.open_from_ < minute) {
-        for_each(lane, lane.open_from_, minute - 1, [](Cell& cell) {
-          cell.closed_ = !cell.broken_;
-        });
+      if (!row.auction_) {
+        // Within one chain, cumulative order is receive order: a stamp before the previous non-auction row's breaks
+        // the broker's ordering.
+        if (lane.ordered_ != none && minute < lane.ordered_) {
+          lane.disqualified_ = true;
+        }
+        // A merged row's members reach back to the previous non-auction row of the chain.
+        if (row.may_hold_several_ && lane.ordered_ < minute) {
+          for_each(lane, merges_one_boundary_ ? minute - 1 : lane.ordered_, minute, [](Cell& cell) {
+            cell.ambiguous_ = true;
+          });
+        }
+        if (lane.bounded_) {
+          for_each(lane, lane.open_from_, minute - 1, [](Cell& cell) {
+            cell.closed_ = !cell.broken_;
+          });
+        } else {
+          // The chain's first non-auction row bounds the minutes after it, never its own.
+          lane.bounded_ = true;
+          for_each(lane, minute, minute, [](Cell& cell) {
+            cell.broken_ = true;
+          });
+        }
         lane.open_from_ = minute;
+        lane.ordered_ = minute;
       }
     } else {
+      // A row that does not extend the chain may contradict what closed any unasked minute: withhold them all and
+      // start a new chain, bounded only by a non-auction row or a start at day volume zero.
       const bool anchored = !lane.seen_ && readable && same(*start, zero) && same(*buy_before, zero) &&
-        same(*sell_before, zero) && !row.may_hold_several_;
+        same(*sell_before, zero) && !row.may_hold_several_ && !row.auction_;
       if (!anchored) {
-        const auto from = lane.seen_ ? std::min(lane.open_from_, minute) : none;
-        const auto to = lane.seen_ ? std::max(lane.last_, minute) : minute;
-        for_each(lane, from, to, [](Cell& cell) {
-          cell.broken_ = cell.broken_ || !cell.closed_;
-        });
+        withhold(lane);
       }
+      lane.bounded_ = !row.auction_;
       lane.open_from_ = anchored ? none : minute;
+      lane.ordered_ = row.auction_ ? none : minute;
     }
     lane.seen_ = true;
     lane.lost_ = false;
@@ -283,7 +280,8 @@ public:
   }
 
   /**
-   * @brief Answers a minute's flow for the REST bar just read, and counts the answer.
+   * @brief Answers a minute's flow for the REST bar just read, takes the minute's verdict (a later break no longer
+   *   withholds it) and counts the answer.
    * @param lane The lane.
    * @param day The minute's trading day.
    * @param minute The minute's start.
@@ -360,6 +358,7 @@ private:
     bool broken_{false};
     bool ambiguous_{false};
     bool auction_{false};
+    bool asked_{false};
   };
 
   struct Lane {
@@ -374,13 +373,12 @@ private:
     Decimal64 cumulative_;
     Decimal64 buy_;
     Decimal64 sell_;
-    // The previous row's minute, the previous non-auction row's, and the first minute not closed.
+    // The previous row's minute, the chain's previous non-auction row's, and the first minute not closed.
     std::int64_t last_{none};
     std::int64_t ordered_{none};
     std::int64_t open_from_{none};
-    // The highest non-auction stamp today, and the smallest range end among the rows stamped with it.
-    std::int64_t top_{none};
-    Decimal64 top_end_;
+    // The chain holds a non-auction row (or started at day volume zero), so its later minutes can close.
+    bool bounded_{false};
   };
 
   static bool same(const Decimal64& a, const Decimal64& b) {
@@ -433,17 +431,23 @@ private:
     }
   }
 
+  // Breaks every minute of the ring whose verdict has not been taken, closed or not.
+  static void withhold(Lane& lane) {
+    for (auto& cell : lane.ring_) {
+      cell.broken_ = cell.broken_ || !cell.asked_;
+    }
+  }
+
   static void lose(Lane& lane) {
     if (!lane.seen_) {
       return;
     }
-    for_each(lane, lane.open_from_, lane.last_, [](Cell& cell) {
-      cell.broken_ = cell.broken_ || !cell.closed_;
-    });
+    withhold(lane);
     lane.lost_ = true;
   }
 
-  FlowVerdict cover(std::size_t index, const Date& day, std::chrono::system_clock::time_point at_minute) const {
+  // The minute's verdict; the minute's cell is marked asked, so a later break leaves it as it was.
+  FlowVerdict cover(std::size_t index, const Date& day, std::chrono::system_clock::time_point at_minute) {
     FlowVerdict verdict;
     if (index >= lanes_.size()) {
       verdict.gap_ = FlowGap::NOT_ACKNOWLEDGED;
@@ -453,7 +457,7 @@ private:
       verdict.gap_ = FlowGap::GIVEN_UP;
       return verdict;
     }
-    const Lane& lane = lanes_[index];
+    Lane& lane = lanes_[index];
     if (!lane.acknowledged_) {
       verdict.gap_ = FlowGap::NOT_ACKNOWLEDGED;
       return verdict;
@@ -467,10 +471,13 @@ private:
       verdict.gap_ = lane.seen_ && lane.lost_ && lane.day_ == day ? FlowGap::BROKEN : FlowGap::NOT_CLOSED;
       return verdict;
     }
-    const Cell* cell = at(lane, minute);
+    Cell* cell = at(lane, minute);
     if (cell == nullptr) {
       verdict.gap_ = FlowGap::EVICTED;
-    } else if (cell->auction_) {
+      return verdict;
+    }
+    cell->asked_ = true;
+    if (cell->auction_) {
       verdict.gap_ = FlowGap::AUCTION;
     } else if (lane.disqualified_) {
       verdict.gap_ = FlowGap::DISQUALIFIED;

@@ -344,40 +344,12 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(3, 1) == FlowGap::NONE);
   }
 
-  SECTION("a chain stamp a minute back disqualifies the lane until the next day") {
+  SECTION("a stamp a minute back within a chain disqualifies the lane until the next day") {
     tape.trade(2, 1, BUY);
     tape.trade(3, 1, BUY);
     tape.trade(2, 1, BUY);
     tape.trade(4, 1, BUY);
     REQUIRE(tape.gap(1, 0) == FlowGap::DISQUALIFIED);
-    // Across a hole, a later range stamped a minute back proves it too.
-    Tape other{buckets, 1};
-    other.trade(0, 5, BUY);
-    other.trade(1, 10, BUY);
-    other.trade(2, 1, SELL);
-    other.next(2, 2, BUY);
-    other.trade(1, 7, SELL);
-    REQUIRE(other.gap(1, 10) == FlowGap::DISQUALIFIED);
-    // Neither a replay nor an auction between them hides a later range stamped a minute back.
-    FlowBuckets fresh;
-    fresh.set_lanes(2);
-    fresh.acknowledged(0);
-    fresh.acknowledged(1);
-    Tape replayed{fresh, 0};
-    replayed.trade(0, 5, BUY);
-    const auto buy = replayed.trade(1, 10, BUY);
-    replayed.trade(2, 1, SELL);
-    fresh.add(buy);
-    replayed.trade(1, 7, SELL);
-    REQUIRE(replayed.gap(1, 10) == FlowGap::DISQUALIFIED);
-    Tape auctioned{fresh, 1};
-    auctioned.trade(0, 5, BUY);
-    auctioned.trade(1, 10, BUY);
-    auctioned.trade(2, 1, SELL);
-    const auto late = auctioned.next(1, 4, SELL);
-    auctioned.trade(2, 8, TradeSide::UNKNOWN, false, true);
-    fresh.add(late);
-    REQUIRE(auctioned.gap(1, 10) == FlowGap::DISQUALIFIED);
     tape.day_ = Date{2026, 12, 4};
     ++tape.days_;
     tape.cumulative_ = tape.buy_ = tape.sell_ = 0;
@@ -429,18 +401,19 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(other.gap(6, 0) == FlowGap::AMBIGUOUS);
   }
 
-  SECTION("a loss breaks the minutes it touches and keeps those closed before it") {
+  SECTION("a loss withholds every minute not yet asked and keeps the verdicts taken") {
     tape.trade(1, 2, BUY);
     tape.trade(2, 2, SELL);
+    tape.trade(3, 1, SELL);
+    REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
     buckets.lost();
     REQUIRE(tape.gap(2, 2) == FlowGap::BROKEN);
-    REQUIRE(tape.gap(3, 0) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(3, 1) == FlowGap::BROKEN);
     tape.next(3, 7, BUY);
     tape.trade(4, 1, BUY);
     tape.trade(5, 1, SELL);
     tape.trade(6, 1, SELL);
     REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
-    REQUIRE(tape.gap(3, 7) == FlowGap::BROKEN);
     REQUIRE(tape.gap(4, 1) == FlowGap::BROKEN);
     REQUIRE(tape.gap(5, 1) == FlowGap::NONE);
     // A loss on the other lane leaves this one alone.
@@ -452,15 +425,76 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(7, 1) == FlowGap::BROKEN);
   }
 
-  SECTION("a replayed trade breaks the open minute and leaves the closed one as it was") {
+  SECTION("a row that does not extend the chain withholds every minute not yet asked") {
+    // A duplicate keeps a verdict already taken and withholds the rest, closed or not.
     const auto early = tape.trade(1, 3, BUY);
     tape.trade(2, 4, SELL);
+    tape.trade(3, 1, SELL);
+    REQUIRE(tape.gap(1, 3) == FlowGap::NONE);
     buckets.add(early);
-    tape.trade(3, 1, BUY);
     tape.trade(4, 1, BUY);
+    tape.trade(5, 1, BUY);
     REQUIRE(tape.gap(1, 3) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 4) == FlowGap::BROKEN);
-    REQUIRE(tape.gap(3, 1) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(4, 1) == FlowGap::BROKEN);
+    // Codex's sequences: each contradicts the rows that closed minute 1 (a hole, a replay, an auction over a hole, a
+    // later row a minute back, an earlier row behind the left witness, an overlapping aggregate) or bounds it with an
+    // auction (after a hole, or at the start); none gives flow.
+    FlowBuckets fresh;
+    fresh.set_lanes(8);
+    std::vector<Tape> lanes;
+    for (std::size_t lane = 0; lane < 8; ++lane) {
+      fresh.acknowledged(lane);
+      lanes.push_back(Tape{fresh, lane});
+    }
+    for (std::size_t lane = 0; lane < 6; ++lane) {
+      auto& one = lanes[lane];
+      if (lane == 4) {
+        const auto behind = one.next(1, 3, SELL);
+        one.next(0, 1, BUY);
+        one.trade(0, 1, BUY);
+        one.trade(1, 10, BUY);
+        one.trade(2, 1, SELL);
+        fresh.add(behind);
+        continue;
+      }
+      one.trade(0, 5, BUY);
+      const auto buy = one.trade(1, 10, BUY);
+      one.trade(2, 1, SELL);
+      if (lane == 0) {
+        one.next(2, 2, BUY);
+        one.trade(1, 7, SELL);
+      } else if (lane == 1) {
+        fresh.add(buy);
+        one.trade(1, 7, SELL);
+      } else if (lane == 2) {
+        const auto late = one.next(1, 4, SELL);
+        one.trade(2, 8, TradeSide::UNKNOWN, false, true);
+        fresh.add(late);
+      } else if (lane == 3) {
+        const auto sell = one.next(1, 7, SELL);
+        one.trade(4, 3, BUY);
+        fresh.add(sell);
+      } else {
+        auto aggregate = one.next(1, 7, SELL);
+        aggregate.volume_ = Decimal64(8, 0);
+        fresh.add(aggregate);
+      }
+    }
+    lanes[6].trade(0, 5, BUY);
+    lanes[6].next(2, 7, SELL);
+    lanes[6].trade(1, 5, TradeSide::UNKNOWN, false, true);
+    lanes[7].trade(1, 5, TradeSide::UNKNOWN, false, true);
+    for (std::size_t lane = 6; lane < 8; ++lane) {
+      lanes[lane].trade(2, 10, BUY);
+      lanes[lane].trade(3, 1, SELL);
+    }
+    for (std::size_t lane = 0; lane < 6; ++lane) {
+      INFO("lane " << lane);
+      REQUIRE(lanes[lane].gap(1, 10) == FlowGap::BROKEN);
+    }
+    REQUIRE(lanes[6].gap(2, 10) == FlowGap::BROKEN);
+    REQUIRE(lanes[7].gap(2, 10) == FlowGap::BROKEN);
   }
 
   SECTION("an empty minute the chain runs across has zero flow, and the ring forgets old minutes") {
@@ -481,8 +515,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     tape.trade(4, 1, SELL);
     REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 50) == FlowGap::AUCTION);
-    REQUIRE(tape.gap(3, 1) == FlowGap::NONE);
-    // An auction stamped in a minute already closed still withholds it.
+    // An auction stamped in a minute already closed, not yet asked, withholds it.
     tape.trade(3, 7, TradeSide::UNKNOWN, false, true);
     REQUIRE(tape.gap(3, 1) == FlowGap::AUCTION);
   }
