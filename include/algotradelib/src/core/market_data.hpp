@@ -288,9 +288,10 @@ inline void order_depth(DepthSnapshot& book) {
 }
 
 /**
- * @brief One executed trade, as the broker reported it.
+ * @brief One executed trade, as a broker's trade inquiry reported it.
  *
- * No broker publishes which side was the aggressor, so there is no such field.
+ * No broker's inquiry publishes which side was the aggressor, so there is no such field; a trade stream's sides are
+ * in `TradeRow`.
  */
 struct TradePrint {
   /** @brief The trade price. */

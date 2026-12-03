@@ -4,6 +4,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
@@ -248,4 +250,205 @@ TEST_CASE("a market segment normalizes what it knows and preserves what it does 
   REQUIRE(unstorable.known_ == MarketSegment::Known::UNKNOWN);
   REQUIRE(unstorable.other_.empty());
   REQUIRE(unstorable.str() == "UNKNOWN");
+}
+
+namespace {
+
+/** One lane's tape: each trade advances the day totals, delivered to the buckets or not (a trade the stream missed). */
+struct Tape {
+  FlowBuckets& buckets_;
+  std::size_t lane_{0};
+  Date day_{2026, 12, 3};
+  std::int64_t cumulative_{100};
+  std::int64_t buy_{60};
+  std::int64_t sell_{40};
+
+  int days_{20425};
+
+  std::chrono::system_clock::time_point at(int minute, int second = 0) const {
+    return std::chrono::system_clock::time_point{} + std::chrono::hours(24 * days_) + std::chrono::minutes(minute) +
+      std::chrono::seconds(second);
+  }
+
+  TradeRow next(int minute, std::int64_t volume, TradeSide side, bool several = false, bool auction = false) {
+    cumulative_ += volume;
+    buy_ += side == TradeSide::BUY ? volume : 0;
+    sell_ += side == TradeSide::SELL ? volume : 0;
+    TradeRow print;
+    print.lane_ = lane_;
+    print.stamp_ = at(minute, 30);
+    print.day_ = day_;
+    print.volume_ = Decimal64(volume, 0);
+    print.cumulative_ = Decimal64(cumulative_, 0);
+    print.buy_total_ = Decimal64(buy_, 0);
+    print.sell_total_ = Decimal64(sell_, 0);
+    print.side_ = side;
+    print.may_hold_several_ = several;
+    print.auction_ = auction;
+    return print;
+  }
+
+  TradeRow trade(int minute, std::int64_t volume, TradeSide side, bool several = false, bool auction = false) {
+    const auto print = next(minute, volume, side, several, auction);
+    buckets_.add(print);
+    return print;
+  }
+
+  FlowGap gap(int minute, std::int64_t rest_volume) {
+    return buckets_.flow(lane_, day_, at(minute), Decimal64(rest_volume, 0)).gap_;
+  }
+};
+
+} // namespace
+
+TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", "[flow]") {
+  FlowBuckets buckets;
+  buckets.set_lanes(2);
+  Tape tape{buckets};
+  constexpr auto BUY = TradeSide::BUY;
+  constexpr auto SELL = TradeSide::SELL;
+  REQUIRE(tape.gap(1, 0) == FlowGap::NOT_ACKNOWLEDGED);
+  buckets.acknowledged(0);
+  REQUIRE_FALSE(buckets.all_acknowledged());
+  buckets.acknowledged(1);
+  REQUIRE(buckets.all_acknowledged());
+  // The chain starts mid-day in minute 0, which it cannot cover.
+  tape.trade(0, 5, BUY);
+
+  SECTION("a minute closed by a later trade, and asked before that, at the cutoff, is not closed") {
+    tape.trade(1, 10, BUY);
+    tape.trade(1, 4, SELL);
+    REQUIRE(tape.gap(1, 14) == FlowGap::NOT_CLOSED);
+    tape.trade(2, 1, SELL);
+    const auto verdict = buckets.flow(0, tape.day_, tape.at(1), Decimal64(14, 0));
+    REQUIRE(verdict.gap_ == FlowGap::NONE);
+    REQUIRE(verdict.flow_.buy_ == Decimal64(10, 0));
+    REQUIRE(verdict.flow_.sell_ == Decimal64(4, 0));
+    REQUIRE(tape.gap(1, 13) == FlowGap::VOLUME_MISMATCH);
+    REQUIRE(tape.gap(0, 5) == FlowGap::BROKEN);
+    REQUIRE(buckets.count(FlowGap::NONE) == 1);
+    REQUIRE(buckets.count(FlowGap::NOT_CLOSED) == 1);
+  }
+
+  SECTION("a missed buy, a replayed buy and a missed sell agree with REST's volume and still break the chain") {
+    tape.next(0, 10, BUY);
+    const auto buy = tape.trade(1, 10, BUY);
+    buckets.add(buy);
+    tape.next(1, 10, SELL);
+    tape.trade(2, 1, BUY);
+    tape.trade(3, 1, BUY);
+    tape.trade(4, 1, BUY);
+    REQUIRE(tape.gap(1, 20) == FlowGap::BROKEN);
+    // The chain restarts in minute 2, so minute 3 is the first it covers.
+    REQUIRE(tape.gap(2, 1) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(3, 1) == FlowGap::NONE);
+  }
+
+  SECTION("a chain stamp a minute back disqualifies the lane until the next day") {
+    tape.trade(2, 1, BUY);
+    tape.trade(3, 1, BUY);
+    tape.trade(2, 1, BUY);
+    tape.trade(4, 1, BUY);
+    REQUIRE(tape.gap(1, 0) == FlowGap::DISQUALIFIED);
+    tape.day_ = Date{2026, 12, 4};
+    ++tape.days_;
+    tape.cumulative_ = tape.buy_ = tape.sell_ = 0;
+    tape.trade(2, 3, SELL);
+    tape.trade(3, 1, BUY);
+    // Started at day volume zero, so minute 2 and the empty one before it are covered.
+    REQUIRE(tape.gap(1, 0) == FlowGap::NONE);
+    REQUIRE(tape.gap(2, 3) == FlowGap::NONE);
+    REQUIRE(buckets.flow(0, Date{2026, 12, 3}, tape.at(1 - 24 * 60), Decimal64(0, 0)).gap_ == FlowGap::EVICTED);
+  }
+
+  SECTION("rows that may merge trades withhold every minute they could have members in") {
+    // Equal volumes shifted across both edges of minute 2 with different sides keep its volume and the chain.
+    tape.trade(1, 6, BUY);
+    tape.trade(2, 6, SELL, true);
+    tape.trade(3, 6, BUY, true);
+    tape.trade(4, 1, BUY);
+    REQUIRE(tape.gap(2, 6) == FlowGap::AMBIGUOUS);
+    // A merged row in minute 7 closing minute 5 can hold a trade of 5; one inside its own minute leaves it alone.
+    tape.trade(5, 2, SELL);
+    tape.trade(7, 3, BUY, true);
+    tape.trade(8, 1, BUY);
+    tape.trade(8, 2, SELL, true);
+    tape.trade(9, 1, BUY);
+    REQUIRE(tape.gap(4, 1) == FlowGap::NONE);
+    REQUIRE(tape.gap(5, 2) == FlowGap::AMBIGUOUS);
+    REQUIRE(tape.gap(6, 0) == FlowGap::AMBIGUOUS);
+    REQUIRE(tape.gap(7, 3) == FlowGap::AMBIGUOUS);
+    REQUIRE(tape.gap(8, 3) == FlowGap::NONE);
+    // A broker qualified to merge across at most one edge loses only the row's minute and the one before.
+    FlowBuckets qualified;
+    qualified.set_lanes(1, true);
+    qualified.acknowledged(0);
+    Tape other{qualified};
+    other.trade(4, 1, BUY);
+    other.trade(5, 2, SELL);
+    other.trade(7, 3, BUY, true);
+    other.trade(8, 1, BUY);
+    REQUIRE(other.gap(5, 2) == FlowGap::NONE);
+    REQUIRE(other.gap(6, 0) == FlowGap::AMBIGUOUS);
+  }
+
+  SECTION("a loss breaks the minutes it touches and keeps those closed before it") {
+    tape.trade(1, 2, BUY);
+    tape.trade(2, 2, SELL);
+    buckets.lost();
+    REQUIRE(tape.gap(2, 2) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(3, 0) == FlowGap::BROKEN);
+    tape.next(3, 7, BUY);
+    tape.trade(4, 1, BUY);
+    tape.trade(5, 1, SELL);
+    tape.trade(6, 1, SELL);
+    REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
+    REQUIRE(tape.gap(3, 7) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(4, 1) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(5, 1) == FlowGap::NONE);
+    // A loss on the other lane leaves this one alone.
+    buckets.lost(1);
+    tape.trade(7, 1, BUY);
+    REQUIRE(tape.gap(6, 1) == FlowGap::NONE);
+  }
+
+  SECTION("a replayed trade breaks the open minute and leaves the closed one as it was") {
+    const auto early = tape.trade(1, 3, BUY);
+    tape.trade(2, 4, SELL);
+    buckets.add(early);
+    tape.trade(3, 1, BUY);
+    tape.trade(4, 1, BUY);
+    REQUIRE(tape.gap(1, 3) == FlowGap::NONE);
+    REQUIRE(tape.gap(2, 4) == FlowGap::BROKEN);
+    REQUIRE(tape.gap(3, 1) == FlowGap::BROKEN);
+  }
+
+  SECTION("an empty minute the chain runs across has zero flow, and the ring forgets old minutes") {
+    tape.trade(1, 2, BUY);
+    tape.trade(4, 2, BUY);
+    REQUIRE(tape.gap(2, 0) == FlowGap::NONE);
+    REQUIRE(tape.gap(3, 1) == FlowGap::VOLUME_MISMATCH);
+    tape.trade(1 + static_cast<int>(FlowBuckets::ring_minutes), 1, BUY);
+    REQUIRE(tape.gap(1, 2) == FlowGap::EVICTED);
+    REQUIRE(tape.gap(4, 2) == FlowGap::NONE);
+  }
+
+  SECTION("an auction print withholds its minute and closes nothing") {
+    tape.trade(1, 2, BUY);
+    tape.trade(2, 50, TradeSide::UNKNOWN, false, true);
+    REQUIRE(tape.gap(1, 2) == FlowGap::NOT_CLOSED);
+    tape.trade(3, 1, SELL);
+    tape.trade(4, 1, SELL);
+    REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
+    REQUIRE(tape.gap(2, 50) == FlowGap::AUCTION);
+    REQUIRE(tape.gap(3, 1) == FlowGap::NONE);
+  }
+
+  SECTION("trades that gave up answer nothing") {
+    tape.trade(1, 2, BUY);
+    tape.trade(2, 2, BUY);
+    buckets.give_up("refused");
+    REQUIRE(tape.gap(1, 2) == FlowGap::GIVEN_UP);
+    REQUIRE(std::string(buckets.reason()) == "refused");
+  }
 }
