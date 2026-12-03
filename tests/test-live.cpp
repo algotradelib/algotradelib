@@ -4442,6 +4442,35 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
   REQUIRE_FALSE(after.sellable_reading_for(hynix()).basis_.is_enforceable());
   // The portfolio-wide basis stays unestablished too, which is what stops the promotion.
   REQUIRE_FALSE(after.sellable_basis_.is_enforceable());
+
+  // **Through the journaling executor, the inquiry is still made.** The journal forwards
+  // both the inquiry and its basis exactly when the wrapped executor has them; without the basis the
+  // answer would be unenforceable and the sell refused.
+  using Session = live::SessionExecutor<FakeSession<SellableByInquiry>>;
+  using Journaled = runner::JournalingExecutor<Session, runner::MemoryJournal>;
+  using Dry = runner::JournalingExecutor<runner::RecordingExecutor<runner::DryTag>, runner::MemoryJournal>;
+  STATIC_REQUIRE(runner::runner_detail::fills_sellable<Journaled>::value);
+  STATIC_REQUIRE(runner::runner_detail::states_sellable_basis<Journaled>::value);
+  STATIC_REQUIRE_FALSE(runner::runner_detail::fills_sellable<Dry>::value);
+  STATIC_REQUIRE_FALSE(runner::runner_detail::states_sellable_basis<Dry>::value);
+
+  FakeSession<SellableByInquiry> journaled_session;
+  journaled_session.set_sellable("10");
+  runner::MemoryJournal journal;
+  runner::Runner<SellsAll, SellableByInquiry, FakeBroker, Journaled> journaled_runner(
+    SellsAll{}, limits, 512, Journaled(Session(journaled_session), journal)
+  );
+  // This fake lists no working orders, so the runner cannot serialize; the inquiry is what is tested.
+  journaled_runner.allow_overlapping_orders();
+  journaled_runner.context().set_instrument(samsung_reference());
+  journaled_runner.context().set_phase(strategy::MarketPhase::OPEN);
+  journaled_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+  journaled_runner.context().set_portfolio(held_position<SellableByInquiry>("10", nullptr));
+
+  const auto journaled = journaled_runner.feed(bar_at(1, "70000"));
+  REQUIRE(journaled.refused_.empty());
+  REQUIRE(journaled_session.sellable_asked().size() == 1);
+  REQUIRE(journaled_session.placed().size() == 1);
 }
 
 TEST_CASE("a broker that publishes no band compiles no request") {

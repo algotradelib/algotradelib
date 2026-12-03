@@ -1127,6 +1127,28 @@ public:
     return inner_.last_error();
   }
 
+  /**
+   * @brief Asks the wrapped executor how much of an instrument may be sold; journals nothing.
+   * @tparam Executor The wrapped executor type (deduced).
+   * @param instrument The instrument.
+   * @return The wrapped executor's answer.
+   */
+  template <typename Executor = Inner>
+  auto sellable_quantity(const InstrumentId& instrument)
+    -> decltype(std::declval<Executor&>().sellable_quantity(instrument)) {
+    return inner_.sellable_quantity(instrument);
+  }
+
+  /**
+   * @brief Returns what the wrapped executor's sellable inquiry establishes.
+   * @tparam Executor The wrapped executor type (deduced).
+   * @return The wrapped executor's basis.
+   */
+  template <typename Executor = Inner>
+  static constexpr auto sellable_inquiry_basis() -> decltype(Executor::sellable_inquiry_basis()) {
+    return Executor::sellable_inquiry_basis();
+  }
+
 private:
   // Refuses an instruction that could not be recorded, without attempting it.
   SendOutcome refuse_unjournaled() {
