@@ -411,6 +411,11 @@ struct BarEvent {
   Bar bar_;
   /** @brief When the bar's period ended: the earliest moment the bar could be known. */
   std::chrono::system_clock::time_point period_end_{};
+  /**
+   * @brief The minute's volume by side, from a broker's trade stream; empty unless `live::SessionSource` reads one
+   *   and the trades proved this one-minute bar complete (`FlowBuckets::flow`). Replays leave it empty.
+   */
+  std::optional<TradeFlow> flow_;
 };
 
 /**

@@ -1,9 +1,13 @@
 #pragma once
 
+#include "./trade_flow.hpp"
+#include "./types.hpp"
+
 #include <mutex>
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace algotradelib {
 
@@ -153,5 +157,29 @@ using order_stream_t = typename order_stream_detail::Of<Session>::type;
  */
 template <typename Stream>
 constexpr bool is_order_stream = !std::is_same_v<Stream, NoStream>;
+
+namespace order_stream_detail {
+
+template <typename Stream, typename = void>
+struct CarriesTrades : std::false_type {};
+
+template <typename Stream>
+struct CarriesTrades<
+  Stream,
+  std::void_t<
+    decltype(std::declval<Stream&>().flow()),
+    decltype(std::declval<Stream&>().set_trades(std::declval<const std::vector<InstrumentId>&>()))
+  >
+> : std::is_same<decltype(std::declval<Stream&>().flow()), FlowBuckets&> {};
+
+} // namespace order_stream_detail
+
+/**
+ * @brief `true` for an order stream that also carries trades: it provides `FlowBuckets& flow()` and
+ *   `set_trades(const std::vector<InstrumentId>&)`, called once before `start()`, whose order numbers the lanes.
+ * @tparam Stream The type.
+ */
+template <typename Stream>
+constexpr bool is_trade_stream = order_stream_detail::CarriesTrades<Stream>::value;
 
 } // namespace algotradelib

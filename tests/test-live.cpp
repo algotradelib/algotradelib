@@ -280,6 +280,8 @@ public:
 
   /** Called as each cancellation is sent: one that takes time, when it moves a clock. */
   std::function<void()> on_cancel_;
+  /** Called as each bar request is made, before it is answered. */
+  std::function<void(const BarQuery&)> on_bars_;
   /** Called as each sellable inquiry is made, likewise. */
   std::function<void()> on_sellable_;
 
@@ -288,6 +290,9 @@ public:
   /** Returns the scripted bar series, counting the call. */
   Result<BarSeries> bars(const BarQuery& query) {
     ++bar_calls_;
+    if (on_bars_) {
+      on_bars_(query);
+    }
     if (error_) {
       return Result<BarSeries>(*error_);
     }
@@ -10099,4 +10104,128 @@ TEST_CASE("a source's order stream makes the loop read soon after a notice, unti
   CHECK(throwing.inbox().given_up());
   CHECK(throwing_source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
   CHECK(throwing.prepares_ == 1);
+}
+
+namespace {
+
+/** An order stream that also carries trades: the test adds them to its buckets by hand. */
+class TradeCountingStream : public CountingStream {
+public:
+  void set_trades(const std::vector<InstrumentId>& universe) {
+    flow_.set_lanes(universe.size());
+    for (std::size_t lane = 0; lane < universe.size(); ++lane) {
+      flow_.acknowledged(lane);
+    }
+  }
+
+  FlowBuckets& flow() {
+    return flow_;
+  }
+
+private:
+  FlowBuckets flow_;
+};
+
+static_assert(is_trade_stream<TradeCountingStream>);
+static_assert(!is_trade_stream<CountingStream> && !is_trade_stream<NoStream>);
+
+/** Records each bar's flow. */
+struct RecordsFlow {
+  std::vector<std::optional<TradeFlow>> flows_;
+
+  template <class Ctx>
+  void on_bar(Ctx&, const strategy::BarEvent& bar) {
+    flows_.push_back(bar.flow_);
+  }
+};
+
+/** One one-minute bar stamped at its open, `minute` minutes into the day, with `volume`. */
+BarSeries minute_bar(std::chrono::system_clock::time_point day, int minute, std::int64_t volume) {
+  BarSeries series;
+  series.interval_ = BarInterval::ONE_MINUTE;
+  series.stamp_ = BarStamp::OPEN;
+  Bar bar;
+  bar.timestamp_ = day + std::chrono::minutes(minute);
+  bar.open_ = Decimal64::parse("70000");
+  bar.close_ = bar.high_ = bar.low_ = Decimal64::parse("70000");
+  bar.volume_ = Decimal64(volume, 0);
+  series.bars_ = {bar};
+  return series;
+}
+
+/** A buyer-initiated trade on a lane whose day volume reaches `cumulative`, stamped 30 s into `minute`. */
+TradeRow bought(std::size_t lane, std::chrono::system_clock::time_point day, int minute, std::int64_t cumulative) {
+  TradeRow print;
+  print.lane_ = lane;
+  print.stamp_ = day + std::chrono::minutes(minute) + std::chrono::seconds(30);
+  print.day_ = strategy::SessionWindow::krx().local_date(print.stamp_);
+  print.volume_ = Decimal64(1, 0);
+  print.cumulative_ = Decimal64(cumulative, 0);
+  print.buy_total_ = print.cumulative_;
+  print.side_ = TradeSide::BUY;
+  return print;
+}
+
+} // namespace
+
+TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and attached only on a match", "[stream]") {
+  using FlowRunner =
+    runner::Runner<RecordsFlow, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
+  FakeSession<WithWorkingOrders> session;
+  FlowRunner live_runner(RecordsFlow{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
+  for (const auto& id : {samsung(), hynix()}) {
+    auto reference = samsung_reference();
+    reference.id_ = id;
+    live_runner.context().set_instrument(reference);
+  }
+  TradeCountingStream stream;
+  live::SessionSource<
+    FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, TradeCountingStream
+  >
+    source(session, session, stream, {samsung(), hynix()});
+  // 09:00 KST: each lane's chain starts in minute 0 at day volume zero; one share a trade.
+  const auto day = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 20425);
+  REQUIRE(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  auto& flow = stream.flow();
+  flow.add(bought(0, day, 0, 1));
+  flow.add(bought(0, day, 1, 2));
+  flow.add(bought(1, day, 0, 1));
+  flow.add(bought(1, day, 1, 2));
+  flow.add(bought(1, day, 2, 3));
+  // Samsung's minute 1 closes while Hynix's bars are read: too late for Samsung's bar, read first.
+  session.on_bars_ = [&](const BarQuery& query) {
+    if (query.instrument_.symbol_ == hynix().symbol_) {
+      flow.add(bought(0, day, 2, 3));
+    }
+  };
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 1, 1));
+  session.set_bars_for(hynix().symbol_, minute_bar(day, 1, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  const auto& flows = live_runner.strategy().flows_;
+  REQUIRE(flows.size() == 2);
+  CHECK_FALSE(flows[0]);
+  REQUIRE(flows[1]);
+  CHECK(flows[1]->buy_ == Decimal64(1, 0));
+
+  // Minute 2: Samsung's volume matches and attaches; Hynix's REST bar disagrees with the trades.
+  session.on_bars_ = nullptr;
+  flow.add(bought(0, day, 3, 4));
+  flow.add(bought(1, day, 3, 4));
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 2, 1));
+  session.set_bars_for(hynix().symbol_, minute_bar(day, 2, 2));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(flows.size() == 4);
+  CHECK(flows[2]);
+  CHECK_FALSE(flows[3]);
+  CHECK(flow.count(FlowGap::NONE) == 2);
+  CHECK(flow.count(FlowGap::NOT_CLOSED) == 1);
+  CHECK(flow.count(FlowGap::VOLUME_MISMATCH) == 1);
+
+  // Without a trade stream the same bar carries no flow.
+  FlowRunner plain_runner(RecordsFlow{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
+  plain_runner.context().set_instrument(samsung_reference());
+  live::SessionSource<FakeSession<WithWorkingOrders>> plain(session, {samsung()});
+  REQUIRE(plain.poll(runner::PollKind::BARS, plain_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(plain_runner.strategy().flows_.size() == 1);
+  CHECK_FALSE(plain_runner.strategy().flows_[0]);
 }

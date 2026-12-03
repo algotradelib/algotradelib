@@ -199,7 +199,10 @@ struct NotDeduced {
  *
  * With an order stream (`Stream`, see `order_stream_t`), the first poll starts it and every poll first calls its
  * `prepare()`; `runner::PollingLoop` then reads working orders and holdings soon after a notice. A stream's failure
- * is the stream's (it gives up, and polling goes on as without it), never a poll's.
+ * is the stream's (it gives up, and polling goes on as without it), never a poll's. A stream that also carries trades
+ * (`is_trade_stream`) is given the universe before it starts, so lane `i` is `universe[i]`, and runs while its notices
+ * or its trades are live; each instrument's newest one-minute bar then takes its flow (`strategy::BarEvent::flow_`)
+ * from `FlowBuckets::flow`, asked once as that instrument's bars arrive, before the next instrument is read.
  *
  * @tparam Session The broker session for the account (not a market-data-only source).
  * @tparam Journal The journal type, if one is set.
@@ -613,26 +616,63 @@ public:
   }
 
 private:
-  // Starts the stream once, then lets it read what it needs from the client; whatever it throws makes it give up, and
-  // a stream that gave up is left alone.
+  // Starts the stream once (a trade stream given the universe first, so lane i is `universe_[i]`), then lets it read
+  // what it needs from the client; whatever it throws makes both parts give up, and a stream whose parts all gave up
+  // is left alone.
   template <typename S = Stream>
   void prepare_stream() {
-    if (this->stream_->inbox().given_up()) {
+    if (stream_gone()) {
       return;
     }
     try {
       if (!this->stream_started_) {
         this->stream_started_ = true;
+        if constexpr (is_trade_stream<S>) {
+          this->stream_->set_trades(universe_);
+        }
         this->stream_->start();
-        if (this->stream_->inbox().given_up()) {
+        if (stream_gone()) {
           return;
         }
       }
       this->stream_->prepare();
     } catch (const std::exception& error) {
       this->stream_->inbox().gave_up(error.what());
+      give_up_trades();
     } catch (...) {
       this->stream_->inbox().gave_up("the order stream failed");
+      give_up_trades();
+    }
+  }
+
+  // Whether the stream's notices, and its trades where it carries them, gave up.
+  template <typename S = Stream>
+  bool stream_gone() const {
+    if constexpr (is_trade_stream<S>) {
+      return this->stream_->inbox().given_up() && this->stream_->flow().given_up();
+    } else {
+      return this->stream_->inbox().given_up();
+    }
+  }
+
+  template <typename S = Stream>
+  void give_up_trades() {
+    if constexpr (is_trade_stream<S>) {
+      this->stream_->flow().give_up("the stream failed");
+    }
+  }
+
+  // Freezes a newest one-minute bar's flow as its symbol's REST result arrives, before the next symbol is read.
+  template <typename Runner>
+  void attach_flow(const Runner& runner_instance, std::size_t lane, strategy::BarEvent& event) {
+    if (event.interval_ != BarInterval::ONE_MINUTE) {
+      return;
+    }
+    const auto minute = event.period_end_ - std::chrono::minutes(1);
+    const auto day = runner_instance.context().session().local_date(minute);
+    const auto verdict = this->stream_->flow().flow(lane, day, minute, event.bar_.volume_);
+    if (verdict.gap_ == FlowGap::NONE) {
+      event.flow_ = verdict.flow_;
     }
   }
 
@@ -826,6 +866,9 @@ private:
           collected.pop_back();
         } else {
           collected.back().newest_ = true;
+          if constexpr (is_trade_stream<Stream>) {
+            attach_flow(runner_instance, at, collected.back().event_);
+          }
         }
       }
     }
