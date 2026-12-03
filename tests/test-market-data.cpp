@@ -358,6 +358,26 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     other.next(2, 2, BUY);
     other.trade(1, 7, SELL);
     REQUIRE(other.gap(1, 10) == FlowGap::DISQUALIFIED);
+    // Neither a replay nor an auction between them hides a later range stamped a minute back.
+    FlowBuckets fresh;
+    fresh.set_lanes(2);
+    fresh.acknowledged(0);
+    fresh.acknowledged(1);
+    Tape replayed{fresh, 0};
+    replayed.trade(0, 5, BUY);
+    const auto buy = replayed.trade(1, 10, BUY);
+    replayed.trade(2, 1, SELL);
+    fresh.add(buy);
+    replayed.trade(1, 7, SELL);
+    REQUIRE(replayed.gap(1, 10) == FlowGap::DISQUALIFIED);
+    Tape auctioned{fresh, 1};
+    auctioned.trade(0, 5, BUY);
+    auctioned.trade(1, 10, BUY);
+    auctioned.trade(2, 1, SELL);
+    const auto late = auctioned.next(1, 4, SELL);
+    auctioned.trade(2, 8, TradeSide::UNKNOWN, false, true);
+    fresh.add(late);
+    REQUIRE(auctioned.gap(1, 10) == FlowGap::DISQUALIFIED);
     tape.day_ = Date{2026, 12, 4};
     ++tape.days_;
     tape.cumulative_ = tape.buy_ = tape.sell_ = 0;

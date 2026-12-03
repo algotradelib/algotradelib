@@ -118,8 +118,8 @@ struct FlowVerdict {
  * loss, breaks the chain over every unclosed minute from the previous row's through its own. A minute is closed, and
  * its flow frozen, when a later-stamped chain row that is not an auction print arrives over it on a chain that held a
  * row before it (or started at day volume zero); an auction print marks its minute even when closed. A non-auction row
- * whose range lies after the previous one's (across a hole too) but whose stamp is a minute earlier than the previous
- * non-auction row's disqualifies the lane for the day. A row that may merge trades makes every minute from the
+ * whose range starts at or after the end of a non-auction row stamped in a later minute (across a hole too) disqualifies
+ * the lane for the day. A row that may merge trades makes every minute from the
  * previous non-auction row's through its own ambiguous (only its own and the one before it, for a broker qualified
  * to merge across at most one boundary); a row inside the minute of that row leaves it alone.
  *
@@ -173,16 +173,23 @@ public:
     const auto buy_before = decimal_subtract(row.buy_total_, buy_move);
     const auto sell_before = decimal_subtract(row.sell_total_, sell_move);
     const bool readable = start && buy_before && sell_before;
-    // A range at or after the last one is a later trade, across a hole too: a stamp before the previous ordered
-    // row's minute proves the broker's ordering broken.
-    const bool forward = lane.seen_ && readable && !decimal_less(*start, lane.cumulative_);
-    const bool extends = forward && !lane.lost_ && same(*start, lane.cumulative_) && same(*buy_before, lane.buy_) &&
-      same(*sell_before, lane.sell_);
+    const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
+      same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
     advance(lane, minute);
-    const auto previous = lane.ordered_;
-    if (forward && !row.auction_ && previous != none && minute < previous) {
-      lane.disqualified_ = true;
+    // Ordering, over non-auction rows only: a range starting at or after the end of the earliest row stamped with the
+    // highest minute seen, but stamped before that minute, proves it broken. Replays and auctions never move the record.
+    if (!row.auction_ && readable) {
+      if (lane.top_ != none && minute < lane.top_ && !decimal_less(*start, lane.top_end_)) {
+        lane.disqualified_ = true;
+      }
+      if (lane.top_ == none || lane.top_ < minute) {
+        lane.top_ = minute;
+        lane.top_end_ = row.cumulative_;
+      } else if (minute == lane.top_ && decimal_less(row.cumulative_, lane.top_end_)) {
+        lane.top_end_ = row.cumulative_;
+      }
     }
+    const auto previous = lane.ordered_;
     if (!row.auction_) {
       lane.ordered_ = minute;
     }
@@ -332,7 +339,8 @@ public:
   }
 
   /**
-   * @brief Returns how many `flow` answers gave a reason.
+   * @brief Returns how many `flow` answers gave a reason: lookup results at each symbol's cutoff, not bars delivered with
+   *   flow (a source rechecks a kept verdict against a retried REST row without asking again).
    * @param gap The reason; `NONE` counts the minutes that got flow.
    * @return The count since `set_lanes`.
    */
@@ -366,10 +374,13 @@ private:
     Decimal64 cumulative_;
     Decimal64 buy_;
     Decimal64 sell_;
-    // The previous row's minute, the previous ordered (non-auction) chain row's, and the first minute not closed.
+    // The previous row's minute, the previous non-auction row's, and the first minute not closed.
     std::int64_t last_{none};
     std::int64_t ordered_{none};
     std::int64_t open_from_{none};
+    // The highest non-auction stamp today, and the smallest range end among the rows stamped with it.
+    std::int64_t top_{none};
+    Decimal64 top_end_;
   };
 
   static bool same(const Decimal64& a, const Decimal64& b) {

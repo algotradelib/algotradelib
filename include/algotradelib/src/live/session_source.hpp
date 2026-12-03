@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <algotradelib/broker>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <map>
@@ -148,7 +150,8 @@ struct StreamSlot {
 template <>
 struct StreamSlot<NoStream> {};
 
-// Each lane's flow verdict, frozen at its symbol's REST result and kept across failed polls; nothing without trades.
+// Each lane's first flow verdict per minute, frozen at its symbol's REST result and kept across failed polls, for the
+// minutes a lane's ring holds; nothing without trades.
 template <typename Stream, bool = is_trade_stream<Stream>>
 struct FlowSlot {};
 
@@ -158,7 +161,13 @@ struct FlowSlot<Stream, true> {
     std::optional<std::chrono::system_clock::time_point> minute_;
     FlowVerdict verdict_;
   };
-  std::vector<Frozen> frozen_;
+  std::vector<std::array<Frozen, FlowBuckets::ring_minutes>> frozen_;
+
+  static std::size_t slot(std::chrono::system_clock::time_point minute) {
+    const auto count = std::chrono::floor<std::chrono::minutes>(minute.time_since_epoch()).count();
+    const auto ring = static_cast<std::int64_t>(FlowBuckets::ring_minutes);
+    return static_cast<std::size_t>(((count % ring) + ring) % ring);
+  }
 };
 
 // `Stream` in a constructor's parameter, kept out of class template argument deduction.
@@ -678,7 +687,7 @@ private:
   }
 
   // At a symbol's REST result, before its series is walked: freezes the flow of the one-minute bar the walk will make
-  // newest, once per minute, so a later poll (after a failed one) reuses the verdict instead of asking again.
+  // newest, once per minute, so a later poll (after failed ones) reuses the first verdict instead of asking again.
   template <typename Runner>
   void freeze_flow(
     const Runner& runner_instance, std::size_t lane, const BarSeries& series,
@@ -699,10 +708,15 @@ private:
       if (intraday_live(runner_instance) && observed != std::chrono::system_clock::time_point{} && observed < end) {
         return;
       }
-      this->frozen_.resize(universe_.size());
-      auto& frozen = this->frozen_[lane];
+      // Only a bar that is exactly one of the buckets' minutes; a minute whose first verdict has left the ring is
+      // not asked again (`attach_flow` then finds none).
       const auto minute = end - std::chrono::minutes(1);
-      if (frozen.minute_ != minute) {
+      if (minute.time_since_epoch() % std::chrono::minutes(1) != std::chrono::system_clock::duration::zero()) {
+        return;
+      }
+      this->frozen_.resize(universe_.size());
+      auto& frozen = this->frozen_[lane][this->slot(minute)];
+      if (!frozen.minute_ || *frozen.minute_ < minute) {
         frozen.minute_ = minute;
         const auto day = runner_instance.context().session().local_date(minute);
         frozen.verdict_ = this->stream_->flow().flow(lane, day, minute, bar->volume_);
@@ -714,10 +728,11 @@ private:
   // Attaches a newest bar's frozen flow, checked again against this read's REST volume.
   template <typename S = Stream>
   void attach_flow(std::size_t lane, strategy::BarEvent& event) {
-    if (lane >= this->frozen_.size() || this->frozen_[lane].minute_ != event.period_end_ - std::chrono::minutes(1)) {
+    const auto minute = event.period_end_ - std::chrono::minutes(1);
+    if (lane >= this->frozen_.size() || this->frozen_[lane][this->slot(minute)].minute_ != minute) {
       return;
     }
-    const auto& verdict = this->frozen_[lane].verdict_;
+    const auto& verdict = this->frozen_[lane][this->slot(minute)].verdict_;
     const bool covered = verdict.gap_ == FlowGap::NONE || verdict.gap_ == FlowGap::VOLUME_MISMATCH;
     if (
       event.interval_ == BarInterval::ONE_MINUTE && covered && trade_flow_matches(verdict.flow_, event.bar_.volume_)

@@ -10239,6 +10239,43 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   CHECK(flow.count(FlowGap::NOT_CLOSED) == 1);
   CHECK(flow.count(FlowGap::VOLUME_MISMATCH) == 1);
 
+  // Two failed scans, the second a minute further on: Samsung's first verdict for minute 3 still holds on the third.
+  int failures = 2;
+  session.on_bars_ = [&](const BarQuery& query) {
+    if (query.instrument_.symbol_ != hynix().symbol_ || failures == 0) {
+      return;
+    }
+    if (failures == 2) {
+      flow.add(bought(0, day, 4, 5));
+    }
+    --failures;
+    session.fail_with(ErrorCategory::HTTP, 500);
+  };
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 3, 1));
+  session.set_bars_for(hynix().symbol_, minute_bar(day, 3, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
+  session.succeed();
+  auto longer = minute_bar(day, 3, 1);
+  longer.bars_.push_back(minute_bar(day, 4, 1).bars_.front());
+  session.set_bars_for(samsung().symbol_, longer);
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
+  session.succeed();
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 3, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(flows.size() == 6);
+  CHECK_FALSE(flows[4]);
+
+  // A REST minute offset from the buckets' minutes (09:05:40 to 09:06:40) gets none, though 09:05 is covered.
+  flow.add(bought(0, day, 5, 6));
+  flow.add(bought(0, day, 6, 7));
+  flow.add(bought(0, day, 7, 8));
+  auto offset = minute_bar(day, 5, 1);
+  offset.bars_.front().timestamp_ += std::chrono::seconds(40);
+  session.set_bars_for(samsung().symbol_, offset);
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(flows.size() == 7);
+  CHECK_FALSE(flows[6]);
+
   // Without a trade stream the same bar carries no flow.
   FlowRunner plain_runner(RecordsFlow{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   plain_runner.context().set_instrument(samsung_reference());
