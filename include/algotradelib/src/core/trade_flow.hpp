@@ -89,11 +89,11 @@ enum class FlowGap {
 
 /** @brief What a lab qualified about a feed's rows that may merge several exchange trades. */
 enum class MergeQualification {
-  /** @brief Nothing: a merged row withholds every minute from the previous row's through its own. */
+  /** @brief Nothing: the feed must supply single executions, and a merged row disqualifies the lane for the day. */
   NONE,
   /**
-   * @brief Constituent executions obey cumulative ordering across rows: a merged row in its previous row's minute
-   *   withholds nothing.
+   * @brief Constituent executions obey cumulative ordering across rows: a merged row withholds every minute from its
+   *   previous row's through its own, and nothing when both are in one minute.
    */
   CONSTITUENTS_ORDERED,
   /** @brief As `CONSTITUENTS_ORDERED`, and a row merges across at most one minute boundary. */
@@ -132,9 +132,11 @@ struct FlowVerdict {
  * yet, closed or not; a new chain starts at that row. A minute is closed when a later-stamped non-auction row of its
  * chain arrives and the chain holds a non-auction row stamped before it (or started at day volume zero): an auction row
  * never bounds a minute, and marks its own minute even when closed. Every row, auctions included, is ordered: one that
- * extends the chain stamped before the previous row, one ending beyond the furthest last execution seen today stamped
- * before it, or one ending at it stamped otherwise, disqualifies the lane for the day. A row that may merge trades makes every minute from the
- * previous row's through its own ambiguous; `MergeQualification` narrows that for a qualified feed.
+ * contradicts, by its end and minute, the furthest last execution seen today or the previous row (a smaller end needs
+ * an earlier or equal minute, an equal end the same minute, a larger end a later or equal minute) disqualifies the lane
+ * for the day. A row that may merge trades disqualifies an unqualified lane for the day; on a qualified one
+ * (`MergeQualification`) it makes the minutes its members may lie in ambiguous. Consistency with older rows, and every
+ * field and flag a row carries, are the broker's qualification, not checked here.
  *
  * The stream's thread calls `add`, `lost`, `acknowledged` and `give_up`; the loop's thread calls `flow`. Every call
  * takes one lock, and memory is fixed by `set_lanes`: a ring of `ring_minutes` minutes per lane.
@@ -191,22 +193,28 @@ public:
     const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
       same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
     advance(lane, minute);
-    // Ordering, auction rows included, against the furthest last execution seen today: a row ending beyond it stamped
-    // earlier, or ending at it stamped otherwise, proves it broken for the day; so does a chain row stamped before the
-    // previous one.
-    const bool beyond = lane.front_ != none && decimal_less(lane.front_end_, row.cumulative_);
-    const bool at_front = lane.front_ != none && same(row.cumulative_, lane.front_end_);
-    if ((beyond && minute < lane.front_) || (at_front && minute != lane.front_) || (extends && minute < lane.last_)) {
+    // Ordering, auctions included, against the two retained rows (the furthest last execution today and the previous
+    // row): a smaller end needs an earlier or equal minute, an equal end the same minute, a larger end a later or equal
+    // minute. On an unqualified lane a merged row cannot be bounded at all. Either disqualifies the lane for the day.
+    const auto contradicts = [&](const Decimal64& end, std::int64_t at) {
+      if (decimal_less(row.cumulative_, end)) {
+        return at < minute;
+      }
+      return decimal_less(end, row.cumulative_) ? minute < at : minute != at;
+    };
+    if (
+      (lane.seen_ && (contradicts(lane.front_end_, lane.front_) || contradicts(lane.cumulative_, lane.last_))) ||
+      (row.may_hold_several_ && lane.merges_ == MergeQualification::NONE)
+    ) {
       lane.disqualified_ = true;
     }
-    if (lane.front_ == none || beyond) {
+    if (!lane.seen_ || decimal_less(lane.front_end_, row.cumulative_)) {
       lane.front_ = minute;
       lane.front_end_ = row.cumulative_;
     }
     if (extends) {
-      // A merged row's members lie between the previous row's stamp and its own (its own minute too, unless the
-      // feed's constituents are ordered across rows).
-      if (row.may_hold_several_ && (lane.last_ < minute || lane.merges_ == MergeQualification::NONE)) {
+      // A qualified merged row's members lie between the previous row's stamp and its own.
+      if (row.may_hold_several_ && lane.last_ < minute) {
         const auto from = lane.merges_ == MergeQualification::ONE_BOUNDARY ? minute - 1 : lane.last_;
         for_each(lane, from, minute, [](Cell& cell) {
           cell.ambiguous_ = true;

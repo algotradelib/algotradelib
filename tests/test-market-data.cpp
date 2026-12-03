@@ -363,54 +363,54 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
   }
 
   SECTION("rows that may merge trades withhold every minute they could have members in") {
-    // Equal volumes shifted across both edges of minute 2 with different sides keep its volume and the chain.
-    tape.trade(1, 6, BUY);
-    tape.trade(2, 6, SELL, true);
-    tape.trade(3, 6, BUY, true);
-    tape.trade(4, 1, BUY);
-    REQUIRE(tape.gap(2, 6) == FlowGap::AMBIGUOUS);
-    // A merged row in minute 7 closing minute 5 can hold a trade of 5; one inside its own minute leaves it alone.
-    tape.trade(5, 2, SELL);
-    tape.trade(7, 3, BUY, true);
-    tape.trade(8, 1, BUY);
-    tape.trade(8, 2, SELL, true);
-    tape.trade(9, 1, BUY);
-    REQUIRE(tape.gap(4, 1) == FlowGap::NONE);
-    REQUIRE(tape.gap(5, 2) == FlowGap::AMBIGUOUS);
-    REQUIRE(tape.gap(6, 0) == FlowGap::AMBIGUOUS);
-    REQUIRE(tape.gap(7, 3) == FlowGap::AMBIGUOUS);
-    // Unqualified, a merged row inside its previous row's minute withholds that minute too (Codex round 4).
-    REQUIRE(tape.gap(8, 3) == FlowGap::AMBIGUOUS);
-    // Auctions are ordered too: a merged row stamped before an auction it follows disqualifies the lane.
-    tape.trade(10, 1, BUY);
-    tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
-    tape.trade(11, 7, BUY, true);
-    tape.trade(12, 7, TradeSide::UNKNOWN, false, true);
-    tape.trade(12, 7, SELL, true);
-    tape.trade(13, 1, BUY);
-    REQUIRE(tape.gap(10, 1) == FlowGap::DISQUALIFIED);
-    REQUIRE(tape.gap(11, 7) == FlowGap::DISQUALIFIED);
-    // A feed qualified to merge across at most one edge loses only the row's minute and the one before; one whose
-    // constituents are ordered across rows keeps a merged row inside its previous row's minute.
+    // Unqualified, a merged row cannot be bounded: the first one disqualifies the lane, even inside its previous
+    // row's minute and after the minute before was closed (Codex round 5: six of its sells may be in minute 1).
+    tape.trade(1, 10, BUY);
+    tape.trade(2, 1, BUY);
+    tape.trade(2, 7, SELL, true);
+    REQUIRE(tape.gap(1, 10) == FlowGap::DISQUALIFIED);
+    // Constituents ordered across rows: a merged row withholds the minutes from its previous row's through its own.
     FlowBuckets qualified;
-    qualified.set_lanes(2, MergeQualification::ONE_BOUNDARY);
-    qualified.qualify(1, MergeQualification::CONSTITUENTS_ORDERED);
+    qualified.set_lanes(2, MergeQualification::CONSTITUENTS_ORDERED);
+    qualified.qualify(1, MergeQualification::ONE_BOUNDARY);
     qualified.acknowledged(0);
     qualified.acknowledged(1);
-    Tape other{qualified};
-    Tape ordered{qualified, 1};
-    for (auto* one : {&other, &ordered}) {
-      one->trade(4, 1, BUY);
-      one->trade(5, 2, SELL);
-      one->trade(7, 3, BUY, true);
-      one->trade(8, 1, BUY);
-      one->trade(8, 2, SELL, true);
-      one->trade(9, 1, BUY);
-    }
-    REQUIRE(other.gap(5, 2) == FlowGap::NONE);
-    REQUIRE(other.gap(6, 0) == FlowGap::AMBIGUOUS);
+    Tape ordered{qualified};
+    // Equal volumes shifted across both edges of minute 2 with different sides keep its volume and the chain.
+    ordered.trade(1, 6, BUY);
+    ordered.trade(2, 6, SELL, true);
+    ordered.trade(3, 6, BUY, true);
+    ordered.trade(4, 1, BUY);
+    REQUIRE(ordered.gap(2, 6) == FlowGap::AMBIGUOUS);
+    // A merged row in minute 7 closing minute 5 can hold a trade of 5; one inside its previous row's minute is all
+    // in that minute.
+    ordered.trade(5, 2, SELL);
+    ordered.trade(7, 3, BUY, true);
+    ordered.trade(8, 1, BUY);
+    ordered.trade(8, 2, SELL, true);
+    ordered.trade(9, 1, BUY);
+    REQUIRE(ordered.gap(4, 1) == FlowGap::NONE);
     REQUIRE(ordered.gap(5, 2) == FlowGap::AMBIGUOUS);
+    REQUIRE(ordered.gap(6, 0) == FlowGap::AMBIGUOUS);
+    REQUIRE(ordered.gap(7, 3) == FlowGap::AMBIGUOUS);
     REQUIRE(ordered.gap(8, 3) == FlowGap::NONE);
+    // Auctions are ordered too: a merged row stamped before an auction it follows disqualifies the lane.
+    ordered.trade(10, 1, BUY);
+    ordered.trade(12, 7, TradeSide::UNKNOWN, false, true);
+    ordered.trade(11, 7, BUY, true);
+    ordered.trade(12, 1, BUY);
+    REQUIRE(ordered.gap(10, 1) == FlowGap::DISQUALIFIED);
+    // At most one edge: only the row's minute and the one before.
+    Tape one{qualified, 1};
+    one.trade(4, 1, BUY);
+    one.trade(5, 2, SELL);
+    one.trade(7, 3, BUY, true);
+    one.trade(8, 1, BUY);
+    one.trade(8, 2, SELL, true);
+    one.trade(9, 1, BUY);
+    REQUIRE(one.gap(5, 2) == FlowGap::NONE);
+    REQUIRE(one.gap(6, 0) == FlowGap::AMBIGUOUS);
+    REQUIRE(one.gap(8, 3) == FlowGap::NONE);
   }
 
   SECTION("a loss withholds every minute not yet asked and keeps the verdicts taken") {
@@ -446,16 +446,19 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     buckets.add(early);
     tape.trade(4, 1, BUY);
     tape.trade(5, 1, BUY);
+    tape.trade(6, 1, BUY);
     REQUIRE(tape.gap(1, 3) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 4) == FlowGap::BROKEN);
     REQUIRE(tape.gap(4, 1) == FlowGap::BROKEN);
+    // A consistent duplicate is no contradiction: fresh coverage after it recovers.
+    REQUIRE(tape.gap(5, 1) == FlowGap::NONE);
     // Codex's sequences: each contradicts the rows that closed minute 1 (a hole, a replay, an auction over a hole, a
     // later row a minute back, an earlier row behind the left witness, an overlapping aggregate) or bounds it with an
     // auction (after a hole, or at the start); none gives flow.
     FlowBuckets fresh;
-    fresh.set_lanes(10);
+    fresh.set_lanes(12);
     std::vector<Tape> lanes;
-    for (std::size_t lane = 0; lane < 10; ++lane) {
+    for (std::size_t lane = 0; lane < 12; ++lane) {
       fresh.acknowledged(lane);
       lanes.push_back(Tape{fresh, lane});
     }
@@ -513,6 +516,25 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     lanes[9].trade(1, 1, BUY);
     lanes[9].trade(4, 10, BUY);
     lanes[9].trade(5, 1, SELL);
+    // Codex round 5: a row ending behind the furthest one but stamped after it, and two replays contradicting each
+    // other, each disqualify the lane through the restart.
+    lanes[10].trade(1, 1, BUY);
+    const auto behind_later = lanes[10].next(4, 7, BUY);
+    lanes[10].trade(3, 2, BUY);
+    fresh.add(behind_later);
+    auto& replays = lanes[11];
+    replays.trade(0, 1, BUY);
+    const auto first = replays.next(1, 4, BUY);
+    const auto second = replays.next(0, 2, BUY);
+    replays.trade(3, 3, BUY);
+    fresh.add(first);
+    fresh.add(second);
+    for (std::size_t lane = 10; lane < 12; ++lane) {
+      lanes[lane].trade(4, 1, BUY);
+      lanes[lane].trade(5, 10, BUY);
+      lanes[lane].trade(6, 1, SELL);
+      REQUIRE(lanes[lane].gap(5, 10) == FlowGap::DISQUALIFIED);
+    }
     const std::array<FlowGap, 6> expected{
       FlowGap::DISQUALIFIED,
       FlowGap::DISQUALIFIED,
