@@ -182,4 +182,26 @@ struct CarriesTrades<
 template <typename Stream>
 constexpr bool is_trade_stream = order_stream_detail::CarriesTrades<Stream>::value;
 
+namespace order_stream_detail {
+
+template <typename Session, typename = void>
+struct TradesOf {
+  using type = NoStream;
+};
+
+template <typename Session>
+struct TradesOf<Session, std::void_t<typename Session::Traits::TradeStream>> {
+  using type = typename Session::Traits::TradeStream;
+};
+
+} // namespace order_stream_detail
+
+/**
+ * @brief The stream type of a session's broker that carries trades as well as order notices:
+ *   `Session::Traits::TradeStream` where both exist, else `NoStream`.
+ * @tparam Session The trading session.
+ */
+template <typename Session>
+using trade_stream_t = typename order_stream_detail::TradesOf<Session>::type;
+
 } // namespace algotradelib

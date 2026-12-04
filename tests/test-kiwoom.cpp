@@ -10,6 +10,9 @@
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/use_future.hpp>
+#include <boost/beast/ssl.hpp>
+#include <boost/beast/websocket.hpp>
+#include <boost/beast/websocket/ssl.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "local_https_server.hpp"
@@ -21,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -3214,4 +3218,348 @@ TEST_CASE("Kiwoom places, amends and reads back a stop-limit order's trigger", "
     CHECK(row.type_ == OrderType::STOP_LIMIT);
     CHECK(row.trigger_price_ == Decimal64(69500, 0));
   }
+}
+
+namespace {
+
+// One 0B row as the lab recorded it (labs/atl-stream/out/kiwoom-trades-20261204.jsonl, the Kiwoom demo host): no raw
+// frame was kept, so each row is rebuilt as a REAL frame with the fields the stream reads. `lost` marks a reconnect.
+struct ZeroBRow {
+  const char* code;
+  const char* clock;
+  const char* volume;
+  const char* cumulative;
+  const char* sells;
+  const char* buys;
+  const char* sell_count;
+  const char* buy_count;
+  const char* session;
+  bool lost;
+};
+
+std::string zero_b_frame(const std::vector<ZeroBRow>& rows) {
+  boost::json::array data;
+  for (const auto& row : rows) {
+    data.push_back(
+      boost::json::object{
+        {"type", "0B"}, {"name", "주식체결"}, {"item", row.code},
+        {"values",
+          {{"20", row.clock}, {"15", row.volume}, {"13", row.cumulative}, {"1030", row.sells}, {"1031", row.buys},
+            {"1071", row.sell_count}, {"1072", row.buy_count}, {"290", row.session}, {"9081", "KRX"}}}
+      }
+    );
+  }
+  return boost::json::serialize(boost::json::object{{"trnm", "REAL"}, {"data", std::move(data)}});
+}
+
+} // namespace
+
+TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qualified them", "[kiwoom][trades]") {
+  using Traits = BrokerTraits<kiwoom::KiwoomBlockingClient>;
+  static_assert(
+    std::is_same_v<trade_stream_t<BlockingSession<kiwoom::KiwoomBlockingClient>>, kiwoom::KiwoomTradeStream>
+  );
+  static_assert(is_trade_stream<kiwoom::KiwoomTradeStream> && !is_trade_stream<kiwoom::KiwoomOrderStream>);
+  static_assert(Traits::trade_merges == MergeQualification::CONSTITUENTS_ORDERED);
+  static_assert(!Traits::trade_flow_enabled, "enabled only after the 2026-12-04 side dispute is settled");
+
+  // 000815 from its opening print to 09:09 across two reconnects (09:02:56, 09:05:04), a row whose counts moved by 3
+  // (09:07:25); 035720's pre-market row (290 = 1) and opening print.
+  const std::vector<std::vector<ZeroBRow>> frames{
+    {{"035720", "083407", "-29", "29", "29", "0", "1", "0", "1", false}},
+    {{"035720", "090013", " 21375", "21404", "29", "0", "1", "0", "2", false},
+      {"035720", "090013", "+2372", "23776", "29", "2372", "1", "25", "2", false}},
+    {{"000815", "090030", " 5", "5", "0", "0", "0", "0", "2", false}},
+    {{"000815", "090035", "-1", "6", "1", "0", "1", "0", "2", false}},
+    {{"000815", "090040", "+5", "11", "1", "5", "1", "1", "2", false}},
+    {{"", "", "", "", "", "", "", "", "", true}},
+    {{"000815", "090302", "-16", "27", "17", "5", "2", "1", "2", false}},
+    {{"000815", "090336", "-13", "40", "30", "5", "3", "1", "2", false},
+      {"000815", "090336", "-3", "43", "33", "5", "4", "1", "2", false}},
+    {{"", "", "", "", "", "", "", "", "", true}},
+    {{"000815", "090507", "+1", "127", "41", "81", "7", "23", "2", false}},
+    {{"000815", "090541", "+1", "128", "41", "82", "7", "24", "2", false}},
+    {{"000815", "090622", "+1", "129", "41", "83", "7", "25", "2", false}},
+    {{"000815", "090638", "+5", "134", "41", "88", "7", "26", "2", false}},
+    {{"000815", "090656", "-20", "154", "61", "88", "8", "26", "2", false}},
+    {{"000815", "090725", "-17", "171", "78", "88", "11", "26", "2", false},
+      {"000815", "090725", "-1", "172", "79", "88", "12", "26", "2", false},
+      {"000815", "090725", "-1", "173", "80", "88", "13", "26", "2", false},
+      {"000815", "090725", "-1", "174", "81", "88", "14", "26", "2", false}},
+    {{"000815", "090850", "+1", "175", "81", "89", "14", "27", "2", false}},
+    {{"000815", "090852", "+1", "176", "81", "90", "14", "28", "2", false}},
+    {{"000815", "090914", "+6", "182", "81", "96", "14", "29", "2", false},
+      {"000815", "090914", "-4", "186", "85", "96", "15", "29", "2", false}},
+  };
+  const Date day{2026, 12, 4};
+  const std::vector<InstrumentId> universe{
+    InstrumentId{Country::KR, Venue::KRX, "000815"}, InstrumentId{Country::KR, Venue::KRX, "035720"}
+  };
+  const auto at = [&day](const char* clock) {
+    return *kiwoom::detail::seoul_timestamp(day, clock);
+  };
+  CHECK(strategy::SessionWindow::krx().local_date(at("090850")) == day);
+
+  // Replays the frames into buckets qualified as the traits say; `feed` as the tape is told.
+  const auto replay = [&](FlowBuckets& flow, bool feed) {
+    flow.set_lanes(universe.size(), Traits::trade_merges);
+    kiwoom::stream_detail::TradeTape tape;
+    tape.assign(universe, flow, feed);
+    CHECK(
+      boost::json::parse(tape.request()) ==
+      boost::json::parse(
+        R"({"trnm":"REG","grp_no":"2","refresh":"1","data":[{"item":["000815","035720"],"type":["0B"]}]})"
+      )
+    );
+    tape.acknowledged();
+    for (const auto& frame : frames) {
+      if (frame.front().lost) {
+        tape.lost();
+      } else {
+        tape.take(boost::json::parse(zero_b_frame(frame)), day);
+      }
+    }
+  };
+
+  SECTION("qualified: the auction, both reconnects and the merged row withhold; 09:08 attaches") {
+    FlowBuckets flow;
+    replay(flow, true);
+    CHECK(flow.flow(1, day, at("090000"), Decimal64(51073, 0)).gap_ == FlowGap::AUCTION);
+    // ka10080's final KRX bars of 000815 (labs/atl-stream/out/kiwoom-bars-thin-20261204.jsonl).
+    const std::vector<std::pair<const char*, FlowGap>> expected{
+      {"090000", FlowGap::AUCTION},
+      {"090300", FlowGap::BROKEN},
+      {"090400", FlowGap::BROKEN},
+      {"090500", FlowGap::BROKEN},
+      {"090600", FlowGap::AMBIGUOUS},
+      {"090700", FlowGap::AMBIGUOUS},
+      {"090800", FlowGap::NONE},
+      {"090900", FlowGap::NOT_CLOSED},
+    };
+    const std::vector<std::int64_t> rest{11, 32, 83, 2, 26, 20, 2, 10};
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+      INFO(expected[index].first);
+      const auto verdict = flow.flow(0, day, at(expected[index].first), Decimal64(rest[index], 0));
+      CHECK(verdict.gap_ == expected[index].second);
+      if (verdict.gap_ == FlowGap::NONE) {
+        CHECK(verdict.flow_.buy_ == Decimal64(2, 0));
+        CHECK(verdict.flow_.sell_ == Decimal64());
+        CHECK(verdict.flow_.unknown_ == Decimal64());
+      }
+    }
+  }
+
+  SECTION("a row outside the regular session is left out: a loss after it finds no chain to break") {
+    for (const char* session : {"1", "2"}) {
+      FlowBuckets flow;
+      flow.set_lanes(universe.size(), Traits::trade_merges);
+      kiwoom::stream_detail::TradeTape tape;
+      tape.assign(universe, flow, true);
+      tape.acknowledged();
+      auto row = frames.front();
+      row.front().session = session;
+      tape.take(boost::json::parse(zero_b_frame(row)), day);
+      tape.lost();
+      INFO(session);
+      CHECK(
+        flow.flow(1, day, at("083500"), Decimal64()).gap_ ==
+        (session == std::string_view("1") ? FlowGap::NOT_CLOSED : FlowGap::BROKEN)
+      );
+    }
+  }
+
+  SECTION("as shipped the rows never reach the buckets, so no minute gets flow") {
+    FlowBuckets flow;
+    replay(flow, Traits::trade_flow_enabled);
+    CHECK(flow.all_acknowledged());
+    CHECK_FALSE(flow.given_up());
+    for (const char* minute : {"090000", "090300", "090600", "090800"}) {
+      CHECK(flow.flow(0, day, at(minute), Decimal64(2, 0)).gap_ != FlowGap::NONE);
+    }
+  }
+
+  SECTION("the stream refuses before it starts: no symbols, more than 200, another tape than KRX") {
+    ssl::context tls(ssl::context::tls_client);
+    kiwoom::KiwoomConfig krx;
+    krx.market_tape_ = kiwoom::MarketTape::KRX;
+    const auto refused = [&tls](const kiwoom::KiwoomConfig& config, const std::vector<InstrumentId>& symbols) {
+      kiwoom::KiwoomTradeStream stream(
+        tls, std::make_shared<kiwoom::KiwoomBlockingClient>(tls, config), kiwoom::KiwoomAccount{}
+      );
+      stream.set_trades(symbols);
+      return stream.flow().given_up();
+    };
+    CHECK_FALSE(refused(krx, universe));
+    CHECK(refused(kiwoom::KiwoomConfig{}, universe));
+    CHECK(refused(krx, {}));
+    CHECK(refused(krx, std::vector<InstrumentId>(kiwoom::KiwoomTradeStream::max_symbols + 1, universe.front())));
+  }
+}
+
+namespace {
+
+using ScriptedSocket = boost::beast::websocket::stream<boost::beast::ssl_stream<boost::beast::tcp_stream>>;
+
+// A loopback WSS server with localhost's certificate, answering one connection at a time from the test's thread.
+class ScriptedServer {
+public:
+  ScriptedServer()
+  : tls_(ssl::context::tls_server), acceptor_(ioc_, tcp::endpoint(net::ip::address_v4::loopback(), 0)) {
+    tls_.use_certificate_chain(net::buffer(test::LOCALHOST_CERTIFICATE));
+    tls_.use_private_key(net::buffer(test::LOCALHOST_PRIVATE_KEY), ssl::context::pem);
+    acceptor_.non_blocking(true);
+  }
+
+  std::string port() const {
+    return std::to_string(acceptor_.local_endpoint().port());
+  }
+
+  // The next connection, upgraded, or none within `wait`.
+  std::unique_ptr<ScriptedSocket> accept(std::chrono::milliseconds wait) {
+    const auto until = std::chrono::steady_clock::now() + wait;
+    while (std::chrono::steady_clock::now() < until) {
+      boost::system::error_code error;
+      tcp::socket socket(ioc_);
+      acceptor_.accept(socket, error);
+      if (!error) {
+        socket.non_blocking(false);
+        auto ws = std::make_unique<ScriptedSocket>(std::move(socket), tls_);
+        ws->next_layer().handshake(ssl::stream_base::server);
+        ws->accept();
+        ws->text(true);
+        return ws;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return nullptr;
+  }
+
+private:
+  net::io_context ioc_;
+  ssl::context tls_;
+  tcp::acceptor acceptor_;
+};
+
+// The client's next frame, or empty once the connection has ended.
+std::string next_frame(ScriptedSocket& ws) {
+  boost::beast::flat_buffer buffer;
+  boost::system::error_code error;
+  ws.read(buffer, error);
+  return error ? std::string() : boost::beast::buffers_to_string(buffer.data());
+}
+
+template <typename Predicate>
+bool within(std::chrono::milliseconds wait, Predicate predicate) {
+  const auto until = std::chrono::steady_clock::now() + wait;
+  while (!predicate()) {
+    if (std::chrono::steady_clock::now() >= until) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return true;
+}
+
+} // namespace
+
+TEST_CASE(
+  "a Kiwoom trade session registers 0B after 00, retires a silent registration and gives up the trades alone",
+  "[kiwoom][trades]"
+) {
+  ScriptedServer server;
+  ssl::context tls(ssl::context::tls_client);
+  test::trustLocalhostCertificate(tls);
+  OrderNoticeInbox inbox;
+  network::StreamThread host; // never started; the session tells it of closes
+  FlowBuckets flow;
+  flow.set_lanes(1, MergeQualification::CONSTITUENTS_ORDERED);
+  kiwoom::stream_detail::TradeTape tape;
+  tape.assign({InstrumentId{Country::KR, Venue::KRX, "005930"}}, flow, true);
+  tape.deadline_ = std::chrono::milliseconds(300);
+  net::io_context ioc;
+  auto session =
+    std::make_shared<kiwoom::stream_detail::NoticeSession>(ioc, tls, "localhost", server.port(), inbox, host, &tape);
+  auto guard = net::make_work_guard(ioc);
+  std::thread thread([&ioc] {
+    ioc.run();
+  });
+  const auto notices =
+    boost::json::parse(R"({"trnm":"REG","grp_no":"1","refresh":"1","data":[{"item":[""],"type":["00"]}]})");
+  const auto trades = boost::json::parse(tape.request());
+  std::vector<std::string> failures;
+  const auto expect = [&failures](bool ok, const char* what) {
+    if (!ok) {
+      failures.emplace_back(what);
+    }
+  };
+  // LOGIN and the 00 registration, accepted; then the frame the session sends next.
+  const auto subscribe = [&](ScriptedSocket& ws) {
+    next_frame(ws);
+    ws.write(net::buffer(std::string(R"({"trnm":"LOGIN","return_code":0})")));
+    expect(boost::json::parse(next_frame(ws)) == notices, "00 is registered first, in group 1");
+    ws.write(net::buffer(std::string(R"({"trnm":"REG","return_code":0})")));
+    const auto frame = next_frame(ws);
+    expect(!frame.empty() && boost::json::parse(frame) == trades, "0B follows the 00 acknowledgement, in group 2");
+  };
+  const auto finish = [&] {
+    session->end();
+    guard.reset();
+    within(std::chrono::seconds(2), [&] {
+      return ioc.stopped();
+    });
+    ioc.stop();
+    thread.join();
+  };
+  try {
+    session->use_token("token");
+    // A 0B registration with no reply retires the connection; the notices' acknowledgement confirmed no trades.
+    auto first = server.accept(std::chrono::seconds(2));
+    REQUIRE(first);
+    subscribe(*first);
+    expect(next_frame(*first).empty(), "a silent 0B registration retires the connection");
+    expect(!flow.all_acknowledged(), "the 00 acknowledgement acknowledges no lane");
+
+    // The reconnect registers both again; an accepted 0B acknowledges every lane.
+    auto second = server.accept(std::chrono::seconds(3));
+    REQUIRE(second);
+    subscribe(*second);
+    second->write(net::buffer(std::string(R"({"trnm":"REG","return_code":"0"})")));
+    expect(
+      within(
+        std::chrono::seconds(2),
+        [&] {
+          return flow.all_acknowledged();
+        }
+      ),
+      "the 0B acknowledgement acknowledges the lanes"
+    );
+    second->next_layer().next_layer().socket().close();
+
+    // A refused 0B gives up the trades alone: the notices stay registered.
+    auto third = server.accept(std::chrono::seconds(4));
+    REQUIRE(third);
+    subscribe(*third);
+    third->write(net::buffer(std::string(R"({"trnm":"REG","return_code":1,"return_msg":"x"})")));
+    expect(
+      within(
+        std::chrono::seconds(2),
+        [&] {
+          return flow.given_up();
+        }
+      ),
+      "a refused 0B gives up the trades"
+    );
+    const std::string ping = R"({"trnm":"PING"})";
+    third->write(net::buffer(ping));
+    expect(next_frame(*third) == ping, "the connection stays up for the notices");
+    expect(inbox.is_ready() && !inbox.given_up(), "the notices stay registered");
+  } catch (...) {
+    finish();
+    throw;
+  }
+  finish();
+  for (const auto& failure : failures) {
+    FAIL_CHECK(failure);
+  }
+  CHECK(failures.empty());
 }

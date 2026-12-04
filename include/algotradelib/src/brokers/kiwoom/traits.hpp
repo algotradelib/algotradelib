@@ -11,6 +11,7 @@
 
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
+#include "../../core/trade_flow.hpp"
 
 #include <boost/asio/associated_executor.hpp>
 #include <boost/asio/dispatch.hpp>
@@ -27,6 +28,7 @@ namespace algotradelib {
 namespace kiwoom {
 
 class KiwoomOrderStream;
+class KiwoomTradeStream;
 
 /**
  * @brief The Kiwoom broker tag: order references are typed by it, so a Kiwoom reference works with
@@ -870,6 +872,22 @@ struct BrokerTraits<kiwoom::KiwoomBlockingClient>
 
   /** @brief The order stream, `00` 주문체결 (`kiwoom/stream.hpp`). */
   using OrderStream = kiwoom::KiwoomOrderStream;
+
+  /** @brief The order stream with `0B` 주식체결 trades of the plain (KRX) codes beside it (`kiwoom/stream.hpp`). */
+  using TradeStream = kiwoom::KiwoomTradeStream;
+
+  /**
+   * @brief What the lab qualified about `0B` rows that may merge trades, for the plain-code KRX tape in the regular
+   *   session: their constituents obey cumulative ordering across rows (2026-12-04 records).
+   */
+  static constexpr MergeQualification trade_merges = MergeQualification::CONSTITUENTS_ORDERED;
+
+  /**
+   * @brief Whether the trade stream feeds its rows to its `FlowBuckets`; `false`: it subscribes and acknowledges, but
+   *   no minute gets flow, until a side the feed gave on 2026-12-04 (005930, 13:59:45) is settled by independent
+   *   evidence.
+   */
+  static constexpr bool trade_flow_enabled = false;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = kiwoom::Broker::name;

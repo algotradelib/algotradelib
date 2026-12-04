@@ -8,14 +8,17 @@
 
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace algotradelib {
 namespace kiwoom {
@@ -39,16 +42,13 @@ enum class StreamFrame {
 };
 
 /**
- * @brief Classifies a frame from Kiwoom's WebSocket by `trnm`, `return_code` (a number or a string of digits) and the
- *   `type` of each `REAL` row; nothing else is read.
- * @param frame The frame.
- * @return What it means; `OTHER` for anything else, a `LOGIN` or `REG` without a readable `return_code` included.
+ * @brief Classifies a parsed frame from Kiwoom's WebSocket, as `classify_stream_frame` does.
+ * @param value The parsed frame.
+ * @return What it means.
  */
-inline StreamFrame classify_stream_frame(std::string_view frame) {
+inline StreamFrame classify_stream_value(const boost::json::value& value) {
   namespace json = boost::json;
-  boost::system::error_code error;
-  const auto value = json::parse(frame, error);
-  const auto* object = error ? nullptr : value.if_object();
+  const auto* object = value.if_object();
   const auto* trnm = object ? object->if_contains("trnm") : nullptr;
   if (trnm == nullptr || !trnm->is_string()) {
     return StreamFrame::OTHER;
@@ -90,14 +90,283 @@ inline StreamFrame classify_stream_frame(std::string_view frame) {
   return *number == 0 ? StreamFrame::REG_ACCEPTED : StreamFrame::REG_REFUSED;
 }
 
+/**
+ * @brief Classifies a frame from Kiwoom's WebSocket by `trnm`, `return_code` (a number or a string of digits) and the
+ *   `type` of each `REAL` row; nothing else is read.
+ * @param frame The frame.
+ * @return What it means; `OTHER` for anything else, a `LOGIN` or `REG` without a readable `return_code` included.
+ */
+inline StreamFrame classify_stream_frame(std::string_view frame) {
+  boost::system::error_code error;
+  const auto value = boost::json::parse(frame, error);
+  return error ? StreamFrame::OTHER : classify_stream_value(value);
+}
+
 namespace stream_detail {
 
 /**
- * @brief The session behind `KiwoomOrderStream`: LOGIN with the REST token, REG for `00`, PING echoed, and only
- *   notices, resyncs, readiness and give-ups to the inbox.
+ * @brief The trades a Kiwoom stream carries: `0B` 주식체결 rows of each lane's plain (KRX) code, read into a
+ *   `FlowBuckets` on the stream's thread.
+ *
+ * A row is read from `item`, `20` (HHmmss on the given KST date), `15` (`+` buy, `-` sell, else no side; the volume
+ * unsigned), `13`, `1031` and `1030` (the day's volume, buy and sell totals), `1072` and `1071` (the day's buy and
+ * sell trade counts), `290` and `9081`. A row outside the regular session (`290` not `2`) is left out, so it never
+ * bounds a minute and the next row finds a hole. A row without a side, or stamped 09:00 or 15:20-15:30, is an auction
+ * row. A row may hold several trades unless its count deltas total at most one, neither negative, against the
+ * lane's previous row ending where it starts (or, as the lane's first row starting at zero, its own counts). A row
+ * of an unsubscribed code is ignored; an unreadable one, or one whose `9081` is not `KRX`, is a loss on its lanes,
+ * and a `REAL` frame or row naming no lane a loss on every lane. Rows reach the buckets only when `feed` was set.
+ */
+class TradeTape {
+public:
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`, its symbol without an `A` prefix or tape suffix) and the
+   *   buckets; call before the stream starts.
+   * @param universe The instruments.
+   * @param flow The buckets; must outlive the tape.
+   * @param feed Whether rows reach the buckets (losses, acknowledgements and give-ups always do).
+   */
+  void assign(const std::vector<InstrumentId>& universe, FlowBuckets& flow, bool feed) {
+    flow_ = &flow;
+    feed_ = feed;
+    subscribe_ = !universe.empty();
+    lanes_.clear();
+    for (std::size_t lane = 0; lane < universe.size(); ++lane) {
+      lanes_.push_back({detail::bare_symbol(universe[lane].symbol_), lane});
+    }
+    std::sort(lanes_.begin(), lanes_.end());
+    last_.assign(universe.size(), Last{});
+  }
+
+  /** @brief Stops registering the trades (after a refusal), from the stream's thread or before it starts. */
+  void stop_subscribing() noexcept {
+    subscribe_ = false;
+  }
+
+  /**
+   * @brief Returns whether the trades are to be registered on each connection.
+   * @return `true` with lanes and no refusal.
+   */
+  bool subscribes() const noexcept {
+    return subscribe_ && flow_ != nullptr;
+  }
+
+  /**
+   * @brief Returns the buckets.
+   * @return The buckets, or null before `assign`.
+   */
+  FlowBuckets* flow() const noexcept {
+    return flow_;
+  }
+
+  /**
+   * @brief The `REG` of `0B` for every lane's code, in group 2 with `refresh` 1.
+   * @return The request.
+   */
+  std::string request() const {
+    boost::json::array items;
+    for (std::size_t index = 0; index < lanes_.size(); ++index) {
+      if (index == 0 || lanes_[index].first != lanes_[index - 1].first) {
+        items.emplace_back(lanes_[index].first);
+      }
+    }
+    boost::json::object data{{"item", std::move(items)}, {"type", boost::json::array{"0B"}}};
+    return boost::json::serialize(
+      boost::json::object{{"trnm", "REG"}, {"grp_no", "2"}, {"refresh", "1"}, {"data", boost::json::array{data}}}
+    );
+  }
+
+  /** @brief Records the `0B` registration's acknowledgement on every lane. */
+  void acknowledged() {
+    for (const auto& lane : lanes_) {
+      flow_->acknowledged(lane.second);
+    }
+  }
+
+  /** @brief Records a loss on every lane. */
+  void lost() {
+    if (flow_ != nullptr) {
+      flow_->lost();
+    }
+  }
+
+  /**
+   * @brief Gives the trades up for the run.
+   * @param reason A string literal.
+   */
+  void give_up(const char* reason) {
+    subscribe_ = false;
+    if (flow_ != nullptr) {
+      flow_->give_up(reason);
+    }
+  }
+
+  /**
+   * @brief Reads the `0B` rows of a frame; anything but `REAL` is ignored.
+   * @param frame The parsed frame.
+   * @param day The KST date the frame was received on, which dates the rows' clock times.
+   */
+  void take(const boost::json::value& frame, const Date& day) {
+    const auto* object = frame.if_object();
+    const auto* trnm = object ? object->if_contains("trnm") : nullptr;
+    if (flow_ == nullptr || trnm == nullptr || !trnm->is_string() || trnm->get_string() != "REAL") {
+      return;
+    }
+    const auto* data = object->if_contains("data");
+    if (data == nullptr || !data->is_array()) {
+      flow_->lost();
+      return;
+    }
+    for (const auto& entry : data->get_array()) {
+      const auto* row = entry.if_object();
+      const auto* type = row ? row->if_contains("type") : nullptr;
+      if (type == nullptr || !type->is_string()) {
+        flow_->lost();
+        continue;
+      }
+      if (type->get_string() != "0B") {
+        continue;
+      }
+      const auto* item = row->if_contains("item");
+      const auto* values = row->if_contains("values");
+      if (item == nullptr || !item->is_string() || values == nullptr || !values->is_object()) {
+        flow_->lost();
+        continue;
+      }
+      const std::string_view code = item->get_string();
+      auto lane = std::lower_bound(lanes_.begin(), lanes_.end(), code, [](const auto& entry, std::string_view key) {
+        return std::string_view(entry.first) < key;
+      });
+      for (; lane != lanes_.end() && lane->first == code; ++lane) {
+        TradeRow trade;
+        switch (read(lane->second, values->get_object(), day, trade)) {
+          case Read::ROW:
+            if (feed_) {
+              flow_->add(trade);
+            }
+            break;
+          case Read::EXCLUDED:
+            break;
+          case Read::UNREADABLE:
+            flow_->lost(lane->second);
+            break;
+        }
+      }
+    }
+  }
+
+  /** @brief How long the `0B` registration waits for its reply before the connection is retired. */
+  std::chrono::milliseconds deadline_{std::chrono::seconds(15)};
+
+private:
+  enum class Read { ROW, EXCLUDED, UNREADABLE };
+
+  // A lane's previous row with readable totals, for its count deltas.
+  struct Last {
+    bool seen_{false};
+    bool counted_{false};
+    Date day_;
+    std::int64_t cumulative_{0};
+    std::int64_t buys_{0};
+    std::int64_t sells_{0};
+  };
+
+  // The field's digits as a number, after leading spaces and, with `signed_text`, one sign (`+` or `-`, returned in
+  // `sign`); nothing for anything else.
+  static std::optional<std::int64_t> number(
+    const boost::json::object& values, const char* key, bool signed_text = false, char* sign = nullptr
+  ) {
+    const auto* field = values.if_contains(key);
+    if (field == nullptr || !field->is_string()) {
+      return std::nullopt;
+    }
+    std::string_view text = field->get_string();
+    while (!text.empty() && text.front() == ' ') {
+      text.remove_prefix(1);
+    }
+    if (signed_text && !text.empty() && (text.front() == '+' || text.front() == '-')) {
+      *sign = text.front();
+      text.remove_prefix(1);
+    }
+    std::int64_t value = 0;
+    const auto read = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (text.empty() || text.front() == '-' || read.ec != std::errc() || read.ptr != text.data() + text.size()) {
+      return std::nullopt;
+    }
+    return value;
+  }
+
+  static std::string_view text(const boost::json::object& values, const char* key) {
+    const auto* field = values.if_contains(key);
+    return field != nullptr && field->is_string() ? std::string_view(field->get_string()) : std::string_view();
+  }
+
+  Read read(std::size_t lane, const boost::json::object& values, const Date& day, TradeRow& trade) {
+    char sign = ' ';
+    const auto stamp = detail::seoul_timestamp(day, text(values, "20"));
+    const auto volume = number(values, "15", true, &sign);
+    const auto cumulative = number(values, "13");
+    const auto buys = number(values, "1031");
+    const auto sells = number(values, "1030");
+    if (!stamp || !volume || !cumulative || !buys || !sells || text(values, "9081") != "KRX" || *cumulative < *volume) {
+      return Read::UNREADABLE;
+    }
+    // The count deltas, as the lab classified 386,052 rows (labs/atl-stream/tools/flow_gates.py, rule `total`).
+    const auto buy_count = number(values, "1072");
+    const auto sell_count = number(values, "1071");
+    const auto start = *cumulative - *volume;
+    Last& last = last_[lane];
+    bool several = true;
+    if (buy_count && sell_count) {
+      if (!last.seen_ && start == 0) {
+        several = *buy_count + *sell_count > 1;
+      } else if (last.seen_ && last.counted_ && last.cumulative_ == start && last.day_ == day) {
+        const auto buy_delta = *buy_count - last.buys_;
+        const auto sell_delta = *sell_count - last.sells_;
+        several = buy_delta < 0 || sell_delta < 0 || buy_delta + sell_delta > 1;
+      }
+    }
+    last = Last{true, buy_count && sell_count, day, *cumulative, buy_count.value_or(0), sell_count.value_or(0)};
+    if (text(values, "290") != "2") {
+      return Read::EXCLUDED;
+    }
+    // KRX's opening and closing single-price minutes, by the clock: 09:00 and 15:20-15:30.
+    const auto minute = std::chrono::floor<std::chrono::minutes>(*stamp + std::chrono::hours(9)).time_since_epoch() %
+      std::chrono::hours(24);
+    const bool auction_minute = minute == std::chrono::hours(9) ||
+      (minute >= std::chrono::minutes(15 * 60 + 20) && minute <= std::chrono::minutes(15 * 60 + 30));
+    trade.lane_ = lane;
+    trade.stamp_ = *stamp;
+    trade.day_ = day;
+    trade.volume_ = Decimal64(*volume, 0);
+    trade.cumulative_ = Decimal64(*cumulative, 0);
+    trade.buy_total_ = Decimal64(*buys, 0);
+    trade.sell_total_ = Decimal64(*sells, 0);
+    trade.side_ = sign == '+' ? TradeSide::BUY : (sign == '-' ? TradeSide::SELL : TradeSide::UNKNOWN);
+    trade.may_hold_several_ = several;
+    trade.auction_ = trade.side_ == TradeSide::UNKNOWN || auction_minute;
+    return Read::ROW;
+  }
+
+  FlowBuckets* flow_{nullptr};
+  bool feed_{false};
+  bool subscribe_{false};
+  // Each lane's code and number, sorted by code.
+  std::vector<std::pair<std::string, std::size_t>> lanes_;
+  std::vector<Last> last_;
+};
+
+/**
+ * @brief The session behind `KiwoomOrderStream` and `KiwoomTradeStream`: LOGIN with the REST token, REG for `00`,
+ *   PING echoed, and only notices, resyncs, readiness and give-ups to the inbox; with a `TradeTape`, then REG for `0B`.
  *
  * It connects once it holds a token. A refused LOGIN closes the connection until a different token arrives; a
- * refused REG, or `max_reconnect_attempts_` reconnects in a row, gives up for the run.
+ * refused REG of `00`, or `max_reconnect_attempts_` reconnects in a row, gives up for the run (the trades too).
+ *
+ * The REGs go one at a time, so a reply (which names no group) acknowledges the one in flight: `0B` only after
+ * `00` is acknowledged, with its own deadline (`TradeTape::deadline_`), past which the connection is retired and
+ * reconnected (LOGIN and both REGs again) before anything else is registered. A refused `0B` gives up the trades
+ * alone. Every disconnect is a loss on every lane.
  */
 class NoticeSession : public network::WssSession {
 public:
@@ -109,12 +378,17 @@ public:
    * @param port The port.
    * @param inbox The stream's inbox; must outlive the session.
    * @param thread The thread host, told when the session has closed; must outlive the session.
+   * @param trades The trades to register after the notices, or null for none; must outlive the session.
    */
   NoticeSession(
     net::io_context& ioc, ssl::context& tls, std::string host, std::string port, OrderNoticeInbox& inbox,
-    network::StreamThread& thread
+    network::StreamThread& thread, TradeTape* trades = nullptr
   )
-  : WssSession(ioc, tls, std::move(host), std::move(port), options()), inbox_(inbox), thread_(thread) {}
+  : WssSession(ioc, tls, std::move(host), std::move(port), options()),
+    inbox_(inbox),
+    thread_(thread),
+    trades_(trades),
+    trade_deadline_(strand_) {}
 
   /**
    * @brief The transport options: `/api/websocket`, reconnects 1-60 s capped at 10, 15 s to the REG
@@ -166,12 +440,15 @@ protected:
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
-    switch (classify_stream_frame(frame)) {
+    boost::system::error_code error;
+    const auto value = boost::json::parse(frame, error);
+    switch (error ? StreamFrame::OTHER : classify_stream_value(value)) {
       case StreamFrame::PING:
         send(std::string(frame));
         break;
       case StreamFrame::LOGIN_ACCEPTED:
         send(R"({"trnm":"REG","grp_no":"1","refresh":"1","data":[{"item":[""],"type":["00"]}]})");
+        pending_ = Pending::NOTICES;
         break;
       case StreamFrame::LOGIN_REFUSED:
         refused_ = sent_;
@@ -179,15 +456,31 @@ protected:
         close();
         break;
       case StreamFrame::REG_ACCEPTED:
+        if (pending_ == Pending::TRADES) {
+          pending_ = Pending::NONE;
+          trade_deadline_.cancel();
+          trades_->acknowledged();
+          break;
+        }
         confirm_open();
         inbox_.ready(true);
         if (subscribed_) {
           inbox_.resync();
         }
         subscribed_ = true;
+        if (std::exchange(pending_, Pending::NONE) == Pending::NOTICES) {
+          register_trades();
+        }
         break;
       case StreamFrame::REG_REFUSED:
+        if (pending_ == Pending::TRADES) {
+          pending_ = Pending::NONE;
+          trade_deadline_.cancel();
+          trades_->give_up("Kiwoom refused the trade registration (REG of 0B)");
+          break;
+        }
         inbox_.gave_up("Kiwoom refused the order-notice registration (REG)");
+        give_up_trades("Kiwoom refused the order-notice registration (REG)");
         close();
         break;
       case StreamFrame::ORDER_NOTICE:
@@ -195,6 +488,9 @@ protected:
         break;
       case StreamFrame::OTHER:
         break;
+    }
+    if (trades_ != nullptr && !error) {
+      trades_->take(value, today_in_seoul());
     }
   }
 
@@ -207,12 +503,14 @@ protected:
     boost::ignore_unused(error);
     if (stage != "send") {
       inbox_.ready(false);
+      drop_trades();
     }
   }
 
   /** @brief Marks the subscription lost, tells the thread host, and reconnects if a usable token is waiting. */
   void on_closed() override {
     inbox_.ready(false);
+    drop_trades();
     thread_.closed();
     connect_if_waiting();
   }
@@ -220,6 +518,7 @@ protected:
   /** @brief Gives up for the run after the reconnect cap. */
   void on_gave_up() override {
     inbox_.gave_up("the Kiwoom order stream reached its reconnect limit");
+    give_up_trades("the Kiwoom stream reached its reconnect limit");
   }
 
 private:
@@ -238,8 +537,44 @@ private:
     }
   }
 
+  // Sends the REG of 0B, once 00 is acknowledged, and retires the connection if no reply comes in time.
+  void register_trades() {
+    if (trades_ == nullptr || !trades_->subscribes()) {
+      return;
+    }
+    send(trades_->request());
+    pending_ = Pending::TRADES;
+    trade_deadline_.expires_after(trades_->deadline_);
+    trade_deadline_.async_wait([self = shared_this(), conn = conn_](beast::error_code error) {
+      if (!error && conn == self->conn_ && self->pending_ == Pending::TRADES) {
+        self->fail("subscribe", beast::error::timeout);
+      }
+    });
+  }
+
+  // A connection ended: nothing is in flight, and every lane lost its chain.
+  void drop_trades() {
+    pending_ = Pending::NONE;
+    trade_deadline_.cancel();
+    if (trades_ != nullptr) {
+      trades_->lost();
+    }
+  }
+
+  void give_up_trades(const char* reason) {
+    if (trades_ != nullptr) {
+      trades_->give_up(reason);
+    }
+  }
+
+  // The REG whose reply is awaited.
+  enum class Pending { NONE, NOTICES, TRADES };
+
   OrderNoticeInbox& inbox_;
   network::StreamThread& thread_;
+  TradeTape* trades_;
+  net::steady_timer trade_deadline_;
+  Pending pending_{Pending::NONE};
   // The latest token, the one the last LOGIN carried, and the one LOGIN refused.
   std::string token_;
   std::string sent_;
@@ -271,7 +606,7 @@ public:
    * @param account The account (Kiwoom's key is the account).
    */
   KiwoomOrderStream(ssl::context& tls, std::shared_ptr<KiwoomBlockingClient> client, const KiwoomAccount& account)
-  : tls_(tls), client_(std::move(client)) {
+  : client_(std::move(client)), tls_(tls) {
     boost::ignore_unused(account);
   }
 
@@ -287,12 +622,15 @@ public:
   void start() {
     if (!client_) {
       inbox_.gave_up("the Kiwoom order stream has no client");
+      if (tape_ != nullptr) {
+        tape_->give_up("the Kiwoom stream has no client");
+      }
       return;
     }
-    host_.start(*client_, inbox_, [this] {
+    host_.start(*client_, inbox_, tape_ != nullptr ? tape_->flow() : nullptr, [this] {
       const auto& config = client_->config();
       session_ = std::make_shared<stream_detail::NoticeSession>(
-        host_.context(), tls_, config.ws_host(), config.ws_port(), inbox_, host_
+        host_.context(), tls_, config.ws_host(), config.ws_port(), inbox_, host_, tape_
       );
     });
   }
@@ -328,14 +666,80 @@ public:
     return inbox_;
   }
 
+protected:
+  /** @brief The trading client. */
+  std::shared_ptr<KiwoomBlockingClient> client_;
+  /** @brief The trades the session registers after the notices; null for an order stream. */
+  stream_detail::TradeTape* tape_{nullptr};
+
 private:
   ssl::context& tls_;
-  std::shared_ptr<KiwoomBlockingClient> client_;
   std::string delivered_;
   OrderNoticeInbox inbox_;
   std::shared_ptr<stream_detail::NoticeSession> session_;
   // Last, so it is stopped and destroyed first.
   network::StreamThread host_;
+};
+
+/**
+ * @brief Kiwoom's order stream with trades (`BrokerTraits<KiwoomBlockingClient>::TradeStream`): after the `00`
+ *   registration, `0B` 주식체결 for each lane's plain code (the KRX tape) on the same connection, read into `flow()`
+ *   (see `stream_detail::TradeTape` for the rows and `stream_detail::NoticeSession` for the registrations).
+ *
+ * The lanes are qualified `BrokerTraits<KiwoomBlockingClient>::trade_merges`. Rows reach `flow()` only while
+ * `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set; until then the trades are registered and
+ * acknowledged and every minute is left without flow. See `order_stream_t` and `is_trade_stream` for the contract.
+ */
+class KiwoomTradeStream : public KiwoomOrderStream {
+public:
+  /** @brief The most symbols Kiwoom streams on one session (`docs/api/kiwoom/notices/49.txt`). */
+  static constexpr std::size_t max_symbols = 200;
+
+  /**
+   * @brief Constructs a stream that does nothing until `start()`.
+   * @param tls The TLS context; borrowed, must outlive the stream and must not change after `start()`.
+   * @param client The trading client; its token is read by `prepare()` only.
+   * @param account The account (Kiwoom's key is the account).
+   */
+  KiwoomTradeStream(ssl::context& tls, std::shared_ptr<KiwoomBlockingClient> client, const KiwoomAccount& account)
+  : KiwoomOrderStream(tls, std::move(client), account) {
+    tape_ = &trades_;
+  }
+
+  /** @brief Stops the stream before the trades are destroyed. */
+  ~KiwoomTradeStream() {
+    stop();
+  }
+
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`); call once, before `start()`. The trades give up instead,
+   *   and are never registered, with no symbols, more than `max_symbols`, or a client reading another tape than KRX.
+   * @param universe The instruments.
+   */
+  void set_trades(const std::vector<InstrumentId>& universe) {
+    using Traits = BrokerTraits<KiwoomBlockingClient>;
+    flow_.set_lanes(universe.size(), Traits::trade_merges);
+    trades_.assign(universe, flow_, Traits::trade_flow_enabled);
+    if (universe.empty()) {
+      trades_.give_up("the Kiwoom trade stream has no symbols");
+    } else if (universe.size() > max_symbols) {
+      trades_.give_up("more symbols than Kiwoom streams on one session (200)");
+    } else if (client_ && client_->config().market_tape_ != MarketTape::KRX) {
+      trades_.give_up("the client reads another tape than KRX, the one the trade stream carries");
+    }
+  }
+
+  /**
+   * @brief Returns the trades' buckets.
+   * @return The buckets.
+   */
+  FlowBuckets& flow() noexcept {
+    return flow_;
+  }
+
+private:
+  FlowBuckets flow_;
+  stream_detail::TradeTape trades_;
 };
 
 } // namespace kiwoom

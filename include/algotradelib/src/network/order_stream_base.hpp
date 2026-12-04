@@ -67,24 +67,47 @@ public:
    */
   template <typename Client, typename Setup>
   bool start(const Client& client, OrderNoticeInbox& inbox, Setup&& setup) {
-    if (started_ || inbox.given_up()) {
+    return start(client, inbox, nullptr, std::forward<Setup>(setup));
+  }
+
+  /**
+   * @brief As `start` above, for a stream that also carries trades: it starts while the notices or the trades are
+   *   live, and a refusal or failure is reported to both (to `trades` with a fixed reason).
+   *
+   * @tparam Client The broker client.
+   * @tparam Setup A callable taking nothing.
+   * @param client The trading client the stream is bound to.
+   * @param inbox The stream's inbox.
+   * @param trades The stream's trade buckets, or null for none; must outlive the thread.
+   * @param setup What to do before the thread starts.
+   * @return Whether the thread runs.
+   */
+  template <typename Client, typename Setup>
+  bool start(const Client& client, OrderNoticeInbox& inbox, FlowBuckets* trades, Setup&& setup) {
+    if (started_ || (inbox.given_up() && (trades == nullptr || trades->given_up()))) {
       return running();
     }
     started_ = true;
+    const auto give_up = [&inbox, trades](std::string reason) {
+      inbox.gave_up(std::move(reason));
+      if (trades != nullptr) {
+        trades->give_up("the stream's thread failed or could not start");
+      }
+    };
     if (BrokerTraits<Client>::rate_limit_stats(client) == nullptr) {
-      inbox.gave_up("the client has no rate-limit budget, so the reads a notice triggers could not be paced");
+      give_up("the client has no rate-limit budget, so the reads a notice triggers could not be paced");
       return false;
     }
     try {
       setup();
       work_.emplace(context_.get_executor());
-      thread_ = std::thread([this, &inbox] {
+      thread_ = std::thread([this, give_up] {
         try {
           context_.run();
         } catch (const std::exception& error) {
-          inbox.gave_up(error.what());
+          give_up(error.what());
         } catch (...) {
-          inbox.gave_up("the order stream's thread failed");
+          give_up("the order stream's thread failed");
         }
         {
           std::lock_guard<std::mutex> lock(mutex_);
@@ -94,10 +117,10 @@ public:
       });
     } catch (const std::exception& error) {
       work_.reset();
-      inbox.gave_up(error.what());
+      give_up(error.what());
     } catch (...) {
       work_.reset();
-      inbox.gave_up("the order stream failed to start");
+      give_up("the order stream failed to start");
     }
     return running();
   }
