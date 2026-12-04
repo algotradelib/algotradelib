@@ -114,8 +114,9 @@ namespace stream_detail {
  * bounds a minute and the next row finds a hole. A row without a side, or stamped 09:00 or 15:20-15:30, is an auction
  * row. A row may hold several trades unless its count deltas total at most one, neither negative, against the
  * lane's previous row ending where it starts (or, as the lane's first row starting at zero, its own counts). A row
- * of an unsubscribed code is ignored; an unreadable one, or one whose `9081` is not `KRX`, is a loss on its lanes,
- * and a `REAL` frame or row naming no lane a loss on every lane. Rows reach the buckets only when `feed` was set.
+ * of an unsubscribed code is ignored; an unreadable one (a clock out of range included), or one whose `9081` is not
+ * `KRX`, is a loss on its lanes, and a `REAL` frame or row naming no lane a loss on every lane. `take` feeds rows to
+ * the buckets only when `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set.
  */
 class TradeTape {
 public:
@@ -124,11 +125,9 @@ public:
    *   buckets; call before the stream starts.
    * @param universe The instruments.
    * @param flow The buckets; must outlive the tape.
-   * @param feed Whether rows reach the buckets (losses, acknowledgements and give-ups always do).
    */
-  void assign(const std::vector<InstrumentId>& universe, FlowBuckets& flow, bool feed) {
+  void assign(const std::vector<InstrumentId>& universe, FlowBuckets& flow) {
     flow_ = &flow;
-    feed_ = feed;
     subscribe_ = !universe.empty();
     lanes_.clear();
     for (std::size_t lane = 0; lane < universe.size(); ++lane) {
@@ -157,6 +156,14 @@ public:
    */
   FlowBuckets* flow() const noexcept {
     return flow_;
+  }
+
+  /**
+   * @brief Returns whether the trades are live: assigned and not given up.
+   * @return `true` while the buckets take losses and acknowledgements.
+   */
+  bool live() const {
+    return flow_ != nullptr && !flow_->given_up();
   }
 
   /**
@@ -202,14 +209,42 @@ public:
   }
 
   /**
-   * @brief Reads the `0B` rows of a frame; anything but `REAL` is ignored.
-   * @param frame The parsed frame.
+   * @brief Reads the `0B` rows of a frame into the buckets, as the stream does; rows are added only while
+   *   `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set.
+   * @param frame The parsed frame, or null for a frame that did not parse (a loss on every lane).
    * @param day The KST date the frame was received on, which dates the rows' clock times.
    */
-  void take(const boost::json::value& frame, const Date& day) {
-    const auto* object = frame.if_object();
+  void take(const boost::json::value* frame, const Date& day) {
+    read_rows(frame, day, [this](const TradeRow& row) {
+      if constexpr (BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled) {
+        flow_->add(row);
+      } else {
+        boost::ignore_unused(row);
+      }
+    });
+  }
+
+  /**
+   * @brief Reads the `0B` rows of a frame as `take` does (losses to the buckets), but hands each readable row to
+   *   `sink` instead of the buckets.
+   * @tparam Sink A callable taking `const TradeRow&`.
+   * @param frame The parsed frame, or null for a frame that did not parse (a loss on every lane).
+   * @param day The KST date the frame was received on, which dates the rows' clock times.
+   * @param sink What receives the rows.
+   */
+  template <typename Sink>
+  void read_rows(const boost::json::value* frame, const Date& day, Sink&& sink) {
+    if (flow_ == nullptr) {
+      return;
+    }
+    const auto* object = frame != nullptr ? frame->if_object() : nullptr;
     const auto* trnm = object ? object->if_contains("trnm") : nullptr;
-    if (flow_ == nullptr || trnm == nullptr || !trnm->is_string() || trnm->get_string() != "REAL") {
+    if (trnm == nullptr || !trnm->is_string()) {
+      // Unparsed or unnamed, it may have carried any lane's trade.
+      flow_->lost();
+      return;
+    }
+    if (trnm->get_string() != "REAL") {
       return;
     }
     const auto* data = object->if_contains("data");
@@ -241,9 +276,7 @@ public:
         TradeRow trade;
         switch (read(lane->second, values->get_object(), day, trade)) {
           case Read::ROW:
-            if (feed_) {
-              flow_->add(trade);
-            }
+            sink(trade);
             break;
           case Read::EXCLUDED:
             break;
@@ -301,8 +334,27 @@ private:
     return field != nullptr && field->is_string() ? std::string_view(field->get_string()) : std::string_view();
   }
 
+  // `HHmmss` with each field in range; anything else is not normalized but refused.
+  static bool clock_in_range(std::string_view clock) {
+    if (clock.size() != 6) {
+      return false;
+    }
+    for (const char digit : clock) {
+      if (digit < '0' || digit > '9') {
+        return false;
+      }
+    }
+    const auto field = [&clock](std::size_t at) {
+      return (clock[at] - '0') * 10 + (clock[at + 1] - '0');
+    };
+    return field(0) < 24 && field(2) < 60 && field(4) < 60;
+  }
+
   Read read(std::size_t lane, const boost::json::object& values, const Date& day, TradeRow& trade) {
     char sign = ' ';
+    if (!clock_in_range(text(values, "20"))) {
+      return Read::UNREADABLE;
+    }
     const auto stamp = detail::seoul_timestamp(day, text(values, "20"));
     const auto volume = number(values, "15", true, &sign);
     const auto cumulative = number(values, "13");
@@ -317,13 +369,15 @@ private:
     const auto start = *cumulative - *volume;
     Last& last = last_[lane];
     bool several = true;
+    // Counts are never negative, so their differences cannot overflow; nothing parsed is added.
+    const auto one_trade = [](std::int64_t buys, std::int64_t sells) {
+      return buys >= 0 && sells >= 0 && buys <= 1 && sells <= 1 && !(buys == 1 && sells == 1);
+    };
     if (buy_count && sell_count) {
       if (!last.seen_ && start == 0) {
-        several = *buy_count + *sell_count > 1;
+        several = !one_trade(*buy_count, *sell_count);
       } else if (last.seen_ && last.counted_ && last.cumulative_ == start && last.day_ == day) {
-        const auto buy_delta = *buy_count - last.buys_;
-        const auto sell_delta = *sell_count - last.sells_;
-        several = buy_delta < 0 || sell_delta < 0 || buy_delta + sell_delta > 1;
+        several = !one_trade(*buy_count - last.buys_, *sell_count - last.sells_);
       }
     }
     last = Last{true, buy_count && sell_count, day, *cumulative, buy_count.value_or(0), sell_count.value_or(0)};
@@ -349,7 +403,6 @@ private:
   }
 
   FlowBuckets* flow_{nullptr};
-  bool feed_{false};
   bool subscribe_{false};
   // Each lane's code and number, sorted by code.
   std::vector<std::pair<std::string, std::size_t>> lanes_;
@@ -489,8 +542,8 @@ protected:
       case StreamFrame::OTHER:
         break;
     }
-    if (trades_ != nullptr && !error) {
-      trades_->take(value, today_in_seoul());
+    if (trades_ != nullptr) {
+      trades_->take(error ? nullptr : &value, today_in_seoul());
     }
   }
 
@@ -526,11 +579,12 @@ private:
     return std::static_pointer_cast<NoticeSession>(shared_from_this());
   }
 
-  // Connects once nothing is open and a token other than the refused one is held.
+  // Connects once nothing is open, the notices or the trades are live, and a token other than the refused one is
+  // held.
   void connect_if_waiting() {
     if (
-      waiting_ && !ended_ && !inbox_.given_up() && !token_.empty() && token_ != refused_ && !connected_ &&
-      !connecting_ && !closing_
+      waiting_ && !ended_ && (!inbox_.given_up() || (trades_ != nullptr && trades_->live())) && !token_.empty() &&
+      token_ != refused_ && !connected_ && !connecting_ && !closing_
     ) {
       waiting_ = false;
       connect();
@@ -637,7 +691,7 @@ public:
 
   /** @brief Hands the client's token to the stream when it has changed; on the loop's thread, between REST calls. */
   void prepare() {
-    if (!session_ || !host_.running() || inbox_.given_up()) {
+    if (!session_ || !host_.running() || (inbox_.given_up() && (tape_ == nullptr || !tape_->live()))) {
       return;
     }
     auto token = client_->token().access_token_;
@@ -689,9 +743,16 @@ private:
  * The lanes are qualified `BrokerTraits<KiwoomBlockingClient>::trade_merges`. Rows reach `flow()` only while
  * `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set; until then the trades are registered and
  * acknowledged and every minute is left without flow. See `order_stream_t` and `is_trade_stream` for the contract.
+ * It is not a `KiwoomOrderStream` to its users (the inheritance is private), so it is never destroyed as one.
  */
-class KiwoomTradeStream : public KiwoomOrderStream {
+class KiwoomTradeStream : private KiwoomOrderStream {
 public:
+  using KiwoomOrderStream::inbox;
+  using KiwoomOrderStream::prepare;
+  using KiwoomOrderStream::settle;
+  using KiwoomOrderStream::start;
+  using KiwoomOrderStream::stop;
+
   /** @brief The most symbols Kiwoom streams on one session (`docs/api/kiwoom/notices/49.txt`). */
   static constexpr std::size_t max_symbols = 200;
 
@@ -717,15 +778,20 @@ public:
    * @param universe The instruments.
    */
   void set_trades(const std::vector<InstrumentId>& universe) {
-    using Traits = BrokerTraits<KiwoomBlockingClient>;
-    flow_.set_lanes(universe.size(), Traits::trade_merges);
-    trades_.assign(universe, flow_, Traits::trade_flow_enabled);
+    const char* refusal = nullptr;
     if (universe.empty()) {
-      trades_.give_up("the Kiwoom trade stream has no symbols");
+      refusal = "the Kiwoom trade stream has no symbols";
     } else if (universe.size() > max_symbols) {
-      trades_.give_up("more symbols than Kiwoom streams on one session (200)");
+      refusal = "more symbols than Kiwoom streams on one session (200)";
     } else if (client_ && client_->config().market_tape_ != MarketTape::KRX) {
-      trades_.give_up("the client reads another tape than KRX, the one the trade stream carries");
+      refusal = "the client reads another tape than KRX, the one the trade stream carries";
+    }
+    const std::vector<InstrumentId> none;
+    const auto& lanes = refusal != nullptr ? none : universe;
+    flow_.set_lanes(lanes.size(), BrokerTraits<KiwoomBlockingClient>::trade_merges);
+    trades_.assign(lanes, flow_);
+    if (refusal != nullptr) {
+      trades_.give_up(refusal);
     }
   }
 

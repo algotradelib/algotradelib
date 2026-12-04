@@ -3301,11 +3301,18 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
   };
   CHECK(strategy::SessionWindow::krx().local_date(at("090850")) == day);
 
-  // Replays the frames into buckets qualified as the traits say; `feed` as the tape is told.
-  const auto replay = [&](FlowBuckets& flow, bool feed) {
+  // Reads a frame's rows into `flow` through the test sink, which the stream itself never uses.
+  const auto read = [&day](kiwoom::stream_detail::TradeTape& tape, FlowBuckets& flow, const std::string& frame) {
+    const auto value = boost::json::parse(frame);
+    tape.read_rows(&value, day, [&flow](const TradeRow& row) {
+      flow.add(row);
+    });
+  };
+  // Replays the frames into buckets qualified as the traits say: through the test sink, or as the stream does.
+  const auto replay = [&](FlowBuckets& flow, bool sink) {
     flow.set_lanes(universe.size(), Traits::trade_merges);
     kiwoom::stream_detail::TradeTape tape;
-    tape.assign(universe, flow, feed);
+    tape.assign(universe, flow);
     CHECK(
       boost::json::parse(tape.request()) ==
       boost::json::parse(
@@ -3316,8 +3323,11 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
     for (const auto& frame : frames) {
       if (frame.front().lost) {
         tape.lost();
+      } else if (sink) {
+        read(tape, flow, zero_b_frame(frame));
       } else {
-        tape.take(boost::json::parse(zero_b_frame(frame)), day);
+        const auto value = boost::json::parse(zero_b_frame(frame));
+        tape.take(&value, day);
       }
     }
   };
@@ -3355,11 +3365,11 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
       FlowBuckets flow;
       flow.set_lanes(universe.size(), Traits::trade_merges);
       kiwoom::stream_detail::TradeTape tape;
-      tape.assign(universe, flow, true);
+      tape.assign(universe, flow);
       tape.acknowledged();
       auto row = frames.front();
       row.front().session = session;
-      tape.take(boost::json::parse(zero_b_frame(row)), day);
+      read(tape, flow, zero_b_frame(row));
       tape.lost();
       INFO(session);
       CHECK(
@@ -3369,9 +3379,49 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
     }
   }
 
+  SECTION("counts out of range flag the row; a clock out of range or a frame that did not parse is a loss") {
+    const char* most = "9223372036854775807";
+    std::vector<TradeRow> rows;
+    const auto collect = [&](kiwoom::stream_detail::TradeTape& tape, FlowBuckets& flow, const ZeroBRow& row) {
+      const auto value = boost::json::parse(zero_b_frame({row}));
+      tape.read_rows(&value, day, [&](const TradeRow& read) {
+        rows.push_back(read);
+        flow.add(read);
+      });
+    };
+    const auto fresh = [&](FlowBuckets& flow, kiwoom::stream_detail::TradeTape& tape) {
+      flow.set_lanes(universe.size(), Traits::trade_merges);
+      tape.assign(universe, flow);
+      tape.acknowledged();
+    };
+    FlowBuckets counted;
+    kiwoom::stream_detail::TradeTape counts;
+    fresh(counted, counts);
+    collect(counts, counted, {"000815", "091030", "+1", "1", "0", "1", "1", most, "2", false}); // the day's first row
+    collect(counts, counted, {"035720", "091030", "+1", "1", "0", "1", "0", "0", "2", false});
+    collect(counts, counted, {"035720", "091031", "+1", "2", "0", "2", "1", most, "2", false}); // deltas 1 and most
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].may_hold_several_);
+    CHECK_FALSE(rows[1].may_hold_several_);
+    CHECK(rows[2].may_hold_several_);
+
+    FlowBuckets flow;
+    kiwoom::stream_detail::TradeTape tape;
+    fresh(flow, tape);
+    collect(tape, flow, {"000815", "091030", "+1", "1", "0", "1", "0", "0", "2", false});
+    collect(tape, flow, {"035720", "091030", "+1", "1", "0", "1", "0", "0", "2", false});
+    // 09:60:01 is not read as 10:00:01: a loss on its lane alone.
+    collect(tape, flow, {"035720", "096001", "+1", "2", "0", "2", "0", "1", "2", false});
+    CHECK(rows.size() == 5);
+    CHECK(flow.flow(1, day, at("091000"), Decimal64(1, 0)).gap_ == FlowGap::BROKEN);
+    CHECK(flow.flow(0, day, at("091000"), Decimal64(1, 0)).gap_ == FlowGap::NOT_CLOSED);
+    tape.take(nullptr, day);
+    CHECK(flow.flow(0, day, at("091000"), Decimal64(1, 0)).gap_ == FlowGap::BROKEN);
+  }
+
   SECTION("as shipped the rows never reach the buckets, so no minute gets flow") {
     FlowBuckets flow;
-    replay(flow, Traits::trade_flow_enabled);
+    replay(flow, false);
     CHECK(flow.all_acknowledged());
     CHECK_FALSE(flow.given_up());
     for (const char* minute : {"090000", "090300", "090600", "090800"}) {
@@ -3475,7 +3525,7 @@ TEST_CASE(
   FlowBuckets flow;
   flow.set_lanes(1, MergeQualification::CONSTITUENTS_ORDERED);
   kiwoom::stream_detail::TradeTape tape;
-  tape.assign({InstrumentId{Country::KR, Venue::KRX, "005930"}}, flow, true);
+  tape.assign({InstrumentId{Country::KR, Venue::KRX, "005930"}}, flow);
   tape.deadline_ = std::chrono::milliseconds(300);
   net::io_context ioc;
   auto session =
@@ -3512,48 +3562,68 @@ TEST_CASE(
     thread.join();
   };
   try {
-    session->use_token("token");
-    // A 0B registration with no reply retires the connection; the notices' acknowledgement confirmed no trades.
-    auto first = server.accept(std::chrono::seconds(2));
-    REQUIRE(first);
-    subscribe(*first);
-    expect(next_frame(*first).empty(), "a silent 0B registration retires the connection");
-    expect(!flow.all_acknowledged(), "the 00 acknowledgement acknowledges no lane");
+    SECTION("the registrations, a retire and a refused 0B") {
+      session->use_token("token");
+      // A 0B registration with no reply retires the connection; the notices' acknowledgement confirmed no trades.
+      auto first = server.accept(std::chrono::seconds(2));
+      REQUIRE(first);
+      subscribe(*first);
+      expect(next_frame(*first).empty(), "a silent 0B registration retires the connection");
+      expect(!flow.all_acknowledged(), "the 00 acknowledgement acknowledges no lane");
 
-    // The reconnect registers both again; an accepted 0B acknowledges every lane.
-    auto second = server.accept(std::chrono::seconds(3));
-    REQUIRE(second);
-    subscribe(*second);
-    second->write(net::buffer(std::string(R"({"trnm":"REG","return_code":"0"})")));
-    expect(
-      within(
-        std::chrono::seconds(2),
-        [&] {
-          return flow.all_acknowledged();
-        }
-      ),
-      "the 0B acknowledgement acknowledges the lanes"
-    );
-    second->next_layer().next_layer().socket().close();
+      // The reconnect registers both again; an accepted 0B acknowledges every lane.
+      auto second = server.accept(std::chrono::seconds(3));
+      REQUIRE(second);
+      subscribe(*second);
+      second->write(net::buffer(std::string(R"({"trnm":"REG","return_code":"0"})")));
+      expect(
+        within(
+          std::chrono::seconds(2),
+          [&] {
+            return flow.all_acknowledged();
+          }
+        ),
+        "the 0B acknowledgement acknowledges the lanes"
+      );
+      second->next_layer().next_layer().socket().close();
 
-    // A refused 0B gives up the trades alone: the notices stay registered.
-    auto third = server.accept(std::chrono::seconds(4));
-    REQUIRE(third);
-    subscribe(*third);
-    third->write(net::buffer(std::string(R"({"trnm":"REG","return_code":1,"return_msg":"x"})")));
-    expect(
-      within(
-        std::chrono::seconds(2),
-        [&] {
-          return flow.given_up();
-        }
-      ),
-      "a refused 0B gives up the trades"
-    );
-    const std::string ping = R"({"trnm":"PING"})";
-    third->write(net::buffer(ping));
-    expect(next_frame(*third) == ping, "the connection stays up for the notices");
-    expect(inbox.is_ready() && !inbox.given_up(), "the notices stay registered");
+      // A refused 0B gives up the trades alone: the notices stay registered.
+      auto third = server.accept(std::chrono::seconds(4));
+      REQUIRE(third);
+      subscribe(*third);
+      third->write(net::buffer(std::string(R"({"trnm":"REG","return_code":1,"return_msg":"x"})")));
+      expect(
+        within(
+          std::chrono::seconds(2),
+          [&] {
+            return flow.given_up();
+          }
+        ),
+        "a refused 0B gives up the trades"
+      );
+      const std::string ping = R"({"trnm":"PING"})";
+      third->write(net::buffer(ping));
+      expect(next_frame(*third) == ping, "the connection stays up for the notices");
+      expect(inbox.is_ready() && !inbox.given_up(), "the notices stay registered");
+    }
+
+    SECTION("a notice inbox that gave up before the start still connects and registers for the trades") {
+      inbox.gave_up("given up before the start");
+      session->use_token("token");
+      auto ws = server.accept(std::chrono::seconds(2));
+      REQUIRE(ws);
+      subscribe(*ws);
+      ws->write(net::buffer(std::string(R"({"trnm":"REG","return_code":0})")));
+      expect(
+        within(
+          std::chrono::seconds(2),
+          [&] {
+            return flow.all_acknowledged();
+          }
+        ),
+        "the trades are acknowledged"
+      );
+    }
   } catch (...) {
     finish();
     throw;
