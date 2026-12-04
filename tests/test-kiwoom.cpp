@@ -3667,6 +3667,27 @@ TEST_CASE(
       expect(!flow.all_acknowledged(), "no lane is acknowledged");
       expect(!inbox.is_ready(), "the notices are not ready");
     }
+
+    SECTION("without trades a repeated REG reply confirms the notices again and asks for a resync") {
+      auto notices_only =
+        std::make_shared<kiwoom::stream_detail::NoticeSession>(ioc, tls, "localhost", server.port(), inbox, host);
+      notices_only->use_token("token");
+      auto ws = server.accept(std::chrono::seconds(2));
+      REQUIRE(ws);
+      next_frame(*ws);
+      ws->write(net::buffer(std::string(R"({"trnm":"LOGIN","return_code":0})")));
+      expect(boost::json::parse(next_frame(*ws)) == notices, "00 is registered");
+      ws->write(net::buffer(std::string(R"({"trnm":"REG","return_code":0})")));
+      const std::string ping = R"({"trnm":"PING"})";
+      ws->write(net::buffer(ping));
+      expect(next_frame(*ws) == ping, "the notices are registered");
+      expect(inbox.is_ready() && !inbox.pending(), "ready, with nothing to resync");
+      ws->write(net::buffer(std::string(R"({"trnm":"REG","return_code":0})")));
+      ws->write(net::buffer(ping));
+      expect(next_frame(*ws) == ping, "the connection stays up");
+      expect(inbox.is_ready() && inbox.pending(), "still ready, and a resync is asked for");
+      notices_only->end();
+    }
   } catch (...) {
     finish();
     throw;

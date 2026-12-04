@@ -493,9 +493,10 @@ protected:
   }
 
   /**
-   * @brief Answers a frame, and raises a notice for an order notice. A LOGIN reply is taken only while LOGIN awaits
-   *   one, and a REG reply only while a REG does (`00`, then `0B`); any other is a protocol error, which retires the
-   *   connection as a passed deadline does.
+   * @brief Answers a frame, and raises a notice for an order notice. With trades, a LOGIN reply is taken only while
+   *   LOGIN awaits one, and a REG reply only while a REG does (`00`, then `0B`); any other is a protocol error, which
+   *   retires the connection as a passed deadline does. Without trades, every successful REG reply confirms the
+   *   notices (a resync after the first).
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
@@ -505,8 +506,9 @@ protected:
     const bool login_reply = kind == StreamFrame::LOGIN_ACCEPTED || kind == StreamFrame::LOGIN_REFUSED;
     const bool reg_reply = kind == StreamFrame::REG_ACCEPTED || kind == StreamFrame::REG_REFUSED;
     if (
-      (login_reply && pending_ != Pending::LOGIN) ||
-      (reg_reply && pending_ != Pending::NOTICES && pending_ != Pending::TRADES)
+      trades_ != nullptr &&
+      ((login_reply && pending_ != Pending::LOGIN) ||
+        (reg_reply && pending_ != Pending::NOTICES && pending_ != Pending::TRADES))
     ) {
       fail("protocol", boost::system::errc::make_error_code(boost::system::errc::protocol_error));
       return;
