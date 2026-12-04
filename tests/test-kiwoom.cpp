@@ -3223,7 +3223,8 @@ TEST_CASE("Kiwoom places, amends and reads back a stop-limit order's trigger", "
 namespace {
 
 // One 0B row as the lab recorded it (labs/atl-stream/out/kiwoom-trades-20261204.jsonl, the Kiwoom demo host): no raw
-// frame was kept, so each row is rebuilt as a REAL frame with the fields the stream reads. `lost` marks a reconnect.
+// frame was kept, so each row is rebuilt as a REAL frame with the fields the stream reads, in their raw format (counts
+// and totals plain digits, as out/kiwoom-raw-20261204.jsonl shows them). `lost` marks a reconnect.
 struct ZeroBRow {
   const char* code;
   const char* clock;

@@ -877,15 +877,14 @@ struct BrokerTraits<kiwoom::KiwoomBlockingClient>
   using TradeStream = kiwoom::KiwoomTradeStream;
 
   /**
-   * @brief What the lab qualified about `0B` rows that may merge trades, for the plain-code KRX tape in the regular
-   *   session: their constituents obey cumulative ordering across rows (2026-12-04 records).
+   * @brief How `0B` rows that may merge trades are qualified, for the plain-code KRX tape in the regular session:
+   *   their constituent trades obey cumulative ordering across rows.
    */
   static constexpr MergeQualification trade_merges = MergeQualification::CONSTITUENTS_ORDERED;
 
   /**
    * @brief Whether the trade stream feeds its rows to its `FlowBuckets`; `false`: it subscribes and acknowledges, but
-   *   no minute gets flow, until a side the feed gave on 2026-12-04 (005930, 13:59:45) is settled by independent
-   *   evidence.
+   *   no minute gets flow, until independent evidence confirms the sides the feed gives.
    */
   static constexpr bool trade_flow_enabled = false;
 

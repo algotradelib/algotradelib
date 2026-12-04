@@ -311,7 +311,7 @@ private:
     if (!stamp || !volume || !cumulative || !buys || !sells || text(values, "9081") != "KRX" || *cumulative < *volume) {
       return Read::UNREADABLE;
     }
-    // The count deltas, as the lab classified 386,052 rows (labs/atl-stream/tools/flow_gates.py, rule `total`).
+    // One trade only when the buy and sell trade counts moved by at most one in total, neither backwards.
     const auto buy_count = number(values, "1072");
     const auto sell_count = number(values, "1071");
     const auto start = *cumulative - *volume;
