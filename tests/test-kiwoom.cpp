@@ -3419,6 +3419,31 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
     CHECK(flow.flow(0, day, at("091000"), Decimal64(1, 0)).gap_ == FlowGap::BROKEN);
   }
 
+  SECTION("an empty trnm, type or item is a loss before the first REST verdict") {
+    for (
+      const char* malformed :
+      {"", R"({"trnm":""})", R"({"trnm":"REAL","data":[{"type":"","item":"000815","values":{}}]})",
+        R"({"trnm":"REAL","data":[{"type":"0B","item":"","values":{}}]})"}
+    ) {
+      FlowBuckets flow;
+      flow.set_lanes(universe.size(), Traits::trade_merges);
+      kiwoom::stream_detail::TradeTape tape;
+      tape.assign(universe, flow);
+      tape.acknowledged();
+      // 09:10 closed by 09:11's row, not yet read.
+      read(tape, flow, zero_b_frame({{"000815", "091030", "+1", "1", "0", "1", "0", "0", "2", false}}));
+      read(tape, flow, zero_b_frame({{"000815", "091105", "+2", "3", "0", "3", "0", "1", "2", false}}));
+      if (*malformed != '\0') {
+        const auto value = boost::json::parse(malformed);
+        tape.take(&value, day);
+      }
+      INFO(malformed);
+      CHECK(
+        flow.flow(0, day, at("091000"), Decimal64(1, 0)).gap_ == (*malformed == '\0' ? FlowGap::NONE : FlowGap::BROKEN)
+      );
+    }
+  }
+
   SECTION("as shipped the rows never reach the buckets, so no minute gets flow") {
     FlowBuckets flow;
     replay(flow, false);
@@ -3623,6 +3648,24 @@ TEST_CASE(
         ),
         "the trades are acknowledged"
       );
+      expect(!inbox.is_ready(), "a given-up inbox is not made ready again");
+    }
+
+    SECTION("a second LOGIN reply is a protocol error: the connection retires and no lane is acknowledged") {
+      session->use_token("token");
+      auto ws = server.accept(std::chrono::seconds(2));
+      REQUIRE(ws);
+      next_frame(*ws);
+      ws->write(net::buffer(std::string(R"({"trnm":"LOGIN","return_code":0})")));
+      ws->write(net::buffer(std::string(R"({"trnm":"LOGIN","return_code":0})")));
+      auto frame = next_frame(*ws);
+      if (!frame.empty()) {
+        expect(boost::json::parse(frame) == notices, "only the 00 registration was sent");
+        frame = next_frame(*ws);
+      }
+      expect(frame.empty(), "the connection retires");
+      expect(!flow.all_acknowledged(), "no lane is acknowledged");
+      expect(!inbox.is_ready(), "the notices are not ready");
     }
   } catch (...) {
     finish();

@@ -115,8 +115,9 @@ namespace stream_detail {
  * row. A row may hold several trades unless its count deltas total at most one, neither negative, against the
  * lane's previous row ending where it starts (or, as the lane's first row starting at zero, its own counts). A row
  * of an unsubscribed code is ignored; an unreadable one (a clock out of range included), or one whose `9081` is not
- * `KRX`, is a loss on its lanes, and a `REAL` frame or row naming no lane a loss on every lane. `take` feeds rows to
- * the buckets only when `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set.
+ * `KRX`, is a loss on its lanes, and a frame or row whose `trnm`, `type` or `item` is missing or empty a loss on
+ * every lane. `take` feeds rows to the buckets only when `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is
+ * set.
  */
 class TradeTape {
 public:
@@ -239,7 +240,7 @@ public:
     }
     const auto* object = frame != nullptr ? frame->if_object() : nullptr;
     const auto* trnm = object ? object->if_contains("trnm") : nullptr;
-    if (trnm == nullptr || !trnm->is_string()) {
+    if (trnm == nullptr || !trnm->is_string() || trnm->get_string().empty()) {
       // Unparsed or unnamed, it may have carried any lane's trade.
       flow_->lost();
       return;
@@ -255,7 +256,7 @@ public:
     for (const auto& entry : data->get_array()) {
       const auto* row = entry.if_object();
       const auto* type = row ? row->if_contains("type") : nullptr;
-      if (type == nullptr || !type->is_string()) {
+      if (type == nullptr || !type->is_string() || type->get_string().empty()) {
         flow_->lost();
         continue;
       }
@@ -264,7 +265,9 @@ public:
       }
       const auto* item = row->if_contains("item");
       const auto* values = row->if_contains("values");
-      if (item == nullptr || !item->is_string() || values == nullptr || !values->is_object()) {
+      if (
+        item == nullptr || !item->is_string() || item->get_string().empty() || values == nullptr || !values->is_object()
+      ) {
         flow_->lost();
         continue;
       }
@@ -485,17 +488,30 @@ protected:
   /** @brief Sends LOGIN with the latest token. */
   void on_open() override {
     sent_ = token_;
+    pending_ = Pending::LOGIN;
     send(boost::json::serialize(boost::json::object{{"trnm", "LOGIN"}, {"token", sent_}}));
   }
 
   /**
-   * @brief Answers a frame, and raises a notice for an order notice.
+   * @brief Answers a frame, and raises a notice for an order notice. A LOGIN reply is taken only while LOGIN awaits
+   *   one, and a REG reply only while a REG does (`00`, then `0B`); any other is a protocol error, which retires the
+   *   connection as a passed deadline does.
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
     boost::system::error_code error;
     const auto value = boost::json::parse(frame, error);
-    switch (error ? StreamFrame::OTHER : classify_stream_value(value)) {
+    const auto kind = error ? StreamFrame::OTHER : classify_stream_value(value);
+    const bool login_reply = kind == StreamFrame::LOGIN_ACCEPTED || kind == StreamFrame::LOGIN_REFUSED;
+    const bool reg_reply = kind == StreamFrame::REG_ACCEPTED || kind == StreamFrame::REG_REFUSED;
+    if (
+      (login_reply && pending_ != Pending::LOGIN) ||
+      (reg_reply && pending_ != Pending::NOTICES && pending_ != Pending::TRADES)
+    ) {
+      fail("protocol", boost::system::errc::make_error_code(boost::system::errc::protocol_error));
+      return;
+    }
+    switch (kind) {
       case StreamFrame::PING:
         send(std::string(frame));
         break;
@@ -504,6 +520,7 @@ protected:
         pending_ = Pending::NOTICES;
         break;
       case StreamFrame::LOGIN_REFUSED:
+        pending_ = Pending::NONE;
         refused_ = sent_;
         waiting_ = true;
         close();
@@ -515,15 +532,16 @@ protected:
           trades_->acknowledged();
           break;
         }
+        pending_ = Pending::NONE;
         confirm_open();
-        inbox_.ready(true);
-        if (subscribed_) {
-          inbox_.resync();
+        if (!inbox_.given_up()) {
+          inbox_.ready(true);
+          if (subscribed_) {
+            inbox_.resync();
+          }
         }
         subscribed_ = true;
-        if (std::exchange(pending_, Pending::NONE) == Pending::NOTICES) {
-          register_trades();
-        }
+        register_trades();
         break;
       case StreamFrame::REG_REFUSED:
         if (pending_ == Pending::TRADES) {
@@ -532,6 +550,7 @@ protected:
           trades_->give_up("Kiwoom refused the trade registration (REG of 0B)");
           break;
         }
+        pending_ = Pending::NONE;
         inbox_.gave_up("Kiwoom refused the order-notice registration (REG)");
         give_up_trades("Kiwoom refused the order-notice registration (REG)");
         close();
@@ -621,8 +640,8 @@ private:
     }
   }
 
-  // The REG whose reply is awaited.
-  enum class Pending { NONE, NOTICES, TRADES };
+  // The reply awaited: LOGIN's, the REG of 00's, the REG of 0B's, or none.
+  enum class Pending { NONE, LOGIN, NOTICES, TRADES };
 
   OrderNoticeInbox& inbox_;
   network::StreamThread& thread_;
