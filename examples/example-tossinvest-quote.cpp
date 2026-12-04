@@ -1,3 +1,5 @@
+#include "env_credentials.hpp"
+
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/io_context.hpp>
@@ -17,7 +19,7 @@ int main(int argc, char* argv[]) {
 
   try {
     algotradelib::tossinvest::TossConfig config;
-    config.from_env();
+    env_credentials::load_toss(config);
 
     std::cout << "broker: Toss Securities" << "\n";
     std::cout << "symbol: " << symbol << '\n';

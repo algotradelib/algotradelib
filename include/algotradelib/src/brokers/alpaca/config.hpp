@@ -4,7 +4,6 @@
 
 #include <boost/json.hpp>
 
-#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -21,8 +20,7 @@ namespace alpaca {
 /**
  * @brief Alpaca API keys (key id and secret key), paper or live account.
  *
- * Load with `from_env()` (`ALPACA_KEY`, `ALPACA_SECRET`, `ALPACA_DEMO`), `from_json(filename)` or
- * `from_json_text(text, origin)`.
+ * Load the keys with `from_json(filename)` or `from_json_text(text, origin)`; `is_demo_` can also be set in code.
  * Alpaca has no token: both keys go on every request as headers, so nothing is requested or stored before a call.
  * Paper and live keys differ, and a key sent to the other environment's host is refused (HTTP 401) at its first
  * request, so a forgotten setting fails rather than trades.
@@ -31,29 +29,11 @@ struct AlpacaConfig : public network::ClientCredentials<AlpacaConfig> {
   /**
    * @brief Whether to use Alpaca's paper trading host; **`true` unless stated otherwise**.
    *
-   * Live trading must be stated: `ALPACA_DEMO=0`, `"demo": false` in the credential file, or `is_demo_ = false`.
+   * Live trading must be stated: `"demo": false` in the credential document, or `is_demo_ = false`.
    * Live is the same code path as paper and differs only in the trading host; it is supported, but the library's
    * own checks ran on paper only.
    */
   bool is_demo_ = true;
-
-  /**
-   * @brief Reads the keys from `ALPACA_KEY` and `ALPACA_SECRET`, and the environment from `ALPACA_DEMO` (see
-   *   `demo_from_env`); called by `from_env()`. Nothing changes if it throws.
-   * @throws std::runtime_error if a key variable is missing or `ALPACA_DEMO` is invalid.
-   */
-  void from_env_impl() {
-    const char* key = std::getenv("ALPACA_KEY");
-    const char* secret = std::getenv("ALPACA_SECRET");
-    if (!key || !secret) {
-      throw std::runtime_error("Add ALPACA_KEY and ALPACA_SECRET environment variables.");
-    }
-    // Read before anything is assigned, so a refused load leaves this config as it was.
-    const bool demo = demo_from_env();
-    key_ = key;
-    secret_ = secret;
-    is_demo_ = demo;
-  }
 
   /**
    * @brief Reads the keys from a JSON file; called by `from_json(filename)`. Nothing changes if it throws.
@@ -98,25 +78,6 @@ struct AlpacaConfig : public network::ClientCredentials<AlpacaConfig> {
     key_ = key->get_string().c_str();
     secret_ = secret->get_string().c_str();
     is_demo_ = demo;
-  }
-
-  /**
-   * @brief Reads `ALPACA_DEMO`.
-   * @return `true` (paper) if unset or `1`, `false` (live) if `0`.
-   * @throws std::runtime_error for any other value.
-   */
-  static bool demo_from_env() {
-    const char* demo = std::getenv("ALPACA_DEMO");
-    if (!demo || std::string_view(demo) == "1") {
-      return true;
-    }
-    if (std::string_view(demo) == "0") {
-      return false;
-    }
-    throw std::runtime_error(
-      std::string("ALPACA_DEMO is \"") + demo + "\"; set it to 1 for paper trading or 0 to trade live, or leave it " +
-      "unset for paper."
-    );
   }
 
   /**

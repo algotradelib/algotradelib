@@ -1,7 +1,6 @@
 #pragma once
 
 #include <boost/json.hpp>
-#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -21,28 +20,12 @@ struct TossWebsocket;
 /**
  * @brief Toss Securities credentials (client id and secret). Toss has no demo environment.
  *
- * Load with `from_env()` (`TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET`), `from_json(filename)` or
- * `from_json_text(text, origin)`.
+ * Load with `from_json(filename)` or `from_json_text(text, origin)`.
  */
 struct TossConfig : public network::ClientCredentials<TossConfig> {
   // std::string grant_type = "client_credentials"; // length = 18
   // std::string client_id_;
   // std::string client_secret_;
-
-  /**
-   * @brief Reads the credentials from `TOSS_CLIENT_ID` and `TOSS_CLIENT_SECRET`; called by
-   *   `from_env()`.
-   * @throws std::runtime_error if either is not set.
-   */
-  void from_env_impl() {
-    const char* key = std::getenv("TOSS_CLIENT_ID");
-    const char* secret = std::getenv("TOSS_CLIENT_SECRET");
-    if (!key || !secret) {
-      throw std::runtime_error("Add TOSS_CLIENT_ID and TOSS_CLIENT_SECRET environment variables.");
-    }
-    key_ = key;
-    secret_ = secret;
-  }
 
   /**
    * @brief Reads the credentials from a JSON file, `{ "client_id": "...", "client_secret": "..." }`;

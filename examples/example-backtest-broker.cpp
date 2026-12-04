@@ -18,6 +18,7 @@
 // 50 requests (about 5,000 bars, roughly twenty years of KRX trading days), but serves minute bars
 // one trading day at a time.
 
+#include "env_credentials.hpp"
 #include "kis_credentials.hpp"
 
 #include <algotradelib/backtest>
@@ -284,9 +285,8 @@ int backtest_kis(ssl::context& tls, const std::string& symbol) {
   namespace kis = algotradelib::kis;
 
   kis::KisConfig config;
-  config.from_env();
   kis::KisAccount account;
-  account.from_env();
+  kis_credentials::load_environment(config, &account);
 
   auto client = std::make_shared<kis::KisBlockingClient>(tls, std::move(config), kis_credentials::paced_options());
   BlockingSession<kis::KisBlockingClient> session(std::move(client), std::move(account));
@@ -297,7 +297,7 @@ int backtest_tossinvest(ssl::context& tls, const std::string& symbol, const char
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  config.from_env();
+  env_credentials::load_toss(config);
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
   std::int64_t selected = 0;

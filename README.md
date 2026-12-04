@@ -77,7 +77,7 @@ struct MyStrategy {
 
 [`examples/example-backtest-offline.cpp`](examples/example-backtest-offline.cpp) replays a strategy against history, offline.
 To run one live, copy [`examples/example-live-program.cpp`](examples/example-live-program.cpp)
-with the three headers it includes ([`live_program.hpp`](examples/live_program.hpp), [`kis_credentials.hpp`](examples/kis_credentials.hpp) and [`kiwoom_credentials.hpp`](examples/kiwoom_credentials.hpp)) and replace the strategy with yours.
+with the four headers it includes ([`live_program.hpp`](examples/live_program.hpp), [`env_credentials.hpp`](examples/env_credentials.hpp), [`kis_credentials.hpp`](examples/kis_credentials.hpp) and [`kiwoom_credentials.hpp`](examples/kiwoom_credentials.hpp)) and replace the strategy with yours.
 The examples build in a checkout of this repository:
 
 ```sh
@@ -99,13 +99,13 @@ Before `--live`, read [Running a strategy live](doxygen/vignettes/running-a-stra
 
 | Broker | State | Paper trading |
 | --- | --- | --- |
-| KIS | market data, calendar, reference data, holdings, buying power, orders (including stop-limit), order history | default (`KIS_DEMO=0` for live) |
-| Kiwoom | market data, reference data, buying power, orders (including stop-limit), order history; **no calendar**; holdings and strategy orders need settings first | default (`KIWOOM_DEMO=0` for live) |
+| KIS | market data, calendar, reference data, holdings, buying power, orders (including stop-limit), order history | default (`"demo": false` for live) |
+| Kiwoom | market data, reference data, buying power, orders (including stop-limit), order history; **no calendar**; holdings and strategy orders need settings first | default (`"demo": false` for live) |
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
-| Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`ALPACA_DEMO=0` for live) |
+| Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
 | Mock (`<algotradelib/mock>`) | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
-- **KIS, Kiwoom and Alpaca are demo unless you say live** (`KIS_DEMO=0`, `KIWOOM_DEMO=0`, `ALPACA_DEMO=0`, or `"demo": false` in a credential file). Demo endpoints refuse live keys, so a forgotten setting fails instead of trading.
+- **KIS, Kiwoom and Alpaca are demo unless you say live** (`"demo": false` in the credential document, or `is_demo_ = false` in code; the examples read `KIS_DEMO=0` and `KIWOOM_DEMO=0`). Demo endpoints refuse live keys, so a forgotten setting fails instead of trading.
 - **Toss has no paper-trading environment.** A Toss program with credentials trades real money.
 - **The mock broker sends nothing.** It fills orders against bars you give, by the backtest's rule, as a clock you drive passes them, and can fail calls on purpose for tests. It is not a broker's demo account.
 - **Kiwoom places nothing as shipped.** Its holdings inquiry and its strategy orders refuse until you state what the inquiry covers and which venue orders go to, and with no calendar the default limits open no position.

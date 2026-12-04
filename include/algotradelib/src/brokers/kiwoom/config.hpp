@@ -8,7 +8,6 @@
 #include <boost/json.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -147,8 +146,8 @@ enum class KiwoomSellableScope {
  * @brief Kiwoom credentials (app key and secret key), demo or real account, the market-data tape,
  *   and the holdings settings an account must state before trading.
  *
- * Load with `from_env()` (`KIWOOM_APP_KEY`, `KIWOOM_SECRET_KEY`, `KIWOOM_DEMO`), `from_json(filename)`
- * or `from_json_text(text, origin)`. Holdings cannot be read until `holdings_venue_` is set. Orders cannot be
+ * Load the keys with `from_json(filename)` or `from_json_text(text, origin)`; the public fields can also
+ * be set in code. Holdings cannot be read until `holdings_venue_` is set. Orders cannot be
  * placed or amended, and the session (so a runner) reads no holdings, until `holdings_position_scope_`
  * is set; a checked sell also needs `holdings_sellable_scope_`.
  */
@@ -156,9 +155,9 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
   /**
    * @brief Whether to use Kiwoom's demo (모의투자) endpoints; **`true` unless stated otherwise**.
    *
-   * Real trading must be stated: `KIWOOM_DEMO=0`, `"demo": false` in the credential file, or
-   * `is_demo_ = false`. Real-account keys sent to the demo endpoints are refused at the first token
-   * request, so a forgotten setting fails rather than trades.
+   * Real trading must be stated: `"demo": false` in the credential document, or `is_demo_ = false`.
+   * Real-account keys sent to the demo endpoints are refused at the first token request, so a
+   * forgotten setting fails rather than trades.
    */
   bool is_demo_ = true;
 
@@ -201,24 +200,6 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
    * checked sell. `WHOLE_HOLDING` supplies the coverage; resting sells are deducted either way.
    */
   KiwoomSellableScope holdings_sellable_scope_ = KiwoomSellableScope::UNSPECIFIED;
-
-  /**
-   * @brief Reads the credentials from `KIWOOM_APP_KEY` and `KIWOOM_SECRET_KEY`, and the environment
-   *   from `KIWOOM_DEMO` (see `demo_from_env`); called by `from_env()`. Nothing changes if it throws.
-   * @throws std::runtime_error if a key variable is missing or `KIWOOM_DEMO` is invalid.
-   */
-  void from_env_impl() {
-    const char* key = std::getenv("KIWOOM_APP_KEY");
-    const char* secret = std::getenv("KIWOOM_SECRET_KEY");
-    if (!key || !secret) {
-      throw std::runtime_error("Add KIWOOM_APP_KEY and KIWOOM_SECRET_KEY environment variables.");
-    }
-    // Read before anything is assigned, so a refused load leaves this config as it was.
-    const bool demo = demo_from_env();
-    key_ = key;
-    secret_ = secret;
-    is_demo_ = demo;
-  }
 
   /**
    * @brief Reads the credentials from a JSON file; called by `from_json(filename)`. Nothing changes
@@ -269,26 +250,6 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
     key_ = key->get_string().c_str();
     secret_ = secret->get_string().c_str();
     is_demo_ = demo;
-  }
-
-  /**
-   * @brief Reads `KIWOOM_DEMO`.
-   * @return `true` (demo) if unset or `1`, `false` (real) if `0`.
-   * @throws std::runtime_error for any other value.
-   */
-  static bool demo_from_env() {
-    const char* demo = std::getenv("KIWOOM_DEMO");
-    if (!demo || std::string_view(demo) == "1") {
-      return true;
-    }
-    if (std::string_view(demo) == "0") {
-      return false;
-    }
-    throw std::runtime_error(
-      std::string("KIWOOM_DEMO is \"") + demo +
-      "\"; set it to 1 for the demo endpoints or 0 to trade "
-      "live, or leave it unset for demo."
-    );
   }
 
   /**

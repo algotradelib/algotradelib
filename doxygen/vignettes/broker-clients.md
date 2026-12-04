@@ -29,7 +29,7 @@ tls.set_default_verify_paths();
 tls.set_verify_mode(ssl::verify_peer);
 
 algotradelib::kis::KisConfig config;
-config.from_env();
+config.from_json("kis-demo.json"); // {"app_key": ..., "app_secret": ..., "demo": true}
 auto client = std::make_shared<algotradelib::kis::KisClient>(
   ioc.get_executor(), tls, config);
 
@@ -47,8 +47,8 @@ ioc.run();
 
 [`examples/example-kis-quote.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-kis-quote.cpp) is the
 complete runnable version. It reads `KIS_APP_KEY`, `KIS_APP_SECRET`, and
-`KIS_DEMO` from the environment: unset or `1` is the 모의투자 endpoints, `0` is live,
-and anything else refuses to load. The default symbol is Samsung
+`KIS_DEMO` from the environment (`examples/env_credentials.hpp`; the library reads none): unset or `1`
+is the 모의투자 endpoints, `0` is live, and anything else refuses to load. The default symbol is Samsung
 Electronics (`005930`); pass another Korean equity symbol as the first argument.
 
 ```sh
@@ -91,7 +91,7 @@ call KIS (not the offline `example-kis-place-order`), or
 `ATL_CREDENTIALS_DIR`, which `example-portable-*` and `example-strategy-live` also read. They then read
 `DIR/kis/demo.json`, or `DIR/kis/real.json` when `KIS_DEMO=0`, with `KisConfig::from_json` and
 `KisAccount::from_json` (`app_key`, `app_secret`, `account_number`, `account_product_code`,
-`demo`, and optionally `hts_id`, the HTS ID that KIS's order stream subscribes with; `from_env` reads it from `KIS_HTS_ID`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
+`demo`, and optionally `hts_id`, the HTS ID that KIS's order stream subscribes with; without a directory the examples read it from `KIS_HTS_ID`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
 stops the program rather than falling back to the environment. Keep the files `chmod 600`.
 
 A KIS demo host refuses reference data (`CTPF1002R`) and the holiday calendar (`CTCA0903R`) with
@@ -390,10 +390,10 @@ three months, and real-time execution notifications.
 ## The Alpaca client
 
 `<algotradelib/alpaca>` holds `alpaca::AlpacaBlockingClient`, for Alpaca's Trading API and Market Data API: exchange-listed US equities, whole shares, limit and market day orders in the regular session.
-It is paper unless live is stated (`ALPACA_DEMO=0`, `"demo": false`, or `is_demo_ = false`), which changes only the trading host, `paper-api.alpaca.markets` or `api.alpaca.markets`; market data comes from `data.alpaca.markets` for both.
+It is paper unless live is stated (`"demo": false` or `is_demo_ = false`), which changes only the trading host, `paper-api.alpaca.markets` or `api.alpaca.markets`; market data comes from `data.alpaca.markets` for both.
 Live is supported on the same code path, but the library's own checks ran on paper only.
 
-- **Keys, no token.** `AlpacaConfig` reads `ALPACA_KEY` and `ALPACA_SECRET`, or `{"key_id", "secret_key", "demo"}` from a credential file, and every request carries both as `APCA-API-KEY-ID` and `APCA-API-SECRET-KEY`. The token store `make_client` passes is ignored.
+- **Keys, no token.** `AlpacaConfig` reads `{"key_id", "secret_key", "demo"}` from a credential file or text, and every request carries both as `APCA-API-KEY-ID` and `APCA-API-SECRET-KEY`. The token store `make_client` passes is ignored.
 - **Pacing.** With `HttpClientOptions::rate_limit_` empty, each of its two connections (trading, market data) is paced at `RateLimitBudget{2, 1, 1}`; see [transport and pacing](transport-and-pacing.md).
 - **Refusals before sending.** `alpaca::detail::validate_order`, which the session's `validate_place` returns and the client's own `place_order` calls first, refuses fractional quantities, any time in force but `DAY`, any session but `REGULAR` (no extended hours), stops and every type but `LIMIT` and `MARKET`, a venue, a limit off `us::equity_price_rule()`, and a `client_order_id_` that is empty or over 128 characters.
 - **Reads before sending.** `place_order` then reads the asset and refuses one not listed on a US national exchange (OTC included) or not active and tradable, reads the position for a sell and refuses one above `qty_available`, and reads Alpaca's clock last: unless its New York Stock Exchange phase is `core`, nothing is sent (`market_closed`, `CANCELLED`, not sent, which a runner keeps). A buy costs two reads and a sell three before the order.
@@ -409,7 +409,7 @@ using namespace algotradelib;
 
 void run(ssl::context& tls) {
   alpaca::AlpacaConfig config;
-  config.from_env(); // paper unless ALPACA_DEMO=0
+  config.from_json("alpaca.json"); // paper unless it says "demo": false
   auto client = std::make_shared<alpaca::AlpacaBlockingClient>(tls, std::move(config));
   BlockingSession<alpaca::AlpacaBlockingClient> session(std::move(client), alpaca::AlpacaAccount{});
   live::SessionSource<BlockingSession<alpaca::AlpacaBlockingClient>> source(

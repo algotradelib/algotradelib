@@ -1,3 +1,5 @@
+#include "env_credentials.hpp"
+
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/ssl/context.hpp>
@@ -96,7 +98,7 @@ std::int64_t parse_account_sequence(const char* value) {
 int main(int argc, char* argv[]) {
   try {
     atl::tossinvest::TossConfig config;
-    config.from_env();
+    env_credentials::load_toss(config);
 
     ssl::context tls(ssl::context::tls_client);
     tls.set_default_verify_paths();

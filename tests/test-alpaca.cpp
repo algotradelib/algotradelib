@@ -70,43 +70,6 @@ using alpaca::AlpacaClientTestAccess;
 using Server = test::LocalHttpsServer;
 using Traits = BrokerTraits<AlpacaBlockingClient>;
 
-class ScopedVariable {
-public:
-  explicit ScopedVariable(std::string name) : name_(std::move(name)) {
-    if (const char* value = std::getenv(name_.c_str())) {
-      original_ = value;
-    }
-  }
-
-  ~ScopedVariable() {
-    if (original_) {
-      set(*original_);
-    } else {
-      unset();
-    }
-  }
-
-  void set(const std::string& value) const {
-#ifdef _WIN32
-    (void)_putenv_s(name_.c_str(), value.c_str());
-#else
-    (void)::setenv(name_.c_str(), value.c_str(), 1);
-#endif
-  }
-
-  void unset() const {
-#ifdef _WIN32
-    (void)_putenv_s(name_.c_str(), "");
-#else
-    (void)::unsetenv(name_.c_str());
-#endif
-  }
-
-private:
-  std::string name_;
-  std::optional<std::string> original_;
-};
-
 std::chrono::system_clock::time_point at(const char* text) {
   return *parse_iso8601_timestamp(text);
 }
@@ -198,32 +161,21 @@ OrderRequest order(OrderSide side, const char* quantity = "1") {
 } // namespace
 
 TEST_CASE("an Alpaca client is paper unless live is stated, and declares what it backs") {
-  ScopedVariable key("ALPACA_KEY");
-  ScopedVariable secret("ALPACA_SECRET");
-  ScopedVariable demo("ALPACA_DEMO");
-  key.set("env-key");
-  secret.set("env-secret");
-  demo.unset();
-
   alpaca::AlpacaConfig config;
   CHECK(std::string(config.trading_host()) == "paper-api.alpaca.markets");
-  config.from_env();
-  CHECK(std::string(config.trading_host()) == "paper-api.alpaca.markets");
-  CHECK(config.key() == "env-key");
-  demo.set("0");
-  config.from_env();
-  CHECK(std::string(config.trading_host()) == "api.alpaca.markets");
-  CHECK(std::string(config.data_host()) == "data.alpaca.markets");
-  demo.set("2");
-  key.set("other-key");
-  CHECK_THROWS_AS(config.from_env(), std::runtime_error);
-  CHECK(config.key() == "env-key");
-  CHECK_FALSE(config.is_demo_);
-
+  config.is_demo_ = false;
   config.from_json_text(R"({"key_id":"k","secret_key":"s"})", "text");
   CHECK(std::string(config.trading_host()) == "paper-api.alpaca.markets");
+  CHECK(config.key() == "k");
   config.from_json_text(R"({"key_id":"k","secret_key":"s","demo":false})", "text");
   CHECK(std::string(config.trading_host()) == "api.alpaca.markets");
+  CHECK(std::string(config.data_host()) == "data.alpaca.markets");
+  // A refused document changes nothing.
+  CHECK_THROWS_AS(
+    config.from_json_text(R"({"key_id":"other-key","secret_key":"s","demo":2})", "text"), std::runtime_error
+  );
+  CHECK(config.key() == "k");
+  CHECK_FALSE(config.is_demo_);
 
   ssl::context context(ssl::context::tls_client);
   auto client = network::make_client<AlpacaBlockingClient>(

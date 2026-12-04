@@ -13,7 +13,6 @@
 #include <boost/asio/strand.hpp>
 
 #include <array>
-#include <cstdlib>
 #include <deque>
 #include <fstream>
 #include <iterator>
@@ -33,21 +32,6 @@ struct KisAccount {
   std::string account_number_;
   /** @brief The two-digit product code (KIS's `ACNT_PRDT_CD`); `"01"` for a cash equity account. */
   std::string product_code_;
-
-  /**
-   * @brief Loads the account from the `KIS_CANO` and (optional, default `"01"`) `KIS_ACNT_PRDT_CD`
-   *   environment variables.
-   * @throws std::runtime_error if `KIS_CANO` is not set.
-   */
-  void from_env() {
-    const char* account_number = std::getenv("KIS_CANO");
-    if (!account_number) {
-      throw std::runtime_error("KIS_CANO not set (8-digit account number)");
-    }
-    const char* product_code = std::getenv("KIS_ACNT_PRDT_CD");
-    account_number_ = account_number;
-    product_code_ = product_code ? product_code : "01";
-  }
 
   /**
    * @brief Loads the account from a credential file's `account_number` (eight digits) and

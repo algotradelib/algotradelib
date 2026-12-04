@@ -31,6 +31,7 @@
 // to fill counts toward the one-share limit. A buy that has filled but does not show in the holdings
 // yet is in neither, and is bought again: wait until the holdings show it. Never run two at once.
 
+#include "env_credentials.hpp"
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
@@ -327,7 +328,7 @@ int trade_tossinvest(ssl::context& tls, const std::string& symbol, const char* s
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  config.from_env();
+  env_credentials::load_toss(config);
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
   // Toss selects an account by sequence number and publishes the list, so an unstated one is

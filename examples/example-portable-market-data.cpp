@@ -13,6 +13,7 @@
 // Credentials come from the same environment variables the other examples document.
 // It reads market data only and can place no order.
 
+#include "env_credentials.hpp"
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
@@ -275,7 +276,7 @@ int report_tossinvest(ssl::context& tls, const std::string& symbol, const char* 
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  config.from_env();
+  env_credentials::load_toss(config);
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
   std::int64_t selected = 0;

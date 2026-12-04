@@ -2,7 +2,6 @@
 
 #include <boost/json.hpp>
 #include <chrono>
-#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -77,8 +76,8 @@ static inline std::chrono::system_clock::time_point parse_expiry(const char* s) 
 /**
  * @brief KIS credentials (app key and secret), demo or real account, and the market-data tape.
  *
- * Load with `from_env()` (`KIS_APP_KEY`, `KIS_APP_SECRET`, `KIS_DEMO`, optionally `KIS_HTS_ID`),
- * `from_json(filename)` or `from_json_text(text, origin)`.
+ * Load the keys with `from_json(filename)` or `from_json_text(text, origin)`; the public fields can also
+ * be set in code.
  */
 struct KisConfig : public network::ClientCredentials<KisConfig> {
   // std::string grant_type = "client_credentials"; // length = 18
@@ -87,9 +86,9 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
   /**
    * @brief Whether to use KIS's demo (모의투자) endpoints; **`true` unless stated otherwise**.
    *
-   * Real trading must be stated: `KIS_DEMO=0`, `"demo": false` in the credential file, or
-   * `is_demo_ = false`. Real-account keys sent to the demo endpoints are refused at the first token
-   * request, so a forgotten setting fails rather than trades.
+   * Real trading must be stated: `"demo": false` in the credential document, or `is_demo_ = false`.
+   * Real-account keys sent to the demo endpoints are refused at the first token request, so a
+   * forgotten setting fails rather than trades.
    */
   bool is_demo_ = true;
 
@@ -106,27 +105,6 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
    *   then the stream does not start. Not a secret, but not logged.
    */
   std::string hts_id_;
-
-  /**
-   * @brief Reads the credentials from `KIS_APP_KEY` and `KIS_APP_SECRET`, the environment from
-   *   `KIS_DEMO` (see `demo_from_env`) and the HTS ID from `KIS_HTS_ID` (empty if unset); called by
-   *   `from_env()`. Nothing changes if it throws.
-   * @throws std::runtime_error if a key variable is missing or `KIS_DEMO` is invalid.
-   */
-  void from_env_impl() {
-    const char* key = std::getenv("KIS_APP_KEY");
-    const char* secret = std::getenv("KIS_APP_SECRET");
-    if (!key || !secret) {
-      throw std::runtime_error("Add KIS_APP_KEY and KIS_APP_SECRET environment variables.");
-    }
-    // Read before anything is assigned, so a refused load leaves this config as it was.
-    const bool demo = demo_from_env();
-    const char* hts_id = std::getenv("KIS_HTS_ID");
-    key_ = key;
-    secret_ = secret;
-    is_demo_ = demo;
-    hts_id_ = hts_id ? hts_id : "";
-  }
 
   /**
    * @brief Reads the credentials from a JSON file; called by `from_json(filename)`. Nothing changes
@@ -182,26 +160,6 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
     secret_ = secret->get_string().c_str();
     is_demo_ = demo;
     hts_id_ = hts_id ? hts_id->get_string().c_str() : "";
-  }
-
-  /**
-   * @brief Reads `KIS_DEMO`.
-   * @return `true` (demo) if unset or `1`, `false` (real) if `0`.
-   * @throws std::runtime_error for any other value.
-   */
-  static bool demo_from_env() {
-    const char* demo = std::getenv("KIS_DEMO");
-    if (!demo || std::string_view(demo) == "1") {
-      return true;
-    }
-    if (std::string_view(demo) == "0") {
-      return false;
-    }
-    throw std::runtime_error(
-      std::string("KIS_DEMO is \"") + demo +
-      "\"; set it to 1 for the demo endpoints or 0 to trade "
-      "live, or leave it unset for demo."
-    );
   }
 
   /**

@@ -15,14 +15,15 @@
  * The directory is `--credentials DIR`, else `ATL_CREDENTIALS_DIR` (`kis_credentials::take_directory`).
  * **With a directory, the environment's `KIWOOM_*` keys are not read**: a directory that lacks the file
  * stops the program rather than falling back, since the environment may hold another account's key.
- * Without one, the examples read `KIWOOM_APP_KEY` and `KIWOOM_SECRET_KEY` as before, and a label is
- * refused, because there is nothing for it to select.
+ * Without one, the examples read `KIWOOM_APP_KEY`, `KIWOOM_SECRET_KEY` and `KIWOOM_DEMO` with
+ * `env_credentials`, and a label is refused, because there is nothing for it to select.
  *
  * A label is the operator's name for an account; the library cannot tell which market a key trades.
  * The Kiwoom adapter calls domestic-stock endpoints only, so a US account's key authenticates and its
  * requests answer as Kiwoom answers them for that account.
  */
 
+#include "env_credentials.hpp"
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kiwoom>
@@ -136,12 +137,12 @@ inline void load(
         "ATL_CREDENTIALS_DIR"
       );
     }
-    config.from_env();
+    env_credentials::load(config, {{"appkey", "KIWOOM_APP_KEY"}, {"secretkey", "KIWOOM_SECRET_KEY"}}, "KIWOOM_DEMO");
     out << "credentials: environment variables\n";
     return;
   }
   const std::string name = label.value_or("kr");
-  const bool demo = algotradelib::kiwoom::KiwoomConfig::demo_from_env();
+  const bool demo = env_credentials::demo("KIWOOM_DEMO");
   const auto path = *directory / "kiwoom" / ((demo ? "demo-" : "real-") + name + ".json");
   if (!std::filesystem::exists(path)) {
     throw std::runtime_error(

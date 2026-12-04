@@ -373,51 +373,6 @@ namespace {
  */
 constexpr Venue kKoreanInstrumentVenue = Venue::COMBINED;
 
-class ScopedEnvironmentVariable {
-public:
-  explicit ScopedEnvironmentVariable(std::string name) : name_(std::move(name)) {
-    if (const char* value = std::getenv(name_.c_str())) {
-      original_ = value;
-    }
-  }
-
-  ~ScopedEnvironmentVariable() noexcept {
-    if (!original_) {
-      unset();
-      return;
-    }
-#ifdef _WIN32
-    (void)_putenv_s(name_.c_str(), original_->c_str());
-#else
-    (void)::setenv(name_.c_str(), original_->c_str(), 1);
-#endif
-  }
-
-  void set(const std::string& value) const {
-#ifdef _WIN32
-    if (_putenv_s(name_.c_str(), value.c_str()) != 0) {
-      throw std::runtime_error("failed to set test environment variable");
-    }
-#else
-    if (::setenv(name_.c_str(), value.c_str(), 1) != 0) {
-      throw std::runtime_error("failed to set test environment variable");
-    }
-#endif
-  }
-
-  void unset() const noexcept {
-#ifdef _WIN32
-    (void)_putenv_s(name_.c_str(), "");
-#else
-    (void)::unsetenv(name_.c_str());
-#endif
-  }
-
-private:
-  std::string name_;
-  std::optional<std::string> original_;
-};
-
 struct TestCredentials : network::ClientCredentials<TestCredentials> {
   static constexpr std::string_view key_field() {
     return "key";
@@ -642,30 +597,6 @@ TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]"
   CHECK(decimal_divide(Decimal64::parse("10.9"), Decimal64(-3, 0), 0) == quotient(Decimal64(-3, 0)));
 }
 
-TEST_CASE(
-  "KIS account loads explicit and default product codes from environment", "[broker][kis][account][environment]"
-) {
-  ScopedEnvironmentVariable account_number("KIS_CANO");
-  ScopedEnvironmentVariable product_code("KIS_ACNT_PRDT_CD");
-
-  account_number.set("12345678");
-  product_code.set("02");
-  kis::KisAccount explicit_account;
-  explicit_account.from_env();
-  REQUIRE(explicit_account.account_number_ == "12345678");
-  REQUIRE(explicit_account.product_code_ == "02");
-
-  product_code.unset();
-  kis::KisAccount default_account;
-  default_account.from_env();
-  REQUIRE(default_account.account_number_ == "12345678");
-  REQUIRE(default_account.product_code_ == "01");
-
-  account_number.unset();
-  kis::KisAccount missing_account;
-  REQUIRE_THROWS_AS(missing_account.from_env(), std::runtime_error);
-}
-
 TEST_CASE("The version macros agree with the version CMake read out of the header", "[core][version]") {
   // CMake parses version.hpp before project(); this checks the parse against the preprocessor's view
   // of the same file, and that the string is built from the parts rather than typed twice.
@@ -729,115 +660,10 @@ std::string refusal_of(Load load) {
   return {};
 }
 
-TEST_CASE(
-  "A KIS config is demo unless KIS_DEMO says 0, and refuses any other value", "[broker][kis][config][environment]"
-) {
-  ScopedEnvironmentVariable key("KIS_APP_KEY");
-  ScopedEnvironmentVariable secret("KIS_APP_SECRET");
-  ScopedEnvironmentVariable demo("KIS_DEMO");
-  key.set("app-key");
-  secret.set("app-secret");
-
+TEST_CASE("A KIS credential file is demo unless its demo key says false", "[broker][kis][config][json]") {
   // Built in code, nothing stated: demo.
   REQUIRE(kis::KisConfig{}.is_demo_);
-
-  demo.unset();
-  kis::KisConfig unset;
-  unset.is_demo_ = false;
-  unset.from_env();
-  REQUIRE(unset.is_demo_);
-  REQUIRE(std::string_view(unset.rest_host()) == "openapivts.koreainvestment.com");
-
-  demo.set("1");
-  kis::KisConfig paper;
-  paper.from_env();
-  REQUIRE(paper.is_demo_);
-  REQUIRE(paper.key() == "app-key");
-
-  // Live is the one value that has to be written down.
-  demo.set("0");
-  kis::KisConfig live;
-  live.from_env();
-  REQUIRE_FALSE(live.is_demo_);
-  REQUIRE(std::string_view(live.rest_host()) == "openapi.koreainvestment.com");
-
-  for (const char* junk : {"true", "false", "yes", "", " 1", "1 ", "01", "2"}) {
-#ifdef _WIN32
-    // Windows has no empty variable: setting "" removes it, which is the unset case above.
-    if (*junk == '\0') {
-      continue;
-    }
-#endif
-    demo.set(junk);
-    kis::KisConfig refused;
-    const auto message = refusal_of([&] {
-      refused.from_env();
-    });
-    INFO("KIS_DEMO=\"" << junk << "\"");
-    REQUIRE(message.find(std::string("KIS_DEMO is \"") + junk + "\"") != std::string::npos);
-    // Refused before anything was assigned: no half-loaded config is left to build a client from.
-    REQUIRE(refused.key().empty());
-  }
-
-  // A refused load leaves an already loaded config on the endpoint it selected.
-  demo.set("junk");
-  key.set("other-key");
-  CHECK_FALSE(refusal_of([&] {
-    live.from_env();
-  }).empty());
-  CHECK_FALSE(live.is_demo_);
-  CHECK(live.key() == "app-key");
-}
-
-TEST_CASE(
-  "A Kiwoom config is demo unless KIWOOM_DEMO says 0, and refuses any other value",
-  "[broker][kiwoom][config][environment]"
-) {
-  ScopedEnvironmentVariable key("KIWOOM_APP_KEY");
-  ScopedEnvironmentVariable secret("KIWOOM_SECRET_KEY");
-  ScopedEnvironmentVariable demo("KIWOOM_DEMO");
-  key.set("app-key");
-  secret.set("secret-key");
-
-  REQUIRE(kiwoom::KiwoomConfig{}.is_demo_);
-
-  demo.unset();
-  kiwoom::KiwoomConfig unset;
-  unset.is_demo_ = false;
-  unset.from_env();
-  REQUIRE(unset.is_demo_);
-  REQUIRE(std::string_view(unset.rest_host()) == "mockapi.kiwoom.com");
-
-  demo.set("1");
-  kiwoom::KiwoomConfig paper;
-  paper.from_env();
-  REQUIRE(paper.is_demo_);
-
-  demo.set("0");
-  kiwoom::KiwoomConfig live;
-  live.from_env();
-  REQUIRE_FALSE(live.is_demo_);
-  REQUIRE(std::string_view(live.rest_host()) == "api.kiwoom.com");
-
-  for (const char* junk : {"true", "no", "", "0 ", "1.0"}) {
-#ifdef _WIN32
-    // Windows has no empty variable: setting "" removes it, which is the unset case above.
-    if (*junk == '\0') {
-      continue;
-    }
-#endif
-    demo.set(junk);
-    kiwoom::KiwoomConfig refused;
-    const auto message = refusal_of([&] {
-      refused.from_env();
-    });
-    INFO("KIWOOM_DEMO=\"" << junk << "\"");
-    REQUIRE(message.find(std::string("KIWOOM_DEMO is \"") + junk + "\"") != std::string::npos);
-    REQUIRE(refused.key().empty());
-  }
-}
-
-TEST_CASE("A KIS credential file is demo unless its demo key says false", "[broker][kis][config][json]") {
+  REQUIRE(std::string_view(kis::KisConfig{}.rest_host()) == "openapivts.koreainvestment.com");
   const TempCredentialFile paper("kis-paper", R"({"app_key":"app-key","app_secret":"app-secret","demo":true})");
   kis::KisConfig paper_config;
   paper_config.from_json(paper.str());
@@ -958,6 +784,8 @@ TEST_CASE("A KIS credential file also selects the account", "[broker][kis][confi
 }
 
 TEST_CASE("A Kiwoom credential file is demo unless its demo key says false", "[broker][kiwoom][config][json]") {
+  REQUIRE(kiwoom::KiwoomConfig{}.is_demo_);
+  REQUIRE(std::string_view(kiwoom::KiwoomConfig{}.rest_host()) == "mockapi.kiwoom.com");
   const TempCredentialFile live("kiwoom-live", R"({"appkey":"app-key","secretkey":"secret-key","demo":false})");
   kiwoom::KiwoomConfig live_config;
   live_config.from_json(live.str());

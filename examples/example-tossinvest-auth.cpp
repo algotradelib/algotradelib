@@ -1,3 +1,5 @@
+#include "env_credentials.hpp"
+
 #include <algotradelib/tossinvest>
 #include <iostream>
 #include <string>
@@ -13,7 +15,7 @@ int main() {
   // export TOSS_CLIENT_SECRET=xxxxxxxx...
   algotradelib::tossinvest::TossConfig cfg;
   try {
-    cfg.from_env();
+    env_credentials::load_toss(cfg);
   } catch (const std::exception& e) {
     std::cerr << "[error] " << e.what() << "\n";
     return 1;

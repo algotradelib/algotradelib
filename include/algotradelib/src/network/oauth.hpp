@@ -27,9 +27,10 @@ namespace network {
  * @brief OAuth client credentials (an app key and secret), the base of each broker's credentials
  *   class.
  *
- * The broker class derives from it (CRTP) and provides `from_env_impl()`, `from_json_impl(filename)`,
+ * The broker class derives from it (CRTP) and provides `from_json_impl(filename)`,
  * `from_json_text_impl(text, origin)`, and the static `key_field()` and `secret_field()` naming the token
- * request's JSON fields.
+ * request's JSON fields. The library reads no environment variable: the application chooses where
+ * credentials come from and passes them as a document.
  *
  * @tparam BrokerType The derived broker credentials class.
  */
@@ -38,15 +39,6 @@ class ClientCredentials {
 public:
   /** @brief The OAuth grant type sent in a token request. */
   static constexpr std::string_view grant_type = "client_credentials";
-
-  /**
-   * @brief Loads the credentials from the broker's environment variables.
-   * @throws std::runtime_error (from the broker's implementation) if a variable is missing or
-   *   invalid (such as a demo setting that is neither `0` nor `1`).
-   */
-  void from_env() {
-    static_cast<BrokerType*>(this)->from_env_impl();
-  }
 
   /**
    * @brief Loads the credentials from a JSON file, in the broker's format.

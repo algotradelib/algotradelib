@@ -189,7 +189,8 @@ const auto report = backtest::summarize(engine.result(), engine.fills(), periods
 for a strategy of its own, at two bar granularities and at no cost, and prints each report with its caveats.
 
 **Run it live.** Copy [`examples/example-live-program.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-live-program.cpp) with
-the three headers it includes ([`live_program.hpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/live_program.hpp),
+the four headers it includes ([`live_program.hpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/live_program.hpp),
+[`env_credentials.hpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/env_credentials.hpp),
 [`kis_credentials.hpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/kis_credentials.hpp) and
 [`kiwoom_credentials.hpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/kiwoom_credentials.hpp)), and replace the strategy — `HoldsShares`, one
 share held — with yours. It is the production path, for KIS and Toss (on Kiwoom it observes, and places
@@ -279,17 +280,18 @@ the environment, and the KIS and Kiwoom ones also from a credentials directory, 
 
 | Broker | State | Paper trading |
 | --- | --- | --- |
-| KIS | market data, calendar, reference data, holdings, buying power, orders (including stop-limit), order history | default (`KIS_DEMO=0` for live) |
-| Kiwoom | market data, reference data, buying power, orders (including stop-limit) and order history through the session; **no calendar**; **holdings refuse** until you state what its `kt00018` inquiry covers (below); **a strategy runner needs a stated route** (below) | default (`KIWOOM_DEMO=0` for live) |
+| KIS | market data, calendar, reference data, holdings, buying power, orders (including stop-limit), order history | default (`"demo": false` for live) |
+| Kiwoom | market data, reference data, buying power, orders (including stop-limit) and order history through the session; **no calendar**; **holdings refuse** until you state what its `kt00018` inquiry covers (below); **a strategy runner needs a stated route** (below) | default (`"demo": false` for live) |
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
-| Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`ALPACA_DEMO=0` for live) |
+| Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
 | Mock | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
 **KIS, Kiwoom and Alpaca are demo unless you say live.** Live — the one choice that moves real money — has
-to be written down: `KIS_DEMO=0` / `KIWOOM_DEMO=0` / `ALPACA_DEMO=0`, `"demo": false` in a credential file, or
-`is_demo_ = false` in code. Anything unstated uses the broker's 모의투자 (paper-trading) endpoints, where
-live keys are refused, so a forgotten setting fails instead of trading. A value that is set must be
-exactly `1` or `0`; anything else refuses to load.
+to be written down: `"demo": false` in the credential document, or `is_demo_ = false` in code. Anything
+unstated uses the broker's 모의투자 (paper-trading) endpoints, where live keys are refused, so a forgotten
+setting fails instead of trading. A `"demo"` that is not `true` or `false` refuses to load. The library
+reads no environment variable; the examples read `KIS_DEMO` and `KIWOOM_DEMO` (`0` live, unset or `1`
+demo, anything else refused) and pass it on.
 
 **A KIS demo account cannot read reference data or the calendar.** Its host refuses both
 (`EGW02006`). Given a credentials directory with `kis/real.json`, `example-live-program` reads them,
@@ -300,8 +302,8 @@ and all market data, from the real account's keys with no account selected, or f
 a strategy with a replay or a dry run, or on a KIS or Kiwoom demo account, first.
 
 **Alpaca: exchange-listed US equities, paper unless you say live.**
-`<algotradelib/alpaca>` holds `alpaca::AlpacaBlockingClient` (a blocking client only), with keys from `ALPACA_KEY` and `ALPACA_SECRET`, or `{"key_id", "secret_key", "demo"}` in a credential file.
-Live trading (`ALPACA_DEMO=0`) is the same code path on `api.alpaca.markets`; it is supported, but the library's own checks ran on the paper account only.
+`<algotradelib/alpaca>` holds `alpaca::AlpacaBlockingClient` (a blocking client only), with keys from `{"key_id", "secret_key", "demo"}` in a credential document.
+Live trading (`"demo": false`) is the same code path on `api.alpaca.markets`; it is supported, but the library's own checks ran on the paper account only.
 It sends limit and market day orders in the regular session, in whole shares, on the US price grid (`us::equity_price_rule()`); OTC equities and any asset not listed on a US national exchange, or not active and tradable, are refused before any order request.
 Before each order it also reads Alpaca's clock, and sends nothing unless the regular session is on, since Alpaca would queue a day order for the next session.
 That refusal is `CANCELLED` with nothing sent, so a runner keeps the instruction: a flatten refused after the close is offered again and sent once the clock says the session is on, at a fresh price (by the runner's rules; not yet run over Alpaca).

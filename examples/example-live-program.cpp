@@ -57,6 +57,7 @@
  * statements are yours to make before it can place (see `run_kiwoom`).
  */
 
+#include "env_credentials.hpp"
 #include "kis_credentials.hpp"
 #include "kiwoom_credentials.hpp"
 #include "live_program.hpp"
@@ -395,7 +396,7 @@ int run_toss(ssl::context& tls, const Arguments& arguments) {
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  config.from_env();
+  env_credentials::load_toss(config);
   std::cout << "credentials: environment variables (Toss reads no credentials directory)\n";
   auto client = std::make_shared<toss::TossBlockingClient>(
     tls, std::move(config), atl::network::HttpClientOptions{}, token_store(arguments)
