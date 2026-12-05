@@ -168,8 +168,8 @@ struct BarSeries {
   /**
    * @brief The bars, oldest first.
    *
-   * There can be fewer than `BarQuery::count_`: paging stops on an empty page or when the page
-   * budget is spent. Use the size.
+   * There can be fewer than `BarQuery::count_`: when and how an adapter pages, and whether a short answer is a
+   * success, depend on the adapter and on `BarQuery::page_through_`. Use the size.
    */
   std::vector<Bar> bars_;
   /**
@@ -325,8 +325,8 @@ struct PriceLimits {
 /**
  * @brief What bars to fetch.
  *
- * The client pages until `count_` bars are read (brokers cap a page at 30 to 200 bars), within its
- * paging limits.
+ * Whether the client pages, its page sizes and its paging limits depend on the adapter: some always page until
+ * `count_` bars within their own limits, others send one request unless `page_through_` is set.
  */
 struct BarQuery {
   /** @brief The instrument. */
@@ -334,8 +334,8 @@ struct BarQuery {
   /** @brief The period of each bar; an interval the broker does not publish is refused. */
   BarInterval interval_{BarInterval::ONE_DAY};
   /**
-   * @brief The most bars to return: with `page_through_` all of them that exist, otherwise as many as the adapter's
-   *   own paging gives (one request for an adapter that does not page by default).
+   * @brief The most bars to return: with `page_through_` all of them that exist, within the adapter's paging limits;
+   *   otherwise as many as the adapter's own paging gives (one request for an adapter that does not page by default).
    */
   int count_{100};
   /** @brief The newest bar time to return, inclusive; pass the oldest timestamp seen to page backwards. */

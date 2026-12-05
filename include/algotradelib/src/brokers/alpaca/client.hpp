@@ -756,7 +756,7 @@ public:
           break;
         }
         if (next == token || page >= bar_page_budget_) {
-          throw Failure{incomplete_bars(page)};
+          throw Failure{incomplete_bars(page, next == token)};
         }
         token = next;
       }
@@ -1376,13 +1376,13 @@ private:
 
   // The failure of a paged bar read that cannot finish: Alpaca sent back the token just used, or offered more after
   // the budget.
-  static BrokerError incomplete_bars(int pages) {
+  static BrokerError incomplete_bars(int pages, bool repeated) {
     BrokerError error;
     error.category_ = ErrorCategory::PROTOCOL;
     error.reached_broker_ = true;
     error.broker_code_ = "incomplete_listing";
-    error.message_ = "Alpaca offered more bars after " + std::to_string(pages) +
-      " pages, or repeated its page token; the read stopped instead of returning part of the history";
+    error.message_ = std::string(repeated ? "Alpaca sent back the page token just used" : "Alpaca offered more bars") +
+      " after " + std::to_string(pages) + " pages; the read stopped instead of returning part of the history";
     return error;
   }
 

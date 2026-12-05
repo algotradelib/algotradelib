@@ -108,8 +108,10 @@ struct CommissionModel {
 /**
  * @brief Builds a flat commission model from a schedule's rate for a market on a date.
  *
- * The model has no minimum (none is published) and no tax; it charges that one rate for the whole
- * replay, even if the schedule changes rate later. For per-date rates use
+ * It reads the venue-neutral row only (`CommissionSchedule::rate_for(country, date)`), never a venue-keyed one, and
+ * copies only that row's `rate_`: an `institution_rate_` on it is not charged, so the model is right only where the
+ * row's rate is inclusive. The model has no minimum (none is published) and no tax; it charges that one rate for the
+ * whole replay, even if the schedule changes rate later. For per-date, per-venue or split rates use
  * `CommissionPolicy::scheduled`. Its `quantum_` is whole units; set it for a market charged in smaller units
  * (`0.01` for cents), which a scheduled policy cannot do.
  *
@@ -229,8 +231,10 @@ public:
    * @brief Makes a policy that picks a rate from a schedule for each execution.
    *
    * Each component is truncated to whole currency units, whatever the market: a US rate is charged in whole dollars.
-   * For a market charged in smaller units, state one rate instead: `commission_model_from` for the date, then set
-   * the model's `quantum_` (`0.01` for cents).
+   * Where the schedule's venue-neutral row is one inclusive rate (no `institution_rate_`) that suits the whole replay,
+   * a stated model charges it in smaller units: `commission_model_from` for the date, then the model's `quantum_`
+   * (`0.01` for cents). A venue-keyed rate, a split institution fee or a rate that changes within the replay needs this
+   * policy, in whole units.
    *
    * @param schedule The rates. A caller-stated schedule must name its `tariff_`.
    * @param asserted The venue fills are assumed to happen at; not `Venue::COMBINED`, which is

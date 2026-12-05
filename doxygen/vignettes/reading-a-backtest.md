@@ -383,8 +383,10 @@ rate throughout, and a KRX fill and an NXT fill can differ. The schedule can be 
 published (Toss does; KIS publishes none for domestic stock, and
 `backtest::commission_model_from(schedule, country, date)` remains for the older one-date shape) or
 one you state from your own fee page. A scheduled policy truncates each component to whole currency units, so a US
-rate is charged in whole dollars; for cents, take the rate with `commission_model_from` and set the model's
-`quantum_` to `0.01`, one rate for the replay.
+rate is charged in whole dollars. For cents, and only where the schedule's venue-neutral row is one inclusive rate
+(no separate institution fee) that suits the whole replay, take it with `commission_model_from` and set the model's
+`quantum_` to `0.01`: that helper reads only the venue-neutral row and only its `rate_`, so a venue-keyed rate, a
+split institution fee or a rate change within the replay stays with the scheduled policy, in whole units.
 
 Five things to know before you rely on it:
 

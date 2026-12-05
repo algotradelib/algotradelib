@@ -70,7 +70,8 @@ public:
   static constexpr std::int64_t FORMAT = 1;
   /**
    * @brief The number of the market's rules a file replays under, raised when a fill, cost, ledger, expiry or calendar
-   *   rule changes.
+   *   rule changes how settings that were valid before replay; a new setting whose default replays as before, and is
+   *   digested only when not at its default, leaves it.
    */
   static constexpr std::int64_t SEMANTICS = 1;
 
