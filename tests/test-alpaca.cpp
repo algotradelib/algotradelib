@@ -10,6 +10,7 @@
 #include <algotradelib/alpaca>
 #include <algotradelib/live>
 #include <algotradelib/runner>
+#include <algotradelib/us>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -596,4 +597,5 @@ TEST_CASE("Alpaca's replies normalize in dollars and its holdings state their co
   REQUIRE(instrument);
   CHECK(instrument.value().currency_ == Currency::usd());
   CHECK(instrument.value().price_rule_.on_tick(Decimal64::parse("700.01")) == std::optional<bool>(true));
+  CHECK(instrument.value().price_rule_.source_ == us::equity_price_rule().source_);
 }

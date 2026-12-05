@@ -67,7 +67,7 @@
 
 /**
  * @namespace algotradelib::us
- * @brief The US equity price grid that the Alpaca adapter attaches to instruments, in `brokers/common/us.hpp`.
+ * @brief The US equity price grid that the Alpaca adapter attaches to instruments, in `<algotradelib/us>`.
  */
 
 /**
