@@ -130,6 +130,11 @@ struct SellTax {
   Decimal64 rate_;
   /** @brief The market whose sales pay it. */
   Country country_{Country::KR};
+  /**
+   * @brief The increment the tax is floored to (`1`, whole currency units, by default; `0.01` for cents); read in its
+   *   canonical form, so `1.00` is `1`. Must be positive.
+   */
+  Decimal64 quantum_{Decimal64::parse("1")};
 };
 
 /**
@@ -194,18 +199,22 @@ public:
   /**
    * @brief Returns a copy of this model that charges a tax on sales.
    *
-   * The library has no tax rate of its own (Korean securities transaction tax changes yearly); one
-   * rate applies to the whole replay. The tax is truncated to whole currency units and reported apart
-   * from commission (`Execution::tax_`, `Report::tax_paid_`). Only sales of instruments in
+   * The library has no tax rate of its own (Korean securities transaction tax changes yearly); one rate applies to the
+   * whole replay. The tax is floored to a multiple of `tax.quantum_` (whole currency units by default, `0.01` for
+   * cents) and reported apart from commission (`Execution::tax_`, `Report::tax_paid_`). Only sales of instruments in
    * `tax.country_` pay it; exempt instruments (Korean ETFs and ETNs) need a replay without it.
    *
    * @param tax The rate and market.
    * @return The new model.
-   * @throws std::invalid_argument if the rate is below 0 or not below 1.
+   * @throws std::invalid_argument if the rate is below 0 or not below 1, or the quantum is not positive.
    */
   NextBarFillModel with_sell_tax(SellTax tax) const {
     if (decimal_less(tax.rate_, Decimal64::parse("0")) || !decimal_less(tax.rate_, Decimal64::parse("1"))) {
       throw std::invalid_argument("a sell tax rate must be at least 0 and below 1");
+    }
+    tax.quantum_ = decimal_normalized(tax.quantum_);
+    if (tax.quantum_.coefficient() <= 0) {
+      throw std::invalid_argument("a sell tax quantum must be positive");
     }
     auto model = *this;
     model.sell_tax_ = std::move(tax);
@@ -548,12 +557,12 @@ public:
       return decision;
     }
 
-    // The tax on a sale, where a rate was stated: of the sale's value, truncated to whole units.
+    // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's quantum.
     std::optional<Decimal64> tax;
     if (sell_tax_ && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
       const auto value = decimal_multiply(order.quantity_, slipped->first);
       const auto charged = value ? decimal_multiply(*value, sell_tax_->rate_) : std::nullopt;
-      tax = charged ? decimal_floor_to_multiple(*charged, Decimal64::parse("1")) : std::nullopt;
+      tax = charged ? decimal_floor_to_multiple(*charged, decimal_normalized(sell_tax_->quantum_)) : std::nullopt;
       if (!tax) {
         // Not a tax of zero: the cost is unknown, so the engine halts.
         BrokerError error;

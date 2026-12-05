@@ -423,6 +423,18 @@ TEST_CASE("a mock market file of another market is refused and left as it was", 
           )
             .with_sell_tax(*settings.fills_.sell_tax());
       }},
+    {"the commission's quantum",
+      [](std::vector<BarSeries>&, mock::MarketSettings& settings, std::vector<Instrument>&) {
+        settings.fills_ =
+          backtest::NextBarFillModel(
+            backtest::CommissionModel::of(dec("0.00015"), dec("10"), dec("0.01")), settings.fills_.slippage()
+          )
+            .with_sell_tax(*settings.fills_.sell_tax());
+      }},
+    {"the sell tax's quantum",
+      [](std::vector<BarSeries>&, mock::MarketSettings& settings, std::vector<Instrument>&) {
+        settings.fills_ = settings.fills_.with_sell_tax(backtest::SellTax{dec("0.0020"), Country::KR, dec("0.01")});
+      }},
     {"the slippage",
       [](std::vector<BarSeries>&, mock::MarketSettings& settings, std::vector<Instrument>&) {
         settings.fills_ =
@@ -475,8 +487,16 @@ TEST_CASE("a mock market file of another market is refused and left as it was", 
       CHECK(bytes_of(file.str()) == text);
     }
   }
-  // Untouched, it opens.
+  // Untouched, it opens; so it does with whole units written 1.00, which replay the same.
   CHECK(kept(file)->market().order_history({}).orders_.size() == 2);
+  auto settings = costed();
+  auto commission = backtest::CommissionModel::of(dec("0.00015"), dec("10"));
+  commission.quantum_ = Decimal64(100, 2);
+  settings.fills_ =
+    backtest::NextBarFillModel(commission, settings.fills_.slippage())
+      .with_sell_tax(backtest::SellTax{dec("0.0020"), Country::KR, Decimal64(100, 2)});
+  mock::MarketFile written(file.str(), two_instruments(), settings, references());
+  CHECK(written.open());
 }
 
 TEST_CASE("a mock market file compares the whole commission schedule but not its name", "[mock][file]") {

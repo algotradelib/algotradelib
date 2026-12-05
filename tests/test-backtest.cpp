@@ -1317,6 +1317,61 @@ TEST_CASE("a sell tax rate outside zero to one is refused", "[sell-tax]") {
   );
   CHECK_THROWS_AS(model.with_sell_tax(backtest::SellTax{Decimal64::parse("1"), Country::KR}), std::invalid_argument);
   CHECK_NOTHROW(model.with_sell_tax(backtest::SellTax{Decimal64::parse("0"), Country::KR}));
+  CHECK_THROWS_AS(
+    model.with_sell_tax(backtest::SellTax{Decimal64::parse("0.002"), Country::US, Decimal64::parse("0")}),
+    std::invalid_argument
+  );
+}
+
+TEST_CASE("a commission truncates to its quantum, which is positive and read in its canonical form", "[costs]") {
+  const auto rate = Decimal64::parse("0.0002");
+  const auto cents = Decimal64::parse("0.01");
+  // 50 at $1,892.65 is $94,632.50, and 2 bps of it is $18.9265.
+  CHECK(
+    backtest::CommissionModel::of(rate, Decimal64::parse("0"), cents)
+      .on(Decimal64::parse("50"), Decimal64::parse("1892.65")) == Decimal64::parse("18.92")
+  );
+  CHECK(
+    backtest::CommissionModel::of(rate).on(Decimal64::parse("50"), Decimal64::parse("1892.65")) ==
+    Decimal64::parse("18")
+  );
+  // $1,900 at 2 bps is 38 cents, which whole dollars would charge as nothing; a minimum lifts it after truncating.
+  CHECK(
+    backtest::CommissionModel::of(rate, Decimal64::parse("0"), cents)
+      .on(Decimal64::parse("1"), Decimal64::parse("1900")) == Decimal64::parse("0.38")
+  );
+  CHECK(
+    backtest::CommissionModel::of(rate, Decimal64::parse("1"), cents)
+      .on(Decimal64::parse("1"), Decimal64::parse("1900")) == Decimal64::parse("1")
+  );
+
+  CHECK_THROWS_AS(
+    backtest::CommissionModel::of(rate, Decimal64::parse("0"), Decimal64::parse("0")), std::invalid_argument
+  );
+  CHECK_THROWS_AS(
+    backtest::CommissionModel::of(rate, Decimal64::parse("0"), Decimal64::parse("-0.01")), std::invalid_argument
+  );
+  auto unset = backtest::CommissionModel::of(rate);
+  unset.quantum_ = Decimal64::parse("0");
+  CHECK_FALSE(unset.on(Decimal64::parse("1"), Decimal64::parse("1900")));
+
+  // One written 1.00 is one: used raw, multiplying 10^17 by it would leave 64 bits.
+  const auto huge = Decimal64::parse("100000000000000000");
+  auto written = backtest::CommissionModel::of(Decimal64::parse("1"));
+  written.quantum_ = Decimal64(100, 2);
+  const auto charged = written.on(Decimal64::parse("1"), huge);
+  REQUIRE(charged);
+  CHECK(*charged == *backtest::CommissionModel::of(Decimal64::parse("1")).on(Decimal64::parse("1"), huge));
+  const auto taxed = backtest::NextBarFillModel().with_sell_tax(
+    backtest::SellTax{Decimal64::parse("0.5"), Country::KR, Decimal64(100, 2)}
+  );
+  const auto sold = taxed.decide(
+    order_of(OrderSide::SELL, "1"),
+    ohlc("200000000000000000", "200000000000000000", "200000000000000000", "200000000000000000"), krx_grid(),
+    fill_date()
+  );
+  REQUIRE(sold.execution_);
+  CHECK(sold.execution_->tax_ == huge);
 }
 
 TEST_CASE("a market-price rule that names no price leaves a day order resting for its session", "[market-price]") {

@@ -266,6 +266,18 @@ private:
     const auto& commission = fills.commission();
     digest.add(commission.stated_model().rate_);
     digest.add(commission.stated_model().minimum_);
+    // The rounding increments, canonical, only when one is not whole units: every file kept before they existed was
+    // made at whole units, and keeps its fingerprint.
+    const auto commission_quantum = decimal_normalized(commission.stated_model().quantum_);
+    const auto tax_quantum = fills.sell_tax() ? decimal_normalized(fills.sell_tax()->quantum_) : Decimal64(1, 0);
+    const auto whole = [](const Decimal64& quantum) {
+      return quantum.coefficient() == 1 && quantum.scale() == 0;
+    };
+    if (!whole(commission_quantum) || !whole(tax_quantum)) {
+      digest.add(std::string_view("quanta"));
+      digest.add(commission_quantum);
+      digest.add(tax_quantum);
+    }
     digest.add(commission.asserted_venue());
     digest.add(static_cast<std::int64_t>(commission.dating_market()));
     const auto& schedule = commission.schedule();
