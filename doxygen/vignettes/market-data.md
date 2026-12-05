@@ -113,7 +113,9 @@ An adapter that does (`TradingDay::regular_` and `extended_`) declares `has_cale
 
 Alpaca's bars come from the IEX feed, the one its free plan serves up to the present.
 IEX carries a small part of the consolidated volume (2,674,961 shares of SPY on 2026-11-19, against 76,779,335 consolidated), and its minute and hour bars include pre- and post-market trades: keep that in mind when a backtest reads them.
-One call returns at most 9,999 bars; older ones are read by further calls with an earlier `before_`.
+One call is one request returning up to 9,999 bars, and Alpaca may return fewer than exist; a live poll reads that way.
+With `BarQuery::page_through_` the call follows Alpaca's pages, one paced request a page (about one a second by default), up to `count_` bars or the start of Alpaca's history, and fails with `incomplete_listing` rather than return part of it if Alpaca still offers more after 100 pages.
+Older bars can also be read by further calls with an earlier `before_`.
 
 ## Two broker-specific behaviours worth knowing
 

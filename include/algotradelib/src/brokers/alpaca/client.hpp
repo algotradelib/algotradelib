@@ -90,8 +90,17 @@ namespace detail {
 /** @brief The most characters Alpaca takes in a `client_order_id`. */
 inline constexpr std::size_t client_order_id_limit = 128;
 
-/** @brief The most bars one request returns: one page of Alpaca's 10,000, less the forming bar that may be dropped. */
+/**
+ * @brief The most bars a read without `BarQuery::page_through_` returns: one page of Alpaca's 10,000, less the forming
+ *   bar that may be dropped.
+ */
 inline constexpr int bar_count_limit = 9999;
+
+/** @brief The most rows one bar request asks Alpaca for (its `limit` maximum). */
+inline constexpr int bar_page_limit = 10000;
+
+/** @brief The most requests a read with `BarQuery::page_through_` sends before it fails. */
+inline constexpr int bar_page_budget = 100;
 
 /** @brief How many days before now a calendar without a start begins. */
 inline constexpr int calendar_days_back = 10;
@@ -396,7 +405,8 @@ inline BrokerError invalid_order_id() {
 
 /**
  * @brief Refuses a bar request this adapter cannot answer as asked, before any I/O: an interval other than 1, 5, 15
- *   and 30 minutes, an hour and a day, a count outside 1 to 9,999, or an instrument `unsupported_instrument` refuses.
+ *   and 30 minutes, an hour and a day, a count below 1, a count above 9,999 without `BarQuery::page_through_`, or an
+ *   instrument `unsupported_instrument` refuses.
  * @param query The query.
  * @return The refusal (not sent), or nothing.
  */
@@ -409,8 +419,11 @@ inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
   ) {
     return refusal("unsupported_interval", "the Alpaca adapter serves 1m, 5m, 15m, 30m, 1h and 1d bars");
   }
-  if (query.count_ <= 0 || query.count_ > bar_count_limit) {
-    return refusal("invalid_count", "ask Alpaca for 1 to 9999 bars per call");
+  if (query.count_ <= 0) {
+    return refusal("invalid_count", "ask Alpaca for at least one bar");
+  }
+  if (query.count_ > bar_count_limit && !query.page_through_) {
+    return refusal("invalid_count", "ask Alpaca for at most 9999 bars in one request, or set page_through_");
   }
   return unsupported_instrument(query.instrument_);
 }
@@ -662,8 +675,14 @@ public:
   }
 
   /**
-   * @brief Returns closed bars, oldest first: the newest `count_` (1 to 9,999) at or before `before_` (or now), on
-   *   the IEX feed, in one request.
+   * @brief Returns closed bars, oldest first: up to the newest `count_` at or before `before_` (or now), on the IEX
+   *   feed.
+   *
+   * Without `BarQuery::page_through_` it sends one request, for at most 9,999 bars, and Alpaca may answer with fewer
+   * than exist. With it, it follows Alpaca's `next_page_token`, one paced request a page, until `count_` bars or the
+   * start of Alpaca's history; a page with no rows and a new token is followed. That read fails (`PROTOCOL`,
+   * `incomplete_listing`) instead of returning a partial series when Alpaca sends back the token just used, or offers
+   * more after 100 requests; a failed page fails the whole read.
    *
    * Minute and hour bars are stamped at their start and daily bars at New York's midnight (`BarStamp::OPEN`); a bar
    * whose period has not ended is dropped. IEX carries a small part of the consolidated volume, and its intraday bars
@@ -681,50 +700,65 @@ public:
       const auto end = query.before_ ? *query.before_ : now;
       const auto length =
         query.interval_ == BarInterval::ONE_DAY ? std::chrono::hours(24) : *bar_interval_length(query.interval_);
-      const auto reply = get_object(
-        *data_,
-        "/v2/stocks/" + broker_detail::query_encode(query.instrument_.symbol_) + "/bars?timeframe=" +
-          timeframe(query.interval_) + "&feed=iex&adjustment=" + (query.adjusted_ ? "all" : "raw") +
-          "&sort=desc&start=2015-01-01T00:00:00Z&end=" + format_iso8601_utc(end + std::chrono::seconds(1)) +
-          "&limit=" + std::to_string(query.count_ + 1),
-        network::RateLimitGroup::MARKET_DATA
-      );
+      const int limit = query.count_ < detail::bar_page_limit ? query.count_ + 1 : detail::bar_page_limit;
+      const auto target = "/v2/stocks/" + broker_detail::query_encode(query.instrument_.symbol_) +
+        "/bars?timeframe=" + timeframe(query.interval_) + "&feed=iex&adjustment=" + (query.adjusted_ ? "all" : "raw") +
+        "&sort=desc&start=2015-01-01T00:00:00Z&end=" + format_iso8601_utc(end + std::chrono::seconds(1)) +
+        "&limit=" + std::to_string(limit);
       BarSeries series;
       series.instrument_ = query.instrument_;
       series.interval_ = query.interval_;
       series.stamp_ = BarStamp::OPEN;
       series.currency_ = Currency::usd();
       series.adjusted_ = query.adjusted_;
-      const auto* rows = reply.if_contains("bars");
-      if (rows != nullptr && !rows->is_null() && !rows->is_array()) {
-        throw std::runtime_error("the bars are not a list");
-      }
-      if (rows != nullptr && rows->is_array()) {
-        for (const auto& value : rows->as_array()) {
-          if (static_cast<int>(series.bars_.size()) == query.count_) {
-            break;
-          }
-          if (!value.is_object()) {
-            throw std::runtime_error("a bar is not an object");
-          }
-          const auto& row = value.as_object();
-          const auto stamp = detail::instant(row, "t");
-          if (!stamp) {
-            throw std::runtime_error("a bar has no time");
-          }
-          // A daily bar ends 24 hours after its New York midnight: New York's clock changes on a Sunday.
-          if (*stamp + length > now || end < *stamp) {
-            continue;
-          }
-          Bar bar;
-          bar.timestamp_ = *stamp;
-          bar.open_ = detail::number(row, "o");
-          bar.high_ = detail::required(row, "h");
-          bar.low_ = detail::required(row, "l");
-          bar.close_ = detail::required(row, "c");
-          bar.volume_ = detail::required(row, "v");
-          series.bars_.push_back(std::move(bar));
+      std::string token;
+      for (int page = 1;; ++page) {
+        const auto reply = get_object(
+          *data_, token.empty() ? target : target + "&page_token=" + broker_detail::query_encode(token),
+          network::RateLimitGroup::MARKET_DATA
+        );
+        const auto* rows = reply.if_contains("bars");
+        if (rows != nullptr && !rows->is_null() && !rows->is_array()) {
+          throw std::runtime_error("the bars are not a list");
         }
+        if (rows != nullptr && rows->is_array()) {
+          for (const auto& value : rows->as_array()) {
+            if (static_cast<int>(series.bars_.size()) == query.count_) {
+              break;
+            }
+            if (!value.is_object()) {
+              throw std::runtime_error("a bar is not an object");
+            }
+            const auto& row = value.as_object();
+            const auto stamp = detail::instant(row, "t");
+            if (!stamp) {
+              throw std::runtime_error("a bar has no time");
+            }
+            // A daily bar ends 24 hours after its New York midnight: New York's clock changes on a Sunday.
+            if (*stamp + length > now || end < *stamp) {
+              continue;
+            }
+            Bar bar;
+            bar.timestamp_ = *stamp;
+            bar.open_ = detail::number(row, "o");
+            bar.high_ = detail::required(row, "h");
+            bar.low_ = detail::required(row, "l");
+            bar.close_ = detail::required(row, "c");
+            bar.volume_ = detail::required(row, "v");
+            series.bars_.push_back(std::move(bar));
+          }
+        }
+        if (!query.page_through_ || static_cast<int>(series.bars_.size()) == query.count_) {
+          break;
+        }
+        const auto next = next_page_token(reply);
+        if (next.empty()) {
+          break;
+        }
+        if (next == token || page >= bar_page_budget_) {
+          throw Failure{incomplete_bars(page)};
+        }
+        token = next;
       }
       std::reverse(series.bars_.begin(), series.bars_.end());
       if (!series.ascending()) {
@@ -1327,6 +1361,31 @@ private:
     return error;
   }
 
+  // The continuation a bar page offers: empty when it offers none (absent, null or empty); a token that is not a
+  // string is a malformed reply.
+  static std::string next_page_token(const json::object& reply) {
+    const auto* token = reply.if_contains("next_page_token");
+    if (token == nullptr || token->is_null()) {
+      return {};
+    }
+    if (!token->is_string()) {
+      throw std::runtime_error("the next page token is not a string");
+    }
+    return std::string(token->as_string());
+  }
+
+  // The failure of a paged bar read that cannot finish: Alpaca sent back the token just used, or offered more after
+  // the budget.
+  static BrokerError incomplete_bars(int pages) {
+    BrokerError error;
+    error.category_ = ErrorCategory::PROTOCOL;
+    error.reached_broker_ = true;
+    error.broker_code_ = "incomplete_listing";
+    error.message_ = "Alpaca offered more bars after " + std::to_string(pages) +
+      " pages, or repeated its page token; the read stopped instead of returning part of the history";
+    return error;
+  }
+
   // Runs a reader; any failure is the library's error.
   template <typename T, typename Make>
   Result<T> attempt(Make make, const char* code = "invalid_response") {
@@ -1516,6 +1575,7 @@ private:
   std::function<std::chrono::system_clock::time_point()> clock_{[] {
     return std::chrono::system_clock::now();
   }};
+  int bar_page_budget_{detail::bar_page_budget};
 };
 
 } // namespace algotradelib::alpaca

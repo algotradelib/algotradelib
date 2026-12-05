@@ -333,12 +333,23 @@ struct BarQuery {
   InstrumentId instrument_;
   /** @brief The period of each bar; an interval the broker does not publish is refused. */
   BarInterval interval_{BarInterval::ONE_DAY};
-  /** @brief How many bars to return in total, across pages. */
+  /**
+   * @brief The most bars to return: with `page_through_` all of them that exist, otherwise as many as the adapter's
+   *   own paging gives (one request for an adapter that does not page by default).
+   */
   int count_{100};
   /** @brief The newest bar time to return, inclusive; pass the oldest timestamp seen to page backwards. */
   std::optional<std::chrono::system_clock::time_point> before_;
   /** @brief Whether to ask for prices adjusted for corporate actions. */
   bool adjusted_{true};
+  /**
+   * @brief Whether to follow the broker's pages until `count_` bars or the start of its history: a historical read,
+   *   which may take many paced requests.
+   *
+   * `false` lets an adapter answer from one request, which can return fewer than `count_`; a live poll leaves it so.
+   * An adapter that always pages does so either way, and one whose broker answers in one page ignores it.
+   */
+  bool page_through_{false};
 };
 
 } // namespace algotradelib

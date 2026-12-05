@@ -60,6 +60,10 @@ struct AlpacaClientTestAccess {
   static OrderSnapshot order(const std::string& row) {
     return AlpacaBlockingClient::order_of(json::parse(row).as_object());
   }
+
+  static void set_page_budget(AlpacaBlockingClient& client, int pages) {
+    client.bar_page_budget_ = pages;
+  }
 };
 
 } // namespace algotradelib::alpaca
@@ -573,7 +577,8 @@ TEST_CASE("Alpaca's replies normalize in dollars and its holdings state their co
     "/v2/stocks/SPY/bars", 200,
     R"({"bars":[{"c":716.1,"h":720,"l":712,"o":715,"t":"2026-11-20T05:00:00Z","v":100},)"
     R"({"c":715.84,"h":739.77,"l":715.71,"o":737.54,"t":"2026-11-19T05:00:00Z","v":2674961},)"
-    R"({"c":730.33,"h":735.01,"l":726.9,"o":733.415,"t":"2026-11-18T05:00:00Z","v":1350941}],"symbol":"SPY"})"
+    R"({"c":730.33,"h":735.01,"l":726.9,"o":733.415,"t":"2026-11-18T05:00:00Z","v":1350941}],)"
+    R"("next_page_token":"QUFQTHxE==","symbol":"SPY"})"
   );
   BarQuery query;
   query.instrument_ = alpaca::detail::instrument_of("SPY");
@@ -584,6 +589,72 @@ TEST_CASE("Alpaca's replies normalize in dollars and its holdings state their co
   CHECK(bars.value().bars_.back().timestamp_ == at("2026-11-19T05:00:00Z"));
   CHECK(bars.value().bars_.back().close_ == Decimal64::parse("715.84"));
   CHECK(bars.value().currency_ == Currency::usd());
+  // One request, whatever the token offers, unless the caller asks for every page: a live poll stays one request.
+  CHECK(server.scriptedCount("/v2/stocks/SPY/bars") == 1);
+
+  // Every page: the token is sent back encoded, an empty page with a new token is followed, and the forming bar on
+  // the first page is still dropped.
+  const auto daily = [](const char* day) {
+    return std::string(R"({"c":1,"h":1,"l":1,"o":1,"t":")") + day + R"(T05:00:00Z","v":1})";
+  };
+  const auto reply = [](const std::string& rows, const char* token) {
+    return R"({"bars":[)" + rows + R"(],"next_page_token":)" + token + R"(,"symbol":"SPY"})";
+  };
+  const std::string first =
+    "/v2/stocks/SPY/bars?timeframe=1Day&feed=iex&adjustment=all&sort=desc&start=2015-01-01T00:00:00Z"
+    "&end=2026-11-20T15:00:01Z&limit=4";
+  server.scriptSequence(
+    "/v2/stocks/SPY/bars",
+    {{200, reply(daily("2026-11-20") + "," + daily("2026-11-19") + "," + daily("2026-11-18"), R"("QUFQTHxE==")"), {}},
+      {200, reply("", R"("t2")"), {}}, {200, reply(daily("2026-11-17") + "," + daily("2026-11-14"), "null"), {}}}
+  );
+  query.count_ = 3;
+  query.page_through_ = true;
+  const auto paged = loop.client->bars(query);
+  REQUIRE(paged);
+  REQUIRE(paged.value().bars_.size() == 3);
+  CHECK(paged.value().bars_.front().timestamp_ == at("2026-11-17T05:00:00Z"));
+  CHECK(paged.value().bars_.back().timestamp_ == at("2026-11-19T05:00:00Z"));
+  CHECK(server.requestCount(first) == 1);
+  CHECK(server.requestCount(first + "&page_token=QUFQTHxE%3D%3D") == 1);
+  CHECK(server.requestCount(first + "&page_token=t2") == 1);
+
+  // A token sent back as it was asked, or more offered past the budget, fails rather than returning part.
+  const auto incomplete = [&](const Result<BarSeries>& result) {
+    return !result && result.error().broker_code_ == "incomplete_listing" && result.error().reached_broker_;
+  };
+  server.scriptSequence(
+    "/v2/stocks/SPY/bars", {{200, reply(daily("2026-11-19"), R"("t1")"), {}}, {200, reply("", R"("t1")"), {}}}
+  );
+  CHECK(incomplete(loop.client->bars(query)));
+  AlpacaClientTestAccess::set_page_budget(*loop.client, 2);
+  server.scriptSequence(
+    "/v2/stocks/SPY/bars",
+    {{200, reply(daily("2026-11-19"), R"("t1")"), {}}, {200, reply(daily("2026-11-18"), R"("t2")"), {}}}
+  );
+  CHECK(incomplete(loop.client->bars(query)));
+  server.scriptSequence(
+    "/v2/stocks/SPY/bars",
+    {{200, reply(daily("2026-11-19"), R"("t1")"), {}}, {200, reply(daily("2026-11-18"), R"("t2")"), {}}}
+  );
+  query.count_ = 2;
+  CHECK(loop.client->bars(query));
+  // A failed page fails the read with its own error.
+  server.scriptSequence(
+    "/v2/stocks/SPY/bars",
+    {{200, reply(daily("2026-11-19"), R"("t1")"), {}}, {500, R"({"code":50010000,"message":"x"})", {}}}
+  );
+  const auto failed = loop.client->bars(query);
+  REQUIRE_FALSE(failed);
+  CHECK(failed.error().http_status_ == 500);
+
+  // Past 9,999 bars only when every page is asked for, and never more than 10,000 rows a request.
+  server.script("/v2/stocks/SPY/bars", 200, reply("", "null"));
+  query.count_ = 10000;
+  CHECK(loop.client->bars(query));
+  CHECK(server.requestCount(first.substr(0, first.size() - 1) + "10000") == 1);
+  query.page_through_ = false;
+  CHECK(Traits::validate_bars(query).has_value());
 
   server.script(
     "/v2/stocks/SPY/trades/latest", 200, R"({"symbol":"SPY","trade":{"p":714.65,"t":"2026-11-19T21:59:55.696315496Z"}})"
