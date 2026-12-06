@@ -3,7 +3,9 @@
 // The library's own dense matrix and series view, with no Eigen.
 // Nothing in the library includes this header yet; its names stay in `math::dense_detail` until they replace the
 // Eigen aliases of `math/eigen.hpp`, so do not write against them before then.
-// Its preconditions are checked by `assert`, so translation units that share these definitions must agree on `NDEBUG`.
+// Its preconditions are checked by `ATL_ASSERT`, which is `assert` unless the program defines `ATL_ASSERT` before
+// including the library (for example to throw from R or Python bindings instead of aborting).
+// Every translation unit must see the same `ATL_ASSERT` and the same `NDEBUG`.
 
 #include "./scalar.hpp"
 
@@ -14,6 +16,10 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+
+#ifndef ATL_ASSERT
+#define ATL_ASSERT(condition) assert(condition)
+#endif
 
 namespace algotradelib {
 namespace math {
@@ -53,12 +59,12 @@ public:
   /**
    * @brief Views `size` values at `data`, which must stay alive while the view is read.
    *
-   * @pre `size >= 0`, and `data` is not null if `size > 0` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `size >= 0`, and `data` is not null if `size > 0`.
    * @param data The first value; may be null when `size` is `0`.
    * @param size The number of values.
    */
-  SeriesView(const Scalar* data, Index size) noexcept : data_(data), size_(size) {
-    assert(size >= 0 && (data != nullptr || size == 0));
+  SeriesView(const Scalar* data, Index size) : data_(data), size_(size) {
+    ATL_ASSERT(size >= 0 && (data != nullptr || size == 0));
   }
 
   /**
@@ -89,35 +95,35 @@ public:
 
   /**
    * @brief Reads value `i`.
-   * @pre `0 <= i < size()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= i < size()`.
    * @param i The index.
    * @return Value `i`.
    */
   const Scalar& operator[](Index i) const {
-    assert(0 <= i && i < size_);
+    ATL_ASSERT(0 <= i && i < size_);
     return data_[i];
   }
 
   /**
    * @brief A view of the `n` values starting at `start`.
-   * @pre `0 <= start <= size()` and `0 <= n <= size() - start` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= start <= size()` and `0 <= n <= size() - start`.
    * @param start The first value.
    * @param n The number of values.
    * @return A view of the `n` values in `[start, start + n)`.
    */
   SeriesView segment(Index start, Index n) const {
-    assert(0 <= start && start <= size_ && 0 <= n && n <= size_ - start);
+    ATL_ASSERT(0 <= start && start <= size_ && 0 <= n && n <= size_ - start);
     return SeriesView(data_ + start, n);
   }
 
   /**
    * @brief A view of the last `n` values.
-   * @pre `0 <= n <= size()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= n <= size()`.
    * @param n The number of values.
    * @return A view of the last `n` values.
    */
   SeriesView tail(Index n) const {
-    assert(0 <= n && n <= size_);
+    ATL_ASSERT(0 <= n && n <= size_);
     return SeriesView(data_ + (size_ - n), n);
   }
 
@@ -286,61 +292,61 @@ public:
 
   /**
    * @brief Entry `(row, col)`, writable.
-   * @pre `0 <= row < rows()` and `0 <= col < cols()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= row < rows()` and `0 <= col < cols()`.
    * @param row The row.
    * @param col The column.
    * @return Entry `(row, col)`.
    */
   Scalar& operator()(Index row, Index col) {
-    assert(0 <= row && row < rows_ && 0 <= col && col < cols_);
+    ATL_ASSERT(0 <= row && row < rows_ && 0 <= col && col < cols_);
     return data()[row + col * rows_];
   }
 
   /**
    * @brief Entry `(row, col)`, read-only.
-   * @pre `0 <= row < rows()` and `0 <= col < cols()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= row < rows()` and `0 <= col < cols()`.
    * @param row The row.
    * @param col The column.
    * @return Entry `(row, col)`.
    */
   const Scalar& operator()(Index row, Index col) const {
-    assert(0 <= row && row < rows_ && 0 <= col && col < cols_);
+    ATL_ASSERT(0 <= row && row < rows_ && 0 <= col && col < cols_);
     return data()[row + col * rows_];
   }
 
   /**
    * @brief Entry `i` of a `Vector`, writable.
-   * @pre `0 <= i < size()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= i < size()`.
    * @param i The index.
    * @return Entry `i`.
    */
   Scalar& operator[](Index i) {
     static_assert(Cols == 1, "operator[] is only for a Vector");
-    assert(0 <= i && i < rows_);
+    ATL_ASSERT(0 <= i && i < rows_);
     return data()[i];
   }
 
   /**
    * @brief Entry `i` of a `Vector`, read-only.
-   * @pre `0 <= i < size()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= i < size()`.
    * @param i The index.
    * @return Entry `i`.
    */
   const Scalar& operator[](Index i) const {
     static_assert(Cols == 1, "operator[] is only for a Vector");
-    assert(0 <= i && i < rows_);
+    ATL_ASSERT(0 <= i && i < rows_);
     return data()[i];
   }
 
   /**
    * @brief A view of column `c`, without a copy; not on a temporary matrix.
    *
-   * @pre `0 <= c < cols()` (asserted; undefined behaviour under `NDEBUG`).
+   * @pre `0 <= c < cols()`.
    * @param c The column.
    * @return A view of the column's `rows()` values.
    */
   SeriesView col(Index c) const& {
-    assert(0 <= c && c < cols_);
+    ATL_ASSERT(0 <= c && c < cols_);
     return SeriesView(data() + c * rows_, rows_);
   }
 
