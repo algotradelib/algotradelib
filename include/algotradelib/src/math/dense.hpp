@@ -166,6 +166,7 @@ public:
    */
   explicit ColMajorMatrix(Index size) : ColMajorMatrix(size, 1) {
     static_assert(Cols == 1, "ColMajorMatrix(size) is only for a Vector");
+    std::fill_n(data(), size, Scalar{0});
   }
 
   /**
@@ -366,6 +367,7 @@ public:
 
 private:
   // Checks the sizes before allocating; a matrix with no elements has no buffer.
+  // The buffer is left unset: each caller writes every element before anything reads it.
   ColMajorMatrix(Index rows, Index cols) {
     if (rows < 0 || cols < 0) {
       throw std::invalid_argument("a matrix size must not be negative");
@@ -374,7 +376,8 @@ private:
       throw std::length_error("a matrix size exceeds the most elements an allocation can hold");
     }
     if (rows != 0 && cols != 0) {
-      data_ = std::make_unique<Scalar[]>(static_cast<std::size_t>(rows * cols));
+      // C++17 has no make_unique_for_overwrite; replace with std::make_unique_for_overwrite<Scalar[]>(n) on C++20.
+      data_.reset(new Scalar[static_cast<std::size_t>(rows * cols)]);
     }
     rows_ = rows;
     cols_ = cols;
