@@ -146,18 +146,13 @@ where they break:
   answer is 1, a standard deviation wrong by 41%, with no diagnostic, because the two terms agree
   to more digits than a `double` has. It can even come out negative and become a `NaN` at the
   square root, with nothing to say arithmetic rather than data produced it.
-- **Masking is paid for once.** A statistic splits its input through `math::observed_parts` into
-  values-with-absences-zeroed plus a 0/1 presence mask. A sum is then `values_.sum()` and its
-  divisor `present_.sum()` — two reductions over contiguous memory with no branch and no
-  per-element predicate. Adding zero for an absent entry is exact, so the answers are unchanged.
-  Deviations vectorize through the same pair: subtracting `mean * present_` leaves an absent row
-  contributing exactly zero, so a variance is one `squaredNorm()`.
+- **Gaps are skipped inside the reductions.** `summarize`, behind `sharpe`, takes two passes over the series with no temporary vectors: one for the count and the sum of the observed entries, one for their squared deviations from the mean.
+  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), with no branch, so the loops vectorize.
+  Adding zero is exact, so the answers are those of a loop over the observed entries alone, up to the order of the additions.
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
-- **The masking vocabulary lives in the seam, not in the statistics.** `observed_parts` is defined
-  in `math/eigen.hpp`, so the statistics do not spell their own absence test. The layer above still
-  uses the backend's expression API for its arithmetic (sums, norms, segments), so a second backend
-  would supply more than this one function.
+- **The absence test lives in the library's kernels, not in the statistics.** The two reductions are loops over a pointer and a length in `math/reduce.hpp`, so `summarize` spells no absence test of its own and uses none of the backend's expression API.
+  Other code in the layer still uses the backend for some arithmetic (segments of a series), and `math::observed_parts` in `math/eigen.hpp` still splits a series into zero-filled values and a presence mask for code that writes its own Eigen expressions.
 
   Eigen's plugin macros (`EIGEN_MATRIXBASE_PLUGIN` and friends) would allow `series.observedSum()`
   instead, and are deliberately not used: they must be defined before any Eigen header anywhere in
