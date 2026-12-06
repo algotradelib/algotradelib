@@ -3,7 +3,7 @@
 #include "./conversion.hpp"
 #include "./time_index.hpp"
 
-#include "../math/dense.hpp"
+#include "../math/matrix.hpp"
 
 #include <algotradelib/core>
 

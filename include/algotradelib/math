@@ -9,4 +9,4 @@
 
 #include "src/math/scalar.hpp"
 
-#include "src/math/dense.hpp"
+#include "src/math/matrix.hpp"

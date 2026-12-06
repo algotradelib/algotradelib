@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../math/dense.hpp"
+#include "../math/matrix.hpp"
 
 #include <cmath>
 #include <cstddef>

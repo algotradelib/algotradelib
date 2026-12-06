@@ -1,6 +1,6 @@
-// The library's own dense owner and series view (math/dense.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/reduce.hpp).
+// The library's own dense owner and series view (math/matrix.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/reduce.hpp).
 // Neither needs a linear algebra backend, so this suite is built with and without Eigen.
-// More cases are in the lab suite; the first case reaches every line of dense.hpp.
+// More cases are in the lab suite; the first case reaches every line of matrix.hpp.
 
 #include <algotradelib/math>
 #include <algotradelib/src/math/reduce.hpp>
@@ -26,7 +26,7 @@ using algotradelib::math::Scalar;
 using algotradelib::math::SeriesView;
 using algotradelib::math::undefined;
 using algotradelib::math::Vector;
-using algotradelib::math::dense_detail::max_elements;
+using algotradelib::math::matrix_detail::max_elements;
 
 // A vector of owners relocates by move only if the move cannot throw; a copy can fail to allocate.
 static_assert(std::is_nothrow_move_constructible<Matrix>::value, "Matrix moves without throwing");

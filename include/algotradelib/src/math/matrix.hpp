@@ -2,7 +2,7 @@
 
 /**
  * @file
- * @brief The dense types of the `math` module: `Matrix`, `Vector`, `SeriesView` and `Index`, with no backend.
+ * @brief The matrix types of the `math` module: `Matrix`, `Vector`, `SeriesView` and `Index`, with no backend.
  *
  * `Matrix` and `Vector` own their values, column-major; a `SeriesView` borrows contiguous values (a vector, or a
  * column of a matrix) and is valid only while they are.
@@ -32,7 +32,7 @@
 
 #ifndef ATL_ASSERT
 /**
- * @brief Checks a precondition of the dense types.
+ * @brief Checks a precondition of the matrix types.
  *
  * `assert` by default; a program may define `ATL_ASSERT` before including the library, for example to throw from R
  * or Python bindings instead of aborting.
@@ -52,12 +52,12 @@ inline constexpr Index dynamic = -1;
 template <Index Rows, Index Cols>
 class ColMajorMatrix;
 
-namespace dense_detail {
+namespace matrix_detail {
 
 // The most elements a matrix may hold, so that byte counts and pointer differences stay representable.
 inline constexpr Index max_elements = (std::numeric_limits<Index>::max)() / static_cast<Index>(sizeof(Scalar));
 
-} // namespace dense_detail
+} // namespace matrix_detail
 
 /**
  * @brief A read-only view of contiguous values: a pointer and a count.
@@ -392,7 +392,7 @@ private:
     if (rows < 0 || cols < 0) {
       throw std::invalid_argument("a matrix size must not be negative");
     }
-    if (rows != 0 && cols > dense_detail::max_elements / rows) {
+    if (rows != 0 && cols > matrix_detail::max_elements / rows) {
       throw std::length_error("a matrix size exceeds the most elements an allocation can hold");
     }
     if (rows != 0 && cols != 0) {

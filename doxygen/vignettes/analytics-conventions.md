@@ -185,7 +185,7 @@ what it needs.
 
 ### Linear algebra with Eigen
 
-`math::Matrix`, `Vector` and `SeriesView` (`math/dense.hpp`) hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
+`math::Matrix`, `Vector` and `SeriesView` (`math/matrix.hpp`) hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
 
 - Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` copies them.
 - Read a series as `view[i]`.
