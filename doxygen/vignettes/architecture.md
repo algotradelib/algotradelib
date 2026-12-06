@@ -39,8 +39,8 @@ graph TD
   ST --> CO
   RU --> ST
   BT --> RU
-  BT -. "ATL_USE_EIGEN=ON" .-> AN
-  RU -. "ATL_USE_EIGEN=ON" .-> AN
+  BT --> AN
+  RU --> AN
   LV --> RU
   LV --> BR
   AN --> MA
@@ -82,7 +82,7 @@ instantiated code path from a backtest to a market. It does not claim libssl is 
 the package exports one interface target for every consumer, so an offline binary carries the
 dependency it never calls; the library does not have a transport-free target yet.
 
-Two other edges are worth reading off the picture:
+One other edge is worth reading off the picture:
 
 - **`<core>` does not include `<network>`.** `BrokerSession` includes one header of it, the
   rate-limit statistics (`network/rate_limit.hpp`), which is why it ships under
@@ -91,10 +91,6 @@ Two other edges are worth reading off the picture:
   that only parses bars therefore compiles no transport code — though it still *links* libssl,
   because the package exports one interface target for every consumer. The paragraph above is the
   exact claim.
-- **`<analytics>` is the only optional layer, gated by `ATL_USE_EIGEN`** — but turning it off reaches further than that one box.
-  With `ATL_USE_EIGEN=OFF`, `<algotradelib/analytics>` is a deliberate `#error` naming the option, and `backtest::summarize`
-  and `backtest::Report` are gone. The replay engine itself still runs, so such a build can execute a
-  strategy; it cannot score one.
 
 ## The dependency rule, and the rule underneath it
 

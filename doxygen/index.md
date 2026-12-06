@@ -37,7 +37,6 @@ underneath it, and what that compile-time claim does and does not cover.
 | CMake | 3.10 for the library, **3.16** for the consumer example below, 3.19 for the tests | everything |
 | Boost | 1.87, component `json` | everything (see below for where to get it) |
 | OpenSSL | 3.0 | everything (see below) |
-| Eigen | 3.4 | the analytics layer, on by default |
 
 Three of those floors are worth a sentence each.
 
@@ -58,10 +57,9 @@ September 2026: for anything that trades, use 3.5, the long-term support line (s
 Homebrew's `openssl@3` is keg-only: if CMake does not find it, pass
 `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)`.
 
-**Boost 1.87 is newer than many Linux distributions ship** (Ubuntu 24.04 has 1.83). Homebrew has it; elsewhere,
-build Boost from source, or configure this repository with `-DATL_FETCH_DEPS=ON` (CMake 3.24), which downloads
-Boost 1.87 into the build tree, with Eigen when the analytics layer is on and Catch2 when the tests are, and
-installs nothing. OpenSSL is never fetched.
+**Boost 1.87 is newer than many Linux distributions ship** (Ubuntu 24.04 has 1.83).
+Homebrew has it; elsewhere, build Boost from source, or configure this repository with `-DATL_FETCH_DEPS=ON` (CMake 3.24), which downloads Boost 1.87 into the build tree, and Catch2 when the tests are on, and installs nothing.
+OpenSSL is never fetched.
 
 **Boost and OpenSSL are required even for a backtest that touches no network.** The library exports
 one interface target for every consumer, so an offline program still links `libssl`, `libcrypto` and
@@ -104,9 +102,7 @@ find_package(algotradelib REQUIRED)
 target_link_libraries(my_alpha PRIVATE algotradelib::algotradelib)
 ```
 
-Configure your project with `-DCMAKE_PREFIX_PATH=/your/prefix` if that is not a location CMake
-already searches. The installed package config records whether the library was built with a backend,
-so a consumer is never asked to restate how it was configured and cannot get it wrong.
+Configure your project with `-DCMAKE_PREFIX_PATH=/your/prefix` if that is not a location CMake already searches.
 
 ### Checking the version
 
@@ -130,17 +126,10 @@ any release.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `ATL_USE_EIGEN` | `ON` | the analytics backend; see below |
 | `ATL_BUILD_EXAMPLES` | `OFF` | the `example-*` programs in `examples/` |
 | `ATL_BUILD_TESTS` | `OFF` | the Catch2 suite in `tests/` |
 | `ATL_ENABLE_COVERAGE` | `OFF` | coverage instrumentation for that suite (Clang or GCC) |
-| `ATL_FETCH_DEPS` | `OFF` | download Boost, and Eigen and Catch2 when they are needed, instead of finding them; installs nothing (CMake 3.24; the CI uses it) |
-
-`ATL_USE_EIGEN=OFF` does not make analytics slower — it removes them.
-`<algotradelib/analytics>` becomes a deliberate `#error` naming the option to set,
-and `backtest::summarize` and `backtest::Report` are gone.
-The replay engine itself runs either way, so a build without a backend can still execute a strategy; it just
-cannot score one.
+| `ATL_FETCH_DEPS` | `OFF` | download Boost, and Catch2 when the tests are on, instead of finding them; installs nothing (CMake 3.24; the CI uses it) |
 
 To build and run the library's own checks:
 

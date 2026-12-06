@@ -297,7 +297,6 @@ struct PairSpread {
 - **A source of your own** calls `Runner::record` for each bar of a period, then
   `Runner::feed(const BarSlice&)`; `Runner::feed(const BarEvent&)` does not compile for such a
   strategy, so a path still feeding single bars cannot skip it.
-- **Without a linear algebra backend** there is no cache: the slice is what the strategy has.
 
 ## Emit a target, not an order
 
@@ -336,8 +335,8 @@ a request:
 - `ctx.instrument(id)` — reference data, carrying the `PriceRule` a limit price needs. Absent means
   the runner has not loaded it, not that there is no grid.
 - `ctx.last_price(id)`, `ctx.now()`, `ctx.phase()`, `ctx.calendar()`.
-- `ctx.bars(id, interval)` — a contiguous trailing series, available when the library was built with
-  a linear-algebra backend. Returns `nullptr` when nothing is cached.
+- `ctx.bars(id, interval)` — a contiguous trailing series.
+  Returns `nullptr` when nothing is cached.
 - `ctx.log().note(text)` — one plain line, kept in memory (the oldest dropped past 4,096); it performs no I/O.
 
 Writes are queued and drained by the runner after the handler returns, which is what keeps order

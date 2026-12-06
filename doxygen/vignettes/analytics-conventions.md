@@ -40,11 +40,6 @@ const auto limit = complete ?
 `example-analytics-offline` runs that path with bars built in code — no credentials, no network,
 identical output every time.
 
-This layer is also the only one that needs a linear-algebra backend, and it is optional. With
-`-DATL_USE_EIGEN=OFF` the quote, order, holdings and market-data headers all still build, and
-`<algotradelib/analytics>` refuses to compile with a message naming the option to set, rather than
-producing twenty errors about missing types.
-
 ## Why there are two numeric types at all
 
 `Decimal64` holds what a broker said, exactly: a 64-bit integer coefficient and a decimal
@@ -157,8 +152,8 @@ where they break:
   Adding zero is exact, so while the intermediate sums stay finite the answers are those of a loop over the observed entries alone, up to rounding: the order of the additions and the compiler's floating-point contraction both affect it.
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
-- **The absence test lives in the library's kernels, not in the statistics.** The two reductions are loops over a pointer and a length in `math/reduce.hpp`, so `summarize` spells no absence test of its own and uses none of the backend's expression API.
-  The rest of the layer uses no backend arithmetic either: its series and matrices are the library's own types.
+- **The absence test lives in the library's kernels, not in the statistics.** The two reductions are loops over a pointer and a length in `math/reduce.hpp`, so `summarize` spells no absence test of its own and uses no expression API.
+  The rest of the layer computes on the library's own series and matrices too.
 
 ## What this layer deliberately does not compute
 
@@ -236,10 +231,3 @@ Parallelism therefore belongs across units of work — one instrument, one param
 owning its own containers. That is also where the win is: a column-wise reduction over a few
 thousand rows loses to thread hand-off, while two thousand independent instruments scale
 nearly linearly.
-
-Eigen's own threading is left entirely alone. It threads dense matrix products when `_OPENMP`
-is defined and the work clears its internal threshold, and this library neither enables nor
-suppresses that — in particular it never defines `EIGEN_DONT_PARALLELIZE`, which is a
-compile-time amputation with no runtime path back. What the build does do is link an OpenMP
-runtime when the flags define `_OPENMP`, so that Eigen's threaded path resolves instead of
-failing at link time on `__kmpc_*` symbols with nothing to connect them to a matrix product.
