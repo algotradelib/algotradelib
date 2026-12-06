@@ -2067,8 +2067,8 @@ public:
    * @brief Caches one bar without moving the last price or the clock, and without calling a handler.
    *
    * For a bar that arrives after its period was already delivered: its own series stays complete, while
-   * a newer price or a later clock is not overwritten by an older bar. With no bar history kept
-   * (`records_bar_history`), only checks the bar's order.
+   * a newer price or a later clock is not overwritten by an older bar.
+   * With no bar history kept (`records_bar_history`), only checks the bar's order.
    *
    * @param event The bar.
    * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.

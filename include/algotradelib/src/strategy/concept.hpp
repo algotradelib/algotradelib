@@ -44,8 +44,8 @@ namespace strategy {
  * interval with every instrument's bar for it, after all of them are cached. A strategy declares one of
  * the two; declaring both does not compile, so neither runs in silence beside the other.
  *
- * A runner keeps each instrument's trailing bars for `ctx.bars()`. A strategy that never calls it, from any
- * handler or anything a handler calls, may declare
+ * A runner keeps each instrument's trailing bars for `ctx.bars()`.
+ * A strategy that never calls it, from any handler or anything a handler calls, may declare
  * `static constexpr bool reads_bar_history = false;`: its runners, live and replay, then keep none, and
  * `ctx.bars()` throws `std::logic_error`. Bars are still delivered, warm-up included, and a bar not later than
  * its series' last is still refused. A derived strategy inherits the declaration; one that reads the history

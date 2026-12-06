@@ -949,8 +949,8 @@ public:
    *   and interval each bar's timestamp must be later than the last.
    * @param trading_day Whether the bar's date trades, for the phase; empty gives `UNKNOWN`.
    * @throws std::invalid_argument if `series_capacity_` is zero, or the bar is not later than the previous
-   *   bar of its instrument and interval. The exception propagates after the bar was counted and settled; it
-   *   does not set `ReplayResult::halted_`.
+   *   bar of its instrument and interval.
+   *   The exception propagates after the bar was counted and settled; it does not set `ReplayResult::halted_`.
    * @throws std::invalid_argument (for a strategy declaring `on_bars`) if the bar's period was already
    *   delivered, it is earlier than bars already fed, or its instrument and interval already have a bar for
    *   that period; thrown before anything changes.
