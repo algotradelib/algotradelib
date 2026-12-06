@@ -10,7 +10,8 @@
 
 /**
  * @namespace algotradelib::math
- * @brief The numeric vocabulary: `Scalar`, `missing()`, and the matrix and vector types.
+ * @brief The numeric vocabulary: `Scalar`, `missing()`, and the dense types `Matrix`, `Vector` and `SeriesView`, which
+ *   need no backend.
  */
 
 /**

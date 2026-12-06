@@ -90,9 +90,8 @@ Two other edges are worth reading off the picture:
   that only parses bars therefore compiles no transport code — though it still *links* libssl,
   because the package exports one interface target for every consumer. The paragraph above is the
   exact claim.
-- **`<analytics>` is the only layer that *implements* against a linear-algebra backend**, and it is
-  optional — but turning it off reaches further than that one box. With `ATL_USE_EIGEN=OFF`,
-  `<algotradelib/analytics>` is a deliberate `#error` naming the option, and `backtest::summarize`
+- **`<analytics>` is the only optional layer, gated by `ATL_USE_EIGEN`** — but turning it off reaches further than that one box.
+  With `ATL_USE_EIGEN=OFF`, `<algotradelib/analytics>` is a deliberate `#error` naming the option, and `backtest::summarize`
   and `backtest::Report` are gone. The replay engine itself still runs, so such a build can execute a
   strategy; it cannot score one.
 

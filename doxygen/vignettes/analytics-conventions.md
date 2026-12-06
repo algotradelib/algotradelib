@@ -13,6 +13,7 @@ something a broker will accept.
 #include <algotradelib/krx>
 
 namespace analytics = algotradelib::analytics;
+namespace math = algotradelib::math;
 
 // The one place a broker's exact decimals become scalars.
 const analytics::SeriesFrame frame = analytics::from_bars(bars);
@@ -21,8 +22,13 @@ const auto close = frame.close(); // a view, not a copy
 
 // Your own computation: here the mean of the last 20 closes, from a frame of at least 20 rows.
 const auto window = close.tail(20);
-const bool complete = (window.array() == window.array()).all(); // no absent close in it
-const auto average = window.mean();
+bool complete = true; // no absent close in it
+math::Scalar sum = 0;
+for (math::Index i = 0; i < window.size(); ++i) {
+  complete = complete && math::observed(window[i]);
+  sum += window[i];
+}
+const auto average = sum / static_cast<math::Scalar>(window.size());
 
 // And the one route back to something a broker will accept.
 const auto rule = algotradelib::krx::equity_price_rule();
@@ -152,14 +158,7 @@ where they break:
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
 - **The absence test lives in the library's kernels, not in the statistics.** The two reductions are loops over a pointer and a length in `math/reduce.hpp`, so `summarize` spells no absence test of its own and uses none of the backend's expression API.
-  Other code in the layer still uses the backend for some arithmetic (segments of a series), and `math::observed_parts` in `math/eigen.hpp` still splits a series into zero-filled values and a presence mask for code that writes its own Eigen expressions.
-
-  Eigen's plugin macros (`EIGEN_MATRIXBASE_PLUGIN` and friends) would allow `series.observedSum()`
-  instead, and are deliberately not used: they must be defined before any Eigen header anywhere in
-  the translation unit, so a consumer who includes Eigen first would silently get a different
-  `Eigen::Matrix` than this library's own translation units — an ODR violation with no diagnostic.
-  Appropriate for an application that owns its whole build; not for a header-only library other
-  people include.
+  The rest of the layer uses no backend arithmetic either: its series and matrices are the library's own types.
 
 ## What this layer deliberately does not compute
 
@@ -170,13 +169,9 @@ Indicators belong to the strategy that uses them: moving averages, z-scores and 
 replication repositories and in atls's built-ins, and a strategy written against this library keeps
 its own window (`example-backtest-offline`, `example-strategy-dryrun`).
 
-Fitting is one call — `x.colPivHouseholderQr().solve(y)`, where `y` may be a matrix of targets and the
-result a matrix of coefficients. A sample covariance of a complete observation matrix is two lines:
-
-```cpp
-const math::Matrix centered = observations.rowwise() - observations.colwise().mean();
-const math::Matrix result = (centered.transpose() * centered) / (observations.rows() - 1);
-```
+Fitting is one Eigen call over a map of the values, `x.colPivHouseholderQr().solve(y)`, where `y` may be a matrix of targets and the result a matrix of coefficients.
+A sample covariance of a complete observation matrix is two lines.
+Both are shown in "Moving from the Eigen types" below.
 
 What a library function would add on top of those is not arithmetic but *choices*: which
 predictors, over what estimation window, how a target aligns to lagged features, whether an
@@ -219,6 +214,32 @@ different indicator, and the difference does not announce itself. A live strateg
 instead: seeded with the first observed close, skipping a bar whose close is unobserved, and updated
 on every later observed close as `level = level + alpha * (close - level)`, in that order. The same
 update over a frame then gives the same numbers, bit for bit.
+
+### Moving from the Eigen types
+
+`math::Matrix`, `Vector` and `SeriesView` were Eigen types; they are now the library's own (`math/dense.hpp`), and `<algotradelib/math>` no longer includes `<Eigen/Dense>`.
+
+- Removed: `math::MatrixView`, `math::MutableSeriesView`, `math::Observed`, `math::observed_parts`, and the headers `math/eigen.hpp` and `math/matrix.hpp`.
+- The types hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
+- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` is now a deep copy, where it was a view.
+- Read a series as `view[i]`; `view(i)` is gone.
+- Write an owned column through the owner (`m(r, c) = x`, `v[i] = x`) or through a mutable map of a matrix you own: `Eigen::Map<Eigen::VectorXd> column(m.data() + c * m.rows(), m.rows());`.
+- Instead of `observed_parts`, skip gaps in your own loop with `math::observed(x)`, or build the two parts in Eigen over a map of the view: `values = (x.array() == x.array()).select(x, 0.0)` and `present = (x.array() == x.array()).cast<double>()`, both into owning `Eigen::VectorXd`s.
+- Where an Eigen expression or a strided vector was passed to a function taking a `SeriesView` (`sharpe`, `sortino`, `max_drawdown`, `SeriesBuffer::push`), evaluate it first into a named contiguous vector and view that: `const Eigen::VectorXd r = a - b; analytics::sharpe(math::SeriesView(r.data(), r.size()));`.
+  The vector must outlive the view.
+- For linear algebra, map the buffer with the layout spelled out and keep results in owning Eigen types; the program includes Eigen itself:
+
+```cpp
+using ColMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
+const auto& values = panel.values();
+const Eigen::Map<const ColMajor> x(values.data(), values.rows(), values.cols());
+const Eigen::VectorXd beta = x.colPivHouseholderQr().solve(y);
+const Eigen::MatrixXd centered = x.rowwise() - x.colwise().mean();
+const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_cast<double>(x.rows() - 1);
+```
+
+`Eigen::ColMajor` keeps a project's `EIGEN_DEFAULT_TO_ROW_MAJOR` from changing the map.
+Code compiled against the Eigen types must be rebuilt.
 
 ## What is single-owner, and where parallelism goes
 

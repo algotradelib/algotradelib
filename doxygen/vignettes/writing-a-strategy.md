@@ -403,10 +403,14 @@ if (closes.size() < window_rows) {
   return;
 }
 const auto window = closes.tail(window_rows);
-if (!(window.array() == window.array()).all()) {
-  return; // a close in the window is absent: no mean over fewer closes than the window
+math::Scalar sum = 0;
+for (math::Index i = 0; i < window.size(); ++i) {
+  if (!math::observed(window[i])) {
+    return; // a close in the window is absent: no mean over fewer closes than the window
+  }
+  sum += window[i];
 }
-const auto value = window.mean();
+const auto value = sum / static_cast<math::Scalar>(window.size());
 ```
 
 Two habits in that snippet are worth copying. **Slice before computing**: a statistic over the
