@@ -149,7 +149,7 @@ struct BreakoutThenFlatten {
     if (flattened_ || closes_.size() <= lookback) {
       return;
     }
-    // Exact decimals, so this needs no linear algebra backend.
+    // Exact decimals.
     Decimal64 highest = closes_[closes_.size() - 1 - lookback];
     for (std::size_t at = closes_.size() - lookback; at + 1 < closes_.size(); ++at) {
       if (algotradelib::decimal_less(highest, closes_[at])) {

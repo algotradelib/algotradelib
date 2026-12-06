@@ -85,13 +85,6 @@ TEST_CASE("an intent can only be assembled in a shape an adapter accepts") {
   STATIC_REQUIRE(std::is_copy_constructible_v<OrderIntent>);
 }
 
-TEST_CASE("the strategy surface needs no linear algebra backend") {
-  // Asserted by this file compiling: tests/CMakeLists.txt builds it unconditionally, while the
-  // analytics tests are guarded by ATL_USE_EIGEN. A strategy acting on prices and positions
-  // alone should not have to acquire Eigen to do it.
-  STATIC_REQUIRE(sizeof(strategy::SizeSpec) > 0);
-}
-
 // ---------------------------------------------------------------------------
 // Market phase
 // ---------------------------------------------------------------------------

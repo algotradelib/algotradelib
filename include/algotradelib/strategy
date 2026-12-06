@@ -4,10 +4,8 @@
  * @file
  * @brief The strategy surface: what a strategy sees, and what it may ask for.
  *
- * Needs no linear-algebra backend (a strategy that computes indicators also includes
- * `<algotradelib/analytics>`, which does), and includes no broker, network or transport header, so
- * one strategy source compiles against every broker and runs unchanged in a dry run, a backtest and
- * a live session.
+ * Includes no broker, network or transport header, so one strategy source compiles against every
+ * broker and runs unchanged in a dry run, a backtest and a live session.
  */
 
 /** @brief Defined as 1 once the strategy surface is included (the library's tests use it). */

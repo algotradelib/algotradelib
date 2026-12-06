@@ -948,12 +948,12 @@ public:
    * @param event The bar; feed bars in timestamp order across instruments. Within one instrument
    *   and interval each bar's timestamp must be later than the last.
    * @param trading_day Whether the bar's date trades, for the phase; empty gives `UNKNOWN`.
-   * @throws std::invalid_argument (with a linear algebra backend) if `series_capacity_` is zero, or
-   *   the bar is not later than the previous bar of its instrument and interval. The exception
-   *   propagates after the bar was counted and settled; it does not set `ReplayResult::halted_`.
-   * @throws std::invalid_argument (for a strategy declaring `on_bars`, with or without a linear algebra
-   *   backend) if the bar's period was already delivered, it is earlier than bars already fed, or its
-   *   instrument and interval already have a bar for that period; thrown before anything changes.
+   * @throws std::invalid_argument if `series_capacity_` is zero, or the bar is not later than the previous
+   *   bar of its instrument and interval. The exception propagates after the bar was counted and settled; it
+   *   does not set `ReplayResult::halted_`.
+   * @throws std::invalid_argument (for a strategy declaring `on_bars`) if the bar's period was already
+   *   delivered, it is earlier than bars already fed, or its instrument and interval already have a bar for
+   *   that period; thrown before anything changes.
    * @throws std::invalid_argument if the bar is history and history has ended (`finish_history`, or a traded
    *   event), before anything changes.
    */
@@ -1374,12 +1374,10 @@ private:
       BarInterval interval_{BarInterval::ONE_DAY};
       /** @brief The period end of its bar in the period being collected, if it has one there. */
       std::optional<std::chrono::system_clock::time_point> pending_;
-#if defined(ATL_HAS_EIGEN)
       /** @brief The context's series of it, once found. */
       analytics::SeriesBuffer* series_{nullptr};
       /** @brief With no bar history kept, the context's newest bar time of it instead, once found. */
       std::optional<std::chrono::system_clock::time_point>* bar_time_{nullptr};
-#endif
     };
     /** @brief The lot's place in the ledger, once a fill opened one. */
     std::optional<std::size_t> lot_;
@@ -1411,7 +1409,6 @@ private:
   // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
   void collect_for_slice(const strategy::BarEvent& event, InstrumentSlot& slot) {
     auto& by_interval = slot.interval(event.interval_);
-#if defined(ATL_HAS_EIGEN)
     using Access = runner::context_detail::PortfolioAccess;
     forget_pointers_if_replaced();
     if constexpr (Runner::records_bar_history) {
@@ -1425,7 +1422,6 @@ private:
       }
       Access::advance_bar_time(*by_interval.bar_time_, event);
     }
-#endif
     runner_.context().set_now(event.period_end_);
     pending_.add_checked(event);
     by_interval.pending_ = event.period_end_;
@@ -2097,12 +2093,10 @@ private:
     }
     for (auto& entry : slots_) {
       entry.second.price_ = nullptr;
-#if defined(ATL_HAS_EIGEN)
       for (auto& by_interval : entry.second.intervals_) {
         by_interval.series_ = nullptr;
         by_interval.bar_time_ = nullptr;
       }
-#endif
     }
     slots_context_ = revision;
   }

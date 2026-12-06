@@ -6,9 +6,7 @@
 
 #include <algotradelib/core>
 
-#if defined(ATL_HAS_EIGEN)
 #include <algotradelib/analytics>
-#endif
 
 #include <chrono>
 #include <cstddef>
@@ -141,7 +139,6 @@ class PortfolioAccess {
     context.queued_.swap(earlier);
   }
 
-#if defined(ATL_HAS_EIGEN)
   // The series a bar of `event`'s instrument and interval goes into, made if it is the first; it stays where it
   // is for the context's life, as `Context::bars` promises.
   template <typename Ctx>
@@ -170,10 +167,8 @@ class PortfolioAccess {
   static void stop_bar_history(Ctx& context) {
     context.history_.stop_keeping();
   }
-#endif
 };
 
-#if defined(ATL_HAS_EIGEN)
 // A context's bar history: each series' trailing bars, or, when the context keeps none, each series' newest bar
 // time only (to refuse a bar that is not later). Whether it keeps them belongs to the context object, not to
 // its contents: a move assignment keeps the destination's, so a context moved into a runner's place cannot turn
@@ -228,7 +223,6 @@ private:
     }
   }
 };
-#endif
 
 } // namespace context_detail
 
@@ -328,8 +322,8 @@ public:
 
   /**
    * @brief Constructs a context.
-   * @param series_capacity How many trailing bars each cached series keeps; must be positive with a
-   *   linear algebra backend, or the first `record_bar` throws.
+   * @param series_capacity How many trailing bars each cached series keeps; must be positive, or the first
+   *   `record_bar` throws.
    */
   explicit Context(std::size_t series_capacity = 512) : series_capacity_(series_capacity) {}
 
@@ -419,12 +413,10 @@ public:
     return found->second;
   }
 
-#if defined(ATL_HAS_EIGEN)
   /**
    * @brief Returns the cached trailing bars of an instrument at an interval.
    *
-   * Only with a linear algebra backend (`ATL_USE_EIGEN=ON`). Use `SeriesBuffer::full()` to check
-   * there are enough bars for a window.
+   * Use `SeriesBuffer::full()` to check there are enough bars for a window.
    *
    * @param id The instrument.
    * @param interval The bar interval.
@@ -445,7 +437,6 @@ public:
     }
     return &*entry->second.series_;
   }
-#endif
 
   /**
    * @brief Returns the log.
@@ -567,7 +558,6 @@ public:
     prices_.insert_or_assign(id, std::move(price));
   }
 
-#if defined(ATL_HAS_EIGEN)
   /**
    * @brief Appends a bar to its cached series, creating the series at the configured capacity.
    * @param event The bar.
@@ -579,7 +569,6 @@ public:
     require_bar_history();
     series_for(event).push(event.bar_);
   }
-#endif
 
 private:
   friend class context_detail::PortfolioAccess;
@@ -588,7 +577,6 @@ private:
   // nobody's to observe.
   using InstrumentHash = id_detail::InstrumentIdHash;
 
-#if defined(ATL_HAS_EIGEN)
   // The series a bar of `event`'s instrument and interval goes into, made if it is the first; found by hash,
   // without building a key, and the instrument copied only for its first bar. A series without bars refuses
   // a bar not later than a newest bar time a context keeping no history brought in; its first push then sets
@@ -625,7 +613,6 @@ private:
       );
     }
   }
-#endif
 
   std::size_t series_capacity_;
   std::chrono::system_clock::time_point now_{};
@@ -640,10 +627,8 @@ private:
   std::uint64_t reference_changes_{0};
   std::unordered_map<InstrumentId, Instrument, InstrumentHash> instruments_;
   std::unordered_map<InstrumentId, Decimal64, InstrumentHash> prices_;
-#if defined(ATL_HAS_EIGEN)
   // Each instrument's cached series by interval, or with no history kept, their newest bar times.
   context_detail::BarHistory history_;
-#endif
   std::vector<Instruction<BrokerTag>> queued_;
   Log log_;
 };

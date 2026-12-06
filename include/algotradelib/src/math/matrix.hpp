@@ -2,7 +2,7 @@
 
 /**
  * @file
- * @brief The matrix types of the `math` module: `Matrix`, `Vector`, `SeriesView` and `Index`, with no backend.
+ * @brief The matrix types of the `math` module: `Matrix`, `Vector`, `SeriesView` and `Index`.
  *
  * `Matrix` and `Vector` own their values, column-major; a `SeriesView` borrows contiguous values (a vector, or a
  * column of a matrix) and is valid only while they are.

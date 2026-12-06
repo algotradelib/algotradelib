@@ -3,19 +3,7 @@
 /**
  * @file
  * @brief The numeric layer a strategy computes on: series, conversions and statistics.
- *
- * Needs a linear-algebra backend (configure with `ATL_USE_EIGEN=ON`); the trading headers do not.
  */
-
-#if !defined(ATL_HAS_EIGEN)
-// Checked here, before anything is included, so the first thing a reader sees is the
-// option to set rather than twenty consequential errors about missing types.
-#error \
-  "<algotradelib/analytics> needs a linear algebra backend. Configure the library with \
-ATL_USE_EIGEN=ON, or link algotradelib::algotradelib from a build that was configured \
-with it. Quote, order, and market-data headers do not require one, and neither does \
-<algotradelib/math>'s scalar."
-#else
 
 #include "math"
 
@@ -27,5 +15,3 @@ with it. Quote, order, and market-data headers do not require one, and neither d
 #include "src/analytics/resample.hpp"
 #include "src/analytics/series_buffer.hpp"
 #include "src/analytics/time_index.hpp"
-
-#endif

@@ -654,7 +654,6 @@ TEST_CASE("the log is bounded, so a long session cannot grow it without limit") 
   REQUIRE(context.log().lines().empty());
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("the runner caches bars as a contiguous series an indicator can read") {
   runner::DryRunner<HoldTen> dry(HoldTen{}, {}, 8);
   arrange(dry);
@@ -674,7 +673,6 @@ TEST_CASE("the runner caches bars as a contiguous series an indicator can read")
   // An instrument never seen has no series, rather than an empty one that looks like a gap.
   REQUIRE(dry.context().bars(InstrumentId{Country::KR, Venue::COMBINED, "000660"}) == nullptr);
 }
-#endif
 
 // ---------------------------------------------------------------------------
 // Transport indeterminacy: the most important behaviour here
@@ -1155,7 +1153,6 @@ TEST_CASE("a pass plans from the portfolio as an executor's cancellation left it
   }
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("a cached series stays where it is as more instruments and intervals are cached") {
   // `ctx.bars` hands out a pointer to the cache; the series behind it must not move when other instruments, or
   // another interval of the same one, are cached after it.
@@ -1186,7 +1183,6 @@ TEST_CASE("a cached series stays where it is as more instruments and intervals a
   REQUIRE(context.bars(InstrumentId{Country::KR, Venue::COMBINED, "N599"}) != nullptr);
   REQUIRE(context.bars(InstrumentId{Country::KR, Venue::COMBINED, "N600"}) == nullptr);
 }
-#endif
 
 TEST_CASE("a context moves without throwing") {
   // Moving a context into a runner's place (from a handler, or between runners) must not fail halfway; the bar
@@ -1200,7 +1196,6 @@ TEST_CASE("a context moves without throwing") {
   STATIC_REQUIRE((!maps_move_without_throwing || std::is_nothrow_move_constructible_v<Ctx>));
 }
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 strategy::BarEvent minute_bar(int minute) {
@@ -1362,7 +1357,6 @@ TEST_CASE("a runner keeping no bar history keeps refusing reads after its contex
   own = std::move(moved.context());
   CHECK(own.bars(samsung(), BarInterval::ONE_MINUTE) == nullptr);
 }
-#endif
 
 // --- Phase strategies: weights and flattens -------------------------------------------------------------
 //

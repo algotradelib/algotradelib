@@ -48,7 +48,6 @@ namespace strategy = algotradelib::strategy;
 namespace backtest = algotradelib::backtest;
 namespace math = algotradelib::math;
 
-#if defined(ATL_HAS_EIGEN)
 /**
  * @brief Returns a monetary figure, or why there is none.
  *
@@ -58,7 +57,6 @@ namespace math = algotradelib::math;
 std::string money_or_absent(const std::optional<algotradelib::Decimal64>& amount) {
   return amount ? amount->str() : std::string("(absent: see the caveats)");
 }
-#endif
 
 using algotradelib::BarInterval;
 using algotradelib::BarQuery;
@@ -182,7 +180,6 @@ private:
   }
 };
 
-#if defined(ATL_HAS_EIGEN)
 /** @brief Replays `history` through one strategy and prints the report. */
 template <typename Strategy>
 void replay_and_report(const char* title, Strategy instance, const FetchedHistory& history) {
@@ -245,7 +242,6 @@ void replay_and_report(const char* title, Strategy instance, const FetchedHistor
   }
   std::cout << "\n";
 }
-#endif
 
 /** @brief Reads history, then replays it. The session is finished with before the replay starts. */
 template <typename Session>
@@ -262,7 +258,6 @@ int backtest_with(Session& session, const std::string& symbol) {
     << history->bars_.bars_.size() << (history->bars_.adjusted_ ? "   adjusted" : "   UNADJUSTED") << "\n"
     << "the session is now finished with: nothing below reads it\n\n";
 
-#if defined(ATL_HAS_EIGEN)
   replay_and_report(
     "HoldsShares -- the benchmark every strategy is measured against", HoldsShares{Decimal64::parse("100")}, *history
   );
@@ -275,9 +270,6 @@ int backtest_with(Session& session, const std::string& symbol) {
     << "These are real prices and a simulated fill model. Every figure assumes the whole order was\n"
     << "available at the price shown, which no bar can tell us -- so treat a small edge here as\n"
     << "noise rather than as a result.\n";
-#else
-  std::cout << "The report needs a linear algebra backend; configure with -DATL_USE_EIGEN=ON.\n";
-#endif
   return 0;
 }
 

@@ -23,8 +23,6 @@ namespace backtest {
  * @file
  * @brief The backtest report: performance figures, costs, and every assumption and limitation of
  *   the run as a field (`ReportCaveats`).
- *
- * Needs a linear algebra backend (`ATL_USE_EIGEN=ON`); the engine itself does not.
  */
 
 /** @brief What a replay's figures assumed and did not account for. */

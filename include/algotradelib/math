@@ -3,8 +3,6 @@
 /**
  * @file
  * @brief Basic mathematics: the scalar type and the dense types (`Matrix`, `Vector`, `SeriesView`, `Index`).
- *
- * Neither needs a linear-algebra backend.
  */
 
 #include "src/math/scalar.hpp"

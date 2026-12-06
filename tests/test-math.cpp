@@ -1,5 +1,4 @@
 // The library's own dense owner and series view (math/matrix.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/reduce.hpp).
-// Neither needs a linear algebra backend, so this suite is built with and without Eigen.
 // More cases are in the lab suite; the first case reaches every line of matrix.hpp.
 
 #include <algotradelib/math>

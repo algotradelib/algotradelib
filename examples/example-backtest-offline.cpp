@@ -10,8 +10,7 @@
 // show what the costs were doing. Neither KIS nor Toss makes intraday history easy, but that is a
 // limitation of those adapters rather than of backtesting.
 //
-// The replays run in every build. Scoring them (`backtest::Report`) needs a linear algebra backend
-// (`ATL_USE_EIGEN=ON`); without one the program prints what each replay filled.
+// Each replay is then scored (`backtest::Report`), and its figures print with their caveats.
 //
 // Run it as:
 //
@@ -35,7 +34,6 @@ namespace strategy = algotradelib::strategy;
 namespace backtest = algotradelib::backtest;
 namespace math = algotradelib::math;
 
-#if defined(ATL_HAS_EIGEN)
 /**
  * @brief Returns a monetary figure, or why there is none.
  *
@@ -45,7 +43,6 @@ namespace math = algotradelib::math;
 std::string money_or_absent(const std::optional<algotradelib::Decimal64>& amount) {
   return amount ? amount->str() : std::string("(absent: see the caveats)");
 }
-#endif
 
 using algotradelib::Bar;
 using algotradelib::BarInterval;
@@ -104,13 +101,8 @@ struct MyStrategy {
       return;
     }
 
-    // Kept in `Decimal64` rather than converted to `math::Scalar`, for two reasons worth knowing
-    // before you write the real thing.
-    //
-    // The first is that this strategy then needs no linear-algebra backend, so it compiles and runs in
-    // a build configured with `ATL_USE_EIGEN=OFF`.
-    //
-    // The second is the comparison itself. Rather than divide the sum to get a mean -- which is the
+    // Kept in `Decimal64` rather than converted to `math::Scalar`, for the comparison, which is worth
+    // knowing before you write the real thing. Rather than divide the sum to get a mean -- which is the
     // one operation on an exact decimal that has to choose a scale and therefore round -- multiply
     // the other side. `close * n < sum` is the same question as `close < sum / n`, and it is exact.
     // Every arithmetic function returns `std::optional` because it checks for overflow, so a
@@ -229,7 +221,6 @@ backtest::Backtester<Strategy> replay(
   return engine;
 }
 
-#if defined(ATL_HAS_EIGEN)
 /** @brief Prints a scalar as a percentage, or a dash where the figure does not exist. */
 std::string percent(math::Scalar value) {
   if (!math::observed(value)) {
@@ -306,7 +297,6 @@ void print(const std::string& title, const backtest::Report& report) {
   }
   std::cout << "\n";
 }
-#endif
 
 } // namespace
 
@@ -323,7 +313,6 @@ int main() {
   const auto minutes = replay(MyStrategy{}, BarInterval::ONE_MINUTE);
   const auto costless = replay(MyStrategy{}, BarInterval::ONE_DAY, backtest::NextBarFillModel{});
 
-#if defined(ATL_HAS_EIGEN)
   const auto daily_periods = backtest::periods_per_year(BarInterval::ONE_DAY, strategy::SessionWindow::krx(), 245.0);
   const auto minute_periods =
     backtest::periods_per_year(BarInterval::ONE_MINUTE, strategy::SessionWindow::krx(), 245.0);
@@ -358,19 +347,6 @@ int main() {
     << "Read the caveats, not only the figures. A backtest is the easiest place to produce a\n"
     << "confident wrong number, and the ones above assume every fill was available in full at\n"
     << "the price shown, which no bar can actually tell us.\n";
-#else
-  const auto filled = [](const char* title, const auto& engine) {
-    std::cout
-      << title << ": replayed " << engine.result().bars_ << " bars and filled " << engine.result().executions_.size()
-      << " orders\n";
-  };
-  filled("MyStrategy(5), daily", daily);
-  filled("MyStrategy(5), minute bars", minutes);
-  filled("MyStrategy(5), daily, at zero cost", costless);
-  std::cout
-    << "\nScoring those fills needs a linear algebra backend and this build has none.\n"
-    << "Configure with -DATL_USE_EIGEN=ON for the report and its caveats.\n";
-#endif
 
   return 0;
 }

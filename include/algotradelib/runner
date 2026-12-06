@@ -11,8 +11,7 @@
  * because the package exports one target for every consumer. `SessionSource`, which fetches from a
  * broker, is in `<algotradelib/live>`.
  *
- * With a linear-algebra backend it also includes `<algotradelib/analytics>`, for the cached bar
- * series; without one the context has no series accessors.
+ * It also includes `<algotradelib/analytics>`, for the cached bar series.
  */
 
 #include "src/runner/clock.hpp"

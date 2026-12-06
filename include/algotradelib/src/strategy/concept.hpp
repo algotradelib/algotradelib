@@ -44,8 +44,8 @@ namespace strategy {
  * interval with every instrument's bar for it, after all of them are cached. A strategy declares one of
  * the two; declaring both does not compile, so neither runs in silence beside the other.
  *
- * With a linear algebra backend, a runner keeps each instrument's trailing bars for `ctx.bars()`. A
- * strategy that never calls it, from any handler or anything a handler calls, may declare
+ * A runner keeps each instrument's trailing bars for `ctx.bars()`. A strategy that never calls it, from any
+ * handler or anything a handler calls, may declare
  * `static constexpr bool reads_bar_history = false;`: its runners, live and replay, then keep none, and
  * `ctx.bars()` throws `std::logic_error`. Bars are still delivered, warm-up included, and a bar not later than
  * its series' last is still refused. A derived strategy inherits the declaration; one that reads the history
@@ -616,8 +616,8 @@ struct ProbeBroker {
  * handler, then read `submitted()`, `targets()`, `canceled()` and `log().lines()`.
  * `ATL_ASSERT_STRATEGY(S, MinimalContext)` compiles a strategy's handlers against it.
  *
- * It has no series accessors (`bars`, `frame`, `panel`), so it needs no linear algebra backend;
- * a strategy that reads series is checked by the runner it is bound to.
+ * It has no series accessors (`bars`, `frame`, `panel`); a strategy that reads series is checked by the runner
+ * it is bound to.
  *
  * @tparam CapsType The broker capabilities the strategy sees as `Ctx::caps`; see `NoCaps` and
  *   `AllCaps`.

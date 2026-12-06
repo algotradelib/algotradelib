@@ -3878,12 +3878,10 @@ TEST_CASE("a bar arriving after its period was delivered is cached and not deliv
   CHECK(rig.source.bars_not_delivered() == 1);
   REQUIRE(rig.live_runner.context().last_price(hynix()));
   CHECK(*rig.live_runner.context().last_price(hynix()) == Decimal64::parse("99999"));
-#if defined(ATL_HAS_EIGEN)
   // Its own series is complete all the same.
   const auto* series = rig.live_runner.context().bars(hynix(), BarInterval::ONE_DAY);
   REQUIRE(series != nullptr);
   CHECK(series->size() == 6);
-#endif
 
   // Read again: counted once, cached once.
   rig.loop.run(rig.stop, 1);
@@ -3948,9 +3946,7 @@ TEST_CASE("a live strategy reading no bar history gets the same warm-up and send
   CHECK(dropped_slices.source.bars_fed_as_warmup() == kept_slices.source.bars_fed_as_warmup());
   CHECK(dropped_slices.source.bars_not_delivered() == 1);
   CHECK(dropped_slices.source.bars_not_delivered() == kept_slices.source.bars_not_delivered());
-#if defined(ATL_HAS_EIGEN)
   CHECK_THROWS_AS(dropped_slices.live_runner.context().bars(hynix(), BarInterval::ONE_DAY), std::logic_error);
-#endif
 }
 
 namespace {
@@ -3976,7 +3972,6 @@ BarSeries no_bars() {
 
 } // namespace
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("a bar poll for on_bars that throws stops the source instead of losing a bar", "[warmup]") {
   // Hynix's bar is already cached, so recording it again throws after Samsung's bar of the same period
   // was recorded. Carrying that half-recorded period into a later poll would have to reconcile it with
@@ -3994,7 +3989,6 @@ TEST_CASE("a bar poll for on_bars that throws stops the source instead of losing
   CHECK(rig.live_runner.strategy().seen_.empty());
   CHECK(rig.session.placed().empty());
 }
-#endif
 
 TEST_CASE("an on_bars handler that throws stops the source and nothing is delivered twice", "[warmup]") {
   WarmupRig<ThrowsOnFirstSlice> rig({samsung(), hynix()});
@@ -4018,11 +4012,9 @@ TEST_CASE("a bar fed as history changes the strategy and no counter or reservati
   CHECK(dry.placements_at_broker() == 0);
   CHECK(dry.targets_retained() == 0);
   CHECK(dry.context().portfolio().working_.empty());
-#if defined(ATL_HAS_EIGEN)
   const auto* series = dry.context().bars(samsung(), BarInterval::ONE_DAY);
   REQUIRE(series != nullptr);
   CHECK(series->size() == 5);
-#endif
   // And the next ordinary bar sends as usual.
   CHECK(dry.feed(bar_at(5, "70000")).would_place_.size() == 1);
 }

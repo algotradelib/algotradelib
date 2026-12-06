@@ -366,8 +366,8 @@ public:
    * @brief Constructs a runner.
    * @param strategy The strategy.
    * @param limits The risk limits.
-   * @param series_capacity How many trailing bars each cached series keeps; must be positive with a
-   *   linear algebra backend, or the first bar fed throws `std::invalid_argument`.
+   * @param series_capacity How many trailing bars each cached series keeps; must be positive, or the first
+   *   bar fed throws `std::invalid_argument`.
    *   Unused when `records_bar_history` is `false`.
    * @param executor Where instructions are sent.
    * @throws std::invalid_argument With `RiskLimits::run_budget_` set, if the budget is not positive,
@@ -382,11 +382,9 @@ public:
     guard_(std::move(limits)),
     context_(series_capacity),
     executor_(std::move(executor)) {
-#if defined(ATL_HAS_EIGEN)
     if constexpr (!records_bar_history) {
       context_detail::PortfolioAccess::stop_bar_history(context_);
     }
-#endif
     if (guard_.limits().run_budget_) {
       open_run();
     }
@@ -1980,8 +1978,7 @@ public:
    *
    * @param event The bar.
    * @return The pass's report.
-   * @throws std::invalid_argument (with a linear algebra backend) if the bar is not later than the
-   *   cached series' newest bar.
+   * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.
    */
   Report feed(const strategy::BarEvent& event) {
     const auto batch = begin_batch();
@@ -2040,8 +2037,7 @@ public:
    * strategy::BarSlice&)`. Call `start` before the first feed.
    *
    * @param event The bar.
-   * @throws std::invalid_argument (with a linear algebra backend) if the bar is not later than the
-   *   cached series' newest bar.
+   * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.
    */
   void feed_warmup(const strategy::BarEvent& event) {
     record_bar(event);
@@ -2052,15 +2048,14 @@ public:
   }
 
   /**
-   * @brief Prepares one bar for a slice: caches it (with a linear algebra backend) and sets the last price
-   *   and the clock to the bar's period end, without calling a handler or settling.
+   * @brief Prepares one bar for a slice: caches it and sets the last price and the clock to the bar's period
+   *   end, without calling a handler or settling.
    *
    * For a strategy declaring `on_bars`, a source records every bar of a period, then delivers the period
    * with `feed(const strategy::BarSlice&)`. Call `start` before the first `record`.
    *
    * @param event The bar.
-   * @throws std::invalid_argument (with a linear algebra backend) if the bar is not later than the
-   *   cached series' newest bar.
+   * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.
    */
   void record(const strategy::BarEvent& event) {
     record_bar(event);
@@ -2072,12 +2067,11 @@ public:
    * @brief Caches one bar without moving the last price or the clock, and without calling a handler.
    *
    * For a bar that arrives after its period was already delivered: its own series stays complete, while
-   * a newer price or a later clock is not overwritten by an older bar. Does nothing without a linear
-   * algebra backend; with no bar history kept (`records_bar_history`), only checks the bar's order.
+   * a newer price or a later clock is not overwritten by an older bar. With no bar history kept
+   * (`records_bar_history`), only checks the bar's order.
    *
    * @param event The bar.
-   * @throws std::invalid_argument (with a linear algebra backend) if the bar is not later than the
-   *   cached series' newest bar.
+   * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.
    */
   void record_history_only(const strategy::BarEvent& event) {
     record_bar(event);
@@ -2248,16 +2242,12 @@ private:
 
   // Caches a bar in its series, or with no bar history kept, refuses it unless later than its series' last.
   void record_bar(const strategy::BarEvent& event) {
-#if defined(ATL_HAS_EIGEN)
     if constexpr (records_bar_history) {
       context_.record_bar(event);
     } else {
       using Access = context_detail::PortfolioAccess;
       Access::advance_bar_time(Access::bar_time_for(context_, event), event);
     }
-#else
-    static_cast<void>(event);
-#endif
   }
 
   // Drains the queue and turns it into a report.

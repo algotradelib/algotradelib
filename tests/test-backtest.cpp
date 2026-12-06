@@ -763,9 +763,6 @@ Clock::time_point session_minute(int minute) {
 
 } // namespace
 
-#if defined(ATL_HAS_EIGEN)
-#endif
-
 /** An open-stamped bar of `interval` at `at`, which is how every shipped adapter stamps one. */
 strategy::BarEvent open_stamped(Clock::time_point at, BarInterval interval, const char* open, const char* close) {
   Bar bar;
@@ -793,7 +790,6 @@ TEST_CASE("an open-stamped week whose successor starts exactly a week later is c
   CHECK(engine.result().unchecked_fill_causality_ == 0);
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("the report says it cannot know which book the bars came from") {
   // A KRX-listed equity trades on two venues and KIS can report either or the consolidated tape over
   // both. Nothing in a bar carries that provenance and `summarize` is handed neither the config nor
@@ -801,7 +797,6 @@ TEST_CASE("the report says it cannot know which book the bars came from") {
   // claim this code cannot support, and a wrong one would hide the very mismatch it exists to show.
   STATIC_REQUIRE(backtest::ReportCaveats::bar_tape_unverified);
 }
-#endif
 
 TEST_CASE("an order is never filled from the bar that produced it") {
   // **The defect a backtester exists to prevent.** The strategy submits on the first bar, whose close
@@ -901,14 +896,12 @@ TEST_CASE("a replay that fills a buy its cash cannot pay for says it borrowed", 
   CHECK(result.lowest_cash_->amount_ == Decimal64::parse("-200000"));
   CHECK(result.lowest_cash_at_ == result.executions_[0].fill_.at_);
 
-#if defined(ATL_HAS_EIGEN)
   const auto report = backtest::summarize(result, engine.fills());
   CHECK(report.caveats_.overdrawn_bars_ == 1);
   CHECK(report.caveats_.first_overdrawn_ == result.first_overdrawn_);
   CHECK(report.caveats_.lowest_cash_at_ == result.lowest_cash_at_);
   REQUIRE(report.caveats_.lowest_cash_.has_value());
   CHECK(report.caveats_.lowest_cash_->amount_ == Decimal64::parse("-200000"));
-#endif
 }
 
 TEST_CASE("a replay whose cash covers its buys reports no borrowing", "[overdraft]") {
@@ -939,7 +932,6 @@ TEST_CASE("the buying-power check still lets a gap up overdraw", "[overdraft]") 
   CHECK(engine.result().overdrawn_bars_ == 1);
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("no return is measured from equity at or below zero, and the ratios are undefined") {
   // Buying power is not enforced by default, so a replay can owe more than it holds. From a negative
   // total the ratio's sign reverses: the fall from -100,000 to -200,000 read as +100%.
@@ -1005,13 +997,10 @@ TEST_CASE("equity that reaches zero only at the last point leaves every return d
   CHECK(math::observed(report.sharpe_));
   CHECK(math::observed(report.sortino_));
 }
-#endif
 
 // ---------------------------------------------------------------------------
 // The report, and the caveats that travel with the figures
 // ---------------------------------------------------------------------------
-
-#if defined(ATL_HAS_EIGEN)
 
 TEST_CASE("an annualized figure is unobserved unless a period count was supplied") {
   // The reason analytics::annualize_ratio takes the count rather than assuming: 245 for daily bars and
@@ -1037,15 +1026,12 @@ TEST_CASE("an annualized figure is unobserved unless a period count was supplied
   }
 }
 
-#endif
-
 // ---------------------------------------------------------------------------
 // A price path, and a flatten composed with a signal
 // ---------------------------------------------------------------------------
 
 namespace {
 
-#if defined(ATL_HAS_EIGEN)
 /** A price path that rises, stalls, falls and recovers, so a trend strategy has both sides. */
 const std::vector<int>& path() {
   static const std::vector<int> closes = {
@@ -1092,8 +1078,6 @@ const std::vector<int>& path() {
   };
   return closes;
 }
-
-#endif
 
 /** Holds `quantity_` of `instrument_`, restating the target on every bar of it. */
 struct HoldsQuantity {
@@ -1204,13 +1188,11 @@ TEST_CASE("a stated tax is charged on a sale only, and leaves the account", "[se
   // Bought and sold at the same price with no commission: the tax is all the account lost.
   CHECK(engine.ledger().cash_in(Currency{"KRW"}) == std::optional<Decimal64>(Decimal64::parse("99998600")));
 
-#if defined(ATL_HAS_EIGEN)
   const auto report = backtest::summarize(engine.result(), engine.fills());
   REQUIRE(report.tax_paid_.has_value());
   CHECK(*report.tax_paid_ == Decimal64::parse("1400"));
   REQUIRE(report.caveats_.sell_tax_.has_value());
   CHECK(report.caveats_.sell_tax_->rate_ == Decimal64::parse("0.002"));
-#endif
 }
 
 TEST_CASE("no stated tax charges none and reports no figure", "[sell-tax]") {
@@ -1222,11 +1204,9 @@ TEST_CASE("no stated tax charges none and reports no figure", "[sell-tax]") {
   REQUIRE(engine.result().executions_.size() == 2);
   CHECK(engine.result().executions_[1].tax_ == Decimal64::parse("0"));
   CHECK(engine.ledger().cash_in(Currency{"KRW"}) == std::optional<Decimal64>(Decimal64::parse("100000000")));
-#if defined(ATL_HAS_EIGEN)
   const auto report = backtest::summarize(engine.result(), engine.fills());
   CHECK_FALSE(report.tax_paid_.has_value());
   CHECK_FALSE(report.caveats_.sell_tax_.has_value());
-#endif
 }
 
 namespace {
@@ -1533,7 +1513,6 @@ TEST_CASE("the next-open preset removes a market-price rule", "[market-price]") 
   CHECK(decides_everywhere(model) == decides_everywhere(backtest::NextBarFillModel{}));
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("a stated tax with nothing executed reports no tax figure", "[sell-tax]") {
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), taxed(Country::KR));
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
@@ -1543,7 +1522,6 @@ TEST_CASE("a stated tax with nothing executed reports no tax figure", "[sell-tax
   CHECK_FALSE(report.tax_paid_.has_value());
   CHECK(report.caveats_.sell_tax_.has_value());
 }
-#endif
 
 TEST_CASE("a rate whose window could not be read is refused as unknown, not as missing") {
   CommissionSchedule schedule;
@@ -1698,7 +1676,6 @@ struct RestsOneLimit {
 
 } // namespace
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("a DAY order on daily bars lasts one session, not until it fills") {
   // Decided at the 10th's close, the limit trades in the 11th's session and
   // expires at its close, before the strategy is shown the 11th's bar -- as a broker expires it. It
@@ -1718,7 +1695,6 @@ TEST_CASE("a DAY order on daily bars lasts one session, not until it fills") {
   REQUIRE(engine.result().expired_day_orders_ == 1);
   REQUIRE(backtest::summarize(engine.result(), engine.fills()).caveats_.expired_day_orders_ == 1);
 }
-#endif
 
 namespace {
 
@@ -2057,7 +2033,6 @@ CommissionRate venue_rate(
 
 } // namespace
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("one replay spanning a rate change charges each rate on its own dates") {
   // Deliberately one replay with one policy. Constructing two frozen models at two dates already
   // worked before per-execution rate selection, so a test doing that would prove nothing.
@@ -2092,7 +2067,6 @@ TEST_CASE("one replay spanning a rate change charges each rate on its own dates"
   // 1,400 on the buy and 700 on the sale.
   CHECK(report.commission_paid_ == std::optional<Decimal64>(Decimal64::parse("2100")));
 }
-#endif
 
 TEST_CASE("next-close fills a close-stamped daily bar and a minute bar at their closes", "[market-price]") {
   const auto model = backtest::NextBarFillModel{}.with_market_price(backtest::MarketPrice::NEXT_CLOSE);
@@ -2285,7 +2259,6 @@ TEST_CASE("a halted replay consumes no quote either") {
   CHECK(engine.strategy().quotes_seen_ == handled_before);
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("a mark that will not fit halts the replay before the strategy decides on it") {
   // The strategy buys two shares on every bar. The third bar opens at an ordinary price, so the two
   // orders from the second fill at it; its close cannot value the lot, so the book cannot be marked.
@@ -2337,7 +2310,6 @@ TEST_CASE("a mark that will not fit halts the replay before the strategy decides
     CHECK(report.halted_->broker_code_ == "mark_not_representable");
   }
 }
-#endif
 
 /** Records the book it decides on each bar; buys two on the first bar and one at a limit on the fourth. */
 struct ReadsTheBookEachBar {
@@ -2457,7 +2429,6 @@ TEST_CASE("a fill the ledger cannot record halts the replay rather than disappea
   CHECK(engine.result().bars_ < 4);
 }
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 /** An American listing, so a replay can span two currencies. */
@@ -2472,7 +2443,6 @@ Instrument apple_reference() {
 }
 
 } // namespace
-#endif
 
 TEST_CASE("a dated rate for another market's calendar is refused, not charged a day early") {
   // A replay derives one local date from its single `SessionWindow`, so a US
@@ -2553,7 +2523,6 @@ TEST_CASE("a costing refusal names the unreadable window, and the foreign guard 
   CHECK(not_local.error().broker_code_ == "commission_date_not_market_local");
 }
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("an unsummable cost total is reported through a real replay, not only a built result") {
   // The route rather than the arithmetic: the previous case builds a `ReplayResult` directly, and
   // this one reaches `summarize` the way a replay does -- through the fill model,
@@ -2636,7 +2605,6 @@ TEST_CASE("a replay whose every trade is outside its curve reports no figures an
   CHECK(at_home.caveats_.other_currency_executions_ == 0);
   CHECK(at_home.total_return_ > 0);
 }
-#endif
 
 namespace {
 
@@ -3282,11 +3250,9 @@ struct RecordsSlices {
     seen.working_ = ctx.portfolio().working_.size();
     for (const auto& event : slice.bars_) {
       seen.symbols_.push_back(event.instrument_.symbol_);
-#if defined(ATL_HAS_EIGEN)
       const auto* series = ctx.bars(event.instrument_, slice.interval_);
       seen.cached_to_its_bar_ =
         seen.cached_to_its_bar_ && series != nullptr && series->newest_instant() == event.bar_.timestamp_;
-#endif
     }
     if (buy_ && seen_.size() == buy_on_) {
       ctx.submit(
@@ -3519,9 +3485,6 @@ TEST_CASE("an all-nominal monthly slice's order fills in the next month and not 
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
   CHECK(engine.strategy().fill_prices_[0] == Decimal64::parse("120"));
 }
-
-#if defined(ATL_HAS_EIGEN)
-#endif
 
 TEST_CASE("a replay models limit and market orders under every condition and stops only as day orders") {
   const auto order = [](OrderType type, TimeInForce condition, bool priced, bool triggered) {
@@ -4592,7 +4555,6 @@ struct Idles {
 
 } // namespace
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 /**
@@ -4638,9 +4600,7 @@ TEST_CASE("a replay keeps pricing and caching bars after a context is moved into
   CHECK(seen.series_sizes_ == std::vector<std::size_t>{1, 2, 1, 2, 3});
   CHECK(seen.prices_ == std::vector<std::string>{"70000", "70100", "70200", "70300", "70400"});
 }
-#endif
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 /** Reads no history; on its second period moves a fresh context into its own, then reads the history. */
@@ -4671,8 +4631,6 @@ TEST_CASE("a replay keeping no bar history refuses a read after a context is mov
   CHECK_THROWS_AS(feed_all(), std::logic_error);
   CHECK(engine.strategy().periods_ == 2);
 }
-
-#endif
 
 namespace {
 
@@ -4967,14 +4925,10 @@ TEST_CASE("records of any frequency are ordered with the bars by when they becam
   }
 }
 
-#if defined(ATL_HAS_EIGEN)
-#endif
-
 // ---------------------------------------------------------------------------
 // Evaluation: the measure input, history before a replay, folds, chained results
 // ---------------------------------------------------------------------------
 
-#if defined(ATL_HAS_EIGEN)
 TEST_CASE("the measure input holds the report and the curve's levels and returns") {
   // Equity goes below zero, so later returns are missing and the ratios undefined, as in the report.
   auto config = replay_config();
@@ -5015,7 +4969,6 @@ TEST_CASE("the measure input holds the report and the curve's levels and returns
   CHECK_FALSE(math::observed(empty.periods_per_year_));
   CHECK_FALSE(math::observed(empty.report_.sharpe_));
 }
-#endif
 
 namespace {
 
@@ -5236,7 +5189,6 @@ TEST_CASE("finish_history delivers the last history period and ends history") {
   CHECK(implicit.strategy().closes_ == 2);
 }
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 /** A result whose curve has one point per day from `first_day`, at the given equities. */
@@ -5360,9 +5312,7 @@ TEST_CASE("chained test replays compound their returns and keep each boundary wi
     CHECK_THROWS_AS(backtest::chain_results(folds), std::invalid_argument);
   }
 }
-#endif
 
-#if defined(ATL_HAS_EIGEN)
 namespace {
 
 /**
@@ -5446,7 +5396,6 @@ TEST_CASE("two replays on two threads over shared bars match a replay on one") {
     }
   }
 }
-#endif
 
 TEST_CASE("a bootstrap path's closes go to the nearest grid price from the unrounded level") {
   const auto d = [](const char* text) {
