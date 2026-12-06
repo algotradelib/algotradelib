@@ -169,9 +169,7 @@ Indicators belong to the strategy that uses them: moving averages, z-scores and 
 replication repositories and in atls's built-ins, and a strategy written against this library keeps
 its own window (`example-backtest-offline`, `example-strategy-dryrun`).
 
-Fitting is one Eigen call over a map of the values, `x.colPivHouseholderQr().solve(y)`, where `y` may be a matrix of targets and the result a matrix of coefficients.
-A sample covariance of a complete observation matrix is two lines.
-Both are shown in "Linear algebra with Eigen" below.
+Fitting and a sample covariance are a few calls over a map of the values (see "Linear algebra" below).
 
 What a library function would add on top of those is not arithmetic but *choices*: which
 predictors, over what estimation window, how a target aligns to lagged features, whether an
@@ -183,25 +181,16 @@ defer what requires choosing. `sortino` ships with its divisor documented rather
 "Covariance of series with gaps" has no canonical answer, so it waits for a consumer that can say
 what it needs.
 
-### Linear algebra with Eigen
+### Linear algebra
 
-`math::Matrix`, `Vector` and `SeriesView` (`math/matrix.hpp`) hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
-
-- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` copies them.
-- Read a series as `view[i]`.
-- View a contiguous Eigen vector as `math::SeriesView(v.data(), v.size())` to pass it to `sharpe`, `sortino`, `max_drawdown` or `SeriesBuffer::push`; evaluate an expression into a named vector first, and keep the vector alive while the view is used.
-- For linear algebra, map the buffer with the layout spelled out and keep results in owning Eigen types; the program includes Eigen itself:
+`math::Matrix`, `Vector` and `SeriesView` hold and index values only; for linear algebra, map them in your library, with Armadillo copying from a const pointer (to borrow without a copy, pass a non-const pointer to a matrix you own with `copy_aux_mem = false, strict = true`):
 
 ```cpp
-using ColMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-const auto& values = panel.values();
-const Eigen::Map<const ColMajor> x(values.data(), values.rows(), values.cols());
-const Eigen::MatrixXd beta = x.colPivHouseholderQr().solve(y);
-const Eigen::MatrixXd centered = x.rowwise() - x.colwise().mean();
-const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_cast<double>(x.rows() - 1);
+// Eigen: a view of m's values
+Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>> x(m.data(), m.rows(), m.cols());
+// Armadillo: a copy of them
+const arma::mat y(m.data(), m.rows(), m.cols());
 ```
-
-`Eigen::ColMajor` keeps a project's `EIGEN_DEFAULT_TO_ROW_MAJOR` from changing the map.
 
 ## Where the numbers live
 
