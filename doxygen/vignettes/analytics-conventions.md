@@ -183,6 +183,32 @@ defer what requires choosing. `sortino` ships with its divisor documented rather
 "Covariance of series with gaps" has no canonical answer, so it waits for a consumer that can say
 what it needs.
 
+### Moving from the Eigen types
+
+`math::Matrix`, `Vector` and `SeriesView` were Eigen types; they are now the library's own (`math/dense.hpp`), and `<algotradelib/math>` no longer includes `<Eigen/Dense>`.
+
+- Removed: `math::MatrixView`, `math::MutableSeriesView`, `math::Observed`, `math::observed_parts`, and the headers `math/eigen.hpp` and `math/matrix.hpp`.
+- The types hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
+- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` is now a deep copy, where it was a view.
+- Read a series as `view[i]`; `view(i)` is gone.
+- Write an owned column through the owner (`m(r, c) = x`, `v[i] = x`) or through a mutable map of a matrix you own: `Eigen::Map<Eigen::VectorXd> column(m.data() + c * m.rows(), m.rows());`.
+- Instead of `observed_parts`, skip gaps in your own loop with `math::observed(x)`, or build the two parts in Eigen over a map of the view: `values = (x.array() == x.array()).select(x, 0.0)` and `present = (x.array() == x.array()).cast<double>()`, both into owning `Eigen::VectorXd`s.
+- Where an Eigen expression or a strided vector was passed to a function taking a `SeriesView` (`sharpe`, `sortino`, `max_drawdown`, `SeriesBuffer::push`), evaluate it first into a named contiguous vector and view that: `const Eigen::VectorXd r = a - b; analytics::sharpe(math::SeriesView(r.data(), r.size()));`.
+  The vector must outlive the view.
+- For linear algebra, map the buffer with the layout spelled out and keep results in owning Eigen types; the program includes Eigen itself:
+
+```cpp
+using ColMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
+const auto& values = panel.values();
+const Eigen::Map<const ColMajor> x(values.data(), values.rows(), values.cols());
+const Eigen::VectorXd beta = x.colPivHouseholderQr().solve(y);
+const Eigen::MatrixXd centered = x.rowwise() - x.colwise().mean();
+const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_cast<double>(x.rows() - 1);
+```
+
+`Eigen::ColMajor` keeps a project's `EIGEN_DEFAULT_TO_ROW_MAJOR` from changing the map.
+Code compiled against the Eigen types must be rebuilt.
+
 ## Where the numbers live
 
 | Type | Holds | Storage |
@@ -214,32 +240,6 @@ different indicator, and the difference does not announce itself. A live strateg
 instead: seeded with the first observed close, skipping a bar whose close is unobserved, and updated
 on every later observed close as `level = level + alpha * (close - level)`, in that order. The same
 update over a frame then gives the same numbers, bit for bit.
-
-### Moving from the Eigen types
-
-`math::Matrix`, `Vector` and `SeriesView` were Eigen types; they are now the library's own (`math/dense.hpp`), and `<algotradelib/math>` no longer includes `<Eigen/Dense>`.
-
-- Removed: `math::MatrixView`, `math::MutableSeriesView`, `math::Observed`, `math::observed_parts`, and the headers `math/eigen.hpp` and `math/matrix.hpp`.
-- The types hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
-- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` is now a deep copy, where it was a view.
-- Read a series as `view[i]`; `view(i)` is gone.
-- Write an owned column through the owner (`m(r, c) = x`, `v[i] = x`) or through a mutable map of a matrix you own: `Eigen::Map<Eigen::VectorXd> column(m.data() + c * m.rows(), m.rows());`.
-- Instead of `observed_parts`, skip gaps in your own loop with `math::observed(x)`, or build the two parts in Eigen over a map of the view: `values = (x.array() == x.array()).select(x, 0.0)` and `present = (x.array() == x.array()).cast<double>()`, both into owning `Eigen::VectorXd`s.
-- Where an Eigen expression or a strided vector was passed to a function taking a `SeriesView` (`sharpe`, `sortino`, `max_drawdown`, `SeriesBuffer::push`), evaluate it first into a named contiguous vector and view that: `const Eigen::VectorXd r = a - b; analytics::sharpe(math::SeriesView(r.data(), r.size()));`.
-  The vector must outlive the view.
-- For linear algebra, map the buffer with the layout spelled out and keep results in owning Eigen types; the program includes Eigen itself:
-
-```cpp
-using ColMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-const auto& values = panel.values();
-const Eigen::Map<const ColMajor> x(values.data(), values.rows(), values.cols());
-const Eigen::VectorXd beta = x.colPivHouseholderQr().solve(y);
-const Eigen::MatrixXd centered = x.rowwise() - x.colwise().mean();
-const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_cast<double>(x.rows() - 1);
-```
-
-`Eigen::ColMajor` keeps a project's `EIGEN_DEFAULT_TO_ROW_MAJOR` from changing the map.
-Code compiled against the Eigen types must be rebuilt.
 
 ## What is single-owner, and where parallelism goes
 
