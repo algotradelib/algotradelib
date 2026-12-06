@@ -252,8 +252,10 @@ namespace scope.
 
 `on_bar` receives one bar at a time, so a strategy deciding on several instruments together — a pair's
 hedge ratio, a ranking across a universe — has to hold each bar until the others of the same period
-arrive. Declare `on_bars` instead and the runner does that: it calls it **once per period end** with a
-`BarSlice` holding every instrument's bar for that period, after all of them are cached.
+arrive.
+Declare `on_bars` instead and the runner does that: it calls it **once per period end** with a
+`BarSlice` holding every instrument's bar for that period, after all of them are fed.
+With bar history kept, `ctx.bars()` then ends at that period for each of them.
 
 ```cpp
 struct PairSpread {
@@ -336,7 +338,8 @@ a request:
   the runner has not loaded it, not that there is no grid.
 - `ctx.last_price(id)`, `ctx.now()`, `ctx.phase()`, `ctx.calendar()`.
 - `ctx.bars(id, interval)` — a contiguous trailing series.
-  Returns `nullptr` when nothing is cached.
+  Returns `nullptr` when that series has no bars yet.
+  A strategy declaring `reads_bar_history = false` keeps none: its bars are still delivered, and `ctx.bars()` throws `std::logic_error`.
 - `ctx.log().note(text)` — one plain line, kept in memory (the oldest dropped past 4,096); it performs no I/O.
 
 Writes are queued and drained by the runner after the handler returns, which is what keeps order

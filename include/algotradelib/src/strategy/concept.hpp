@@ -38,11 +38,12 @@ namespace strategy {
  * };
  * ```
  *
- * `on_bar` receives one bar at a time. A strategy that decides on several instruments together (a pair's
- * hedge ratio, a ranking across a universe) declares instead
- * `template <class Ctx> void on_bars(Ctx& ctx, const BarSlice& slice);`, called once per period end and
- * interval with every instrument's bar for it, after all of them are cached. A strategy declares one of
- * the two; declaring both does not compile, so neither runs in silence beside the other.
+ * `on_bar` receives one bar at a time.
+ * A strategy that decides on several instruments together (a pair's hedge ratio, a ranking across a
+ * universe) declares instead `template <class Ctx> void on_bars(Ctx& ctx, const BarSlice& slice);`,
+ * called once per period end and interval with every instrument's bar for it, after all of them are fed.
+ * A strategy declares one of the two; declaring both does not compile, so neither runs in silence beside
+ * the other.
  *
  * A runner keeps each instrument's trailing bars for `ctx.bars()`.
  * A strategy that never calls it, from any handler or anything a handler calls, may declare

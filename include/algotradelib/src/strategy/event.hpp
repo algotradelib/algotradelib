@@ -649,8 +649,10 @@ private:
  * @brief Every instrument's bar of one interval for one period end, delivered to `on_bars`.
  *
  * A runner calls `on_bars` once per period end and interval, after every bar of that period has been
- * fed: cached (so `ctx.bars(id, interval_)` ends at `period_end_` for each instrument here), priced and
- * clocked.
+ * fed, priced and clocked.
+ * With bar history kept, `ctx.bars(id, interval_)` then ends at `period_end_` for each instrument here.
+ * A strategy declaring `reads_bar_history = false` still receives its slice; its runner only checks each
+ * bar's order, and `ctx.bars()` throws `std::logic_error`.
  * An instrument with no bar for the period is absent; there is no deadline and no placeholder.
  * Several intervals ending at the same instant give one slice each.
  *

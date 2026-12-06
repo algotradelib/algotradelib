@@ -2081,8 +2081,9 @@ public:
    * @brief Delivers one period's bars to `on_bars` and settles what the strategy asked for.
    *
    * Every bar in the slice must have been passed to `record` first; nothing here caches, prices or
-   * clocks. `on_bars` then sees `ctx.bars(id, slice.interval_)` end at the slice's period for every
-   * instrument in it.
+   * clocks.
+   * With bar history kept, `on_bars` then sees `ctx.bars(id, slice.interval_)` end at the slice's period
+   * for every instrument in it.
    *
    * @param slice The period's bars.
    * @return The pass's report.
