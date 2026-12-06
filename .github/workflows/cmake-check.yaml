@@ -74,7 +74,6 @@ jobs:
         run: echo "OPENSSL_ROOT_DIR=C:/Program Files/OpenSSL;C:/Program Files/OpenSSL/lib/VC/x64/MD" >> "$GITHUB_ENV"
 
       # Add later:
-      #  - ATL_USE_EIGEN
       #  - CMAKE_CXX_FLAGS
       - uses: threeal/cmake-action@v2.1.0
         with:

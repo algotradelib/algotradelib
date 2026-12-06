@@ -6,8 +6,6 @@
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/json.hpp>
 
-#include <Eigen/Core>
-
 #include <cmath>
 #include <iostream>
 
@@ -28,12 +26,7 @@ int main() {
   returns[2] = 0.03;
   const auto sharpe = algotradelib::analytics::sharpe(returns);
 
-  // Eigen, which the package still carries, over the same values.
-  using Column = Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor>;
-  const Eigen::Map<const Column> mapped(returns.data(), returns.size());
-
-  const bool ok =
-    value.at("ok").as_int64() == 1 && std::abs(sharpe - 2.0) < 1e-12 && std::abs(mapped.sum() - 0.06) < 1e-12;
+  const bool ok = value.at("ok").as_int64() == 1 && std::abs(sharpe - 2.0) < 1e-12;
   std::cout << "algotradelib " << ATL_VERSION_STRING << (ok ? ": ok" : ": FAILED") << '\n';
   return ok ? 0 : 1;
 }
