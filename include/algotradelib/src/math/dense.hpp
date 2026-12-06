@@ -45,7 +45,7 @@ struct Storage {
     "ColMajorMatrix: the shapes are fixed by fixed (positive and bounded), dynamic by 1 and dynamic by dynamic"
   );
 
-  std::array<Scalar, Rows * Cols> values_{};
+  std::array<Scalar, static_cast<std::size_t>(Rows* Cols)> values_{};
 
   static constexpr Index rows() noexcept {
     return Rows;
