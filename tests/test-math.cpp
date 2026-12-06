@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
@@ -25,17 +27,14 @@ using algotradelib::math::dense_detail::Index;
 using algotradelib::math::dense_detail::Matrix;
 using algotradelib::math::dense_detail::SeriesView;
 using algotradelib::math::dense_detail::Vector;
-using Bar = ColMajorMatrix<6, 1>;
 
 static_assert(std::is_same<Matrix, ColMajorMatrix<dynamic, dynamic>>::value, "Matrix is dynamic by dynamic");
 static_assert(std::is_same<Vector, ColMajorMatrix<dynamic, 1>>::value, "Vector is dynamic by 1");
 
-// A pointer and the dynamic sizes, as Eigen's dynamic types; a fixed shape holds its values inline.
-static_assert(sizeof(Vector) == sizeof(Scalar*) + sizeof(Index), "a Vector is a pointer and a size");
+// One layout: a pointer and two sizes; a view is a pointer and a size.
 static_assert(sizeof(Matrix) == sizeof(Scalar*) + 2 * sizeof(Index), "a Matrix is a pointer and two sizes");
+static_assert(sizeof(Vector) == sizeof(Matrix), "a Vector has the same layout");
 static_assert(sizeof(SeriesView) == sizeof(Scalar*) + sizeof(Index), "a view is a pointer and a size");
-static_assert(std::is_trivially_copyable<Bar>::value, "the bar row needs no heap");
-static_assert(sizeof(Bar) == 6 * sizeof(Scalar), "the bar row holds its six values inline");
 static_assert(std::is_trivially_copyable<SeriesView>::value, "a view is passed by value");
 
 // A vector of owners relocates by move only if the move cannot throw.
@@ -79,17 +78,13 @@ Vector make_vector(Index size, Scalar first) {
 TEST_CASE("dense owners copy deeply and move out empty", "[math]") {
   Matrix matrix = Matrix::Constant(2, 3, 1.5);
   Vector vector = Vector::Constant(4, -2.0);
-  Bar bar = Bar::Constant(7.0);
   REQUIRE(matrix.rows() == 2);
   REQUIRE(matrix.cols() == 3);
   REQUIRE(matrix.size() == 6);
   REQUIRE(vector.rows() == 4);
   REQUIRE(vector.cols() == 1);
-  REQUIRE(bar.rows() == 6);
-  REQUIRE(bar.cols() == 1);
   for (Index i = 0; i < 6; ++i) {
     CHECK(matrix.data()[i] == 1.5);
-    CHECK(bar[i] == 7.0);
   }
   for (Index i = 0; i < 4; ++i) {
     CHECK(vector[i] == -2.0);
@@ -103,9 +98,6 @@ TEST_CASE("dense owners copy deeply and move out empty", "[math]") {
   Vector vector_copy = vector;
   vector_copy[0] = 9.0;
   CHECK(vector[0] == -2.0);
-  Bar bar_copy = bar;
-  bar_copy[5] = 9.0;
-  CHECK(bar[5] == 7.0);
 
   // Copy assignment over a different shape, and onto itself.
   Matrix target = Matrix::Constant(5, 1, 0.0);
@@ -128,7 +120,7 @@ TEST_CASE("dense owners copy deeply and move out empty", "[math]") {
   CHECK(vector_target.size() == 4);
   CHECK(vector_target[0] == 9.0);
 
-  // Moving takes the buffer and leaves a heap source empty, with its dynamic sizes zero.
+  // Moving takes the buffer and leaves the source empty: 0 x 0 for a Matrix, 0 x 1 for a Vector.
   const Scalar* buffer = matrix_copy.data();
   Matrix moved = std::move(matrix_copy);
   CHECK(moved.data() == buffer);
@@ -141,7 +133,8 @@ TEST_CASE("dense owners copy deeply and move out empty", "[math]") {
   CHECK(moved_target.data() == vector_buffer);
   CHECK(moved_target.size() == 4);
   CHECK(vector_target.data() == nullptr);
-  CHECK(vector_target.size() == 0);
+  CHECK(vector_target.rows() == 0);
+  CHECK(vector_target.cols() == 1);
   Vector moved_vector = Vector::Constant(1, 0.0);
   moved_vector = std::move(vector_copy);
   CHECK(moved_vector.size() == 4);
@@ -192,6 +185,11 @@ TEST_CASE("dense sizes are refused before allocating", "[math]") {
   // The product overflows Index, whatever its width; the check divides instead of multiplying.
   CHECK_THROWS_AS(Matrix::Constant(biggest, 2, 0.0), std::length_error);
   CHECK_THROWS_AS(Vector(max_elements + 1), std::length_error);
+
+  // A sized vector starts at zero.
+  const Vector zeros(3);
+  REQUIRE(zeros.size() == 3);
+  CHECK(zeros[2] == 0.0);
 
   Vector vector = make_vector(3, 1.0);
   CHECK_THROWS_AS(vector.resize(-1), std::invalid_argument);
@@ -264,15 +262,21 @@ TEST_CASE("series views cover columns segments and empty shapes", "[math]") {
   CHECK(sum(over_stored) == 10.0);
   CHECK(sum(over_stored.segment(1, 2)) == 5.0);
 
-  Bar bar = Bar::Constant(0.0);
-  for (Index i = 0; i < 6; ++i) {
+  // The bar row, a std::array in the library, viewed through the pointer constructor.
+  std::array<Scalar, 6> bar{};
+  for (std::size_t i = 0; i < bar.size(); ++i) {
     bar[i] = static_cast<Scalar>(i + 1);
   }
-  const SeriesView bar_view = bar;
+  const SeriesView bar_view(bar.data(), static_cast<Index>(bar.size()));
   REQUIRE(bar_view.size() == 6);
-  CHECK(bar_view.data() == bar.data());
   CHECK(bar_view[5] == 6.0);
-  CHECK(sum(bar) == 21.0);
+  CHECK(sum(bar_view) == 21.0);
+
+  // A vector converts to a view without a copy.
+  const Vector vector = make_vector(4, 1.0);
+  const SeriesView vector_view = vector;
+  CHECK(vector_view.data() == vector.data());
+  CHECK(vector_view.size() == 4);
 
   // A temporary vector lives until the end of the call it is passed to.
   CHECK(sum(make_vector(3, 1.0)) == 6.0);
