@@ -98,7 +98,7 @@ public:
   }
 
   /**
-   * @brief A view of `n` consecutive values starting at `start`.
+   * @brief A view of the `n` values starting at `start`.
    * @pre `0 <= start <= size()` and `0 <= n <= size() - start` (asserted; undefined behaviour under `NDEBUG`).
    * @param start The first value.
    * @param n The number of values.
@@ -130,7 +130,8 @@ private:
  *
  * Entry `(row, col)` is at `data()[row + col * rows()]`.
  * Copies are deep, and a copy assignment that fails leaves the target unchanged.
- * Moving leaves the source empty: `0 x 0` for a `Matrix`, `0 x 1` for a `Vector`.
+ * Moving from another matrix leaves it empty (`0 x 0` for a `Matrix`, `0 x 1` for a `Vector`); a self-move keeps the
+ * buffer and the values.
  * For linear algebra, map it with the layout spelled out:
  *
  * ```cpp
@@ -186,31 +187,19 @@ public:
     swap(other);
   }
 
-  // Two assignment operators, not one by-value operator=: that one would be noexcept, and a failed allocation in a
-  // copy assignment would then terminate.
-
   /**
-   * @brief Copies `other`; if it throws, this matrix is unchanged.
+   * @brief Copy or move assignment.
    *
-   * @param other The matrix to copy.
-   * @return This matrix.
-   * @throws std::bad_alloc If the allocation fails.
-   */
-  ColMajorMatrix& operator=(const ColMajorMatrix& other) {
-    ColMajorMatrix copy(other);
-    swap(copy);
-    return *this;
-  }
-
-  /**
-   * @brief Takes the buffer and the sizes of `other`, leaving it empty.
+   * A copy is made before anything changes, so a failed copy (`std::bad_alloc`, thrown to the caller) leaves this
+   * matrix unchanged.
+   * A move from another matrix leaves that one empty; a self-move or self-copy keeps the buffer and the values.
    *
-   * @param other The matrix to move from.
+   * @param other The copy of, or the matrix moved from, the right-hand side.
    * @return This matrix.
    */
-  ColMajorMatrix& operator=(ColMajorMatrix&& other) noexcept {
-    ColMajorMatrix moved(std::move(other));
-    swap(moved);
+  ColMajorMatrix& operator=(ColMajorMatrix other) noexcept {
+    // `other` is built in the caller, so its copy may throw there; the swap cannot.
+    swap(other);
     return *this;
   }
 
