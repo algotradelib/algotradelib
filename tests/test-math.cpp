@@ -119,6 +119,7 @@ TEST_CASE("reductions skip absent values", "[math]") {
 
   const auto check = [mean](const Scalar* data, std::ptrdiff_t size) {
     CAPTURE(size);
+    const SeriesView values(data, size);
     std::ptrdiff_t count = 0;
     Scalar sum = 0;
     Scalar squared = 0;
@@ -134,11 +135,11 @@ TEST_CASE("reductions skip absent values", "[math]") {
       CHECK(totals.sum_ == sum);
       CHECK(deviations == squared);
     };
-    expect(reduce::count_sum_portable(data, size), reduce::squared_deviation_portable(data, size, mean));
+    expect(reduce::count_sum_portable(values), reduce::squared_deviation_portable(values, mean));
 #if ATL_REDUCE_VECTOR
-    expect(reduce::count_sum_vector(data, size), reduce::squared_deviation_vector(data, size, mean));
+    expect(reduce::count_sum_vector(values), reduce::squared_deviation_vector(values, mean));
 #endif
-    expect(reduce::count_sum(data, size), reduce::squared_deviation(data, size, mean));
+    expect(reduce::count_sum(values), reduce::squared_deviation(values, mean));
   };
 
   check(nullptr, 0);

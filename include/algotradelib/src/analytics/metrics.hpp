@@ -36,16 +36,14 @@ struct Summary {
  * Two passes, one for the count and sum and one for the squared deviations: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
-  // Contiguous, as a series view always is.
-  const Scalar* data = values.data();
-  const auto totals = math::reduce_detail::count_sum(data, values.size());
+  const auto totals = math::reduce_detail::count_sum(values);
   Summary result;
   result.count_ = static_cast<std::size_t>(totals.count_);
   if (result.count_ == 0) {
     return result;
   }
   result.mean_ = totals.sum_ / static_cast<Scalar>(totals.count_);
-  result.squared_ = math::reduce_detail::squared_deviation(data, values.size(), result.mean_);
+  result.squared_ = math::reduce_detail::squared_deviation(values, result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
     result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);

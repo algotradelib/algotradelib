@@ -3,13 +3,14 @@
 // Reductions over contiguous values that skip absent ones (any NaN), for the statistics in `analytics`.
 // `reduce_detail` is not public API.
 //
-// Every function takes a pointer and a length: `size >= 0`, and `data` valid for `size` values (null only when `size` is 0).
-// Neither is checked; each caller passes a view's own `data()` and `size()`.
+// Every reduction takes a `SeriesView`, which holds a valid pointer and length; only `load_pair` takes an address.
+// The kernels read through the view's `data()`, not its checked `operator[]`, so a debug build checks no element.
 //
 // `ATL_REDUCE_VECTOR` (internal) is 1 where GCC/Clang vector extensions are available (GCC, Clang, Apple Clang, clang-cl, Intel oneAPI) and 0 elsewhere (MSVC, Intel classic, NVHPC).
 // The vector kernels use 16-byte vectors, one NEON or SSE2 register, so they need no compiler flag; the portable kernels are standard C++ and compile everywhere.
 // Both are compiled where both exist; `count_sum` and `squared_deviation` choose between them.
 
+#include "./matrix.hpp"
 #include "./scalar.hpp"
 
 #include <cstddef>
@@ -37,15 +38,15 @@ struct CountSum {
 };
 
 // Four named accumulators, so that additions overlap and no compiler has to unroll a loop to keep them in registers.
-inline CountSum count_sum_portable(const Scalar* data, std::ptrdiff_t size) {
+inline CountSum count_sum_portable(SeriesView values) {
   Scalar s0{0}, s1{0}, s2{0}, s3{0};
   std::ptrdiff_t count = 0;
   std::ptrdiff_t i = 0;
-  for (; size - i >= 4; i += 4) {
-    const Scalar x0 = data[i];
-    const Scalar x1 = data[i + 1];
-    const Scalar x2 = data[i + 2];
-    const Scalar x3 = data[i + 3];
+  for (; values.size() - i >= 4; i += 4) {
+    const Scalar x0 = values.data()[i];
+    const Scalar x1 = values.data()[i + 1];
+    const Scalar x2 = values.data()[i + 2];
+    const Scalar x3 = values.data()[i + 3];
     s0 += x0 == x0 ? x0 : Scalar{0};
     s1 += x1 == x1 ? x1 : Scalar{0};
     s2 += x2 == x2 ? x2 : Scalar{0};
@@ -54,8 +55,8 @@ inline CountSum count_sum_portable(const Scalar* data, std::ptrdiff_t size) {
   }
   CountSum result;
   result.sum_ = (s0 + s1) + (s2 + s3);
-  for (; i < size; ++i) {
-    const Scalar x = data[i];
+  for (; i < values.size(); ++i) {
+    const Scalar x = values.data()[i];
     result.sum_ += x == x ? x : Scalar{0};
     count += x == x;
   }
@@ -65,14 +66,14 @@ inline CountSum count_sum_portable(const Scalar* data, std::ptrdiff_t size) {
 
 // The sum of squared deviations from `mean` over the observed values.
 // An absent value's deviation is zeroed before it is squared, so it adds exactly zero even when `mean` is not finite.
-inline Scalar squared_deviation_portable(const Scalar* data, std::ptrdiff_t size, Scalar mean) {
+inline Scalar squared_deviation_portable(SeriesView values, Scalar mean) {
   Scalar q0{0}, q1{0}, q2{0}, q3{0};
   std::ptrdiff_t i = 0;
-  for (; size - i >= 4; i += 4) {
-    const Scalar x0 = data[i];
-    const Scalar x1 = data[i + 1];
-    const Scalar x2 = data[i + 2];
-    const Scalar x3 = data[i + 3];
+  for (; values.size() - i >= 4; i += 4) {
+    const Scalar x0 = values.data()[i];
+    const Scalar x1 = values.data()[i + 1];
+    const Scalar x2 = values.data()[i + 2];
+    const Scalar x3 = values.data()[i + 3];
     const Scalar d0 = x0 == x0 ? x0 - mean : Scalar{0};
     const Scalar d1 = x1 == x1 ? x1 - mean : Scalar{0};
     const Scalar d2 = x2 == x2 ? x2 - mean : Scalar{0};
@@ -83,8 +84,8 @@ inline Scalar squared_deviation_portable(const Scalar* data, std::ptrdiff_t size
     q3 += d3 * d3;
   }
   Scalar squared = (q0 + q1) + (q2 + q3);
-  for (; i < size; ++i) {
-    const Scalar x = data[i];
+  for (; i < values.size(); ++i) {
+    const Scalar x = values.data()[i];
     const Scalar d = x == x ? x - mean : Scalar{0};
     squared += d * d;
   }
@@ -120,23 +121,23 @@ inline void add_squared(Pair x, Scalar mean, Pair& squared) {
 }
 
 // As `count_sum_portable`, with four vector accumulators of two lanes each.
-inline CountSum count_sum_vector(const Scalar* data, std::ptrdiff_t size) {
+inline CountSum count_sum_vector(SeriesView values) {
   Pair s0{}, s1{}, s2{}, s3{};
   PairMask c0{}, c1{}, c2{}, c3{};
   std::ptrdiff_t i = 0;
-  for (; size - i >= 8; i += 8) {
-    add_observed(load_pair(data + i), s0, c0);
-    add_observed(load_pair(data + i + 2), s1, c1);
-    add_observed(load_pair(data + i + 4), s2, c2);
-    add_observed(load_pair(data + i + 6), s3, c3);
+  for (; values.size() - i >= 8; i += 8) {
+    add_observed(load_pair(values.data() + i), s0, c0);
+    add_observed(load_pair(values.data() + i + 2), s1, c1);
+    add_observed(load_pair(values.data() + i + 4), s2, c2);
+    add_observed(load_pair(values.data() + i + 6), s3, c3);
   }
   const Pair sum = (s0 + s1) + (s2 + s3);
   const PairMask count = (c0 + c1) + (c2 + c3);
   CountSum result;
   result.sum_ = sum[0] + sum[1];
   result.count_ = static_cast<std::ptrdiff_t>(count[0] + count[1]);
-  for (; i < size; ++i) {
-    const Scalar x = data[i];
+  for (; i < values.size(); ++i) {
+    const Scalar x = values.data()[i];
     result.sum_ += x == x ? x : Scalar{0};
     result.count_ += x == x;
   }
@@ -144,19 +145,19 @@ inline CountSum count_sum_vector(const Scalar* data, std::ptrdiff_t size) {
 }
 
 // As `squared_deviation_portable`, with four vector accumulators of two lanes each.
-inline Scalar squared_deviation_vector(const Scalar* data, std::ptrdiff_t size, Scalar mean) {
+inline Scalar squared_deviation_vector(SeriesView values, Scalar mean) {
   Pair q0{}, q1{}, q2{}, q3{};
   std::ptrdiff_t i = 0;
-  for (; size - i >= 8; i += 8) {
-    add_squared(load_pair(data + i), mean, q0);
-    add_squared(load_pair(data + i + 2), mean, q1);
-    add_squared(load_pair(data + i + 4), mean, q2);
-    add_squared(load_pair(data + i + 6), mean, q3);
+  for (; values.size() - i >= 8; i += 8) {
+    add_squared(load_pair(values.data() + i), mean, q0);
+    add_squared(load_pair(values.data() + i + 2), mean, q1);
+    add_squared(load_pair(values.data() + i + 4), mean, q2);
+    add_squared(load_pair(values.data() + i + 6), mean, q3);
   }
   const Pair q = (q0 + q1) + (q2 + q3);
   Scalar squared = q[0] + q[1];
-  for (; i < size; ++i) {
-    const Scalar x = data[i];
+  for (; i < values.size(); ++i) {
+    const Scalar x = values.data()[i];
     const Scalar d = x == x ? x - mean : Scalar{0};
     squared += d * d;
   }
@@ -165,21 +166,21 @@ inline Scalar squared_deviation_vector(const Scalar* data, std::ptrdiff_t size, 
 
 #endif
 
-// How many of `data[0, size)` are observed, and their sum.
-inline CountSum count_sum(const Scalar* data, std::ptrdiff_t size) {
+// How many of `values` are observed, and their sum.
+inline CountSum count_sum(SeriesView values) {
 #if ATL_REDUCE_VECTOR
-  return count_sum_vector(data, size);
+  return count_sum_vector(values);
 #else
-  return count_sum_portable(data, size);
+  return count_sum_portable(values);
 #endif
 }
 
-// The sum of `(x - mean)^2` over the observed `x` in `data[0, size)`.
-inline Scalar squared_deviation(const Scalar* data, std::ptrdiff_t size, Scalar mean) {
+// The sum of `(x - mean)^2` over the observed `x` in `values`.
+inline Scalar squared_deviation(SeriesView values, Scalar mean) {
 #if ATL_REDUCE_VECTOR
-  return squared_deviation_vector(data, size, mean);
+  return squared_deviation_vector(values, mean);
 #else
-  return squared_deviation_portable(data, size, mean);
+  return squared_deviation_portable(values, mean);
 #endif
 }
 
