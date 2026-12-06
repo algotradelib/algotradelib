@@ -43,6 +43,9 @@ static_assert(std::is_nothrow_move_constructible<Vector>::value, "Vector moves w
 static_assert(std::is_nothrow_move_assignable<Vector>::value, "Vector moves without throwing");
 static_assert(std::is_nothrow_move_constructible<Matrix>::value, "Matrix moves without throwing");
 static_assert(std::is_nothrow_move_assignable<Matrix>::value, "Matrix moves without throwing");
+static_assert(
+  !std::is_nothrow_copy_assignable<Vector>::value, "a copy assignment can fail to allocate and must be able to throw"
+);
 
 // A column view of a temporary matrix would dangle, so `col` is deleted on an rvalue.
 template <typename T, typename = void>
