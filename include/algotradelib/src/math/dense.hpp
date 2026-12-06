@@ -3,6 +3,7 @@
 // The library's own dense matrix and series view, with no Eigen.
 // Nothing in the library includes this header yet; its names stay in `math::dense_detail` until they replace the
 // Eigen aliases of `math/eigen.hpp`, so do not write against them before then.
+// Its preconditions are checked by `assert`, so translation units that share these definitions must agree on `NDEBUG`.
 
 #include "./scalar.hpp"
 
@@ -135,15 +136,15 @@ namespace dense_detail {
  * @brief A read-only view of contiguous values: a pointer and a count.
  *
  * It owns nothing; pass it by value.
- * A view of an owner is valid until the owner is destroyed, assigned to, moved from or resized to another size;
- * writes through the owner show in the view.
+ * A view of an owner is valid until the owner is destroyed, assigned to, moved from or resized to another size.
+ * A same-size `resize` and a self-move keep it valid, and writes through the owner show in it.
  */
 class SeriesView {
 public:
   /**
    * @brief Views `size` values at `data`, which must stay alive while the view is read.
    *
-   * @pre `size >= 0`, and `data` is not null if `size > 0` (asserted).
+   * @pre `size >= 0`, and `data` is not null if `size > 0` (asserted; undefined behaviour under `NDEBUG`).
    * @param data The first value; may be null when `size` is `0`.
    * @param size The number of values.
    */
@@ -154,8 +155,9 @@ public:
   /**
    * @brief Views a `Vector` or a fixed one-column matrix (implicit).
    *
-   * A temporary passed to a function taking a view lives until the call ends; a view stored from a temporary
-   * dangles (`SeriesView v = make_vector();`).
+   * A temporary passed to a function taking a view lives until the call ends.
+   * A view stored from a temporary dangles after the statement, a fixed one-column owner's included:
+   * `SeriesView v = make_vector();` and `SeriesView w = ColMajorMatrix<6, 1>::Constant(0.0);`.
    *
    * @tparam Rows The vector's number of rows, or `dynamic`.
    * @param vector The vector to view.
@@ -163,17 +165,24 @@ public:
   template <Index Rows>
   SeriesView(const ColMajorMatrix<Rows, 1>& vector) noexcept : data_(vector.data()), size_(vector.size()) {}
 
-  /** @return The number of values. */
+  /**
+   * @brief The number of values.
+   * @return The number of values.
+   */
   Index size() const noexcept {
     return size_;
   }
 
-  /** @return The first value; may be null when `size()` is `0`. */
+  /**
+   * @brief The first value.
+   * @return A pointer to the first value; may be null when `size()` is `0`.
+   */
   const Scalar* data() const noexcept {
     return data_;
   }
 
   /**
+   * @brief Reads value `i`.
    * @pre `0 <= i < size()` (asserted; undefined behaviour under `NDEBUG`).
    * @param i The index.
    * @return Value `i`.
@@ -184,6 +193,7 @@ public:
   }
 
   /**
+   * @brief A view of `n` consecutive values starting at `start`.
    * @pre `0 <= start <= size()` and `0 <= n <= size() - start` (asserted; undefined behaviour under `NDEBUG`).
    * @param start The first value.
    * @param n The number of values.
@@ -195,6 +205,7 @@ public:
   }
 
   /**
+   * @brief A view of the last `n` values.
    * @pre `0 <= n <= size()` (asserted; undefined behaviour under `NDEBUG`).
    * @param n The number of values.
    * @return A view of the last `n` values.
@@ -215,7 +226,8 @@ private:
  * The shapes are fixed by fixed (both positive, no heap), `dynamic` by 1 (`Vector`) and `dynamic` by `dynamic`
  * (`Matrix`).
  * Entry `(row, col)` is at `data()[row + col * rows()]`.
- * Copies are deep; moving a `Matrix` or a `Vector` leaves the source empty, moving a fixed matrix copies it.
+ * Copies are deep, and a copy assignment that fails leaves the target unchanged.
+ * Moving a `Matrix` or a `Vector` leaves the source empty; moving a fixed matrix copies it.
  * For linear algebra, map it with the layout spelled out:
  *
  * ```cpp
@@ -239,6 +251,7 @@ public:
    * @param size The number of entries.
    * @throws std::invalid_argument If `size` is negative.
    * @throws std::length_error If `size` is above the most elements an allocation can hold.
+   * @throws std::bad_alloc If the allocation fails.
    */
   explicit ColMajorMatrix(Index size) : storage_(size, 1) {
     static_assert(Cols == 1, "ColMajorMatrix(size) is only for a Vector");
@@ -253,6 +266,7 @@ public:
    * @return A `rows` by `cols` matrix.
    * @throws std::invalid_argument If `rows` or `cols` is negative.
    * @throws std::length_error If `rows * cols` is above the most elements an allocation can hold.
+   * @throws std::bad_alloc If the allocation fails.
    */
   static ColMajorMatrix Constant(Index rows, Index cols, Scalar value) {
     static_assert(Cols == dynamic, "Constant(rows, cols, value) is only for a Matrix");
@@ -270,6 +284,7 @@ public:
    * @return A vector of `size` entries.
    * @throws std::invalid_argument If `size` is negative.
    * @throws std::length_error If `size` is above the most elements an allocation can hold.
+   * @throws std::bad_alloc If the allocation fails.
    */
   static ColMajorMatrix Constant(Index size, Scalar value) {
     ColMajorMatrix result(size);
@@ -289,32 +304,48 @@ public:
     return result;
   }
 
-  /** @return The number of rows. */
+  /**
+   * @brief The number of rows.
+   * @return The number of rows.
+   */
   Index rows() const noexcept {
     return storage_.rows();
   }
 
-  /** @return The number of columns. */
+  /**
+   * @brief The number of columns.
+   * @return The number of columns.
+   */
   Index cols() const noexcept {
     return storage_.cols();
   }
 
-  /** @return `rows() * cols()`. */
+  /**
+   * @brief The number of entries.
+   * @return `rows() * cols()`.
+   */
   Index size() const noexcept {
     return rows() * cols();
   }
 
-  /** @return The values, column after column; null when `size()` is `0`. */
+  /**
+   * @brief The values, writable.
+   * @return The values, column after column; null when `size()` is `0`.
+   */
   Scalar* data() noexcept {
     return storage_.data();
   }
 
-  /** @return The values, column after column; null when `size()` is `0`. */
+  /**
+   * @brief The values, read-only.
+   * @return The values, column after column; null when `size()` is `0`.
+   */
   const Scalar* data() const noexcept {
     return storage_.data();
   }
 
   /**
+   * @brief Entry `(row, col)`, writable.
    * @pre `0 <= row < rows()` and `0 <= col < cols()` (asserted; undefined behaviour under `NDEBUG`).
    * @param row The row.
    * @param col The column.
@@ -326,6 +357,7 @@ public:
   }
 
   /**
+   * @brief Entry `(row, col)`, read-only.
    * @pre `0 <= row < rows()` and `0 <= col < cols()` (asserted; undefined behaviour under `NDEBUG`).
    * @param row The row.
    * @param col The column.
@@ -381,12 +413,14 @@ public:
    * @brief Resizes a `Vector`.
    *
    * To another size, the values become unspecified and views of the vector are invalidated; to the same size,
-   * nothing changes.
+   * nothing changes, and views stay valid.
+   * Resizing to `0` releases the buffer.
    * If it throws, the vector is unchanged.
    *
    * @param size The new number of entries.
    * @throws std::invalid_argument If `size` is negative.
    * @throws std::length_error If `size` is above the most elements an allocation can hold.
+   * @throws std::bad_alloc If the allocation fails.
    */
   void resize(Index size) {
     if (size != rows()) {
