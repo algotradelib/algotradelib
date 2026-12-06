@@ -36,7 +36,7 @@ struct Summary {
  * Two passes, one for the count and sum and one for the squared deviations: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
-  // Contiguous, as `Ref<const Vector>` and the library's own series view both are.
+  // Contiguous, as a series view always is.
   const Scalar* data = values.data();
   const auto totals = math::reduce_detail::count_sum(data, values.size());
   Summary result;

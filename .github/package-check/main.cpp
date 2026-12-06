@@ -6,6 +6,8 @@
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/json.hpp>
 
+#include <Eigen/Core>
+
 #include <cmath>
 #include <iostream>
 
@@ -19,12 +21,19 @@ int main() {
   socket.open(boost::asio::ip::tcp::v4());
   socket.close();
 
-  // Eigen, the analytics backend: mean 0.02 over a sample deviation of 0.01.
+  // The analytics layer: mean 0.02 over a sample deviation of 0.01.
   algotradelib::math::Vector returns(3);
-  returns << 0.01, 0.02, 0.03;
+  returns[0] = 0.01;
+  returns[1] = 0.02;
+  returns[2] = 0.03;
   const auto sharpe = algotradelib::analytics::sharpe(returns);
 
-  const bool ok = value.at("ok").as_int64() == 1 && std::abs(sharpe - 2.0) < 1e-12;
+  // Eigen, which the package still carries, over the same values.
+  using Column = Eigen::Matrix<double, Eigen::Dynamic, 1, Eigen::ColMajor>;
+  const Eigen::Map<const Column> mapped(returns.data(), returns.size());
+
+  const bool ok =
+    value.at("ok").as_int64() == 1 && std::abs(sharpe - 2.0) < 1e-12 && std::abs(mapped.sum() - 0.06) < 1e-12;
   std::cout << "algotradelib " << ATL_VERSION_STRING << (ok ? ": ok" : ": FAILED") << '\n';
   return ok ? 0 : 1;
 }

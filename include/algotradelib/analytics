@@ -9,8 +9,7 @@
 
 #if !defined(ATL_HAS_EIGEN)
 // Checked here, before anything is included, so the first thing a reader sees is the
-// option to set rather than twenty consequential errors about missing types. Including
-// `math/matrix.hpp` directly gives the same diagnostic from there.
+// option to set rather than twenty consequential errors about missing types.
 #error \
   "<algotradelib/analytics> needs a linear algebra backend. Configure the library with \
 ATL_USE_EIGEN=ON, or link algotradelib::algotradelib from a build that was configured \

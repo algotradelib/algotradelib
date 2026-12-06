@@ -1,8 +1,8 @@
-// The library's own dense owner and series view (math/dense.hpp), which nothing in the library includes yet, and the reductions that skip absent values (math/reduce.hpp).
+// The library's own dense owner and series view (math/dense.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/reduce.hpp).
 // Neither needs a linear algebra backend, so this suite is built with and without Eigen.
 // More cases are in the lab suite; the first case reaches every line of dense.hpp.
 
-#include <algotradelib/src/math/dense.hpp>
+#include <algotradelib/math>
 #include <algotradelib/src/math/reduce.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,19 +14,19 @@
 
 // The header must not pull Eigen in: Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
-#error "math/dense.hpp or math/reduce.hpp included Eigen"
+#error "<algotradelib/math> or math/reduce.hpp included Eigen"
 #endif
 
 namespace {
 
+using algotradelib::math::Matrix;
 using algotradelib::math::missing;
 using algotradelib::math::observed;
 using algotradelib::math::Scalar;
+using algotradelib::math::SeriesView;
 using algotradelib::math::undefined;
-using algotradelib::math::dense_detail::Matrix;
+using algotradelib::math::Vector;
 using algotradelib::math::dense_detail::max_elements;
-using algotradelib::math::dense_detail::SeriesView;
-using algotradelib::math::dense_detail::Vector;
 
 // A vector of owners relocates by move only if the move cannot throw; a copy can fail to allocate.
 static_assert(std::is_nothrow_move_constructible<Matrix>::value, "Matrix moves without throwing");

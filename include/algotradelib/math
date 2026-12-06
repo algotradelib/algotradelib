@@ -2,13 +2,11 @@
 
 /**
  * @file
- * @brief Basic mathematics: the scalar type, and linear algebra when a backend is configured.
+ * @brief Basic mathematics: the scalar type and the dense types (`Matrix`, `Vector`, `SeriesView`, `Index`).
  *
- * Without a backend, including `src/math/matrix.hpp` directly gives a diagnostic naming the option.
+ * Neither needs a linear-algebra backend.
  */
 
 #include "src/math/scalar.hpp"
 
-#if defined(ATL_HAS_EIGEN)
-#include "src/math/matrix.hpp"
-#endif
+#include "src/math/dense.hpp"

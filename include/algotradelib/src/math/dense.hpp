@@ -1,11 +1,27 @@
 #pragma once
 
-// The library's own dense matrix and series view, with no Eigen.
-// Nothing in the library includes this header yet; its names stay in `math::dense_detail` until they replace the
-// Eigen aliases of `math/eigen.hpp`, so do not write against them before then.
-// Its preconditions are checked by `ATL_ASSERT`, which is `assert` unless the program defines `ATL_ASSERT` before
-// including the library (for example to throw from R or Python bindings instead of aborting).
-// Every translation unit must see the same `ATL_ASSERT` and the same `NDEBUG`.
+/**
+ * @file
+ * @brief The dense types of the `math` module: `Matrix`, `Vector`, `SeriesView` and `Index`, with no backend.
+ *
+ * `Matrix` and `Vector` own their values, column-major; a `SeriesView` borrows contiguous values (a vector, or a
+ * column of a matrix) and is valid only while they are.
+ * They hold and index values; they have no arithmetic (no `.sum()`, `.mean()`, `.array()`, blocks or products).
+ * Read a series as `view[i]`.
+ * For linear algebra, map the buffer in Eigen with the layout spelled out, and include Eigen in the program:
+ *
+ * ```cpp
+ * const Eigen::Map<const Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>> x(
+ *   m.data(), m.rows(), m.cols()
+ * );
+ * ```
+ *
+ * These types replace the Eigen aliases of earlier versions; `MatrixView`, `MutableSeriesView`, `Observed` and
+ * `observed_parts` are gone, and `frame.values()` returns a `const Matrix&`, so bind it with `const auto&` to borrow.
+ * Objects built against the earlier headers must be rebuilt.
+ * Preconditions are checked by `ATL_ASSERT`; every translation unit must see the same `ATL_ASSERT` and the same
+ * `NDEBUG`.
+ */
 
 #include "./scalar.hpp"
 
@@ -18,13 +34,17 @@
 #include <utility>
 
 #ifndef ATL_ASSERT
+/**
+ * @brief Checks a precondition of the dense types.
+ *
+ * `assert` by default; a program may define `ATL_ASSERT` before including the library, for example to throw from R
+ * or Python bindings instead of aborting.
+ */
 #define ATL_ASSERT(condition) assert(condition)
 #endif
 
 namespace algotradelib {
 namespace math {
-
-namespace dense_detail {
 
 /** @brief The signed type of sizes and indices (`std::ptrdiff_t`). */
 using Index = std::ptrdiff_t;
@@ -35,16 +55,12 @@ inline constexpr Index dynamic = -1;
 template <Index Rows, Index Cols>
 class ColMajorMatrix;
 
-} // namespace dense_detail
-
 namespace dense_detail {
 
 // The most elements a matrix may hold, so that byte counts and pointer differences stay representable.
 inline constexpr Index max_elements = (std::numeric_limits<Index>::max)() / static_cast<Index>(sizeof(Scalar));
 
 } // namespace dense_detail
-
-namespace dense_detail {
 
 /**
  * @brief A read-only view of contiguous values: a pointer and a count.
@@ -402,7 +418,26 @@ using Vector = ColMajorMatrix<dynamic, 1>;
 
 inline SeriesView::SeriesView(const Vector& vector) noexcept : SeriesView(vector.data(), vector.rows()) {}
 
-} // namespace dense_detail
+/**
+ * @brief Makes a vector filled with `missing()`.
+ *
+ * @param count The number of entries.
+ * @return A vector of `count` unobserved values.
+ */
+inline Vector unobserved(std::size_t count) {
+  return Vector::Constant(static_cast<Index>(count), missing());
+}
+
+/**
+ * @brief Makes a matrix filled with `missing()`.
+ *
+ * @param rows The number of rows.
+ * @param columns The number of columns.
+ * @return A `rows` by `columns` matrix of unobserved values.
+ */
+inline Matrix unobserved(std::size_t rows, std::size_t columns) {
+  return Matrix::Constant(static_cast<Index>(rows), static_cast<Index>(columns), missing());
+}
 
 } // namespace math
 } // namespace algotradelib

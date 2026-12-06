@@ -182,9 +182,7 @@ foreach(header IN LISTS ATL_ALL_HEADERS)
     if(NOT ATL_USE_EIGEN)
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../include/${header}" ATL_HEADER_TEXT)
         if(header MATCHES "src/analytics/" OR
-           header MATCHES "src/math/(matrix|eigen)" OR
-           ATL_HEADER_TEXT MATCHES "include <algotradelib/analytics>" OR
-           ATL_HEADER_TEXT MATCHES "include \"[./]*math/matrix.hpp\"")
+           ATL_HEADER_TEXT MATCHES "include <algotradelib/analytics>")
             continue()
         endif()
     endif()

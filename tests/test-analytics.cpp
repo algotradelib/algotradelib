@@ -188,10 +188,10 @@ TEST_CASE("bars become a frame once, and an absent value stays unobserved") {
   REQUIRE(frame.columns() == analytics::bar_field_count);
   REQUIRE(frame.instrument().symbol_ == "005930");
 
-  REQUIRE(frame.close()(0) == 70000.0);
-  REQUIRE(frame.close()(2) == 72000.0);
-  REQUIRE(observed(frame.open()(0)));
-  REQUIRE_FALSE(observed(frame.open()(1)));
+  REQUIRE(frame.close()[0] == 70000.0);
+  REQUIRE(frame.close()[2] == 72000.0);
+  REQUIRE(observed(frame.open()[0]));
+  REQUIRE_FALSE(observed(frame.open()[1]));
 
   // A field no broker reported is unobserved for every row rather than zero.
   REQUIRE_FALSE(observed(frame.at(0, BarField::TRADED_VALUE)));
@@ -261,8 +261,8 @@ TEST_CASE("panel alignment must be stated, and each choice answers differently")
     // move that did happen lands entirely on day 3.
     const auto panel = Panel::from_bars(universe, BarField::CLOSE, Alignment::FORWARD_FILL);
     const auto second = panel.column(1);
-    REQUIRE((second(1) - second(0)) == 0.0);
-    REQUIRE((second(2) - second(1)) == 20.0);
+    REQUIRE((second[1] - second[0]) == 0.0);
+    REQUIRE((second[2] - second[1]) == 20.0);
   }
 
   SECTION("a forward fill leaves an instrument's pre-history unobserved") {
@@ -360,19 +360,18 @@ TEST_CASE("a series buffer keeps the last observations in one contiguous run") {
 
   const auto series = buffer.column(std::size_t{0});
   REQUIRE(series.size() == 4);
-  REQUIRE(series(0) == 1.0);
-  REQUIRE(series(3) == 4.0);
+  REQUIRE(series[0] == 1.0);
+  REQUIRE(series[3] == 4.0);
 
-  // Oldest first, and one span with no stride, which is what a computation needs.
-  REQUIRE(series.innerStride() == 1);
+  // Oldest first.
   REQUIRE(buffer.instant(0) == day_of(1));
   REQUIRE(buffer.newest_instant() == day_of(4));
 
   // Past capacity the oldest is dropped rather than the newest refused.
   buffer.push(day_of(5), std::vector<math::Scalar>{5.0});
   REQUIRE(buffer.size() == 4);
-  REQUIRE(buffer.column(std::size_t{0})(0) == 2.0);
-  REQUIRE(buffer.column(std::size_t{0})(3) == 5.0);
+  REQUIRE(buffer.column(std::size_t{0})[0] == 2.0);
+  REQUIRE(buffer.column(std::size_t{0})[3] == 5.0);
   REQUIRE(buffer.instant(0) == day_of(2));
 }
 
@@ -397,9 +396,8 @@ TEST_CASE("a series buffer compacts at its amortized bound and never allocates f
   const auto series = buffer.column(std::size_t{0});
   REQUIRE(series.size() == static_cast<math::Index>(capacity));
   for (std::size_t position = 0; position < capacity; ++position) {
-    REQUIRE(series(static_cast<math::Index>(position)) == double(pushes - capacity + position));
+    REQUIRE(series[static_cast<math::Index>(position)] == double(pushes - capacity + position));
   }
-  REQUIRE(series.innerStride() == 1);
 
   // And a view is still one contiguous run after all of that, which is the property the
   // compaction exists to preserve and a ring buffer would have lost.
@@ -437,13 +435,13 @@ TEST_CASE("a series buffer takes a bar the way a live loop receives one") {
   buffer.push(second);
 
   REQUIRE(buffer.size() == 2);
-  REQUIRE(buffer.column(BarField::CLOSE)(0) == 70000.0);
-  REQUIRE(buffer.column(BarField::CLOSE)(1) == 71000.0);
-  REQUIRE(observed(buffer.column(BarField::OPEN)(0)));
-  REQUIRE_FALSE(observed(buffer.column(BarField::OPEN)(1)));
+  REQUIRE(buffer.column(BarField::CLOSE)[0] == 70000.0);
+  REQUIRE(buffer.column(BarField::CLOSE)[1] == 71000.0);
+  REQUIRE(observed(buffer.column(BarField::OPEN)[0]));
+  REQUIRE_FALSE(observed(buffer.column(BarField::OPEN)[1]));
 
   // A field neither bar reported is unobserved rather than zero.
-  REQUIRE_FALSE(observed(buffer.column(BarField::TRADED_VALUE)(0)));
+  REQUIRE_FALSE(observed(buffer.column(BarField::TRADED_VALUE)[0]));
 
   buffer.clear();
   REQUIRE(buffer.empty());
@@ -467,49 +465,6 @@ math::Vector series(std::initializer_list<Scalar> values) {
 }
 
 } // namespace
-
-// ---------------------------------------------------------------------------
-// Decompositions, used directly
-// ---------------------------------------------------------------------------
-
-// The decompositions these cases checked are commented out in `math/eigen.hpp`.
-// TEST_CASE("the caller picks the decomposition, and each reports its own failure") {
-//   math::Matrix design(4, 2);
-//   design << 1.0, 1.0, 1.0, 2.0, 1.0, 3.0, 1.0, 4.0;
-//   const math::Vector target = series({5.0, 8.0, 11.0, 14.0});
-//
-//   // Cholesky on the normal equations: allowed here only because the matrix is known
-//   // positive definite, and `info()` is what says so rather than a bool we invented.
-//   const math::Matrix normal = design.transpose() * design;
-//   const math::Llt chol(normal);
-//   REQUIRE(chol.info() == math::SUCCESS);
-//   const math::Vector via_chol = chol.solve(design.transpose() * target);
-//   REQUIRE(via_chol[1] == Catch::Approx(3.0));
-//
-//   // The same answer through a pivoting QR and through an SVD, which is the point of
-//   // exposing all three: the choice is a trade-off the caller makes, not one we make.
-//   REQUIRE(math::ColPivQr(design).solve(target)[1] == Catch::Approx(3.0));
-//   REQUIRE(math::thin_svd(design).solve(target)[1] == Catch::Approx(3.0));
-//
-//   // Cholesky refuses an indefinite matrix rather than returning plausible numbers.
-//   math::Matrix indefinite(2, 2);
-//   indefinite << 1.0, 2.0, 2.0, 1.0;
-//   REQUIRE(math::Llt(indefinite).info() != math::SUCCESS);
-// }
-//
-// TEST_CASE("a rank-deficient design is reported by the decomposition itself") {
-//   // Two identical columns. The pivoting QR knows the rank; an SVD's singular values say
-//   // the same thing in a different language. Neither needed a wrapper to tell us.
-//   math::Matrix design(4, 3);
-//   design << 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 1.0, 3.0, 3.0, 1.0, 4.0, 4.0;
-//
-//   REQUIRE(math::ColPivQr(design).rank() == 2);
-//   REQUIRE(math::FullPivQr(design).rank() == 2);
-//
-//   const auto svd = math::thin_svd(design);
-//   REQUIRE(svd.singularValues().size() == 3);
-//   REQUIRE(svd.singularValues()[2] == Catch::Approx(0.0).margin(1e-12));
-// }
 
 // ---------------------------------------------------------------------------
 // Evaluation metrics
@@ -547,13 +502,13 @@ TEST_CASE("equal values that are not binary fractions are still a constant windo
   // The computed mean of {0.1, 0.1, 0.1} is an ulp away from 0.1, so a deviation about it is tiny but
   // not zero. A test for zero alone read it as dispersion: a Sharpe near 1e15.
   const math::Vector tenth = series({0.1, 0.1, 0.1});
-  REQUIRE(tenth.sum() / 3.0 != 0.1); // the premise
+  REQUIRE((0.1 + 0.1 + 0.1) / 3.0 != 0.1); // the premise
   CHECK(math::is_undefined(analytics::sharpe(tenth)));
 
   // Equal values with a gap between them: the gap's row must not count as a value. It is zero-filled
   // for the sums, so a check that read it would find a zero beside the 12.34s and call them dispersed.
   const math::Vector level = series({12.34, missing(), 12.34, 12.34});
-  REQUIRE(series({12.34, 0.0, 12.34, 12.34}).sum() / 3.0 != 12.34); // the premise: a nonzero deviation
+  REQUIRE((12.34 + 0.0 + 12.34 + 12.34) / 3.0 != 12.34); // the premise: a nonzero deviation
   CHECK(math::is_undefined(analytics::sharpe(level)));
 }
 

@@ -3,7 +3,7 @@
 #include "./conversion.hpp"
 #include "./time_index.hpp"
 
-#include "../math/matrix.hpp"
+#include "../math/dense.hpp"
 
 #include <algotradelib/core>
 
@@ -222,9 +222,12 @@ public:
 
   /**
    * @brief Returns all values.
-   * @return A view of the rows-by-`bar_field_count` storage, columns in `BarField` order.
+   *
+   * `const auto& m = frame.values();` borrows them; `auto m = frame.values();` copies them.
+   *
+   * @return The rows-by-`bar_field_count` storage, columns in `BarField` order.
    */
-  math::MatrixView values() const {
+  const math::Matrix& values() const noexcept {
     return values_;
   }
 

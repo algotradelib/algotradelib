@@ -3,7 +3,7 @@
 #include "./frame.hpp"
 #include "./time_index.hpp"
 
-#include "../math/matrix.hpp"
+#include "../math/dense.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -167,9 +167,12 @@ public:
 
   /**
    * @brief Returns all values.
-   * @return A view of the rows-by-instruments storage.
+   *
+   * `const auto& m = panel.values();` borrows them; `auto m = panel.values();` copies them.
+   *
+   * @return The rows-by-instruments storage.
    */
-  math::MatrixView values() const {
+  const math::Matrix& values() const noexcept {
     return values_;
   }
 
@@ -271,7 +274,7 @@ private:
         continue;
       }
       panel.values_(static_cast<math::Index>(row), static_cast<math::Index>(column)) =
-        series(static_cast<math::Index>(at));
+        series[static_cast<math::Index>(at)];
     }
   }
 

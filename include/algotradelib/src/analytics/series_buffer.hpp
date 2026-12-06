@@ -4,8 +4,10 @@
 #include "./frame.hpp"
 #include "./time_index.hpp"
 
-#include "../math/matrix.hpp"
+#include "../math/dense.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <stdexcept>
@@ -121,7 +123,7 @@ public:
 
     const auto row_index = static_cast<math::Index>(begin_ + count_);
     for (std::size_t field = 0; field < fields_; ++field) {
-      values_(row_index, static_cast<math::Index>(field)) = row(static_cast<math::Index>(field));
+      values_(row_index, static_cast<math::Index>(field)) = row[static_cast<math::Index>(field)];
     }
     stamps_[begin_ + count_] = when;
     ++count_;
@@ -139,8 +141,7 @@ public:
     if (row.size() != fields_) {
       throw std::invalid_argument("a series buffer observation must carry every field");
     }
-    const math::Vector values = math::Vector::Map(row.data(), static_cast<math::Index>(row.size()));
-    push(when, values);
+    push(when, math::SeriesView(row.data(), static_cast<math::Index>(row.size())));
   }
 
   /**
@@ -158,19 +159,19 @@ public:
       throw std::invalid_argument("pushing a bar needs a buffer over every bar field");
     }
     // On the stack: a replay pushes one row for every bar it feeds.
-    Eigen::Matrix<math::Scalar, static_cast<int>(bar_field_count), 1> row;
-    row.setConstant(math::missing());
+    std::array<math::Scalar, bar_field_count> row;
+    row.fill(math::missing());
     if (bar.open_) {
-      row(static_cast<math::Index>(bar_field_index(BarField::OPEN))) = to_scalar(*bar.open_);
+      row[bar_field_index(BarField::OPEN)] = to_scalar(*bar.open_);
     }
-    row(static_cast<math::Index>(bar_field_index(BarField::HIGH))) = to_scalar(bar.high_);
-    row(static_cast<math::Index>(bar_field_index(BarField::LOW))) = to_scalar(bar.low_);
-    row(static_cast<math::Index>(bar_field_index(BarField::CLOSE))) = to_scalar(bar.close_);
-    row(static_cast<math::Index>(bar_field_index(BarField::VOLUME))) = to_scalar(bar.volume_);
+    row[bar_field_index(BarField::HIGH)] = to_scalar(bar.high_);
+    row[bar_field_index(BarField::LOW)] = to_scalar(bar.low_);
+    row[bar_field_index(BarField::CLOSE)] = to_scalar(bar.close_);
+    row[bar_field_index(BarField::VOLUME)] = to_scalar(bar.volume_);
     if (bar.traded_value_) {
-      row(static_cast<math::Index>(bar_field_index(BarField::TRADED_VALUE))) = to_scalar(*bar.traded_value_);
+      row[bar_field_index(BarField::TRADED_VALUE)] = to_scalar(*bar.traded_value_);
     }
-    push(bar.timestamp_, row);
+    push(bar.timestamp_, math::SeriesView(row.data(), static_cast<math::Index>(row.size())));
   }
 
   /**
@@ -248,12 +249,15 @@ public:
   }
 
 private:
-  // Moves the held observations to the front. Source and destination never overlap: this runs
-  // only when the held run reaches the end of storage, so begin_ = 2 * capacity - count_ >= count_.
+  // Moves the held observations to the front of each column (the columns are `values_.rows()`
+  // apart). Source and destination never overlap: this runs only when the held run reaches the
+  // end of storage, so begin_ = 2 * capacity - count_ >= count_.
   void compact() {
-    const auto rows = static_cast<math::Index>(count_);
-    const auto from = static_cast<math::Index>(begin_);
-    values_.topRows(rows) = values_.middleRows(from, rows);
+    const auto stride = static_cast<std::size_t>(values_.rows());
+    Scalar* column = values_.data();
+    for (std::size_t field = 0; field < fields_; ++field, column += stride) {
+      std::copy_n(column + begin_, count_, column);
+    }
     for (std::size_t position = 0; position < count_; ++position) {
       stamps_[position] = stamps_[begin_ + position];
     }
