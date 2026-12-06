@@ -102,15 +102,17 @@ struct MyStrategy {
     }
 
     // Kept in `Decimal64` rather than converted to `math::Scalar`, for the comparison, which is worth
-    // knowing before you write the real thing. Rather than divide the sum to get a mean -- which is the
-    // one operation on an exact decimal that has to choose a scale and therefore round -- multiply
-    // the other side. `close * n < sum` is the same question as `close < sum / n`, and it is exact.
+    // knowing before you write the real thing.
+    // Rather than divide the sum to get a mean -- which is the one operation on an exact decimal that
+    // has to choose a scale and therefore round -- multiply the other side.
+    // `close * n < sum` is the same question as `close < sum / n`, and it is exact.
     // Every arithmetic function returns `std::optional` because it checks for overflow, so a
     // strategy that cannot compute its own signal emits nothing instead of guessing.
     //
     // For real indicator work, cross into `math::Scalar` through `analytics::to_scalar` and come
-    // back through `PriceRule::round_to_tick`. That gate is not decoration: it is what stops an
-    // indicator's value reaching the wire as an off-tick limit price.
+    // back through `PriceRule::round_to_tick`.
+    // That gate is not decoration: it is what stops an indicator's value reaching the wire as an
+    // off-tick limit price.
     std::optional<Decimal64> sum = Decimal64::parse("0");
     for (std::size_t at = history_.size() - lookback_; sum && at < history_.size(); ++at) {
       sum = algotradelib::decimal_add(*sum, history_[at]);

@@ -21,4 +21,3 @@ FetchContent_Declare(Boost
     OVERRIDE_FIND_PACKAGE
 )
 FetchContent_MakeAvailable(Boost)
-

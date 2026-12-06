@@ -4,9 +4,8 @@
 #include "../strategy/intent.hpp"
 #include "../strategy/portfolio.hpp"
 
-#include <algotradelib/core>
-
 #include <algotradelib/analytics>
+#include <algotradelib/core>
 
 #include <chrono>
 #include <cstddef>
