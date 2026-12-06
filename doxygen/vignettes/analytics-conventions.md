@@ -147,8 +147,8 @@ where they break:
   to more digits than a `double` has. It can even come out negative and become a `NaN` at the
   square root, with nothing to say arithmetic rather than data produced it.
 - **Gaps are skipped inside the reductions.** `summarize`, behind `sharpe`, takes two passes over the series with no temporary vectors: one for the count and the sum of the observed entries, one for their squared deviations from the mean.
-  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), with no branch, so the loops vectorize.
-  Adding zero is exact, so the answers are those of a loop over the observed entries alone, up to the order of the additions.
+  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), with no branch, so the kernel's vector body adds two entries per instruction; the portable kernel and the scalar tails leave code generation to the compiler.
+  Adding zero is exact, so the answers are those of a loop over the observed entries alone, up to rounding: the order of the additions and the compiler's floating-point contraction both affect it.
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
 - **The absence test lives in the library's kernels, not in the statistics.** The two reductions are loops over a pointer and a length in `math/reduce.hpp`, so `summarize` spells no absence test of its own and uses none of the backend's expression API.
