@@ -201,7 +201,7 @@ what it needs.
 using ColMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
 const auto& values = panel.values();
 const Eigen::Map<const ColMajor> x(values.data(), values.rows(), values.cols());
-const Eigen::VectorXd beta = x.colPivHouseholderQr().solve(y);
+const Eigen::MatrixXd beta = x.colPivHouseholderQr().solve(y);
 const Eigen::MatrixXd centered = x.rowwise() - x.colwise().mean();
 const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_cast<double>(x.rows() - 1);
 ```
