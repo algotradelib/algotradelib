@@ -1,6 +1,6 @@
 // The library's own dense owner and series view (math/dense.hpp), which nothing in the library includes yet.
 // It needs no linear algebra backend, so this suite is built with and without Eigen.
-// More cases are in the lab suite; this one reaches every branch of the header once.
+// More cases are in the lab suite; this one reaches every line of the header.
 
 #include <algotradelib/src/math/dense.hpp>
 
@@ -36,8 +36,8 @@ struct has_col : std::false_type {};
 template <typename T>
 struct has_col<T, std::void_t<decltype(std::declval<T>().col(0))>> : std::true_type {};
 
-static_assert(has_col<const Matrix&>::value, "col on a matrix");
 static_assert(!has_col<Matrix&&>::value, "no col on a temporary matrix");
+static_assert(!has_col<const Matrix&&>::value, "no col on a const temporary matrix");
 
 } // namespace
 

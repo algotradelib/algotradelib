@@ -185,9 +185,10 @@ public:
    *
    * @param other The matrix to move from.
    */
-  ColMajorMatrix(ColMajorMatrix&& other) noexcept {
-    swap(other);
-  }
+  ColMajorMatrix(ColMajorMatrix&& other) noexcept
+  : data_(std::move(other.data_)),
+    rows_(std::exchange(other.rows_, 0)),
+    cols_(std::exchange(other.cols_, Cols == dynamic ? 0 : Cols)) {}
 
   /**
    * @brief Copy or move assignment.
@@ -201,8 +202,10 @@ public:
    * @return This matrix.
    */
   ColMajorMatrix& operator=(ColMajorMatrix other) noexcept {
-    // `other` is built in the caller, so its copy may throw there; the swap cannot.
-    swap(other);
+    // `other` is built in the caller, so its copy may throw there; the moves below cannot.
+    data_ = std::move(other.data_);
+    rows_ = other.rows_;
+    cols_ = other.cols_;
     return *this;
   }
 
@@ -378,12 +381,6 @@ private:
     }
     rows_ = rows;
     cols_ = cols;
-  }
-
-  void swap(ColMajorMatrix& other) noexcept {
-    data_.swap(other.data_);
-    std::swap(rows_, other.rows_);
-    std::swap(cols_, other.cols_);
   }
 
   std::unique_ptr<Scalar[]> data_;
