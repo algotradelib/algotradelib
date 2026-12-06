@@ -44,7 +44,8 @@ namespace dense_detail {
  * @brief A read-only view of contiguous values: a pointer and a count.
  *
  * It owns nothing; pass it by value.
- * A view of a matrix is valid until the matrix is destroyed, assigned to, moved from or resized to another size.
+ * A view of a matrix is valid until the matrix is destroyed, assigned to (a self-copy included), moved from or resized
+ * to another size.
  * A same-size `resize` and a self-move keep it valid, and writes through the matrix show in it.
  */
 class SeriesView {
@@ -102,7 +103,7 @@ public:
    * @pre `0 <= start <= size()` and `0 <= n <= size() - start` (asserted; undefined behaviour under `NDEBUG`).
    * @param start The first value.
    * @param n The number of values.
-   * @return A view of values `start` to `start + n - 1`.
+   * @return A view of the `n` values in `[start, start + n)`.
    */
   SeriesView segment(Index start, Index n) const {
     assert(0 <= start && start <= size_ && 0 <= n && n <= size_ - start);
@@ -129,7 +130,8 @@ private:
  * @brief A dense, column-major matrix of `Scalar` that owns its values; use it as `Matrix` or `Vector`.
  *
  * Entry `(row, col)` is at `data()[row + col * rows()]`.
- * Copies are deep, and a copy assignment that fails leaves the target unchanged.
+ * Copies are deep; a copy assignment, a self-copy included, makes a new buffer, and one that fails leaves the target
+ * unchanged.
  * Moving from another matrix leaves it empty (`0 x 0` for a `Matrix`, `0 x 1` for a `Vector`); a self-move keeps the
  * buffer and the values.
  * For linear algebra, map it with the layout spelled out:
@@ -192,7 +194,8 @@ public:
    *
    * A copy is made before anything changes, so a failed copy (`std::bad_alloc`, thrown to the caller) leaves this
    * matrix unchanged.
-   * A move from another matrix leaves that one empty; a self-move or self-copy keeps the buffer and the values.
+   * A move from another matrix leaves that one empty; a self-move keeps the buffer and the values.
+   * A self-copy keeps the shape and the values but replaces the buffer, so pointers and views into it are invalidated.
    *
    * @param other The copy of, or the matrix moved from, the right-hand side.
    * @return This matrix.
