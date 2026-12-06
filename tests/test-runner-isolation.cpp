@@ -39,6 +39,12 @@ in <algotradelib/live>."
 #error "<algotradelib/runner> reached OpenSSL. A dry run establishes no TLS connection."
 #endif
 
+// Eigen's Core includes Eigen/Version, which defines this; the analytics headers the runner reaches use the library's
+// own dense types, so a header that pulls Eigen back in fails here.
+#if defined(EIGEN_WORLD_VERSION)
+#error "<algotradelib/runner> reached Eigen. The library's headers use their own dense types."
+#endif
+
 #if !defined(ATL_STRATEGY_SURFACE_PRESENT)
 #error \
   "the strategy surface was not reached, so the assertions in this file prove nothing about a \
