@@ -16,9 +16,6 @@
  * );
  * ```
  *
- * These types replace the Eigen aliases of earlier versions; `MatrixView`, `MutableSeriesView`, `Observed` and
- * `observed_parts` are gone, and `frame.values()` returns a `const Matrix&`, so bind it with `const auto&` to borrow.
- * Objects built against the earlier headers must be rebuilt.
  * Preconditions are checked by `ATL_ASSERT`; every translation unit must see the same `ATL_ASSERT` and the same
  * `NDEBUG`.
  */

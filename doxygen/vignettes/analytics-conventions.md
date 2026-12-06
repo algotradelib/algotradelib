@@ -171,7 +171,7 @@ its own window (`example-backtest-offline`, `example-strategy-dryrun`).
 
 Fitting is one Eigen call over a map of the values, `x.colPivHouseholderQr().solve(y)`, where `y` may be a matrix of targets and the result a matrix of coefficients.
 A sample covariance of a complete observation matrix is two lines.
-Both are shown in "Moving from the Eigen types" below.
+Both are shown in "Linear algebra with Eigen" below.
 
 What a library function would add on top of those is not arithmetic but *choices*: which
 predictors, over what estimation window, how a target aligns to lagged features, whether an
@@ -183,19 +183,13 @@ defer what requires choosing. `sortino` ships with its divisor documented rather
 "Covariance of series with gaps" has no canonical answer, so it waits for a consumer that can say
 what it needs.
 
-### Moving from the Eigen types
+### Linear algebra with Eigen
 
-`math::Matrix`, `Vector` and `SeriesView` were Eigen types; they are now the library's own (`math/dense.hpp`), and `<algotradelib/math>` no longer includes `<Eigen/Dense>`.
+`math::Matrix`, `Vector` and `SeriesView` (`math/dense.hpp`) hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
 
-- Removed: `math::MatrixView`, `math::MutableSeriesView`, `math::Observed`, `math::observed_parts`, and the headers `math/eigen.hpp` and `math/matrix.hpp`.
-- The types hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
-- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` is now a deep copy, where it was a view.
-- Read a series as `view[i]`; `view(i)` is gone.
-- `math::Index` is `std::ptrdiff_t`, whatever index type a program sets for Eigen; a contiguous Eigen vector can be viewed directly as `math::SeriesView(v.data(), v.size())` while it lives.
-- Write an owned column through the owner (`m(r, c) = x`, `v[i] = x`) or through a mutable map of a matrix you own: `Eigen::Map<Eigen::VectorXd> column(m.data() + c * m.rows(), m.rows());`.
-- Instead of `observed_parts`, skip gaps in your own loop with `math::observed(x)`, or build the two parts in Eigen over a map of the view: `values = (x.array() == x.array()).select(x, 0.0)` and `present = (x.array() == x.array()).cast<double>()`, both into owning `Eigen::VectorXd`s.
-- Where an Eigen expression or a strided vector was passed to a function taking a `SeriesView` (`sharpe`, `sortino`, `max_drawdown`, `SeriesBuffer::push`), evaluate it first into a named contiguous vector and view that: `const Eigen::VectorXd r = a - b; analytics::sharpe(math::SeriesView(r.data(), r.size()));`.
-  The vector must outlive the view.
+- Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` copies them.
+- Read a series as `view[i]`.
+- View a contiguous Eigen vector as `math::SeriesView(v.data(), v.size())` to pass it to `sharpe`, `sortino`, `max_drawdown` or `SeriesBuffer::push`; evaluate an expression into a named vector first, and keep the vector alive while the view is used.
 - For linear algebra, map the buffer with the layout spelled out and keep results in owning Eigen types; the program includes Eigen itself:
 
 ```cpp
@@ -208,7 +202,6 @@ const Eigen::MatrixXd covariance = (centered.transpose() * centered) / static_ca
 ```
 
 `Eigen::ColMajor` keeps a project's `EIGEN_DEFAULT_TO_ROW_MAJOR` from changing the map.
-Code compiled against the Eigen types must be rebuilt.
 
 ## Where the numbers live
 
