@@ -40,17 +40,10 @@ endif()
 # A file ending in -isolation.cpp is not a Catch2 suite: it includes one umbrella header and nothing else,
 # and asserts with #error that the header did not reach the transport or a broker adapter (see the files).
 # A violation fails the build; the test that runs it only records that it was built.
-#
-# The analytics suite includes <algotradelib/analytics>, which refuses to compile without a linear algebra
-# backend, so a build without Eigen skips it, as examples/ skips its analytics examples.
 file(GLOB ATL_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/test-*.cpp")
 
 foreach(source IN LISTS ATL_TEST_SOURCES)
     get_filename_component(test ${source} NAME_WE)
-    if(NOT ATL_USE_EIGEN AND test MATCHES "analytics")
-        continue()
-    endif()
-
     add_executable(${test} ${source})
     target_link_libraries(${test} PRIVATE algotradelib::algotradelib)
     if(ATL_ENABLE_COVERAGE)
@@ -98,10 +91,6 @@ file(GLOB ATL_COMPILE_FAIL_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR
 foreach(source IN LISTS ATL_COMPILE_FAIL_SOURCES)
     get_filename_component(stem ${source} NAME_WE)
     string(REGEX REPLACE "^test-" "" name ${stem})
-    # The measure input needs a linear algebra backend, as the report does.
-    if(NOT ATL_USE_EIGEN AND name MATCHES "^measure-input")
-        continue()
-    endif()
     # The expectation is read at configure time, so editing it must reconfigure.
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${source})
 
@@ -172,20 +161,6 @@ set(ATL_STANDALONE_SOURCES "")
 # The one umbrella with no other test that includes it.
 list(APPEND ATL_ALL_HEADERS algotradelib/builtin_brokers)
 foreach(header IN LISTS ATL_ALL_HEADERS)
-    # Some headers require a linear-algebra backend on purpose: the analytics umbrella refuses to
-    # compile without one, naming the option to set. Checking those in a build that has no backend
-    # would be asserting that a deliberate diagnostic does not happen.
-    #
-    # Decided from each header's own text rather than from a path list, so a new header that reaches
-    # analytics is skipped without anyone remembering to extend a regex here -- which is exactly the
-    # maintenance this check exists to avoid needing.
-    if(NOT ATL_USE_EIGEN)
-        file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../include/${header}" ATL_HEADER_TEXT)
-        if(header MATCHES "src/analytics/" OR
-           ATL_HEADER_TEXT MATCHES "include <algotradelib/analytics>")
-            continue()
-        endif()
-    endif()
     string(MAKE_C_IDENTIFIER "${header}" slug)
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/standalone/${slug}.cpp")
     file(WRITE "${generated}"

@@ -34,7 +34,6 @@ endif()
 
 project(algotradelib VERSION ${ATL_PROJECT_VERSION} LANGUAGES CXX)
 
-option(ATL_USE_EIGEN "Build the analytics layer against Eigen" ON)
 option(ATL_FETCH_DEPS "Fetch all depending libraries using FetchContent" OFF)
 
 if(ATL_FETCH_DEPS)
@@ -107,76 +106,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 endif()
 
-# The analytics layer needs a linear algebra backend; quote, order, and market-data
-# behaviour does not. The option is named for the backend rather than for a feature
-# because the backend is expected to change: a consumer may prefer another library, or
-# this one may carry its own, and the analytics API is written so that would be a new
-# implementation rather than a new public surface. (ATL_USE_EIGEN is declared above, before
-# cmake/deps.cmake reads it.)
-
-if(ATL_USE_EIGEN)
-    # Requested without a version on purpose. Eigen's package config declares
-    # same-major-version compatibility, so asking for "3.4 or newer" is *rejected* by
-    # Eigen 5 rather than satisfied by it. The minimum is therefore checked afterwards,
-    # which accepts every release that actually works.
-    find_package(Eigen3 REQUIRED CONFIG)
-    if(Eigen3_VERSION AND Eigen3_VERSION VERSION_LESS 3.4)
-        message(FATAL_ERROR
-            "algotradelib analytics needs Eigen 3.4 or newer; found ${Eigen3_VERSION}. "
-            "Configure with -DATL_USE_EIGEN=OFF to build without the analytics layer.")
-    endif()
-    target_link_libraries(algotradelib INTERFACE Eigen3::Eigen)
-
-    # Two names, and they are not redundant: ATL_USE_EIGEN is a CMake option and ATL_HAS_EIGEN is a
-    # C++ preprocessor macro. Only the second can cross into a compile.
-    #
-    # ATL_USE_EIGEN exists at configure time, in *this* build, and is what a person sets. A consumer
-    # of the installed package has no such variable -- it was never their option -- so a header that
-    # tested it would force every consumer to restate, correctly, how the library had been built.
-    # That is exactly the manual duplication that goes wrong. ATL_HAS_EIGEN travels on the exported
-    # interface target instead, so a consumer gets the fact automatically and cannot get it wrong.
-    #
-    # The distinction is also visible in the #error text in <algotradelib/analytics>: it *names*
-    # ATL_USE_EIGEN, because that is the action a person takes, while the #if tests ATL_HAS_EIGEN,
-    # because that is the state the compiler is in. A request and a fact, which is the same shape as
-    # _OPENMP (what the flags set) versus EIGEN_HAS_OPENMP (what Eigen derives and tests internally).
-    target_compile_definitions(algotradelib INTERFACE ATL_HAS_EIGEN=1)
-    message(STATUS "algotradelib analytics: Eigen ${Eigen3_VERSION}")
-
-    # Eigen threads its dense matrix products when, and only when, `_OPENMP` is defined in
-    # the translation unit. That is the consumer's decision, not this library's, and it is
-    # left alone -- no EIGEN_DONT_PARALLELIZE here or anywhere else. But a build whose flags
-    # define `_OPENMP` without linking an OpenMP runtime fails at link time, on `__kmpc_*`
-    # and `omp_get_*` symbols emitted from deep inside an Eigen template, with nothing in the
-    # message to connect it to a matrix product. `-Xpreprocessor -fopenmp` alone does exactly
-    # that, and it is a common way to reach OpenMP with Apple's clang.
-    #
-    # So the runtime is supplied when the flags say it is needed. This is not enabling
-    # anything: the consumer already asked for OpenMP, and this only makes the request work.
-    include(CheckCXXSourceCompiles)
-    check_cxx_source_compiles("
-#ifndef _OPENMP
-#error openmp is not enabled in these flags
-#endif
-int main() { return 0; }
-" ATL_OPENMP_IN_FLAGS)
-    if(ATL_OPENMP_IN_FLAGS)
-        find_package(OpenMP QUIET COMPONENTS CXX)
-        if(OpenMP_CXX_FOUND)
-            target_link_libraries(algotradelib INTERFACE OpenMP::OpenMP_CXX)
-            message(STATUS
-                "algotradelib analytics: _OPENMP is set, so Eigen will thread its matrix "
-                "products; linking OpenMP::OpenMP_CXX")
-        else()
-            message(FATAL_ERROR
-                "The C++ flags define _OPENMP, so Eigen will emit calls into an OpenMP "
-                "runtime from its matrix products, but no OpenMP runtime could be found. "
-                "Install one (libomp), or remove the OpenMP flag from CMAKE_CXX_FLAGS and "
-                "the CXXFLAGS environment variable.")
-        endif()
-    endif()
-endif()
-
 target_link_libraries(algotradelib INTERFACE Boost::json)
 # A Boost built from source (ATL_FETCH_DEPS) has a target per library, and its Boost::headers does not cover them all.
 # Only there: an installed config resolves Boost::json alone, so an exported Boost::asio would break its consumers.
@@ -228,19 +157,6 @@ write_basic_package_version_file(
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY AnyNewerVersion
 )
-# Recorded so an installed consumer resolves the same dependency the build used, and
-# so a consumer of a build made without the backend is not asked for it.
-set(ATL_INSTALLED_WITH_EIGEN ${ATL_USE_EIGEN})
-
-# Normalized to a literal rather than passed through, because the OpenMP check only runs
-# when the backend is enabled: without this, a no-backend install writes a bare `if()` into
-# the package config, whose meaning depends on the consumer's CMake version.
-if(ATL_OPENMP_IN_FLAGS)
-    set(ATL_INSTALLED_WITH_OPENMP ON)
-else()
-    set(ATL_INSTALLED_WITH_OPENMP OFF)
-endif()
-
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/algotradelibConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/algotradelibConfig.cmake

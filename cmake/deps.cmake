@@ -22,21 +22,3 @@ FetchContent_Declare(Boost
 )
 FetchContent_MakeAvailable(Boost)
 
-# Eigen is header-only: its sources are fetched, its own CMake project (tests, BLAS and Fortran probes) is not run.
-if(ATL_USE_EIGEN)
-    FetchContent_Declare(Eigen3
-        URL https://gitlab.com/libeigen/eigen/-/archive/3.4.1/eigen-3.4.1.tar.gz
-        URL_HASH SHA256=b93c667d1b69265cdb4d9f30ec21f8facbbe8b307cf34c0b9942834c6d4fdbe2
-        DOWNLOAD_EXTRACT_TIMESTAMP ON
-        SOURCE_SUBDIR no-cmake-project
-        OVERRIDE_FIND_PACKAGE
-    )
-    FetchContent_MakeAvailable(Eigen3)
-    add_library(Eigen3::Eigen INTERFACE IMPORTED)
-    set_target_properties(Eigen3::Eigen PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${eigen3_SOURCE_DIR}")
-    # With no CMake project run, FetchContent writes no redirect, and find_package(Eigen3) would find an installed
-    # Eigen instead; this one answers it with the target above.
-    file(WRITE "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/eigen3-config.cmake" "set(Eigen3_VERSION 3.4.1)\n")
-    file(WRITE "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/eigen3-config-version.cmake"
-        "set(PACKAGE_VERSION 3.4.1)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n")
-endif()

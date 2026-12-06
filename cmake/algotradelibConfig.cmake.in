@@ -6,22 +6,6 @@ find_dependency(Boost 1.87.0 CONFIG COMPONENTS json)
 find_dependency(OpenSSL 3.0)
 find_dependency(Threads)
 
-# Only when this package was built with the analytics backend. A consumer of a build
-# made without it must not be asked to provide it.
-# Without a version for the reason the build states: Eigen's config declares
-# same-major-version compatibility, so a minimum-version request fails against a newer
-# major release instead of being satisfied by it.
-if(@ATL_INSTALLED_WITH_EIGEN@)
-    find_dependency(Eigen3 CONFIG)
-endif()
-
-# This package was built with _OPENMP defined, so the exported target references an OpenMP
-# runtime -- Eigen emits calls into one from its matrix products. Resolving the target here
-# is what keeps a consumer from seeing unresolved `__kmpc_*` symbols with no explanation.
-if(@ATL_INSTALLED_WITH_OPENMP@)
-    find_dependency(OpenMP COMPONENTS CXX)
-endif()
-
 include("${CMAKE_CURRENT_LIST_DIR}/algotradelibTargets.cmake")
 
 check_required_components(algotradelib)
