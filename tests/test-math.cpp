@@ -1,23 +1,28 @@
-// The library's own dense owner and series view (math/dense.hpp), which nothing in the library includes yet.
-// It needs no linear algebra backend, so this suite is built with and without Eigen.
-// More cases are in the lab suite; this one reaches every line of the header.
+// The library's own dense owner and series view (math/dense.hpp), which nothing in the library includes yet, and the reductions that skip absent values (math/reduce.hpp).
+// Neither needs a linear algebra backend, so this suite is built with and without Eigen.
+// More cases are in the lab suite; the first case reaches every line of dense.hpp.
 
 #include <algotradelib/src/math/dense.hpp>
+#include <algotradelib/src/math/reduce.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 // The header must not pull Eigen in: Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
-#error "math/dense.hpp included Eigen"
+#error "math/dense.hpp or math/reduce.hpp included Eigen"
 #endif
 
 namespace {
 
+using algotradelib::math::missing;
+using algotradelib::math::observed;
 using algotradelib::math::Scalar;
+using algotradelib::math::undefined;
 using algotradelib::math::dense_detail::Matrix;
 using algotradelib::math::dense_detail::max_elements;
 using algotradelib::math::dense_detail::SeriesView;
@@ -93,4 +98,56 @@ TEST_CASE("dense owners and series views", "[math]") {
   const SeriesView view = target;
   CHECK(view.segment(1, 2).data() == target.data() + 1);
   CHECK(view.tail(1)[0] == 0.0);
+}
+
+// Both kernels are compiled wherever both exist, so this compares the portable one MSVC takes with the vector one GCC and Clang take; ASan sees any read past the end of the buffer.
+TEST_CASE("reductions skip absent values", "[math]") {
+  namespace reduce = algotradelib::math::reduce_detail;
+  // Distinct small integers and a dyadic mean, so every sum is exact in any order and `==` holds.
+  alignas(16) Scalar buffer[18];
+  for (int k = 0; k < 18; ++k) {
+    buffer[k] = static_cast<Scalar>(k + 1);
+  }
+  buffer[3] = missing(); // in the first block of eight
+  buffer[9] = undefined(); // in the tail for lengths 10 to 15, in the second block for 16
+  Scalar absent[11];
+  for (Scalar& x : absent) {
+    x = missing();
+  }
+  absent[2] = undefined();
+  absent[9] = -undefined();
+  const Scalar mean = 0.5;
+
+  const auto check = [mean](const Scalar* data, std::ptrdiff_t size) {
+    CAPTURE(size);
+    std::ptrdiff_t count = 0;
+    Scalar sum = 0;
+    Scalar squared = 0;
+    for (std::ptrdiff_t i = 0; i < size; ++i) {
+      if (observed(data[i])) {
+        ++count;
+        sum += data[i];
+        squared += (data[i] - mean) * (data[i] - mean);
+      }
+    }
+    const auto expect = [&](reduce::CountSum totals, Scalar deviations) {
+      CHECK(totals.count_ == count);
+      CHECK(totals.sum_ == sum);
+      CHECK(deviations == squared);
+    };
+    expect(reduce::count_sum_portable(data, size), reduce::squared_deviation_portable(data, size, mean));
+#if ATL_REDUCE_VECTOR
+    expect(reduce::count_sum_vector(data, size), reduce::squared_deviation_vector(data, size, mean));
+#endif
+    expect(reduce::count_sum(data, size), reduce::squared_deviation(data, size, mean));
+  };
+
+  check(nullptr, 0);
+  // Every tail length with no block and with one, and two blocks.
+  for (std::ptrdiff_t size = 0; size <= 16; ++size) {
+    check(buffer, size);
+  }
+  // Eight bytes off 16-byte alignment, ending at the end of the buffer.
+  check(buffer + 1, 17);
+  check(absent, 11);
 }
