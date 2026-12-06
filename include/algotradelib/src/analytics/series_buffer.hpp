@@ -10,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -39,10 +40,16 @@ public:
    * @param capacity The most observations the buffer holds.
    * @param fields The number of values per observation; the default holds every `BarField`.
    * @throws std::invalid_argument if `capacity` or `fields` is zero.
+   * @throws std::length_error if `2 * capacity` rows or `fields` columns cannot be indexed.
    */
   SeriesBuffer(std::size_t capacity, std::size_t fields = bar_field_count) : capacity_(capacity), fields_(fields) {
     if (capacity == 0 || fields == 0) {
       throw std::invalid_argument("a series buffer needs a capacity and at least one field");
+    }
+    // Before doubling: an unchecked `capacity * 2` can wrap to a small buffer that later pushes write past.
+    constexpr auto most = static_cast<std::size_t>((std::numeric_limits<math::Index>::max)());
+    if (capacity > most / 2 || fields > most) {
+      throw std::length_error("a series buffer's capacity or field count is too large");
     }
     // Twice the capacity bounds compaction to one row move per push, amortized.
     values_ = math::unobserved(capacity * 2, fields);

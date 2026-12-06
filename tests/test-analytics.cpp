@@ -420,6 +420,7 @@ TEST_CASE("a series buffer refuses an observation that would break its ordering"
 
   REQUIRE_THROWS_AS(analytics::SeriesBuffer(0, 1), std::invalid_argument);
   REQUIRE_THROWS_AS(analytics::SeriesBuffer(4, 0), std::invalid_argument);
+  REQUIRE_THROWS_AS(analytics::SeriesBuffer(SIZE_MAX / 2 + 2, 1), std::length_error);
 }
 
 TEST_CASE("a series buffer takes a bar the way a live loop receives one") {
