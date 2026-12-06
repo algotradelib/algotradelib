@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../math/reduce.hpp"
 #include "./numeric.hpp"
 
 #include <cmath>
@@ -30,27 +31,24 @@ struct Summary {
 };
 
 /**
- * Summarizes `values`, masking absent entries once and reducing vectorized.
+ * Summarizes `values`, skipping absent entries inside the reductions, with no temporary vectors.
  *
- * Two passes: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the
- * mean is large relative to the dispersion. The second pass is a single expression, because
- * subtracting `mean * present_` leaves an absent row contributing exactly zero.
+ * Two passes, one for the count and sum and one for the squared deviations: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
-  const auto parts = math::observed_parts(values);
+  // Contiguous, as `Ref<const Vector>` and the library's own series view both are.
+  const Scalar* data = values.data();
+  const auto totals = math::reduce_detail::count_sum(data, values.size());
   Summary result;
-  const Scalar count = parts.present_.sum();
-  result.count_ = static_cast<std::size_t>(count);
+  result.count_ = static_cast<std::size_t>(totals.count_);
   if (result.count_ == 0) {
     return result;
   }
-  result.mean_ = parts.values_.sum() / count;
-  result.squared_ = (parts.values_ - result.mean_ * parts.present_).squaredNorm();
+  result.mean_ = totals.sum_ / static_cast<Scalar>(totals.count_);
+  result.squared_ = math::reduce_detail::squared_deviation(data, values.size(), result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
-    result.constant_ = constant_detail::rounded_constant(
-      deviation, result.mean_, result.count_, parts.values_, parts.present_, 0, parts.values_.size()
-    );
+    result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);
   }
   return result;
 }

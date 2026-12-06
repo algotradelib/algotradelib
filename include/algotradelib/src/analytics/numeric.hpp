@@ -42,13 +42,12 @@ inline bool within_rounding(Scalar deviation, Scalar mean, std::size_t count) {
   return deviation <= std::abs(mean) * static_cast<Scalar>(count) * Scalar{8} * std::numeric_limits<Scalar>::epsilon();
 }
 
-// Whether every observed row of `values` in `[first, first + length)` holds the same value;
-// `present` is the presence mask `math::Observed` gives (`1` observed, `0` not).
-inline bool all_equal(const math::Vector& values, const math::Vector& present, math::Index first, math::Index length) {
+// Whether every observed row of `values` holds the same value.
+inline bool all_equal(math::SeriesView values) {
   bool seen = false;
   Scalar reference{0};
-  for (math::Index row = first; row < first + length; ++row) {
-    if (present[row] == Scalar{0}) {
+  for (math::Index row = 0; row < values.size(); ++row) {
+    if (!observed(values[row])) {
       continue;
     }
     if (!seen) {
@@ -61,14 +60,11 @@ inline bool all_equal(const math::Vector& values, const math::Vector& present, m
   return true;
 }
 
-// Whether a window whose deviation about `mean` came out rounding-small holds equal observations,
+// Whether a series whose deviation about `mean` came out rounding-small holds equal observations,
 // checked value by value. Each caller keeps its own exact-zero test beside it: this one never
 // reads a zero as equality by itself, since a positive dispersion can underflow to a zero deviation.
-inline bool rounded_constant(
-  Scalar deviation, Scalar mean, std::size_t count, const math::Vector& values, const math::Vector& present,
-  math::Index first, math::Index length
-) {
-  return within_rounding(deviation, mean, count) && all_equal(values, present, first, length);
+inline bool rounded_constant(Scalar deviation, Scalar mean, std::size_t count, math::SeriesView values) {
+  return within_rounding(deviation, mean, count) && all_equal(values);
 }
 
 } // namespace constant_detail
