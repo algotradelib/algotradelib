@@ -191,6 +191,7 @@ what it needs.
 - The types hold and index values; they have no `.sum()`, `.mean()`, `.array()`, blocks or products.
 - Borrow a frame's or a panel's values with `const auto& m = frame.values();` (`const math::Matrix&`); `auto m = frame.values()` is now a deep copy, where it was a view.
 - Read a series as `view[i]`; `view(i)` is gone.
+- `math::Index` is `std::ptrdiff_t`, whatever index type a program sets for Eigen; a contiguous Eigen vector can be viewed directly as `math::SeriesView(v.data(), v.size())` while it lives.
 - Write an owned column through the owner (`m(r, c) = x`, `v[i] = x`) or through a mutable map of a matrix you own: `Eigen::Map<Eigen::VectorXd> column(m.data() + c * m.rows(), m.rows());`.
 - Instead of `observed_parts`, skip gaps in your own loop with `math::observed(x)`, or build the two parts in Eigen over a map of the view: `values = (x.array() == x.array()).select(x, 0.0)` and `present = (x.array() == x.array()).cast<double>()`, both into owning `Eigen::VectorXd`s.
 - Where an Eigen expression or a strided vector was passed to a function taking a `SeriesView` (`sharpe`, `sortino`, `max_drawdown`, `SeriesBuffer::push`), evaluate it first into a named contiguous vector and view that: `const Eigen::VectorXd r = a - b; analytics::sharpe(math::SeriesView(r.data(), r.size()));`.

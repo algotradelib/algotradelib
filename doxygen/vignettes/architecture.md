@@ -39,7 +39,8 @@ graph TD
   ST --> CO
   RU --> ST
   BT --> RU
-  BT -. "with a backend" .-> AN
+  BT -. "ATL_USE_EIGEN=ON" .-> AN
+  RU -. "ATL_USE_EIGEN=ON" .-> AN
   LV --> RU
   LV --> BR
   AN --> MA
