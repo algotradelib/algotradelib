@@ -496,6 +496,9 @@ public:
   void shut() {
     net::post(strand_, [self = shared_notice()] {
       self->shut_ = true;
+      if (self->books_ != nullptr) {
+        self->ended();
+      }
       self->close();
     });
   }
@@ -661,6 +664,7 @@ private:
     if (reply->msg_cd_ == "OPSP8996") {
       inbox_->gave_up("another connection already receives this app key's order notices (OPSP8996)");
       books_->give_up("another connection already receives this app key's stream (OPSP8996)");
+      ended();
       close();
       return;
     }
@@ -669,6 +673,7 @@ private:
       if (books_->subscribes()) {
         fail("subscribe", net::error::connection_refused);
       } else {
+        ended();
         close();
       }
       return;
@@ -752,7 +757,7 @@ private:
     }
   }
 
-  // A connection ended: nothing is in flight.
+  // A connection ended or is closing: nothing is in flight, so a late reply or the deadline acts on nothing.
   void ended() {
     pending_ = Pending::NONE;
     book_deadline_.cancel();
