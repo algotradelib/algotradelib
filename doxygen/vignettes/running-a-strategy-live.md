@@ -720,7 +720,8 @@ Its owner stops it after the run, the journal and the report.
 ## Books from a stream
 
 A broker whose stream also carries books names it in its traits, and `depth_stream_t<Session>` is that type (`NoStream` otherwise); pass it to the source as its order stream.
-Set `PollSchedule::depth_` to the tick: each depth poll makes no request and feeds each instrument's latest book received since the last poll, in universe order, to `on_depth` and `ctx.depth` (see the strategy guide).
+Set `PollSchedule::depth_` to the tick: each depth poll reads the books the stream holds in memory and feeds each instrument's latest book received since the last poll, in universe order, to `on_depth` and `ctx.depth` (see the strategy guide).
+Universe-order delivery can move the callback clock backward between instruments; compare a book's age against a current observation when freshness matters.
 An exception from `on_depth` during that poll ends the source, because an order the handler submitted may be unsettled: every later poll of it throws `std::logic_error`, so restart with a fresh runner and source.
 
 ## Poll failures are not send failures

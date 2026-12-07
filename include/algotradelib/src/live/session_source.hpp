@@ -177,8 +177,9 @@ struct DepthSlot {};
 template <typename Stream>
 struct DepthSlot<Stream, true> {
   std::vector<std::uint64_t> delivered_;
-  // Set by an exception from `on_depth` during a depth poll; every later poll then throws.
-  std::optional<std::string> depth_interrupted_;
+  // Set by an exception from `on_depth` during a depth poll; every later poll then throws. A bool, so setting it
+  // cannot throw and replace the handler's exception.
+  bool depth_interrupted_{false};
 };
 
 template <typename Runner, typename = void>
@@ -554,8 +555,9 @@ public:
    * @param runner_instance The runner.
    * @return `UPDATED` if a read succeeded and fed or installed something (holdings and working
    *   orders: every successful read), `UNCHANGED` if nothing arrived (or the broker does not offer
-   *   the kind), `FAILED` or `RATE_LIMITED` on an error (see `last_error()`). A depth poll makes no request and
-   *   returns only `UPDATED` (a book was fed) or `UNCHANGED`.
+   *   the kind), `FAILED` or `RATE_LIMITED` on an error (see `last_error()`). A depth poll reads the books the
+   *   stream holds in memory and returns only `UPDATED` (a book was fed) or `UNCHANGED`; an exception from
+   *   `on_depth` escapes it.
    * @throws std::logic_error after a depth poll threw: the source does not continue.
    */
   template <typename Runner>
@@ -563,9 +565,8 @@ public:
     if constexpr (is_depth_stream<Stream>) {
       if (this->depth_interrupted_) {
         throw std::logic_error(
-          "a depth poll was interrupted by an exception from on_depth (" + *this->depth_interrupted_ +
-          "); an order it submitted may be unsettled, so this source does not continue: restart the program with a "
-          "fresh runner and source"
+          "a depth poll was interrupted by an exception from on_depth; an order it submitted may be unsettled, so this "
+          "source does not continue: restart the program with a fresh runner and source"
         );
       }
     }
@@ -1147,11 +1148,8 @@ private:
           runner_instance.feed(strategy::DepthEvent{universe_[lane], std::move(*book)});
           outcome = runner::PollOutcome::UPDATED;
         }
-      } catch (const std::exception& error) {
-        this->depth_interrupted_ = error.what();
-        throw;
       } catch (...) {
-        this->depth_interrupted_ = "an unknown exception";
+        this->depth_interrupted_ = true;
         throw;
       }
       return outcome;

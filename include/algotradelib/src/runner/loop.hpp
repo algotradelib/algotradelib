@@ -69,8 +69,11 @@ enum class PollKind {
    * @brief The latest book of each instrument from the source's stream, for `on_depth` and `ctx.depth`; off by
    *   default (set `PollSchedule::depth_` to the tick).
    *
-   * It makes no request, so it never fails: a source without books answers `UNCHANGED`. Polled after data and
-   * before bars, so a bar read in the same iteration sees the books received before it.
+   * It reads the books the stream holds in memory and answers `UPDATED` (a book was fed) or `UNCHANGED` (none new,
+   * or a source without books); the stream's ordinary preparation still runs first and may start requests, and an
+   * exception from `on_depth` escapes the poll. Books go out in universe order, so the callback clock can move
+   * backward between instruments. Polled after data and before bars, so a bar read in the same iteration sees the
+   * books received before it.
    */
   DEPTH,
 };

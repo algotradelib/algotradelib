@@ -424,8 +424,9 @@ public:
   /**
    * @brief Returns the last book delivered for an instrument subscribed.
    * @param id The instrument subscribed (`DepthEvent::instrument_`), whose venue may differ from the book's.
-   * @return The book, or `nullptr` before the first one and while the runner delivers history; the pointer stays
-   *   valid for the context's life, its book replaced by the next one.
+   * @return The book, or `nullptr` before the first one and while the runner delivers history. The next book for
+   *   the instrument replaces it, and a later change to the context can invalidate the pointer: read it in the
+   *   handler, do not keep it.
    */
   const DepthSnapshot* depth(const InstrumentId& id) const {
     if (depth_hidden_) {
@@ -658,7 +659,7 @@ private:
   std::uint64_t reference_changes_{0};
   std::unordered_map<InstrumentId, Instrument, InstrumentHash> instruments_;
   std::unordered_map<InstrumentId, Decimal64, InstrumentHash> prices_;
-  // The last book delivered for each instrument subscribed; a map node, so `depth`'s pointer stays valid.
+  // The last book delivered for each instrument subscribed.
   std::unordered_map<InstrumentId, DepthSnapshot, InstrumentHash> books_;
   bool depth_hidden_{false};
   // Each instrument's cached series by interval, or with no history kept, their newest bar times.
