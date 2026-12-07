@@ -198,6 +198,8 @@ inline std::optional<DepthSnapshot> read_book_record(
   // single price); inside KRX's auction windows a book is marked whatever its phase says.
   book.indicative_ =
     (!phase.empty() && phase != "0") || krx::in_auction_window(*exchange) || krx::in_auction_window(received);
+  // A book stamped before a call window and delivered late serves no bar past the window's opening.
+  book.valid_until_ = krx::next_auction_start(std::min(*exchange, received));
   return book;
 }
 
@@ -373,28 +375,43 @@ public:
   /**
    * @brief Puts each valid record of an `H0STASP0` frame to every lane of its symbol, in wire order; a record of an
    *   unsubscribed symbol is ignored. Never throws.
+   *
+   * A rejected record empties its symbol's lanes, or every lane when it has no symbol, and a rejected frame every
+   * lane, until each lane's next book. The books are put and emptied at the store's clock, read when it takes them
+   * (`publish_at_` in its place).
+   *
    * @param frame The frame.
-   * @param received When it arrived, on this machine's clock.
+   * @param received When it arrived, on this machine's clock: each book's `received_at_`.
    */
   void take(std::string_view frame, std::chrono::system_clock::time_point received) {
     if (books_ == nullptr) {
       return;
     }
-    // A rejected frame (`read_books` false) or record (no book) leaves every lane as it was.
-    read_books(frame, received, [this](std::string_view code, std::optional<DepthSnapshot> book) {
-      if (!book) {
-        return;
-      }
+    const bool taken = read_books(frame, received, [this](std::string_view code, std::optional<DepthSnapshot> book) {
       try {
+        if (!book) {
+          drop(code);
+          return;
+        }
         for (auto lane = first(code); lane != lanes_.end() && lane->first == code; ++lane) {
           DepthSnapshot copy = *book;
           copy.instrument_ = instruments_[lane->second];
-          books_->put(lane->second, std::move(copy));
+          if (publish_at_ != nullptr) {
+            books_->put(lane->second, std::move(copy), *publish_at_);
+          } else {
+            books_->put(lane->second, std::move(copy));
+          }
         }
       } catch (...) {
         // A copy that could not be made is a book not put; the notices' thread goes on.
       }
     });
+    if (!taken) {
+      try {
+        drop({});
+      } catch (...) {
+      }
+    }
   }
 
   /**
@@ -410,7 +427,29 @@ public:
   /** @brief How long a book subscription after the connection's first waits for its reply before the books give up. */
   std::chrono::milliseconds deadline_{std::chrono::seconds(15)};
 
+  /** @brief For tests: when set, the instant books are put and emptied at, in place of the store's clock. */
+  const std::chrono::system_clock::time_point* publish_at_{nullptr};
+
 private:
+  // Empties the lanes of `code`, or every lane for an empty one, until each one's next book.
+  void drop(std::string_view code) {
+    if (code.empty()) {
+      if (publish_at_ != nullptr) {
+        books_->dropped(*publish_at_);
+      } else {
+        books_->dropped();
+      }
+      return;
+    }
+    for (auto lane = first(code); lane != lanes_.end() && lane->first == code; ++lane) {
+      if (publish_at_ != nullptr) {
+        books_->dropped(lane->second, *publish_at_);
+      } else {
+        books_->dropped(lane->second);
+      }
+    }
+  }
+
   std::vector<std::pair<std::string, std::size_t>>::const_iterator first(std::string_view code) const {
     return std::lower_bound(lanes_.begin(), lanes_.end(), code, [](const auto& entry, std::string_view key) {
       return std::string_view(entry.first) < key;
@@ -624,6 +663,10 @@ private:
   void open_parts() {
     pending_ = Pending::NONE;
     book_ = 0;
+    // Before the first book of this connection: every lane waits for its acknowledgement and its next book.
+    if (books_->books() != nullptr) {
+      books_->books()->lost();
+    }
     if (!inbox_->given_up()) {
       json::object header{{"approval_key", key_}, {"custtype", "P"}, {"tr_type", "1"}, {"content-type", "utf-8"}};
       json::object input{{"tr_id", tr_id_}, {"tr_key", hts_id_}};
@@ -757,10 +800,14 @@ private:
     }
   }
 
-  // A connection ended or is closing: nothing is in flight, so a late reply or the deadline acts on nothing.
+  // A connection ended or is closing: nothing is in flight, so a late reply or the deadline acts on nothing, and
+  // every lane has no top until its next acknowledgement and book.
   void ended() {
     pending_ = Pending::NONE;
     book_deadline_.cancel();
+    if (books_->books() != nullptr) {
+      books_->books()->lost();
+    }
   }
 
   // The reply awaited with books: none, the notices', or book `book_`'s.
