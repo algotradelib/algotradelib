@@ -245,7 +245,7 @@ assumption, which the replay cannot check.
 
 `Backtester::feed` also takes a `strategy::DepthEvent`: a recorded book and the instrument subscribed, whose country and symbol must be the book's (the venue may differ, since a streamed book carries the venue that served it).
 The book replaces the last one `ctx.depth` returns; a strategy declaring `on_depth` is then called at the book's `received_at_`, and one without it only has the book stored.
-A book is refused when it is earlier than a bar period end, a quote, a record or a book already fed, or before `ReplayConfig::trade_from_`.
+A book is refused when it is earlier than a bar period end, a quote, a record or a book already fed; one before `ReplayConfig::trade_from_` is a seed (below).
 Once a book is accepted, a bar ending at or before it and a record known at or before it are refused, and so is a quote earlier than it.
 So a bar or a record at a book's instant must come before the book, and a quote at its instant may come on either side; every refusal happens before anything changes.
 Records, then bars, then books and quotes at one instant is the order to feed in; of it, the engine enforces only the ties books add.
@@ -254,6 +254,12 @@ A book prices nothing, marks nothing and fills nothing.
 An order placed from `on_depth` follows the quote's rule above: dated at `received_at_`, it fills against a later bar, the earliest eligible one being the first that began at or after the book wherever a bar's start can be established; where it cannot, the engine counts an unchecked decision in `unchecked_fill_causality_` and lets the fill model consider the bar.
 A limit may still rest; live, the same order reaches the broker at once.
 `ReplayResult::books_` and `ReportCaveats::books_` count the books fed.
+Once a book has been fed, each traded intraday bar takes `top_of_book_` from the instrument's last book, by the live rules (see the strategy guide), with the book's `received_at_` as its publication; history and daily bars take none, and a top the caller set is replaced.
+A replay has only `received_at_`, so a book received in a bar's last instants can be on a bar the live run left empty.
+A book before `ReplayConfig::trade_from_` is a seed, not refused: it serves only as the top of that instrument's traded bars until a book for it is fed, and never reaches `on_start`, `on_depth`, `ctx.depth` or `books_`; a replay under `BookFillModel` refuses it.
+So a replay cut over at the first traded bar's end can give that bar its top; a seed after history ended (`finish_history`, or a traded event) is refused.
+A strategy declaring `reads_top_of_book` is refused at its first traded bar if no book was fed or seeded, unless `ReplayConfig::undefined_book_` is set; later books still attach.
+Replays know no losses: an empty book gives no top, and like any book replaces `ctx.depth`, counts in `books_` and reaches `on_depth`.
 
 ## Fills against recorded books
 

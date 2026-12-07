@@ -281,6 +281,15 @@ Pass the stream to the source, `live::SessionSource<Session, Journal, Session, S
 A stream that also carries books provides `BookSlots& books()` and `set_books(const std::vector<InstrumentId>&)`, called once before `start()` with the universe whose order numbers the lanes, and the broker names it `BrokerTraits<Client>::DepthStream` (`depth_stream_t<Session>`).
 Each frame is one whole book, its levels sorted with `order_depth` and put on its lane with `BookSlots::put`, and its `instrument_.venue_` is the venue that served it.
 A stream without order notices (books only) specializes `stream_order_notices<Stream>` as `std::false_type` beside its declaration, and has no `inbox()` or `settle`; `is_notice_stream` says which, and a source over such a stream reads the account on its schedule, as without a stream.
+The store keeps a bar's top honest only if the stream tells it when a subscription starts and ends:
+- `books().acknowledged(lane)` on every acknowledgement of the lane, the first and each after a resubscription;
+- `books().lost()` when a connection ends, before anything is read from the next one; frames of a closed connection are not put;
+- `books().dropped(lane)` for a malformed or dropped frame naming a subscribed lane, and `books().dropped()` for one that may have carried any lane, never `lost()`;
+- `valid_until_` on each book where the adapter knows the exchange's schedule: the start of the next auction window after the earlier of the book's exchange stamp and `received_at_`;
+- `indicative_` when either instant lies inside such a window;
+- a stream that merges partial frames into the last book starts again from a whole frame after `lost` or `dropped`.
+
+A runner of your own that `live::SessionSource` polls states `static constexpr bool reads_top_of_book`, as `runner::Runner` does, and forwards `expect_books()` where its stream carries books; a runner fed by your own source calls `expect_books()` or `allow_undefined_book()` before a book-reading strategy's first live bar.
 
 ## What each broker will tell you about the account
 

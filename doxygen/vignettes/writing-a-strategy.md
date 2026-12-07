@@ -231,6 +231,17 @@ For a bar that may trade, it is the latest book at live decision time, which can
 After the stream stops, the last book stays; its age is in `received_at_`, so compare it with a current observation when freshness matters.
 A strategy that decides on bars reads `ctx.depth` and needs no `on_depth`: its books are stored and nothing else runs.
 
+**`BarEvent::top_of_book_` is the top of the book as it stood at the bar's end.**
+Live, a source with a depth stream sets it as an intraday bar is delivered, from the last book published to the stream's store strictly before `period_end_`; it needs no depth poll and no `on_depth`.
+Both instants are this machine's clock and `period_end_` the bar's stamped end, so a book in the last instants may fall on either side; a replay has only the book's `received_at_`, and at that edge it can take a book the live run did not.
+It is empty on a daily or longer bar, on warm-up bars, before the lane's subscription is acknowledged and after a connection loss until the next acknowledgement and book, after a dropped frame until the next book, for a book the feed marked `indicative_`, for a book with no level on either side, for a book published before the session opened on the bar's date, and for a book whose `DepthSnapshot::valid_until_` is at or before `period_end_`.
+The adapter sets `valid_until_` where it knows the exchange's schedule, so an auction's opening empties the top without a timer; a merged book the feed does not mark (Toss's) can still supply a crossed top in an auction.
+A one-sided book leaves the other side's price and quantity empty.
+
+**A strategy that reads the top says so**: `static constexpr bool reads_top_of_book = true;` (`strategy::reads_top_of_book_v`, inherited by a derived strategy).
+Its runner then refuses a live bar (`std::logic_error`) until a source said books come (`Runner::expect_books()`, which a source with a depth stream and a replay given books call) or you accepted the top undefined (`Runner::allow_undefined_book()`).
+A `live::SessionSource` without a depth stream does not compile for it, and a replay without books refuses its first traded bar unless `ReplayConfig::undefined_book_` is set.
+
 **Declare each as a template on the context, taking it by reference and the event as `const&`.**
 The runner calls every handler whose name your strategy declares, and nothing else. So a handler the call
 does not fit is a compile error at the call, never a handler skipped in silence:
