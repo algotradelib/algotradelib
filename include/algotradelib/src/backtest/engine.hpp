@@ -1459,20 +1459,14 @@ public:
    * @throws std::invalid_argument before anything changes as `feed(const strategy::DepthEvent&, std::optional<bool>)`
    *   does, and under a `BookFillModel` if the book is earlier than a traded event already fed, its `trading_day`
    *   contradicts the answer kept for its date, or its tape is one the route cannot use or another than its key's; and
-   *   if a level shows a negative size.
+   *   if a level has a price not above zero or a size not held (`book_quantity_scale`), a side is not strictly
+   *   best-first, or the book is crossed without being indicative.
    * @throws std::logic_error if an earlier fill notification threw.
    */
   void feed(const RecordedBook& recorded, std::optional<bool> trading_day = true) {
     if (!result_.halted_) {
       throw_if_latched();
-      const auto negative = [](const std::vector<DepthLevel>& levels) {
-        return std::any_of(levels.begin(), levels.end(), [](const DepthLevel& level) {
-          return decimal_less(level.quantity_, Decimal64::parse("0"));
-        });
-      };
-      if (negative(recorded.event_.book_.bids_) || negative(recorded.event_.book_.asks_)) {
-        throw std::invalid_argument("a recorded book level with a negative size: no queue can stand behind it");
-      }
+      book_detail::check_recorded_book(recorded.event_.book_);
     }
     feed_book(recorded.event_, trading_day, recorded.continuous_);
   }

@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -32,6 +33,9 @@ namespace backtest {
  * anything; the replay applies no exchange windows, so whoever imports a recording sets it only for intervals it can
  * qualify, and writes a book with no levels, or one not marked continuous, at every break it knows of (a disconnect, a
  * detected drop, an auction window's opening), stamped at the break.
+ *
+ * A book is refused unless every level has a positive price and a size the replay holds (`book_quantity_scale`), the
+ * asks rise and the bids fall strictly from the best, and, unless it is indicative, the best bid is below the best ask.
  */
 struct RecordedBook {
   /** @brief The book, keyed by the instrument subscribed; the book's own venue is the tape it came from. */
@@ -46,7 +50,8 @@ struct RecordedBook {
  *
  * Fed with `Backtester::feed(const RecordedTrade&, std::optional<bool>)` under a `BookFillModel` only. Take trades from
  * one lane of one tape: a merged lane can repeat a venue's trades (Kiwoom's merged lane repeats NXT's), so a tape built
- * from two lanes counts trades twice.
+ * from two lanes counts trades twice. A continuous trade is refused unless its price is positive and its quantity one
+ * the replay holds (`book_quantity_scale`).
  */
 struct RecordedTrade {
   /** @brief The instrument subscribed, the key of its books and of the orders the trade can fill. */
@@ -66,6 +71,38 @@ struct RecordedTrade {
   /** @brief When the exchange says it executed, if the feed gave a time. */
   std::optional<std::chrono::system_clock::time_point> exchange_time_;
 };
+
+/**
+ * @brief The most fractional digits a quantity has under a `BookFillModel`: recorded sizes, trade quantities and order
+ *   quantities.
+ *
+ * A quantity the replay holds is positive, has at most this many fractional digits as stored (`Decimal64::scale`), and
+ * is below 10^`book_quantity_digits`. Its coefficient at this scale is then below 10^18, and the sum or difference of
+ * two such quantities below 2 x 10^18, inside `Decimal64`'s 64-bit coefficient (about 9.2 x 10^18): every walk, queue,
+ * fill and remainder the model computes is exact. Eight places reach the finest unit in common use (10^-8, a bitcoin's
+ * satoshi); a finer quantity is refused where it enters, not halted on mid-replay.
+ */
+inline constexpr std::uint8_t book_quantity_scale = 8;
+
+/** @brief The most integer digits a quantity has under a `BookFillModel`; see `book_quantity_scale`. */
+inline constexpr int book_quantity_digits = 10;
+
+/**
+ * @brief Whether a quantity is one a `BookFillModel` holds: positive, at most `book_quantity_scale` fractional digits,
+ *   and below 10^`book_quantity_digits`.
+ * @param quantity The quantity.
+ * @return Whether it is held.
+ */
+inline bool book_quantity_held(const Decimal64& quantity) noexcept {
+  if (quantity.coefficient() <= 0 || quantity.scale() > book_quantity_scale) {
+    return false;
+  }
+  std::int64_t limit = 1;
+  for (int digit = 0; digit < book_quantity_digits + quantity.scale(); ++digit) {
+    limit *= 10;
+  }
+  return quantity.coefficient() < limit;
+}
 
 /**
  * @brief The book fill model: an order arrives a stated latency after its decision, takes from the levels of the first
@@ -301,6 +338,48 @@ inline std::optional<std::vector<Leg>> walk(
     left = *rest;
   }
   return legs;
+}
+
+// Refuses a recorded book whose levels are not best-first with positive prices and held sizes, or that is crossed
+// without being indicative.
+inline void check_recorded_book(const DepthSnapshot& book) {
+  const auto check_side = [](const std::vector<DepthLevel>& levels, bool rising) {
+    for (std::size_t at = 0; at < levels.size(); ++at) {
+      const auto& level = levels[at];
+      if (!decimal_less(Decimal64::parse("0"), level.price_) || !book_quantity_held(level.quantity_)) {
+        throw std::invalid_argument(
+          "a recorded book level with a price not above zero, or a size not positive or finer than the replay holds "
+          "(book_quantity_scale)"
+        );
+      }
+      if (
+        at > 0 &&
+        !(
+          rising ? decimal_less(levels[at - 1].price_, level.price_) : decimal_less(level.price_, levels[at - 1].price_)
+        )
+      ) {
+        throw std::invalid_argument("a recorded book side not strictly best-first: asks rise, bids fall");
+      }
+    }
+  };
+  check_side(book.asks_, true);
+  check_side(book.bids_, false);
+  if (
+    !book.indicative_ && !book.asks_.empty() && !book.bids_.empty() &&
+    !decimal_less(book.bids_.front().price_, book.asks_.front().price_)
+  ) {
+    throw std::invalid_argument("a recorded book crossed or locked without being indicative");
+  }
+}
+
+// Refuses a continuous recorded trade without a positive price or a held quantity; a gap trade signals only the gap.
+inline void check_recorded_trade(const Decimal64& price, const Decimal64& quantity) {
+  if (!decimal_less(Decimal64::parse("0"), price) || !book_quantity_held(quantity)) {
+    throw std::invalid_argument(
+      "a continuous recorded trade with a price not above zero, or a quantity not positive or finer than the replay "
+      "holds (book_quantity_scale)"
+    );
+  }
 }
 
 // Whether a book can fill: marked continuous, a level on at least one side, not an auction's expected book, and the
