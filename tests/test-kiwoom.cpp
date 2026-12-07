@@ -3257,6 +3257,11 @@ TEST_CASE("Kiwoom 0B rows recorded on 2026-12-04 replay into flow as the lab qua
     std::is_same_v<trade_stream_t<BlockingSession<kiwoom::KiwoomBlockingClient>>, kiwoom::KiwoomTradeStream>
   );
   static_assert(is_trade_stream<kiwoom::KiwoomTradeStream> && !is_trade_stream<kiwoom::KiwoomOrderStream>);
+  static_assert(
+    std::is_same_v<depth_stream_t<BlockingSession<kiwoom::KiwoomBlockingClient>>, kiwoom::KiwoomDepthStream>
+  );
+  static_assert(is_depth_stream<kiwoom::KiwoomDepthStream> && is_trade_stream<kiwoom::KiwoomDepthStream>);
+  static_assert(!is_depth_stream<kiwoom::KiwoomTradeStream>);
   static_assert(Traits::trade_merges == MergeQualification::CONSTITUENTS_ORDERED);
   static_assert(!Traits::trade_flow_enabled, "enabled only after the 2026-12-04 side dispute is settled");
 
