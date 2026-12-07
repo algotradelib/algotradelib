@@ -29,7 +29,7 @@ namespace backtest {
  * @brief One recorded book, with the importer's statement of whether it belongs to continuous trading.
  *
  * Fed with `Backtester::feed(const RecordedBook&, std::optional<bool>)`. Only a book marked `continuous_` can fill
- * anything; the library holds no exchange windows, so whoever imports a recording sets it only for intervals it can
+ * anything; the replay applies no exchange windows, so whoever imports a recording sets it only for intervals it can
  * qualify, and writes a book with no levels, or one not marked continuous, at every break it knows of (a disconnect, a
  * detected drop, an auction window's opening), stamped at the break.
  */

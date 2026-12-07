@@ -273,7 +273,7 @@ The latency has no default: an order arrives that long after its decision, and i
 The cost model charges commission, institution fee and sale tax per execution; slippage and a market-price rule are refused, since the book sets the price.
 
 The input is one tape per key, qualified by whoever imports it.
-`RecordedBook` and `RecordedTrade` carry the importer's `continuous_`: only a book or trade marked continuous fills anything, and the library holds no exchange windows.
+`RecordedBook` and `RecordedTrade` carry the importer's `continuous_`: only a book or trade marked continuous fills anything, and the replay applies no exchange windows: the importer qualifies continuity.
 At every break the importer knows of (a disconnect, a detected drop, an auction window's opening) it writes a book with no levels, or one not marked continuous; that is a gap, and nothing fills on the key until a fresh matchable book.
 A book is matchable when it is marked continuous, has a level, is not indicative, and the phase at it is `OPEN`.
 Take trades from one lane of one tape: a merged lane can repeat a venue's trades (Kiwoom's merged lane repeats NXT's), so a tape built from two lanes counts trades twice.
