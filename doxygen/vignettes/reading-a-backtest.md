@@ -277,6 +277,8 @@ The input is one tape per key, qualified by whoever imports it.
 At every break the importer knows of (a disconnect, a detected drop, an auction window's opening) it writes a book with no levels, or one not marked continuous; that is a gap, and nothing fills on the key until a fresh matchable book.
 A book is matchable when it is marked continuous, has a level, is not indicative, and the phase at it is `OPEN`.
 Take trades from one lane of one tape: a merged lane can repeat a venue's trades (Kiwoom's merged lane repeats NXT's), so a tape built from two lanes counts trades twice.
+A malformed book or continuous trade is refused where it is fed, before anything changes: every price above zero, asks rising and bids falling from the best, the best bid below the best ask unless the book is indicative.
+Every recorded size, trade quantity and order quantity must be positive, below 10^10 and have at most eight decimal places (`book_quantity_scale`); then every sum and difference the model takes of them fits `Decimal64` exactly, and a finer quantity is refused where it enters (an order at placement) rather than halting the replay later.
 Every traded event must come at or after the latest one fed, with the tie rules of the section above; a trade adds the same ties as a book.
 
 What happens to an order:
