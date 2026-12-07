@@ -903,6 +903,19 @@ struct ReplayResult {
   std::size_t approximate_tape_fills_{0};
 };
 
+/// \cond ATL_REPLAY_DETAIL
+namespace replay_detail {
+
+// The type itself, in a context template argument deduction does not look at: a constructor argument converts to the
+// fill model the class names, as it did before the model was a parameter.
+template <typename T>
+struct Given {
+  using type = T;
+};
+
+} // namespace replay_detail
+/// \endcond
+
 /** @brief A replay's settings, besides the strategy and the bars. */
 struct ReplayConfig {
   /** @brief The starting cash, in `currency_`. */
@@ -1006,7 +1019,9 @@ public:
    * @param config The settings.
    * @param fills The fill model (commission, slippage, limit pricing, sale tax; or a `BookFillModel`).
    */
-  Backtester(Strategy strategy = {}, ReplayConfig config = {}, Fills fills = Fills{})
+  Backtester(
+    Strategy strategy = {}, ReplayConfig config = {}, typename replay_detail::Given<Fills>::type fills = Fills{}
+  )
   : config_(std::move(config)),
     fills_(std::move(fills)),
     ledger_(config_.cash_, config_.currency_, ExecutionHistory::NONE),
@@ -1129,8 +1144,8 @@ public:
     // anything changes.
     if (const auto book_at = latest_book_or_trade(); book_at && !(*book_at < event.period_end_)) {
       throw std::invalid_argument(
-        "a bar ending at or before a book already fed: feed books and bars in time order, the bars of an instant "
-        "before its books"
+        "a bar ending at or before a book or a trade already fed: feed books, trades and bars in time order, the bars "
+        "of an instant before its books and trades"
       );
     }
     const bool history = is_history(event.period_end_);
@@ -1452,9 +1467,10 @@ public:
    *
    * A book is matchable when `continuous_` is set, it has a level, it is not indicative, and the phase at its
    * `received_at_` is `OPEN`, from its date's answer (a `trading_day` given on that date, else
-   * `ReplayConfig::calendar_`). Anything else is a gap: nothing fills on the key until a fresh matchable book. Under the
-   * bar model this is `feed(const strategy::DepthEvent&, std::optional<bool>)`.
+   * `ReplayConfig::calendar_`). Anything else is a gap: nothing fills on the key until a fresh matchable book. A bar
+   * replay has no such overload: it takes books as `strategy::DepthEvent`.
    *
+   * @tparam Recorded `RecordedBook`; the overload exists only under a `BookFillModel`.
    * @param recorded The book and the importer's statement.
    * @param trading_day Whether the book's date trades; empty gives no answer.
    * @throws std::invalid_argument before anything changes as `feed(const strategy::DepthEvent&, std::optional<bool>)`
@@ -1464,7 +1480,8 @@ public:
    *   best-first, or the book is crossed without being indicative.
    * @throws std::logic_error if an earlier fill notification threw.
    */
-  void feed(const RecordedBook& recorded, std::optional<bool> trading_day = true) {
+  template <typename Recorded, std::enable_if_t<fills_books && std::is_same_v<Recorded, RecordedBook>, int> = 0>
+  void feed(const Recorded& recorded, std::optional<bool> trading_day = true) {
     if (!result_.halted_) {
       throw_if_latched();
       book_detail::check_recorded_book(recorded.event_.book_);
@@ -1487,6 +1504,7 @@ public:
    * a bar ending at or before it and a record known at or before it are refused, and so is a quote or a book earlier
    * than it.
    *
+   * @tparam Trade `RecordedTrade`; the overload exists only under a `BookFillModel`.
    * @param trade The trade.
    * @param trading_day Whether the trade's date trades; empty gives no answer.
    * @throws std::invalid_argument before anything changes if the trade is before `ReplayConfig::trade_from_`, earlier
@@ -1495,8 +1513,8 @@ public:
    *   whose price is not above zero or whose quantity is not held (`book_quantity_scale`).
    * @throws std::logic_error if an earlier fill notification threw.
    */
-  void feed(const RecordedTrade& trade, std::optional<bool> trading_day = true) {
-    static_assert(fills_books, "a trade fills only under a BookFillModel: construct the Backtester with one");
+  template <typename Trade, std::enable_if_t<fills_books && std::is_same_v<Trade, RecordedTrade>, int> = 0>
+  void feed(const Trade& trade, std::optional<bool> trading_day = true) {
     if (result_.halted_) {
       pending_.clear();
       return;
@@ -2955,6 +2973,7 @@ private:
   // A date's resolved answer: the answer kept for it, else the calendar where it covers the date, else none. With
   // `keep`, for an order decision, a calendar answer is kept from then on, so a later explicit answer contradicting it is
   // refused.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   std::optional<bool> resolved_answer(const Date& date, bool keep) {
     const auto found = book_.answers_.find(date);
     if (found != book_.answers_.end()) {
@@ -3013,6 +3032,7 @@ private:
   }
 
   // Refuses a book or trade on a tape the route cannot use, or on another tape than its key's first.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void check_tape(const InstrumentId& key, Venue tape) const {
     if (book_detail::tape_cell(fills_.route(), tape) == book_detail::TapeCell::REFUSED) {
       throw std::invalid_argument(
@@ -3028,6 +3048,7 @@ private:
 
   // Moves the clock, `Context::now()`, the decision instant and the phase to the book or trade being fed, once, before
   // the first thing it changes (calling `on_phase` on a change).
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void move_clock_once() {
     if (!book_.moving_to_ || book_.moved_) {
       return;
@@ -3047,6 +3068,7 @@ private:
   // At a traded event at `at`: gives every order that has arrived and has no session its session, the first date from
   // its arrival answered as trading (one answered by nothing withdraws it), and withdraws every order whose session has
   // ended. With `move_clock`, the clock then moves to the event, after every change.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void assign_and_expire(std::chrono::system_clock::time_point at, bool move_clock) {
     auto& executor = runner_.executor();
     if (executor.queued().empty()) {
@@ -3113,6 +3135,7 @@ private:
 
   // A book's steps under a book model, after the event boundary: sessions and expiry, the key's book replaced, the
   // orders that arrived before it matched, then the store or `on_depth`.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void book_steps(const strategy::DepthEvent& event, std::optional<bool> trading_day, bool continuous) {
     const auto at = event.book_.received_at_;
     note_traded(at, trading_day);
@@ -3167,6 +3190,7 @@ private:
   }
 
   // Drops the references of orders no longer queued from a level.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void prune(LevelQueue& level) const {
     const auto& executor = runner_.executor();
     level.orders_.erase(
@@ -3181,6 +3205,7 @@ private:
   }
 
   // At a new matchable book: drops emptied levels and caps the size ahead at each remaining level at what the book shows.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void cap_queues(KeyBook& key) const {
     const auto cap = [this](std::vector<LevelQueue>& levels, const std::vector<DepthLevel>& shown) {
       for (auto& level : levels) {
@@ -3205,6 +3230,7 @@ private:
 
   // The place of the level an order on `side` at `price` joins, created if new; when no order of ours is left there, its
   // size ahead is what `book` shows at the price. Room is reserved for one more reference, so the join cannot fail.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   std::size_t level_for(
     std::vector<LevelQueue>& levels, OrderSide side, const Decimal64& price, const DepthSnapshot& book
   ) const {
@@ -3227,6 +3253,7 @@ private:
   }
 
   // The order's state at its first matchable book, when it ends there: met, and withdrawn.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void withdraw_met(const OrderRef<Tag>& ref) {
     runner_.executor().meet_book(ref);
     ++book_.met_;
@@ -3235,6 +3262,7 @@ private:
 
   // Matches every order on the key that arrived before the book at `at`, of the book's session, and has met no
   // matchable book, in arrival then placement order.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void match_arrivals(KeyBook& key, const InstrumentId& instrument, std::chrono::system_clock::time_point at) {
     auto& executor = runner_.executor();
     const auto today = clock_.session().local_date(at);
@@ -3265,6 +3293,7 @@ private:
 
   // One order at its first matchable book: a marketable one walks the levels, a non-marketable `DAY` limit joins its
   // level's queue, and any other is withdrawn.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void take_first_book(
     KeyBook& key, const InstrumentId& instrument, const OrderRef<Tag>& ref, std::chrono::system_clock::time_point at
   ) {
@@ -3357,6 +3386,7 @@ private:
 
   // Spends a continuous trade's quantity once on the resting orders of the side it could have traded with: first those
   // strictly through its price, best price first, then the size ahead at its price, then ours there, oldest first.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void match_trade(KeyBook& key, const RecordedTrade& trade) {
     if (trade.side_ == TradeSide::UNKNOWN) {
       return;
@@ -3590,6 +3620,7 @@ private:
 
   // Under `EquityCurve::PER_PERIOD`, the pending period's point, before a book or trade fills: a period's point never
   // includes a later fill.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void flush_period_point() {
     if (period_point_) {
       record_point(*period_point_);
@@ -3598,6 +3629,7 @@ private:
 
   // When the curve has no point yet at a book or trade's first fill, an opening point at the starting equity at that
   // instant, before the fill; the point after it carries no return.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void opening_point(std::chrono::system_clock::time_point at) {
     if (config_.equity_curve_ == EquityCurve::NONE || !result_.equity_.empty()) {
       return;
@@ -3609,6 +3641,7 @@ private:
   }
 
   // Orders the replay accepted that never met a matchable book.
+  template <bool Books = fills_books, std::enable_if_t<Books, int> = 0>
   void count_orders_without_book() {
     result_.orders_without_book_ = static_cast<std::size_t>(runner_.executor().issued() - book_.met_);
   }
@@ -3658,6 +3691,13 @@ private:
   // Under a book model, its state; under the bar model, an empty member.
   std::conditional_t<fills_books, BookState, NoBookState> book_;
 };
+
+/**
+ * @brief Deduces a replay that fills against recorded books from a `BookFillModel` argument; any other fill model
+ *   argument converts to `NextBarFillModel`, as before.
+ */
+template <typename Strategy>
+Backtester(Strategy, ReplayConfig, BookFillModel) -> Backtester<Strategy, strategy::NoCaps, BookFillModel>;
 
 } // namespace backtest
 } // namespace algotradelib
