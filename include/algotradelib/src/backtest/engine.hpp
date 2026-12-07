@@ -964,9 +964,15 @@ struct ReplayConfig {
    * having traded can start trading believing it holds a position the book does not.
    *
    * Set it to the smallest period end among the first traded date's bars, not to a bar's timestamp: an
-   * open-stamped daily bar ends at the next one's timestamp. A quote before it is refused.
+   * open-stamped daily bar ends at the next one's timestamp. A quote before it is refused; a book before it is a
+   * seed, which serves only as the top of that instrument's traded bars (`Backtester::feed(const DepthEvent&)`).
    */
   std::optional<std::chrono::system_clock::time_point> trade_from_;
+  /**
+   * @brief Whether a strategy declaring `reads_top_of_book` may replay with no book fed: its bars then take no top
+   *   until a book comes. Without it such a replay is refused at its first traded bar with no book fed or seeded.
+   */
+  bool undefined_book_{false};
 };
 
 /**
@@ -1043,6 +1049,9 @@ public:
     } else {
       result_.market_price_rule_ = fills_.market_price_rule();
     }
+    if (config_.undefined_book_) {
+      runner_.allow_undefined_book();
+    }
   }
 
   /**
@@ -1117,6 +1126,10 @@ public:
    * A bar before `ReplayConfig::trade_from_` is history: it is priced and goes to `on_bar` (or its period to
    * `on_bars`), whose orders are discarded, and none of the other steps runs.
    *
+   * Once a book has been fed or seeded, or for a bar carrying one, the bar goes on with `top_of_book_` set by the
+   * replay from the instrument's last book (or its seed), received before the bar's end and after the session opened
+   * on its date, not `indicative_` and not expired; a history or daily bar takes none, and a caller's own is cleared.
+   *
    * @param event The bar; feed bars in timestamp order across instruments. Within one instrument
    *   and interval each bar's timestamp must be later than the last.
    * @param trading_day Whether the bar's date trades, for the phase; empty gives `UNKNOWN`.
@@ -1128,6 +1141,8 @@ public:
    *   that period; thrown before anything changes.
    * @throws std::invalid_argument if the bar is history and history has ended (`finish_history`, or a traded
    *   event), or it ends at or before a book already fed, before anything changes.
+   * @throws std::logic_error for a strategy declaring `reads_top_of_book`, at a traded bar with no book fed or seeded,
+   *   unless `ReplayConfig::undefined_book_` is set, before anything changes.
    */
   void feed(const strategy::BarEvent& event, std::optional<bool> trading_day = true) {
     // **A halted replay consumes nothing further.** `feed` keeps returning `void` so no caller has to
@@ -1162,6 +1177,27 @@ public:
         );
       }
     }
+    if constexpr (Runner::reads_top_of_book) {
+      if (!history && !books_fed_ && !config_.undefined_book_) {
+        throw std::logic_error(
+          "this strategy reads the top of the book (reads_top_of_book), and no book was fed: feed the recorded books, "
+          "or set ReplayConfig::undefined_book_ to replay with the top undefined"
+        );
+      }
+    }
+    // **The replay owns the top**: fed books are its one source, so a caller's own is replaced, on a copy.
+    if (books_fed_ || event.top_of_book_) {
+      strategy::BarEvent with_top = event;
+      with_top.top_of_book_ = history ? std::nullopt : replayed_top(event);
+      replay_bar(with_top, history, trading_day);
+      return;
+    }
+    replay_bar(event, history, trading_day);
+  }
+
+private:
+  // The rest of `feed(const BarEvent&)`, after its checks.
+  void replay_bar(const strategy::BarEvent& event, bool history, std::optional<bool> trading_day) {
     // **One lookup of the instrument per bar**: its slot says where its lot, its last price and its series are,
     // and whether it already has a bar in the period being collected.
     auto& slot = slot_for(event.instrument_);
@@ -1296,6 +1332,36 @@ public:
     previous_ = std::make_pair(event.interval_, event.period_end_);
   }
 
+  // The top a traded bar takes: from the instrument's last book, or its seed where none was fed, received before the
+  // bar's end (the feed order makes it so) and not before the session opened on the bar's date, not `indicative_`,
+  // not expired at the bar's end; none for a bar without a fixed length or an end off the minute.
+  std::optional<TopOfBook> replayed_top(const strategy::BarEvent& event) const {
+    const auto length = bar_interval_length(event.interval_);
+    if (
+      !length ||
+      event.period_end_.time_since_epoch() % std::chrono::minutes(1) != std::chrono::system_clock::duration::zero()
+    ) {
+      return std::nullopt;
+    }
+    const DepthSnapshot* book = runner_.context().depth(event.instrument_);
+    if (book == nullptr) {
+      const auto seed = seeds_.find(event.instrument_);
+      if (seed == seeds_.end()) {
+        return std::nullopt;
+      }
+      book = &seed->second;
+    }
+    const auto opens = clock_.session().opens_at(event.period_end_ - *length);
+    if (
+      book->indicative_ || book->received_at_ < opens || !(book->received_at_ < event.period_end_) ||
+      (book->valid_until_ && !(event.period_end_ < *book->valid_until_))
+    ) {
+      return std::nullopt;
+    }
+    return book->top_of_book();
+  }
+
+public:
   /**
    * @brief Ends history now (`ReplayConfig::trade_from_`): delivers a pending history period to `on_bars`, after
    *   which every history handler has run and no traded one has. An event before `trade_from_` is refused
@@ -1443,12 +1509,17 @@ public:
    * and is refused after it; a quote at its instant may come on either side. With `on_bars`, a buffered period that
    * ends at or before the book is delivered first, so its slice does not see the book.
    *
+   * A book before `ReplayConfig::trade_from_` is a seed: staged for that instrument's traded bars only
+   * (`strategy::BarEvent::top_of_book_`) until a book for it is fed; it starts nothing, is not counted in `books_`,
+   * and never reaches `on_start`, `on_depth`, `ctx.depth` or the clock.
+   *
    * @param event The book, and the instrument subscribed, whose country and symbol must be the book's (the venue may
    *   differ).
    * @param trading_day Whether the book's date trades; empty gives `UNKNOWN`.
-   * @throws std::invalid_argument before anything changes if the instruments differ, the book is before
-   *   `ReplayConfig::trade_from_`, or it is earlier than a bar period end, a quote, a record or a book already fed;
-   *   under a `BookFillModel` also as `feed(const RecordedBook&, std::optional<bool>)` says.
+   * @throws std::invalid_argument before anything changes if the instruments differ, the book is a seed after history
+   *   ended (`finish_history`, or a traded event), or under a `BookFillModel` is before `ReplayConfig::trade_from_`, or
+   *   it is earlier than a bar period end, a quote, a record or a book already fed; under a `BookFillModel` also as
+   *   `feed(const RecordedBook&, std::optional<bool>)` says.
    */
   void feed(const strategy::DepthEvent& event, std::optional<bool> trading_day = true) {
     feed_book(event, trading_day, false);
@@ -1592,8 +1663,12 @@ private:
         "a book keyed by another instrument: the instrument subscribed must have the book's country and symbol"
       );
     }
-    if (config_.trade_from_ && at < *config_.trade_from_) {
-      throw std::invalid_argument("a book before trade_from_: a replay feeds no book as history");
+    const bool seed = is_history(at);
+    if constexpr (fills_books) {
+      // A book model fills on every book it is fed: it takes none as history.
+      if (seed) {
+        throw std::invalid_argument("a book before trade_from_: a book replay feeds no book as history");
+      }
     }
     // Every check before anything changes: a book earlier than anything already fed would be seen out of order.
     const auto book_at = latest_book_or_trade();
@@ -1605,6 +1680,13 @@ private:
         "a book earlier than a bar, a quote, a record, a book or a trade already fed: feed books in time order with "
         "the rest"
       );
+    }
+    if (seed) {
+      // Staged, never in the context: nothing starts, nothing is counted, and history goes on.
+      seeds_[event.instrument_] = event.book_;
+      latest_book_at_ = at;
+      books_fed();
+      return;
     }
     if constexpr (fills_books) {
       check_traded(at, trading_day);
@@ -1626,6 +1708,8 @@ private:
     history_over_ = true;
     ++result_.books_;
     latest_book_at_ = at;
+    seeds_.erase(event.instrument_);
+    books_fed();
     if constexpr (fills_books) {
       book_steps(event, trading_day, continuous);
     } else if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
@@ -1945,6 +2029,14 @@ private:
     runner_.context().set_now(event.period_end_);
     pending_.add_checked(event);
     by_interval.pending_ = event.period_end_;
+  }
+
+  // Records that a book or a seed was fed: bars then take their top from the books, and the runner takes them.
+  void books_fed() {
+    if (!books_fed_) {
+      books_fed_ = true;
+      runner_.expect_books();
+    }
   }
 
   // Whether an event at `at` is history (`ReplayConfig::trade_from_`); refuses one once history has ended.
@@ -3690,6 +3782,9 @@ private:
   bool history_over_{false};
   // Under a book model, its state; under the bar model, an empty member.
   std::conditional_t<fills_books, BookState, NoBookState> book_;
+  // Whether a book or a seed was fed, and each instrument's seed (a book before `trade_from_`) until a book for it is.
+  bool books_fed_{false};
+  std::unordered_map<InstrumentId, DepthSnapshot, id_detail::InstrumentIdHash> seeds_;
 };
 
 } // namespace backtest
