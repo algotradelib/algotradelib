@@ -729,6 +729,7 @@ KIS's `depth_stream_t` subscribes `H0STASP0` on its order-notice connection, KIS
 Books KIS marks as expected and books stamped or received inside KRX's call windows are `indicative_`; the demo host closes the connection on the hour, so the lanes have no top until the reconnect resubscribes them and their next book.
 A KIS book serves no bar ending at or after the opening of the next KRX call window after the earlier of its `BSOP_HOUR` and its receipt (`valid_until_`), and a rejected record or frame leaves its lanes without a top until their next book.
 Toss's `depth_stream_t` carries books and no order notices, so the loop reads the account on its schedule; its books are KRX and NXT merged (`COMBINED`) and may look crossed, books received or stamped inside KRX's auction windows are marked `indicative_`, a lane has no book until its book first changes after the subscription, and the stream is one of the account's two Toss connections.
+A Toss book serves no bar ending at or after the opening of the next KRX call window after the earlier of its stamp and its receipt (`valid_until_`), and a disconnect or a malformed frame leaves the lanes without a top until their next book.
 With a depth stream each intraday bar delivered live also takes its top (`BarEvent::top_of_book_`), read from the stream's store at delivery, with no depth poll needed; `tops_attached()`, `tops_missing()` and `first_missing()` count the bars that had one and did not.
 A strategy declaring `reads_top_of_book` does not compile with a source whose stream carries no books.
 

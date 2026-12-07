@@ -39,7 +39,8 @@ inline bool domestic_code(std::string_view symbol) {
 
 /**
  * @brief Marks a streamed Toss book `indicative_` when its `received_at_`, or its `exchange_time_` where Toss sent
- *   one, falls inside KRX's auction windows (`krx::in_auction_window`); `false` otherwise.
+ *   one, falls inside KRX's auction windows (`krx::in_auction_window`), `false` otherwise; and sets `valid_until_` to
+ *   the start of the next KRX auction window after the earlier of the two (`received_at_` alone without a stamp).
  *
  * Toss marks no phase, and its books merge KRX and NXT, so the rule is the clock's and fail-closed: NXT's
  * continuous books inside the windows are marked too.
@@ -49,7 +50,9 @@ inline bool domestic_code(std::string_view symbol) {
 inline void mark_auction(DepthSnapshot& book) {
   book.indicative_ =
     krx::in_auction_window(book.received_at_) || (book.exchange_time_ && krx::in_auction_window(*book.exchange_time_));
-  // [book-fields] valid_until_ = krx::next_auction_start(the earlier of exchange_time_ and received_at_).
+  book.valid_until_ = krx::next_auction_start(
+    book.exchange_time_ ? std::min(*book.exchange_time_, book.received_at_) : book.received_at_
+  );
 }
 
 /**
@@ -169,8 +172,12 @@ protected:
     try {
       take(frame);
     } catch (...) {
-      // Only an allocation or a lock can throw here; a throw would end the thread and give up the books, so the frame
-      // is ignored instead.
+      // Only an allocation or a lock can throw here; a throw would end the thread and give up the books, so the frame,
+      // which may have carried any lane, empties every lane instead.
+      try {
+        dropped();
+      } catch (...) {
+      }
     }
   }
 
@@ -296,11 +303,21 @@ private:
         book.reset();
       }
     }
-    for (auto lane = first; lane != last; ++lane) {
-      if (book) {
-        books_.put(lane->second, *book);
-      } else {
-        dropped(lane->second);
+    try {
+      for (auto lane = first; lane != last; ++lane) {
+        if (book) {
+          books_.put(lane->second, *book);
+        } else {
+          dropped(lane->second);
+        }
+      }
+    } catch (...) {
+      // A book not put on every lane of its code: none of them keeps the book it replaces, even one already given it.
+      try {
+        for (auto lane = first; lane != last; ++lane) {
+          dropped(lane->second);
+        }
+      } catch (...) {
       }
     }
   }
@@ -385,15 +402,19 @@ private:
     });
   }
 
-  // [book-fields] books_.lost(): every lane until its next acknowledgement.
-  void lost() {}
+  // Each at the store's clock, read under its lock. Every lane, until its next acknowledgement and book.
+  void lost() {
+    books_.lost();
+  }
 
-  // [book-fields] books_.dropped(): a frame that names no recoverable lane.
-  void dropped() {}
+  // A frame that names no recoverable lane: every lane, until its next book.
+  void dropped() {
+    books_.dropped();
+  }
 
-  // [book-fields] books_.dropped(lane): a lane's frame whose book does not parse.
+  // A lane's frame whose book does not parse: that lane, until its next book.
   void dropped(std::size_t lane) {
-    static_cast<void>(lane);
+    books_.dropped(lane);
   }
 
   static constexpr std::string_view topic_prefix = "orderbook:kr:";
@@ -431,6 +452,9 @@ private:
  *   negative); it is kept as sent. `exchange_time_` is when the book last changed, not when the frame was sent.
  * - Toss sends no book on subscribing: a lane has no book until its book next changes, which may take minutes.
  * - A book received or stamped inside KRX's auction windows is marked `indicative_` (`detail::mark_auction`).
+ * - A book serves no bar ending at or after the opening of the next KRX auction window after the earlier of its stamp
+ *   and its receipt (`valid_until_`); a closed connection leaves every lane without a top until its next
+ *   acknowledgement and book, and a malformed frame its lanes, or every lane when it names none, until their next book.
  * - Refusal is all or nothing: one refused code gives up every lane for the run.
  *
  * See `order_stream_t` and `is_depth_stream` for the contract.
