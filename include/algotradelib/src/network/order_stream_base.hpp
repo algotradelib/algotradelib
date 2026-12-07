@@ -19,8 +19,8 @@ namespace network {
 /**
  * @brief The thread a broker's order stream runs its `io_context` on.
  *
- * Hold it as the stream's last member, so it stops and is destroyed before anything its handlers use; the inbox
- * given to `start` must outlive it. The stream's own `stop()` drops its session after this `stop`, so the session
+ * Hold it as the stream's last member, so it stops and is destroyed before anything its handlers use; the inbox,
+ * and the trades and books if any, given to `start` must outlive it. The stream's own `stop()` drops its session after this `stop`, so the session
  * is not destroyed after the context. Its destructor stops it without waiting for a close.
  */
 class StreamThread {
@@ -84,18 +84,55 @@ public:
    */
   template <typename Client, typename Setup>
   bool start(const Client& client, OrderNoticeInbox& inbox, FlowBuckets* trades, Setup&& setup) {
-    if (started_ || (inbox.given_up() && (trades == nullptr || trades->given_up()))) {
+    return start(client, inbox, trades, nullptr, std::forward<Setup>(setup));
+  }
+
+  /**
+   * @brief As `start` above, for a stream that also carries trades, books or both: it starts while the notices or
+   *   any non-null part is live, and a refusal or failure is reported to each.
+   *
+   * A client without a rate-limit budget gives the inbox and the books that reason, and the trades the fixed one; an
+   * exception from `setup`, the launch or a handler gives the inbox its message, and the trades and the books a fixed
+   * reason.
+   *
+   * @tparam Client The broker client.
+   * @tparam Setup A callable taking nothing.
+   * @param client The trading client the stream is bound to.
+   * @param inbox The stream's inbox; may have given up already when a part is live.
+   * @param trades The stream's trade buckets, or null for none; must outlive the thread.
+   * @param books The stream's books, or null for none; must outlive the thread.
+   * @param setup What to do before the thread starts.
+   * @return Whether the thread runs.
+   */
+  template <typename Client, typename Setup>
+  bool start(const Client& client, OrderNoticeInbox& inbox, FlowBuckets* trades, BookSlots* books, Setup&& setup) {
+    if (
+      started_ ||
+      (inbox.given_up() && (trades == nullptr || trades->given_up()) && (books == nullptr || books->given_up()))
+    ) {
       return running();
     }
     started_ = true;
-    const auto give_up = [&inbox, trades](std::string reason) {
+    static constexpr const char* failed = "the stream's thread failed or could not start";
+    const auto give_up = [&inbox, trades, books](std::string reason) {
       inbox.gave_up(std::move(reason));
       if (trades != nullptr) {
-        trades->give_up("the stream's thread failed or could not start");
+        trades->give_up(failed);
+      }
+      if (books != nullptr) {
+        books->give_up(failed);
       }
     };
     if (BrokerTraits<Client>::rate_limit_stats(client) == nullptr) {
-      give_up("the client has no rate-limit budget, so the reads a notice triggers could not be paced");
+      static constexpr const char* unpaced =
+        "the client has no rate-limit budget, so the reads a notice triggers could not be paced";
+      inbox.gave_up(unpaced);
+      if (trades != nullptr) {
+        trades->give_up(failed);
+      }
+      if (books != nullptr) {
+        books->give_up(unpaced);
+      }
       return false;
     }
     try {
