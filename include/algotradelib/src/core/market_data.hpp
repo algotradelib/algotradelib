@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -210,7 +211,12 @@ struct DepthLevel {
  * levels themselves. A side may be empty.
  */
 struct DepthSnapshot {
-  /** @brief The instrument. */
+  /**
+   * @brief The instrument.
+   *
+   * A book read by `session.depth` carries the instrument asked for; a streamed book carries the venue served, which
+   * may differ from the instrument subscribed (`COMBINED` subscribed, `KRX` served).
+   */
   InstrumentId instrument_;
   /** @brief The bids, descending by price. */
   std::vector<DepthLevel> bids_;
@@ -222,6 +228,10 @@ struct DepthSnapshot {
   std::optional<std::chrono::system_clock::time_point> exchange_time_;
   /** @brief When the book was received, on this machine's clock. */
   std::chrono::system_clock::time_point received_at_;
+  /** @brief The stream's count of books for the instrument, from 1; 0 for a book not from a stream. */
+  std::uint64_t sequence_{0};
+  /** @brief `true` when the feed marked the book an auction's expected book; `false` is unmarked. */
+  bool indicative_{false};
 
   /**
    * @brief Returns the best bid.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./book_slots.hpp"
 #include "./trade_flow.hpp"
 #include "./types.hpp"
 
@@ -203,5 +204,51 @@ struct TradesOf<Session, std::void_t<typename Session::Traits::TradeStream>> {
  */
 template <typename Session>
 using trade_stream_t = typename order_stream_detail::TradesOf<Session>::type;
+
+namespace order_stream_detail {
+
+template <typename Stream, typename = void>
+struct CarriesBooks : std::false_type {};
+
+template <typename Stream>
+struct CarriesBooks<
+  Stream,
+  std::void_t<
+    decltype(std::declval<Stream&>().books()),
+    decltype(std::declval<Stream&>().set_books(std::declval<const std::vector<InstrumentId>&>()))
+  >
+> : std::is_same<decltype(std::declval<Stream&>().books()), BookSlots&> {};
+
+} // namespace order_stream_detail
+
+/**
+ * @brief `true` for an order stream that also carries books: it provides `BookSlots& books()` and
+ *   `set_books(const std::vector<InstrumentId>&)`, called once before `start()`, whose order numbers the lanes.
+ * @tparam Stream The type.
+ */
+template <typename Stream>
+constexpr bool is_depth_stream = order_stream_detail::CarriesBooks<Stream>::value;
+
+namespace order_stream_detail {
+
+template <typename Session, typename = void>
+struct BooksOf {
+  using type = NoStream;
+};
+
+template <typename Session>
+struct BooksOf<Session, std::void_t<typename Session::Traits::DepthStream>> {
+  using type = typename Session::Traits::DepthStream;
+};
+
+} // namespace order_stream_detail
+
+/**
+ * @brief The stream type of a session's broker that carries books as well as order notices:
+ *   `Session::Traits::DepthStream` where both exist, else `NoStream`.
+ * @tparam Session The trading session.
+ */
+template <typename Session>
+using depth_stream_t = typename order_stream_detail::BooksOf<Session>::type;
 
 } // namespace algotradelib
