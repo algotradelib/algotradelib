@@ -2,6 +2,10 @@
 
 #include "../../core/instrument.hpp"
 
+#include <chrono>
+#include <cstdint>
+#include <ratio>
+
 namespace algotradelib {
 namespace krx {
 
@@ -67,6 +71,52 @@ inline PriceRule price_rule_for(SecurityType type) {
       break;
   }
   return PriceRule::unknown("no KRX price grid is known for this security type");
+}
+
+/**
+ * @brief Returns whether an instant falls inside KRX's opening or closing call window, 08:30-09:02:30 or
+ *   15:20-15:32:30 KST, each end exclusive, on any day.
+ *
+ * The windows run past the regular 09:00 and 15:30 to the cutoffs of the stated regular-session extensions.
+ * A VI during a periodic call adds two minutes (KRX's Guide to Trading in the Korean Stock Market, p. 3), and Random End up to 30 s (KRX's opening-price page, and the KOSPI and KOSDAQ market rules).
+ * An intraday VI, a circuit breaker's reopening call and a shifted schedule are not covered.
+ *
+ * @param at The instant.
+ * @return `true` inside a window.
+ */
+inline bool in_auction_window(std::chrono::system_clock::time_point at) {
+  using namespace std::chrono;
+  // KST is UTC+9 all year.
+  const auto local = at.time_since_epoch() + duration_cast<system_clock::duration>(hours(9));
+  const auto into = local - std::chrono::floor<duration<std::int64_t, std::ratio<86400>>>(local);
+  const auto opening = hours(8) + minutes(30);
+  const auto opening_end = hours(9) + minutes(2) + seconds(30);
+  const auto closing = hours(15) + minutes(20);
+  const auto closing_end = hours(15) + minutes(32) + seconds(30);
+  return (into >= opening && into < opening_end) || (into >= closing && into < closing_end);
+}
+
+/**
+ * @brief Returns the next start of KRX's opening or closing call window (08:30 or 15:20 KST) strictly after an
+ *   instant, on any day, weekends and holidays included, which can only end a book's validity early.
+ * @param at The instant.
+ * @return The window's start.
+ */
+inline std::chrono::system_clock::time_point next_auction_start(std::chrono::system_clock::time_point at) {
+  using namespace std::chrono;
+  // KST is UTC+9 all year.
+  const auto offset = duration_cast<system_clock::duration>(hours(9));
+  const auto local = at.time_since_epoch() + offset;
+  const system_clock::duration midnight = std::chrono::floor<duration<std::int64_t, std::ratio<86400>>>(local);
+  for (const minutes start : {hours(8) + minutes(30), hours(15) + minutes(20)}) {
+    const auto candidate = midnight + duration_cast<system_clock::duration>(start);
+    if (candidate > local) {
+      return system_clock::time_point(candidate - offset);
+    }
+  }
+  return system_clock::time_point(
+    midnight + duration_cast<system_clock::duration>(hours(24 + 8) + minutes(30)) - offset
+  );
 }
 
 } // namespace krx
