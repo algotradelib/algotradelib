@@ -3239,14 +3239,17 @@ private:
     const auto* entry = executor.find(ref);
     const auto order = entry->order_;
     const auto remaining = remaining_of(*entry);
-    const bool day_limit = order.time_in_force_ == TimeInForce::DAY && order.type_ == OrderType::LIMIT;
+    const bool day_limit = order.time_in_force_ == TimeInForce::DAY && order.type_ == OrderType::LIMIT && order.price_;
+    const auto join = [&]() {
+      auto& levels = order.side_ == OrderSide::BUY ? key.buys_ : key.sells_;
+      const auto place = level_for(levels, order.side_, *order.price_, book);
+      executor.meet_book(ref);
+      ++book_.met_;
+      levels[place].orders_.push_back(ref);
+    };
     if (!remaining || !book_detail::marketable(order, book)) {
       if (remaining && day_limit) {
-        auto& levels = order.side_ == OrderSide::BUY ? key.buys_ : key.sells_;
-        const auto place = level_for(levels, order.side_, *order.price_, book);
-        executor.meet_book(ref);
-        ++book_.met_;
-        levels[place].orders_.push_back(ref);
+        join();
       } else {
         withdraw_met(ref);
       }
@@ -3255,6 +3258,16 @@ private:
     const auto& taken = order.side_ == OrderSide::BUY ? key.taken_asks_ : key.taken_bids_;
     const auto limit = order.type_ == OrderType::LIMIT ? order.price_ : std::nullopt;
     const auto legs = book_detail::walk(book, order.side_, limit, *remaining, taken);
+    // Nothing left to take (a one-sided book, or levels earlier takers emptied): a `DAY` limit joins, any other order
+    // is withdrawn; no batch is committed.
+    if (legs && legs->empty()) {
+      if (day_limit) {
+        join();
+      } else {
+        withdraw_met(ref);
+      }
+      return;
+    }
     auto total = Decimal64::parse("0");
     auto consumed = taken;
     bool fits = legs.has_value();
@@ -3445,6 +3458,9 @@ private:
     const InstrumentId& instrument, const KeyBook& key, const std::vector<PlannedLeg>& legs,
     std::chrono::system_clock::time_point at, Finalize&& finalize
   ) {
+    if (legs.empty()) {
+      return;
+    }
     auto& executor = runner_.executor();
     const auto charge_date = clock_.session().local_date(at);
     ReplayLedger ledger(ledger_);
