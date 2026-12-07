@@ -434,6 +434,14 @@ private:
  * Runs on a `network::StreamThread`; `open_with` connects with the first approval key, `use_key` sets a later one. `OPSP0017` and
  * `OPSP8996` give up for the run; any other refusal, and a subscription unacknowledged for 15 s, reconnect (2-30 s,
  * at most 5 in a row). A restored subscription counts as a notice (`resync`).
+ *
+ * With a `KisBookTape`, each connection subscribes one request at a time, the next on the previous one's
+ * acknowledgement: the notices while they are live, then each book symbol (`H0STASP0`). The connection's first
+ * request has the 15 s subscription deadline above; each later book request has `KisBookTape::deadline_`. A refused
+ * or unanswered book gives up the books alone: the connection stays for live notices, and closes for good when
+ * nothing else is live. `OPSP0017` gives up the notices and, with books live, reconnects for them; `OPSP8996`
+ * gives up both. Notice frames reach the inbox and book frames the tape whatever else has given up. A disconnect
+ * reconnects and subscribes every live part again.
  */
 class KisNoticeSession : public network::WsSession {
 public:
@@ -446,16 +454,19 @@ public:
    * @param hts_id The HTS ID (`tr_key`).
    * @param inbox Where notices go; must outlive the session's handlers.
    * @param thread The host told when the session has closed; must outlive the session's handlers.
+   * @param books The books to subscribe after the notices, or null for none; must outlive the session's handlers.
    */
   KisNoticeSession(
     net::io_context& ioc, std::string host, std::string port, std::string tr_id, std::string hts_id,
-    OrderNoticeInbox& inbox, network::StreamThread& thread
+    OrderNoticeInbox& inbox, network::StreamThread& thread, stream_detail::KisBookTape* books = nullptr
   )
-  : WsSession(ioc, std::move(host), std::move(port), options()),
+  : WsSession(ioc, std::move(host), std::move(port), options(books != nullptr)),
     tr_id_(std::move(tr_id)),
     hts_id_(std::move(hts_id)),
     inbox_(&inbox),
-    thread_(&thread) {}
+    thread_(&thread),
+    books_(books),
+    book_deadline_(strand_) {}
 
   /**
    * @brief Sets the approval key and connects, unless `shut()` came first; from any thread.
@@ -491,10 +502,11 @@ public:
 
   /**
    * @brief Returns the transport options: path `/tryitout`, reconnects 2-30 s and at most 5 in a row, a 15 s
-   *   subscription deadline, 64 KiB frames, 4 queued writes, cleared on disconnect.
+   *   subscription deadline, 64 KiB frames (1 MiB with books), 4 queued writes, cleared on disconnect.
+   * @param books Whether the session carries books.
    * @return The options.
    */
-  static network::WebSocketSessionOptions options() {
+  static network::WebSocketSessionOptions options(bool books = false) {
     network::WebSocketSessionOptions options;
     options.target_ = "/tryitout";
     options.automatic_reconnect_ = true;
@@ -502,15 +514,19 @@ public:
     options.reconnect_max_ = std::chrono::seconds(30);
     options.max_reconnect_attempts_ = 5;
     options.subscribe_deadline_ = std::chrono::seconds(15);
-    options.max_message_size_ = 64 * 1024;
+    options.max_message_size_ = books ? 1024 * 1024 : 64 * 1024;
     options.max_queued_writes_ = 4;
     options.clear_writes_on_disconnect_ = true;
     return options;
   }
 
 protected:
-  /** @brief Subscribes the notices with the HTS ID. */
+  /** @brief Subscribes the notices with the HTS ID, or with books and the notices given up, the first book. */
   void on_open() override {
+    if (books_ != nullptr) {
+      open_parts();
+      return;
+    }
     json::object header{{"approval_key", key_}, {"custtype", "P"}, {"tr_type", "1"}, {"content-type", "utf-8"}};
     json::object input{{"tr_id", tr_id_}, {"tr_key", hts_id_}};
     send(
@@ -523,6 +539,10 @@ protected:
    * @param message The frame.
    */
   void on_message(std::string_view message) override {
+    if (books_ != nullptr) {
+      route(message);
+      return;
+    }
     switch (classify_frame(message, tr_id_)) {
       case KisFrame::NOTICE:
         inbox_->notice();
@@ -553,24 +573,36 @@ protected:
   }
 
   /**
-   * @brief Marks the subscription lost.
+   * @brief Marks the subscription lost; with books, a refused send (`"send"`) tears nothing down and changes nothing.
    * @param stage The stage.
    * @param error The error.
    */
   void on_error(std::string_view stage, beast::error_code error) override {
     boost::ignore_unused(stage, error);
+    if (books_ != nullptr && stage == "send") {
+      return;
+    }
     inbox_->ready(false);
+    if (books_ != nullptr) {
+      ended();
+    }
   }
 
   /** @brief Marks the subscription lost and tells the host. */
   void on_closed() override {
     inbox_->ready(false);
+    if (books_ != nullptr) {
+      ended();
+    }
     thread_->closed();
   }
 
   /** @brief Gives up after the reconnect cap. */
   void on_gave_up() override {
     inbox_->gave_up("the KIS order stream reconnected 5 times without holding a subscription");
+    if (books_ != nullptr) {
+      books_->give_up("the KIS stream reconnected 5 times without holding a subscription");
+    }
   }
 
 private:
@@ -585,11 +617,160 @@ private:
     close();
   }
 
+  // With books: the notices first while they are live, else the first book (under the connection's deadline).
+  void open_parts() {
+    pending_ = Pending::NONE;
+    book_ = 0;
+    if (!inbox_->given_up()) {
+      json::object header{{"approval_key", key_}, {"custtype", "P"}, {"tr_type", "1"}, {"content-type", "utf-8"}};
+      json::object input{{"tr_id", tr_id_}, {"tr_key", hts_id_}};
+      send(
+        json::serialize(
+          json::object{{"header", std::move(header)}, {"body", json::object{{"input", std::move(input)}}}}
+        )
+      );
+      pending_ = Pending::NOTICE;
+      return;
+    }
+    if (!books_->subscribes()) {
+      close();
+      return;
+    }
+    request_book();
+  }
+
+  // With books: notice frames to the inbox, book frames to the tape, replies by the request they answer.
+  void route(std::string_view message) {
+    if (message.size() > 2 && (message[0] == '0' || message[0] == '1') && message[1] == '|') {
+      if (classify_frame(message, tr_id_) == KisFrame::NOTICE) {
+        inbox_->notice();
+      } else if (message.substr(2, book_tr_id.size() + 1) == "H0STASP0|" && books_->live()) {
+        books_->take(message, std::chrono::system_clock::now());
+      }
+      return;
+    }
+    const auto reply = read_reply(message);
+    if (!reply) {
+      return;
+    }
+    if (reply->tr_id_ == "PINGPONG") {
+      send(std::string(message));
+      return;
+    }
+    // Connection-wide, whatever is pending.
+    if (reply->msg_cd_ == "OPSP8996") {
+      inbox_->gave_up("another connection already receives this app key's order notices (OPSP8996)");
+      books_->give_up("another connection already receives this app key's stream (OPSP8996)");
+      close();
+      return;
+    }
+    if (reply->msg_cd_ == "OPSP0017") {
+      inbox_->gave_up("KIS refused the HTS ID for order notices (OPSP0017)");
+      if (books_->subscribes()) {
+        fail("subscribe", net::error::connection_refused);
+      } else {
+        close();
+      }
+      return;
+    }
+    if (reply->rt_cd_ == "0") {
+      acknowledge(*reply);
+      return;
+    }
+    if (reply->rt_cd_.empty() || pending_ == Pending::NONE) {
+      return;
+    }
+    // A refusal answers the request in flight unless a field it names belongs to another.
+    const bool notice = pending_ == Pending::NOTICE;
+    const std::string_view tr = notice ? std::string_view(tr_id_) : book_tr_id;
+    const std::string_view key = notice ? std::string_view(hts_id_) : std::string_view(books_->symbol(book_));
+    if ((!reply->tr_id_.empty() && reply->tr_id_ != tr) || (!reply->tr_key_.empty() && reply->tr_key_ != key)) {
+      return;
+    }
+    if (notice) {
+      fail("subscribe", net::error::connection_refused);
+      return;
+    }
+    give_up_books("KIS refused a book subscription");
+  }
+
+  // A success for the request in flight: the notices' as today, a book's on each of its lanes; then the next book.
+  void acknowledge(const KisReply& reply) {
+    if (reply.msg_cd_ != "OPSP0000") {
+      return;
+    }
+    if (pending_ == Pending::NOTICE && reply.tr_id_ == tr_id_) {
+      pending_ = Pending::NONE;
+      confirm_open();
+      inbox_->ready(true);
+      if (subscribed_before_) {
+        inbox_->resync();
+      }
+      subscribed_before_ = true;
+      next_book();
+    } else if (pending_ == Pending::BOOK && reply.tr_id_ == book_tr_id && reply.tr_key_ == books_->symbol(book_)) {
+      pending_ = Pending::NONE;
+      book_deadline_.cancel();
+      books_->acknowledged(book_);
+      confirm_open();
+      ++book_;
+      next_book();
+    }
+  }
+
+  // Subscribes the next book symbol, if the books are live and one is left.
+  void next_book() {
+    if (books_->subscribes() && book_ < books_->count()) {
+      request_book();
+    }
+  }
+
+  // Sends the subscription of book `book_`; once the connection is confirmed, its silence past the tape's deadline
+  // gives up the books.
+  void request_book() {
+    send(books_->request(book_, key_));
+    pending_ = Pending::BOOK;
+    if (!conn_ || !conn_->confirmed_) {
+      return;
+    }
+    book_deadline_.expires_after(books_->deadline_);
+    book_deadline_.async_wait([self = shared_notice(), conn = conn_, index = book_](beast::error_code error) {
+      if (!error && conn == self->conn_ && self->pending_ == Pending::BOOK && self->book_ == index) {
+        self->give_up_books("KIS did not answer a book subscription");
+      }
+    });
+  }
+
+  // The books' terminal step: no later connection subscribes them; with the notices given up too, nothing is live
+  // and the session closes for good.
+  void give_up_books(const char* reason) {
+    pending_ = Pending::NONE;
+    book_deadline_.cancel();
+    books_->give_up(reason);
+    if (inbox_->given_up()) {
+      close();
+    }
+  }
+
+  // A connection ended: nothing is in flight.
+  void ended() {
+    pending_ = Pending::NONE;
+    book_deadline_.cancel();
+  }
+
+  // The reply awaited with books: none, the notices', or book `book_`'s.
+  enum class Pending { NONE, NOTICE, BOOK };
+
   std::string tr_id_;
   std::string hts_id_;
   std::string key_;
   OrderNoticeInbox* inbox_;
   network::StreamThread* thread_;
+  stream_detail::KisBookTape* books_;
+  net::steady_timer book_deadline_;
+  Pending pending_{Pending::NONE};
+  // The book symbol in flight, or the next one, in subscription order.
+  std::size_t book_{0};
   bool subscribed_before_{false};
   // Set by `shut()`, on the strand.
   bool shut_{false};
@@ -632,17 +813,22 @@ public:
     stop();
   }
 
-  /** @brief Starts the thread over a paced client with an HTS ID; it connects once `prepare()` has a key. */
+  /**
+   * @brief Starts the thread over a paced client with an HTS ID, or without one while books are live; it connects
+   *   once `prepare()` has a key.
+   */
   void start() {
     const auto& config = client_->config();
     if (config.hts_id_.empty()) {
       inbox_.gave_up("no HTS ID (KIS_HTS_ID or \"hts_id\"), so no KIS order stream");
-      return;
+      if (tape_ == nullptr || !tape_->live()) {
+        return;
+      }
     }
-    host_.start(*client_, inbox_, [&] {
+    host_.start(*client_, inbox_, nullptr, tape_ != nullptr ? tape_->books() : nullptr, [&] {
       session_ = std::make_shared<KisNoticeSession>(
         host_.context(), config.ws_host(), config.ws_port(), config.is_demo_ ? "H0STCNI9" : "H0STCNI0", config.hts_id_,
-        inbox_, host_
+        inbox_, host_, tape_
       );
     });
   }
@@ -652,7 +838,7 @@ public:
    *   running stream has no key, or one a day old, and none is in flight.
    */
   void prepare() {
-    if (!host_.running() || inbox_.given_up()) {
+    if (!host_.running() || (inbox_.given_up() && (tape_ == nullptr || !tape_->live()))) {
       return;
     }
     {
@@ -697,11 +883,18 @@ public:
     return inbox_;
   }
 
+protected:
+  /** @brief The books the session subscribes after the notices; null for an order stream. */
+  stream_detail::KisBookTape* tape_{nullptr};
+
 private:
   // On the stream's thread: subscribes with a new key, connecting the first time; without one, gives up.
   void use_reply(std::optional<KisWebsocket> key) {
     if (!key) {
       inbox_.gave_up("the KIS approval-key request failed, so no KIS order stream");
+      if (tape_ != nullptr) {
+        tape_->give_up("the KIS approval-key request failed");
+      }
       session_->shut();
       return;
     }
@@ -731,6 +924,109 @@ private:
   bool connect_requested_{false};
   // Last: stopped and destroyed first.
   network::StreamThread host_;
+};
+
+/**
+ * @brief KIS's order stream with books (`BrokerTraits<KisBlockingClient>::DepthStream`): after the order notices,
+ *   `H0STASP0` (실시간호가, KRX) for each lane's symbol on the same connection, read into `books()`.
+ *
+ * KIS keeps one stream connection per app key, so the books ride the notices' (see `KisNoticeSession` for the
+ * subscriptions). Each book is KRX's ten levels a side with `venue_` `KRX`, whatever venue the lane names; one
+ * marked by KIS as an expected book, or stamped or received inside KRX's auction windows, is `indicative_`. A book
+ * failure gives up the books, never the notices. Without an HTS ID the books still run, with the notices given up.
+ * See `order_stream_t` and `is_depth_stream` for the contract. It is not a `KisOrderStream` to its users (the
+ * inheritance is private), so it is never destroyed as one.
+ *
+ * @tparam Client The blocking KIS client (it provides `config()` and `rate_limit_stats()`).
+ */
+template <typename Client>
+class KisDepthStream : private KisOrderStream<Client> {
+  using Base = KisOrderStream<Client>;
+
+public:
+  using Base::inbox;
+  using Base::prepare;
+  using Base::settle;
+  using Base::start;
+  using Base::stop;
+
+  /**
+   * @brief The most distinct symbols subscribed on one connection: KIS refused a 42nd subscription on demo, the
+   *   notices' counted among them (observed for trades; provisional for books).
+   */
+  static constexpr std::size_t max_symbols = 40;
+
+  /**
+   * @brief Constructs the stream; nothing starts until `start()`.
+   * @param tls The TLS context for the approval request; borrowed, and must outlive the stream.
+   * @param client The trading client; only the loop's thread reads it.
+   * @param account The account (notices are per HTS ID, so it is not used).
+   */
+  KisDepthStream(ssl::context& tls, std::shared_ptr<Client> client, const KisAccount& account)
+  : Base(tls, std::move(client), account) {
+    this->tape_ = &book_tape_;
+  }
+
+  /** @brief Stops the stream before the books are destroyed. */
+  ~KisDepthStream() {
+    this->stop();
+  }
+
+  /**
+   * @brief Returns whether a lane can be streamed: a Korean instrument addressed by a KIS domestic product number
+   *   (six letters and digits, or seven for an ETN).
+   * @param instrument The instrument.
+   * @return `true` when `set_books` accepts it.
+   */
+  static bool accepts(const InstrumentId& instrument) {
+    return instrument.country_ == Country::KR && detail::valid_domestic_symbol(instrument.symbol_);
+  }
+
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`; lanes of one symbol share its subscription); call once, before
+   *   `start()`. The books give up instead, and nothing is subscribed, with no symbols, a lane `accepts` refuses, or
+   *   more distinct symbols than `max_symbols`.
+   * @param universe The instruments.
+   */
+  void set_books(const std::vector<InstrumentId>& universe) {
+    const char* refusal = nullptr;
+    if (universe.empty()) {
+      refusal = "the KIS book stream has no symbols";
+    } else if (!std::all_of(universe.begin(), universe.end(), &KisDepthStream::accepts)) {
+      refusal = "a lane is not a KIS domestic product number";
+    } else if (distinct(universe) > max_symbols) {
+      refusal = "more symbols than KIS streams on one connection";
+    }
+    const std::vector<InstrumentId> none;
+    const auto& lanes = refusal != nullptr ? none : universe;
+    books_.set_lanes(lanes.size());
+    book_tape_.assign(lanes, books_);
+    if (refusal != nullptr) {
+      book_tape_.give_up(refusal);
+    }
+  }
+
+  /**
+   * @brief Returns the books' store.
+   * @return The store.
+   */
+  BookSlots& books() noexcept {
+    return books_;
+  }
+
+private:
+  static std::size_t distinct(const std::vector<InstrumentId>& universe) {
+    std::vector<std::string_view> symbols;
+    symbols.reserve(universe.size());
+    for (const auto& instrument : universe) {
+      symbols.emplace_back(instrument.symbol_);
+    }
+    std::sort(symbols.begin(), symbols.end());
+    return static_cast<std::size_t>(std::unique(symbols.begin(), symbols.end()) - symbols.begin());
+  }
+
+  BookSlots books_;
+  stream_detail::KisBookTape book_tape_;
 };
 
 } // namespace kis
