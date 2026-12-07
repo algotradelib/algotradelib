@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -34,6 +35,18 @@ ATL_ASSERT_BROKER(alpaca::AlpacaBlockingClient);
 ATL_ASSERT_BROKER(mock::MockClient);
 ATL_ASSERT_BROKER(vendor::MockClient);
 ATL_ASSERT_BROKER(vendor::MockBlockingClient);
+
+// Every shipped stream with order notices claims them; Toss's book stream claims none, and its session names it as
+// the depth stream only.
+static_assert(is_notice_stream<alpaca::AlpacaOrderStream>);
+static_assert(is_notice_stream<order_stream_t<BlockingSession<kis::KisBlockingClient>>>);
+static_assert(is_notice_stream<kiwoom::KiwoomOrderStream> && is_notice_stream<kiwoom::KiwoomTradeStream>);
+static_assert(is_notice_stream<kiwoom::KiwoomDepthStream>);
+static_assert(!is_notice_stream<tossinvest::TossDepthStream> && is_depth_stream<tossinvest::TossDepthStream>);
+static_assert(
+  std::is_same_v<depth_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, tossinvest::TossDepthStream>
+);
+static_assert(std::is_same_v<order_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, NoStream>);
 
 // An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
 // check derives from the traits, so it conforms like any other.

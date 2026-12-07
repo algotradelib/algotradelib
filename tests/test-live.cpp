@@ -10430,3 +10430,141 @@ TEST_CASE("a depth stream's latest book reaches on_depth once and no warm-up bar
   REQUIRE(kept != nullptr);
   CHECK(kept->sequence_ == 3);
 }
+
+namespace {
+
+/** A stream that carries books and no notices: `start()` puts one book on lane 0; `prepare()` throws when told to. */
+class BooksOnlyStream {
+public:
+  void set_books(const std::vector<InstrumentId>& universe) {
+    calls_.push_back("set_books");
+    books_.set_lanes(universe.size());
+  }
+
+  void start() {
+    calls_.push_back("start");
+    books_.put(0, DepthCountingStream::book(1));
+  }
+
+  void prepare() {
+    ++prepares_;
+    if (throw_at_prepare_) {
+      throw std::runtime_error("prepare failed");
+    }
+  }
+
+  void stop() {}
+
+  BookSlots& books() {
+    return books_;
+  }
+
+  std::vector<std::string> calls_;
+  int prepares_{0};
+  bool throw_at_prepare_{false};
+
+private:
+  BookSlots books_;
+};
+
+/** A notice stream whose `inbox()` returns a forwarding proxy. */
+class ProxyInboxStream : public CountingStream {
+public:
+  struct Proxy {
+    OrderNoticeInbox* inbox_;
+
+    bool take() {
+      return inbox_->take();
+    }
+
+    bool given_up() const {
+      return inbox_->given_up();
+    }
+
+    void gave_up(std::string reason) {
+      inbox_->gave_up(std::move(reason));
+    }
+  };
+
+  Proxy inbox() {
+    return Proxy{&CountingStream::inbox()};
+  }
+};
+
+/** A notice stream with an unrelated member that a name-based opt-out would have read. */
+class OddMemberStream : public CountingStream {
+public:
+  static constexpr bool order_notices = false;
+};
+
+} // namespace
+
+namespace algotradelib {
+template <>
+struct stream_order_notices<BooksOnlyStream> : std::false_type {};
+} // namespace algotradelib
+
+namespace {
+
+using BooksSession = FakeSession<HistoryListing>;
+using BooksSource = live::SessionSource<BooksSession, runner::MemoryJournal, BooksSession, BooksOnlyStream>;
+
+template <typename Stream>
+using SourceOver =
+  live::SessionSource<FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, Stream>;
+
+static_assert(is_notice_stream<CountingStream> && is_notice_stream<ProxyInboxStream>);
+static_assert(!OddMemberStream::order_notices && is_notice_stream<OddMemberStream>);
+static_assert(is_notice_stream<TradeCountingStream>);
+static_assert(!is_notice_stream<NoStream> && !is_notice_stream<BooksOnlyStream>);
+static_assert(
+  SourceOver<ProxyInboxStream>::streams_order_notices && SourceOver<OddMemberStream>::streams_order_notices
+);
+static_assert(!BooksSource::streams_order_notices);
+static_assert(!std::is_constructible_v<BooksSource, BooksSession&, std::vector<InstrumentId>>);
+static_assert(std::is_constructible_v<BooksSource, BooksSession&, BooksOnlyStream&, std::vector<InstrumentId>>);
+
+} // namespace
+
+TEST_CASE("a books-only stream feeds books, claims no notices, and gives up on a throwing prepare", "[stream]") {
+  using DepthRunner = runner::Runner<BuysOnDepth, HistoryListing, FakeBroker, live::SessionExecutor<BooksSession>>;
+  BooksSession session;
+  session.set_bars(history_bars(3));
+  session.fail_history_with(ErrorCategory::HTTP, 500);
+  strategy::RiskLimits any_phase;
+  any_phase.permitted_phases_ = std::nullopt;
+  DepthRunner live_runner(BuysOnDepth{}, any_phase, 512, live::SessionExecutor<BooksSession>(session));
+  live_runner.context().set_instrument(samsung_reference());
+  live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+  BooksOnlyStream stream;
+  BooksSource source(session, session, stream, {samsung()});
+
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(1);
+  schedule.depth_ = std::chrono::seconds(1);
+  schedule.tick_ = std::chrono::seconds(1);
+  schedule.calendar_.reset();
+  const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 200);
+  runner::PollingLoop<DepthRunner, BooksSource, runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{start}
+  );
+  loop.allow_unbounded_portfolio_age();
+  loop.allow_absent_portfolio();
+  runner::StopSource stop;
+  loop.run(stop, 1);
+
+  // The first poll gave the stream its lanes, then started it; the depth poll delivered its book.
+  CHECK(stream.calls_ == std::vector<std::string>{"set_books", "start"});
+  REQUIRE(live_runner.strategy().books_.size() == 1);
+  CHECK(live_runner.strategy().books_[0].book_.sequence_ == 1);
+  const int prepared = stream.prepares_;
+  CHECK(prepared >= 1);
+
+  // A throwing prepare() gives the books up, and no later poll calls it.
+  stream.throw_at_prepare_ = true;
+  source.poll(runner::PollKind::DEPTH, live_runner);
+  CHECK(stream.books().given_up());
+  CHECK(stream.prepares_ == prepared + 1);
+  CHECK(source.poll(runner::PollKind::DEPTH, live_runner) == runner::PollOutcome::UNCHANGED);
+  CHECK(stream.prepares_ == prepared + 1);
+}
