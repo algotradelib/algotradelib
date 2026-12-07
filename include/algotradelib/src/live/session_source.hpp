@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -180,6 +181,8 @@ struct DepthSlot<Stream, true> {
   // Set by an exception from `on_depth` during a depth poll; every later poll then throws. A bool, so setting it
   // cannot throw and replace the handler's exception.
   bool depth_interrupted_{false};
+  // Each instrument's lane, for the bars of a slice, which do not carry it.
+  std::unordered_map<InstrumentId, std::size_t, id_detail::InstrumentIdHash> lanes_;
 };
 
 template <typename Runner, typename = void>
@@ -250,7 +253,10 @@ struct NotDeduced {
  * that also carries books (`is_depth_stream`) is given the universe the same way; each depth poll
  * (`runner::PollKind::DEPTH`) feeds, in universe order, each instrument's latest book not fed before, as a
  * `strategy::DepthEvent` keyed by `universe[i]`. An exception from such a feed stops the source: every later poll, of
- * any kind, throws `std::logic_error`; restart with a fresh runner and source.
+ * any kind, throws `std::logic_error`; restart with a fresh runner and source. With books, each intraday bar about to
+ * reach the strategy live, alone or in a slice, takes its top (`strategy::BarEvent::top_of_book_`) from
+ * `BookSlots::top_at` at delivery, and is counted (`tops_attached`, `tops_missing`); warm-up bars take none. A runner
+ * whose strategy declares `reads_top_of_book` does not compile with a source without books.
  *
  * @tparam Session The broker session for the account (not a market-data-only source).
  * @tparam Journal The journal type, if one is set.
@@ -281,6 +287,14 @@ public:
     ObservedFigure tax_;
     /** @brief Whether this order was already counted as one that states a cost. */
     bool counted_cost_{false};
+  };
+
+  /** @brief An intraday bar delivered live without a top of the book. */
+  struct MissingTop {
+    /** @brief The instrument subscribed. */
+    InstrumentId instrument_;
+    /** @brief The bar's period end. */
+    std::chrono::system_clock::time_point period_end_{};
   };
 
   /** @brief The broker's capabilities, from the account session. */
@@ -510,6 +524,31 @@ public:
   }
 
   /**
+   * @brief Returns how many intraday bars were delivered live with a top of the book; zero without a depth stream.
+   * @return The count over the source's life (each bar counted once; warm-up and daily bars never).
+   */
+  std::size_t tops_attached() const noexcept {
+    return tops_attached_;
+  }
+
+  /**
+   * @brief Returns how many intraday bars were delivered live without a top of the book (a book with both sides
+   *   empty included); zero without a depth stream.
+   * @return The count over the source's life (each bar counted once; warm-up and daily bars never).
+   */
+  std::size_t tops_missing() const noexcept {
+    return tops_missing_;
+  }
+
+  /**
+   * @brief Returns the first intraday bar delivered live without a top, when `tops_missing` first rose.
+   * @return The bar's instrument and period end, or `std::nullopt` while every one had a top.
+   */
+  const std::optional<MissingTop>& first_missing() const noexcept {
+    return first_missing_;
+  }
+
+  /**
    * @brief Sets the bars each poll requests.
    * @param interval The bar interval.
    * @param count How many bars to request per instrument.
@@ -575,7 +614,17 @@ public:
    */
   template <typename Runner>
   runner::PollOutcome poll(runner::PollKind kind, Runner& runner_instance) {
+    // Every poll kind: which one runs is chosen at run time.
+    static_assert(
+      !Runner::reads_top_of_book || is_depth_stream<Stream>,
+      "this runner's strategy reads the top of the book (reads_top_of_book), and this source's stream carries no "
+      "books: pass the broker's depth stream (depth_stream_t<Session>) as the source's Stream, or feed the runner "
+      "yourself after allow_undefined_book()"
+    );
     if constexpr (is_depth_stream<Stream>) {
+      if constexpr (Runner::reads_top_of_book) {
+        runner_instance.expect_books();
+      }
       if (this->depth_interrupted_) {
         throw std::logic_error(
           "a depth poll was interrupted by an exception from on_depth; an order it submitted may be unsettled, so this "
@@ -870,6 +919,43 @@ private:
     }
   }
 
+  // Attaches an intraday bar's top from the books, at delivery, and counts it; a daily bar takes none and is not
+  // counted.
+  template <typename Runner>
+  void attach_top(const Runner& runner_instance, std::size_t lane, strategy::BarEvent& event) {
+    const auto length = bar_interval_length(event.interval_);
+    if (!length) {
+      return;
+    }
+    const auto not_before = runner_instance.context().session().opens_at(event.period_end_ - *length);
+    event.top_of_book_ = this->stream_->books().top_at(lane, event.period_end_, not_before);
+    if (event.top_of_book_) {
+      ++tops_attached_;
+      return;
+    }
+    ++tops_missing_;
+    if (!first_missing_) {
+      first_missing_ = MissingTop{universe_[lane], event.period_end_};
+    }
+  }
+
+  // Attaches each bar's top in a live slice; the lane is the bar's instrument's position in the universe.
+  template <typename Runner>
+  void attach_tops(const Runner& runner_instance, strategy::BarSlice& slice) {
+    if (this->lanes_.size() != universe_.size()) {
+      this->lanes_.clear();
+      for (std::size_t lane = 0; lane < universe_.size(); ++lane) {
+        this->lanes_.emplace(universe_[lane], lane);
+      }
+    }
+    for (auto& event : slice.bars_) {
+      const auto lane = this->lanes_.find(event.instrument_);
+      if (lane != this->lanes_.end()) {
+        attach_top(runner_instance, lane->second, event);
+      }
+    }
+  }
+
   // Feeds a bar or a slice live, with the session it began in where the runner takes it.
   template <typename Runner, typename Event>
   static void feed_live(
@@ -1092,7 +1178,7 @@ private:
         throw;
       }
     } else {
-      for (const auto& item : collected) {
+      for (auto& item : collected) {
         const auto& instrument = universe_[item.instrument_];
         if (!item.newest_ || (latest_history && !(*latest_history < item.event_.period_end_))) {
           runner_instance.feed_warmup(item.event_);
@@ -1110,6 +1196,9 @@ private:
         runner_instance.context().set_last_price(instrument, item.event_.bar_.close_);
         const auto began =
           intraday_live(runner_instance) ? session_began_in(runner_instance, item.event_) : std::nullopt;
+        if constexpr (is_depth_stream<Stream>) {
+          attach_top(runner_instance, item.instrument_, item.event_);
+        }
         feed_live(runner_instance, item.event_, began);
         last_bar_[instrument.symbol_] = item.event_.bar_.timestamp_;
       }
@@ -1123,8 +1212,10 @@ private:
   void deliver(Runner& runner_instance, strategy::slice_detail::Bucket& bucket, bool history) {
     while (!bucket.empty()) {
       // **Const, so a runner can only read it.** The delivered slice carries the bucket's table of where each
-      // bar is (`BarSlice::find`); a runner offering an overload for a mutable slice must not be handed this one.
-      const auto slice = bucket.take_first();
+      // bar is (`BarSlice::find`); a runner offering an overload for a mutable slice must not be handed this one. Only
+      // the tops are set in place before, which moves no bar and changes no instrument the table holds.
+      auto taken = bucket.take_first();
+      const auto& slice = taken;
       delivered_through_ = slice.period_end_;
       // Checked again at delivery, as a single bar is.
       const bool ended = !history && intraday_live(runner_instance) && !slice.bars_.empty() &&
@@ -1138,6 +1229,9 @@ private:
       if (history || ended) {
         runner_instance.feed_warmup(slice);
       } else {
+        if constexpr (is_depth_stream<Stream>) {
+          attach_tops(runner_instance, taken);
+        }
         feed_live(runner_instance, slice, began);
       }
     }
@@ -2069,6 +2163,10 @@ private:
   // For a strategy declaring `on_bars`: bars not delivered (a period already delivered, or a second bar
   // of one instrument in a period), and the last period end delivered, over the source's life.
   std::size_t bars_not_delivered_{0};
+  // Intraday bars delivered live with and without a top, and the first without; with a depth stream only.
+  std::size_t tops_attached_{0};
+  std::size_t tops_missing_{0};
+  std::optional<MissingTop> first_missing_;
   std::optional<std::chrono::system_clock::time_point> delivered_through_;
   // Set by an exception during a bar poll for `on_bars`; every later bar poll then throws.
   std::optional<std::string> interrupted_;
