@@ -3512,6 +3512,8 @@ private:
     partial.reserve(legs.size());
     // What each order has filled so far in the batch, for the partial count.
     std::vector<std::pair<const OrderRef<Tag>*, Decimal64>> filled;
+    // The lowest cash any leg left, in the report's currency, published only if the batch commits.
+    std::optional<Decimal64> low;
     for (const auto& leg : legs) {
       const auto* entry = executor.find(leg.ref_);
       auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date);
@@ -3532,6 +3534,12 @@ private:
       if (run && !book_into(*run, execution)) {
         halt(not_representable("the run budget's ledger could not book an execution the model produced"));
         return;
+      }
+      if (execution.currency_ == result_.currency_) {
+        const auto cash = ledger.cash_in(execution.currency_);
+        if (cash && decimal_less(*cash, Decimal64::parse("0")) && (!low || decimal_less(*cash, *low))) {
+          low = *cash;
+        }
       }
       std::optional<Decimal64> so_far = entry->filled_;
       for (const auto& seen : filled) {
@@ -3585,7 +3593,10 @@ private:
       }
       result_.executions_.push_back(std::move(executions[at_leg]));
     }
-    note_overdraft(result_.executions_.back());
+    if (low && (!result_.lowest_cash_ || decimal_less(*low, result_.lowest_cash_->amount_))) {
+      result_.lowest_cash_ = Money{*low, result_.currency_};
+      result_.lowest_cash_at_ = at;
+    }
     finalize();
     fill_after_point_ = true;
     progress_after_point_ = true;
