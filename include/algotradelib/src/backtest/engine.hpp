@@ -3311,16 +3311,20 @@ private:
     for (const auto& leg : *legs) {
       planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER});
     }
+    // The resting remainder's reference, copied now: after the commit it is only moved into the reserved slot.
+    std::optional<OrderRef<Tag>> resting;
+    if (rests) {
+      resting = ref;
+    }
     auto& taken_side = order.side_ == OrderSide::BUY ? key.taken_asks_ : key.taken_bids_;
-    commit_batch(instrument, key, planned, at, [&]() {
+    commit_batch(instrument, key, planned, at, [&]() noexcept {
       taken_side.swap(consumed);
       executor.meet_book(ref);
       ++book_.met_;
       if (rests) {
-        if (total.coefficient() != 0) {
-          executor.record_fill(ref, total);
-        }
-        levels[*place].orders_.push_back(ref);
+        // The sum was staged and checked in the commit, so this add cannot fail.
+        executor.record_fill(ref, total);
+        levels[*place].orders_.push_back(std::move(*resting));
       } else {
         executor.withdraw(ref);
       }
@@ -3403,7 +3407,7 @@ private:
       }
       return;
     }
-    commit_batch(trade.instrument_, key, legs, trade.received_at_, [&]() {
+    commit_batch(trade.instrument_, key, legs, trade.received_at_, [&]() noexcept {
       if (ahead_after) {
         levels[ahead_after->first].ahead_ = ahead_after->second;
       }
@@ -3458,6 +3462,7 @@ private:
     const InstrumentId& instrument, const KeyBook& key, const std::vector<PlannedLeg>& legs,
     std::chrono::system_clock::time_point at, Finalize&& finalize
   ) {
+    static_assert(noexcept(finalize()), "a batch's finalize runs after the ledgers moved in, so it must not throw");
     if (legs.empty()) {
       return;
     }
