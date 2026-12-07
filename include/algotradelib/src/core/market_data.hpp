@@ -232,6 +232,13 @@ struct DepthSnapshot {
   std::uint64_t sequence_{0};
   /** @brief `true` when the feed marked the book an auction's expected book; `false` is unmarked. */
   bool indicative_{false};
+  /**
+   * @brief When the book stops describing the market, set by the adapter that knows the exchange's schedule (the next
+   *   auction window's start); empty for no expiry.
+   *
+   * A bar whose `period_end_` is at or after it takes no top from this book (`strategy::BarEvent::top_of_book_`).
+   */
+  std::optional<std::chrono::system_clock::time_point> valid_until_{};
 
   /**
    * @brief Returns the best bid.
@@ -247,6 +254,26 @@ struct DepthSnapshot {
    */
   std::optional<DepthLevel> best_ask() const {
     return asks_.empty() ? std::nullopt : std::optional<DepthLevel>(asks_.front());
+  }
+
+  /**
+   * @brief Returns the top of the book: the best bid and offer with their sizes.
+   * @return The top, with an empty side's price and quantity left empty; `std::nullopt` if neither side has a level.
+   */
+  std::optional<TopOfBook> top_of_book() const {
+    if (bids_.empty() && asks_.empty()) {
+      return std::nullopt;
+    }
+    TopOfBook top;
+    if (!bids_.empty()) {
+      top.bid_price_ = bids_.front().price_;
+      top.bid_quantity_ = bids_.front().quantity_;
+    }
+    if (!asks_.empty()) {
+      top.ask_price_ = asks_.front().price_;
+      top.ask_quantity_ = asks_.front().quantity_;
+    }
+    return top;
   }
 
   /**
