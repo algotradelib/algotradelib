@@ -3353,6 +3353,10 @@ private:
       for (std::size_t at = 0; at < levels.size() && decimal_less(zero, budget); ++at) {
         auto& level = levels[at];
         prune(level);
+        // A level whose orders all left (filled, cancelled, expired) is nothing of ours: the trade passes it.
+        if (level.orders_.empty()) {
+          continue;
+        }
         const bool at_price = book_detail::same_price(level.price_, trade.price_);
         if (!at_price && !book_detail::better(resting, level.price_, trade.price_)) {
           break;
@@ -3368,7 +3372,9 @@ private:
           if (!left || !rest) {
             return false;
           }
-          ahead_after = std::make_pair(at, *left);
+          if (decimal_less(zero, spent)) {
+            ahead_after = std::make_pair(at, *left);
+          }
           budget = *rest;
         }
         for (const auto& ref : level.orders_) {
@@ -3393,8 +3399,9 @@ private:
       return true;
     };
     bool fits = plan();
-    if (fits && !legs.empty() && !book_.moved_) {
-      // The clock moves before the first fill; `on_phase` may have withdrawn an order, so the plan is made again.
+    if (fits && (!legs.empty() || ahead_after) && !book_.moved_) {
+      // The clock moves before the first fill or queue advance; `on_phase` may have withdrawn an order, so the plan is
+      // made again.
       move_clock_once();
       fits = plan();
     }
@@ -3404,7 +3411,6 @@ private:
     }
     if (legs.empty()) {
       if (ahead_after) {
-        move_clock_once();
         levels[ahead_after->first].ahead_ = ahead_after->second;
       }
       return;
