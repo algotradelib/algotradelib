@@ -280,6 +280,7 @@ The stream's `stop()` calls the host's `stop`, then drops its session, so the se
 Pass the stream to the source, `live::SessionSource<Session, Journal, Session, Stream> source(session, stream, universe)`, and stop it after the run.
 A stream that also carries books provides `BookSlots& books()` and `set_books(const std::vector<InstrumentId>&)`, called once before `start()` with the universe whose order numbers the lanes, and the broker names it `BrokerTraits<Client>::DepthStream` (`depth_stream_t<Session>`).
 Each frame is one whole book, its levels sorted with `order_depth` and put on its lane with `BookSlots::put`, and its `instrument_.venue_` is the venue that served it.
+A stream without order notices (books only) specializes `stream_order_notices<Stream>` as `std::false_type` beside its declaration, and has no `inbox()` or `settle`; `is_notice_stream` says which, and a source over such a stream reads the account on its schedule, as without a stream.
 
 ## What each broker will tell you about the account
 
