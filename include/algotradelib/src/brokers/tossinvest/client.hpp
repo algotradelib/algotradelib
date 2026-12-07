@@ -185,7 +185,9 @@ inline DepthSnapshot read_book(const json::object& data, InstrumentId instrument
   append_levels(data, "asks", book.asks_);
   order_depth(book);
   if (const auto stamp = data.if_contains("timestamp"); stamp && stamp->is_string()) {
-    book.exchange_time_ = parse_iso8601_timestamp(stamp->as_string().c_str());
+    // The whole string: a view from `c_str()` would end at an embedded NUL and accept a valid prefix.
+    const auto& text = stamp->as_string();
+    book.exchange_time_ = parse_iso8601_timestamp(std::string_view(text.data(), text.size()));
     if (!book.exchange_time_) {
       throw std::runtime_error("invalid order book timestamp");
     }
