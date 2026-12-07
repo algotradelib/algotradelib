@@ -53,6 +53,12 @@ namespace strategy {
  * its series' last is still refused. A derived strategy inherits the declaration; one that reads the history
  * declares `true`. Without the declaration the history is kept.
  *
+ * A strategy that reads `BarEvent::top_of_book_` declares `static constexpr bool reads_top_of_book = true;`
+ * (`reads_top_of_book_v`; a derived strategy inherits it). Its runners then refuse a live bar until a source said books
+ * come or the caller allowed the top undefined (`runner::Runner::expect_books`, `allow_undefined_book`); a
+ * `live::SessionSource` without a depth stream does not compile for it, and a replay without books refuses it unless
+ * `backtest::ReplayConfig::undefined_book_` is set.
+ *
  * Because the handlers are templates, the same strategy runs under every runner: a dry run, a
  * live session with any broker, and a backtest. Take the context by reference; a context cannot
  * be copied, so a handler that takes it by value does not compile.
@@ -100,6 +106,7 @@ ATL_DETECT_DECLARED(on_order_update);
 ATL_DETECT_DECLARED(on_phase);
 ATL_DETECT_DECLARED(on_data);
 ATL_DETECT_DECLARED(reads_bar_history);
+ATL_DETECT_DECLARED(reads_top_of_book);
 
 #undef ATL_DETECT_DECLARED
 
@@ -137,6 +144,33 @@ struct bar_history_policy<S, true> {
  */
 template <typename S>
 constexpr bool reads_bar_history = bar_history_policy<S>::value;
+
+// Whether `S::reads_top_of_book` names an accessible static data member declared `const bool`.
+template <typename S, typename = void>
+struct names_static_bool_reads_top_of_book : std::false_type {};
+template <typename S>
+struct names_static_bool_reads_top_of_book<
+  S, std::void_t<decltype(S::reads_top_of_book), decltype(&S::reads_top_of_book)>
+>
+: std::bool_constant<
+    std::is_same_v<decltype(S::reads_top_of_book), const bool> &&
+    std::is_same_v<decltype(&S::reads_top_of_book), const bool*>
+  > {};
+
+template <typename S, bool Declared = declares_reads_top_of_book<S>>
+struct top_of_book_policy {
+  static constexpr bool value = false;
+};
+
+template <typename S>
+struct top_of_book_policy<S, true> {
+  static_assert(
+    names_static_bool_reads_top_of_book<S>::value,
+    "reads_top_of_book must be a public `static constexpr bool`; a declaration of any other kind is refused rather "
+    "than read as absent, which would run a strategy reading the book where none comes"
+  );
+  static constexpr bool value = S::reads_top_of_book;
+};
 
 // Whether `S` names a member type `data_type`.
 template <typename S, typename = void>
@@ -220,6 +254,14 @@ void require_one_bar_handler() {
 }
 
 } // namespace strategy_detail
+
+/**
+ * @brief Whether `S` reads `BarEvent::top_of_book_`: `true` when it declares
+ *   `static constexpr bool reads_top_of_book = true;` (inherited included), `false` without the declaration.
+ * @tparam S The strategy type.
+ */
+template <typename S>
+constexpr bool reads_top_of_book_v = strategy_detail::top_of_book_policy<S>::value;
 
 /**
  * @brief Calls a strategy's handlers, skipping the ones it does not declare.
@@ -880,8 +922,9 @@ struct StrategyConformance {
     "instrument's bar of a period at once; keep the one this strategy decides with"
   );
 
-  // Instantiated so a malformed `reads_bar_history` is refused here too.
+  // Instantiated so a malformed `reads_bar_history` or `reads_top_of_book` is refused here too.
   static_assert(strategy_detail::reads_bar_history<S> || !strategy_detail::reads_bar_history<S>);
+  static_assert(strategy_detail::top_of_book_policy<S>::value || !strategy_detail::top_of_book_policy<S>::value);
 
   /** @brief Always `true`; reading it compiles every handler call the runner makes with `Ctx`. */
   static constexpr bool value = strategy_detail::compiles_every_handler_call<S, Ctx>();

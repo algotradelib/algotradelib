@@ -416,6 +416,15 @@ struct BarEvent {
    *   and the trades proved this one-minute bar complete (`FlowBuckets::flow`). Replays leave it empty.
    */
   std::optional<TradeFlow> flow_{};
+  /**
+   * @brief The top of the book as it stood at `period_end_`: from the last book published before it, live
+   *   (`live::SessionSource` with a depth stream) or in a replay given books; empty where that book is not known.
+   *
+   * Empty on a daily or longer bar, a warm-up bar, before the lane's acknowledgement or after a loss, for an
+   * `indicative_` or expired book (`DepthSnapshot::valid_until_`), and for a book published before the session opened
+   * on the bar's date; a one-sided book leaves the other side empty.
+   */
+  std::optional<TopOfBook> top_of_book_{};
 };
 
 /**
