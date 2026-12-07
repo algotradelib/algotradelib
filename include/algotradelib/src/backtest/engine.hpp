@@ -1896,8 +1896,6 @@ private:
     Decimal64 quantity_;
     Decimal64 price_;
     FillKind kind_{FillKind::TAKER};
-    // Whether the order stays working after the batch: a `DAY` limit's resting remainder.
-    bool works_{false};
   };
 
   // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
@@ -3252,7 +3250,7 @@ private:
     const auto& book = *key.book_;
     const auto* entry = executor.find(ref);
     const auto order = entry->order_;
-    const auto remaining = remaining_of(*entry);
+    const auto remaining = book_detail::exact(remaining_of(*entry));
     const bool day_limit = order.time_in_force_ == TimeInForce::DAY && order.type_ == OrderType::LIMIT && order.price_;
     const auto join = [&]() {
       auto& levels = order.side_ == OrderSide::BUY ? key.buys_ : key.sells_;
@@ -3261,8 +3259,8 @@ private:
       ++book_.met_;
       levels[place].orders_.push_back(ref);
     };
-    if (!remaining || !book_detail::marketable(order, book)) {
-      if (remaining && day_limit) {
+    if (!book_detail::marketable(order, book)) {
+      if (day_limit) {
         join();
       } else {
         withdraw_met(ref);
@@ -3271,10 +3269,10 @@ private:
     }
     const auto& taken = order.side_ == OrderSide::BUY ? key.taken_asks_ : key.taken_bids_;
     const auto limit = order.type_ == OrderType::LIMIT ? order.price_ : std::nullopt;
-    const auto legs = book_detail::walk(book, order.side_, limit, *remaining, taken);
+    const auto legs = book_detail::walk(book, order.side_, limit, remaining, taken);
     // Nothing left to take (a one-sided book, or levels earlier takers emptied): a `DAY` limit joins, any other order
     // is withdrawn; no batch is committed.
-    if (legs && legs->empty()) {
+    if (legs.empty()) {
       if (day_limit) {
         join();
       } else {
@@ -3284,31 +3282,21 @@ private:
     }
     auto total = Decimal64::parse("0");
     auto consumed = taken;
-    bool fits = legs.has_value();
-    for (std::size_t at_leg = 0; fits && at_leg < legs->size(); ++at_leg) {
-      const auto& leg = (*legs)[at_leg];
-      const auto sum = decimal_add(total, leg.quantity_);
-      const auto took = decimal_add(book_detail::taken_at(consumed, leg.price_), leg.quantity_);
-      fits = sum && took;
-      if (fits) {
-        total = *sum;
-        bool found = false;
-        for (auto& entry_taken : consumed) {
-          if (book_detail::same_price(entry_taken.first, leg.price_)) {
-            entry_taken.second = *took;
-            found = true;
-          }
-        }
-        if (!found) {
-          consumed.emplace_back(leg.price_, *took);
+    for (const auto& leg : legs) {
+      total = book_detail::exact(decimal_add(total, leg.quantity_));
+      const auto took = book_detail::exact(decimal_add(book_detail::taken_at(consumed, leg.price_), leg.quantity_));
+      bool found = false;
+      for (auto& entry_taken : consumed) {
+        if (book_detail::same_price(entry_taken.first, leg.price_)) {
+          entry_taken.second = took;
+          found = true;
         }
       }
+      if (!found) {
+        consumed.emplace_back(leg.price_, took);
+      }
     }
-    if (!fits) {
-      halt(not_representable("a walk's quantities do not fit an exact decimal"));
-      return;
-    }
-    const bool short_of_whole = decimal_less(total, *remaining);
+    const bool short_of_whole = decimal_less(total, remaining);
     if (order.time_in_force_ == TimeInForce::FILL_OR_KILL && short_of_whole) {
       withdraw_met(ref);
       return;
@@ -3321,9 +3309,9 @@ private:
       place = level_for(levels, order.side_, *order.price_, book);
     }
     std::vector<PlannedLeg> planned;
-    planned.reserve(legs->size());
-    for (const auto& leg : *legs) {
-      planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER, rests});
+    planned.reserve(legs.size());
+    for (const auto& leg : legs) {
+      planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER});
     }
     // The resting remainder's reference, copied now: after the commit it is only moved into the reserved slot.
     std::optional<OrderRef<Tag>> resting;
@@ -3336,7 +3324,7 @@ private:
       executor.meet_book(ref);
       ++book_.met_;
       if (rests) {
-        // The sum was staged and checked in the commit, so this add cannot fail.
+        // A sum of held quantities, so this add cannot fail.
         executor.record_fill(ref, total);
         levels[*place].orders_.push_back(std::move(*resting));
       } else {
@@ -3380,52 +3368,30 @@ private:
             break;
           }
           const auto spent = decimal_less(budget, *level.ahead_) ? budget : *level.ahead_;
-          const auto left = decimal_subtract(*level.ahead_, spent);
-          const auto rest = decimal_subtract(budget, spent);
-          if (!left || !rest) {
-            return false;
-          }
           if (decimal_less(zero, spent)) {
-            ahead_after = std::make_pair(at, *left);
+            ahead_after = std::make_pair(at, book_detail::exact(decimal_subtract(*level.ahead_, spent)));
           }
-          budget = *rest;
+          budget = book_detail::exact(decimal_subtract(budget, spent));
         }
         for (const auto& ref : level.orders_) {
           if (!decimal_less(zero, budget)) {
             break;
           }
           const auto* entry = executor.find(ref);
-          const auto remaining = remaining_of(*entry);
-          if (!remaining || !decimal_less(zero, *remaining)) {
-            return false;
-          }
-          const auto take = decimal_less(budget, *remaining) ? budget : *remaining;
-          const auto rest = decimal_subtract(budget, take);
-          if (!rest) {
-            return false;
-          }
-          const bool completes_order = !decimal_less(take, *remaining);
-          legs.push_back(
-            PlannedLeg{
-              ref, take, *entry->order_.price_, at_price ? FillKind::QUEUE : FillKind::THROUGH, !completes_order
-            }
-          );
-          completes.push_back(completes_order);
-          budget = *rest;
+          const auto remaining = book_detail::exact(remaining_of(*entry));
+          const auto take = decimal_less(budget, remaining) ? budget : remaining;
+          legs.push_back(PlannedLeg{ref, take, *entry->order_.price_, at_price ? FillKind::QUEUE : FillKind::THROUGH});
+          completes.push_back(!decimal_less(take, remaining));
+          budget = book_detail::exact(decimal_subtract(budget, take));
         }
       }
-      return true;
     };
-    bool fits = plan();
-    if (fits && (!legs.empty() || ahead_after) && !book_.moved_) {
+    plan();
+    if ((!legs.empty() || ahead_after) && !book_.moved_) {
       // The clock moves before the first fill or queue advance; `on_phase` may have withdrawn an order, so the plan is
       // made again.
       move_clock_once();
-      fits = plan();
-    }
-    if (!fits) {
-      halt(not_representable("a trade's allocation does not fit an exact decimal"));
-      return;
+      plan();
     }
     if (legs.empty()) {
       if (ahead_after) {
@@ -3533,34 +3499,16 @@ private:
           low = *cash;
         }
       }
-      std::optional<Decimal64> so_far = entry->filled_;
+      auto so_far = entry->filled_;
       for (const auto& seen : filled) {
         if (*seen.first == leg.ref_) {
           so_far = seen.second;
         }
       }
-      so_far = so_far ? decimal_add(*so_far, leg.quantity_) : std::nullopt;
-      if (!so_far) {
-        halt(not_representable("an order's filled quantity does not fit an exact decimal"));
-        return;
-      }
-      filled.emplace_back(&leg.ref_, *so_far);
-      partial.push_back(decimal_less(*so_far, entry->order_.quantity_));
+      so_far = book_detail::exact(decimal_add(so_far, leg.quantity_));
+      filled.emplace_back(&leg.ref_, so_far);
+      partial.push_back(decimal_less(so_far, entry->order_.quantity_));
       executions.push_back(std::move(execution));
-    }
-    // An order still working after the batch must have a remainder its row can state; one withdrawn needs none.
-    for (std::size_t at_leg = 0; at_leg < filled.size(); ++at_leg) {
-      bool stays = legs[at_leg].works_;
-      for (auto later = at_leg + 1; later < filled.size(); ++later) {
-        stays = stays && !(*filled[later].first == *filled[at_leg].first);
-      }
-      const auto& quantity = executor.find(*filled[at_leg].first)->order_.quantity_;
-      if (
-        stays && decimal_less(filled[at_leg].second, quantity) && !decimal_subtract(quantity, filled[at_leg].second)
-      ) {
-        halt(not_representable("an order's remaining quantity does not fit an exact decimal"));
-        return;
-      }
     }
     result_.executions_.reserve(result_.executions_.size() + executions.size());
     auto& slot = slot_for(instrument);

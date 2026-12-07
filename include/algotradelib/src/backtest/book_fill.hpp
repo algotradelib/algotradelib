@@ -305,10 +305,18 @@ inline Decimal64 taken_at(const std::vector<std::pair<Decimal64, Decimal64>>& ta
   return Decimal64::parse("0");
 }
 
+// The value of a sum or difference of held quantities (`book_quantity_held`), which is always exact; an empty one means
+// a quantity entered without the boundary checks, a defect in the library.
+inline Decimal64 exact(const std::optional<Decimal64>& value) {
+  if (!value) {
+    throw std::logic_error("a book fill quantity outside book_quantity_scale reached the replay's arithmetic");
+  }
+  return *value;
+}
+
 // Walks the opposite side from its best level, at each level's price, up to `limit` (none for a market order), never
-// past the deepest level shown, each level's size less what was already taken from it; one leg per level. Returns
-// nothing if the arithmetic does not fit.
-inline std::optional<std::vector<Leg>> walk(
+// past the deepest level shown, each level's size less what was already taken from it; one leg per level.
+inline std::vector<Leg> walk(
   const DepthSnapshot& book, OrderSide side, const std::optional<Decimal64>& limit, const Decimal64& quantity,
   const std::vector<std::pair<Decimal64, Decimal64>>& taken
 ) {
@@ -322,20 +330,13 @@ inline std::optional<std::vector<Leg>> walk(
     if (limit && better(side, level.price_, *limit)) {
       break;
     }
-    const auto available = decimal_subtract(level.quantity_, taken_at(taken, level.price_));
-    if (!available) {
-      return std::nullopt;
-    }
-    if (!decimal_less(zero, *available)) {
+    const auto available = exact(decimal_subtract(level.quantity_, taken_at(taken, level.price_)));
+    if (!decimal_less(zero, available)) {
       continue;
     }
-    const auto take = decimal_less(*available, left) ? *available : left;
-    const auto rest = decimal_subtract(left, take);
-    if (!rest) {
-      return std::nullopt;
-    }
+    const auto take = decimal_less(available, left) ? available : left;
     legs.push_back(Leg{level.price_, take});
-    left = *rest;
+    left = exact(decimal_subtract(left, take));
   }
   return legs;
 }
