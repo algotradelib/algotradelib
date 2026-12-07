@@ -65,7 +65,7 @@ public:
    * @param book The whole book, levels sorted (`order_depth`).
    */
   void put(std::size_t lane, DepthSnapshot book) {
-    put(lane, std::move(book), std::chrono::system_clock::now());
+    put_at(lane, std::move(book), std::nullopt);
   }
 
   /**
@@ -75,20 +75,7 @@ public:
    * @param now The instant read as the clock's.
    */
   void put(std::size_t lane, DepthSnapshot book, std::chrono::system_clock::time_point now) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || lane >= lanes_.size() || !stamp(now, book.received_at_)) {
-      return;
-    }
-    Lane& slot = lanes_[lane];
-    book.sequence_ = ++slot.count_;
-    State state;
-    if (slot.eligible_ && !book.indicative_) {
-      state.top_ = book.top_of_book();
-    }
-    state.published_ = now;
-    state.valid_until_ = book.valid_until_;
-    record(slot, now, state);
-    slot.book_ = std::move(book);
+    put_at(lane, std::move(book), now);
   }
 
   /**
@@ -109,7 +96,7 @@ public:
    *   acknowledgement and book. Call it before anything is read from the next connection.
    */
   void lost() {
-    lost(std::chrono::system_clock::now());
+    lost_at(std::nullopt);
   }
 
   /**
@@ -117,14 +104,7 @@ public:
    * @param now The instant read as the clock's.
    */
   void lost(std::chrono::system_clock::time_point now) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || !stamp(now)) {
-      return;
-    }
-    for (auto& slot : lanes_) {
-      record(slot, now, State{});
-      slot.eligible_ = false;
-    }
+    lost_at(now);
   }
 
   /**
@@ -133,7 +113,7 @@ public:
    * @param lane The lane; out of range is ignored.
    */
   void dropped(std::size_t lane) {
-    dropped(lane, std::chrono::system_clock::now());
+    dropped_at(lane, std::nullopt);
   }
 
   /**
@@ -142,11 +122,7 @@ public:
    * @param now The instant read as the clock's.
    */
   void dropped(std::size_t lane, std::chrono::system_clock::time_point now) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || !stamp(now) || lane >= lanes_.size()) {
-      return;
-    }
-    record(lanes_[lane], now, State{});
+    dropped_at(lane, now);
   }
 
   /**
@@ -154,7 +130,7 @@ public:
    *   book, and stays eligible.
    */
   void dropped() {
-    dropped(std::chrono::system_clock::now());
+    dropped_all_at(std::nullopt);
   }
 
   /**
@@ -162,13 +138,7 @@ public:
    * @param now The instant read as the clock's.
    */
   void dropped(std::chrono::system_clock::time_point now) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || !stamp(now)) {
-      return;
-    }
-    for (auto& slot : lanes_) {
-      record(slot, now, State{});
-    }
+    dropped_all_at(now);
   }
 
   /**
@@ -212,7 +182,7 @@ public:
   std::optional<TopOfBook> top_at(
     std::size_t lane, std::chrono::system_clock::time_point end, std::chrono::system_clock::time_point not_before
   ) const {
-    return top_at(lane, end, not_before, std::chrono::system_clock::now());
+    return top_at_time(lane, end, not_before, std::nullopt);
   }
 
   /**
@@ -227,28 +197,7 @@ public:
     std::size_t lane, std::chrono::system_clock::time_point end, std::chrono::system_clock::time_point not_before,
     std::chrono::system_clock::time_point now
   ) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || !stamp(now) || lane >= lanes_.size() || now < end || !on_minute(end)) {
-      return std::nullopt;
-    }
-    const Lane& slot = lanes_[lane];
-    const auto minute = minute_of(end);
-    const State* state = nullptr;
-    if (slot.head_ == none) {
-      return std::nullopt;
-    }
-    if (slot.head_ < minute) {
-      state = &slot.current_;
-    } else if (minute - 1 > slot.head_ - ring) {
-      const Cell& cell = slot.ring_[index(minute - 1)];
-      if (cell.minute_ == minute - 1) {
-        state = &cell.state_;
-      }
-    }
-    if (state == nullptr || !serves(*state, end, not_before)) {
-      return std::nullopt;
-    }
-    return state->top_;
+    return top_at_time(lane, end, not_before, now);
   }
 
   /**
@@ -258,7 +207,7 @@ public:
    *   either side, `valid_until_` after now); otherwise `WAITING`.
    */
   Readiness readiness() const {
-    return readiness(std::chrono::system_clock::now());
+    return readiness_at(std::nullopt);
   }
 
   /**
@@ -267,20 +216,7 @@ public:
    * @return The readiness.
    */
   Readiness readiness(std::chrono::system_clock::time_point now) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (given_up_ || !stamp(now)) {
-      return Readiness::GIVEN_UP;
-    }
-    if (lanes_.empty()) {
-      return Readiness::WAITING;
-    }
-    for (const auto& slot : lanes_) {
-      const auto& state = slot.current_;
-      if (!slot.eligible_ || !state.top_ || (state.valid_until_ && !(now < *state.valid_until_))) {
-        return Readiness::WAITING;
-      }
-    }
-    return Readiness::READY;
+    return readiness_at(now);
   }
 
   /**
@@ -319,6 +255,105 @@ public:
   }
 
 private:
+  // The calls that read the clock: `at` in place of the clock's (for tests), else the clock read under the lock, so
+  // that calls from different threads stamp the clock in the order they take the lock; only a clock stepped back can
+  // then read behind the mark.
+  void put_at(std::size_t lane, DepthSnapshot book, std::optional<std::chrono::system_clock::time_point> at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || lane >= lanes_.size() || !stamp(now, book.received_at_)) {
+      return;
+    }
+    Lane& slot = lanes_[lane];
+    book.sequence_ = ++slot.count_;
+    State state;
+    if (slot.eligible_ && !book.indicative_) {
+      state.top_ = book.top_of_book();
+    }
+    state.published_ = now;
+    state.valid_until_ = book.valid_until_;
+    record(slot, now, state);
+    slot.book_ = std::move(book);
+  }
+
+  void lost_at(std::optional<std::chrono::system_clock::time_point> at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || !stamp(now)) {
+      return;
+    }
+    for (auto& slot : lanes_) {
+      record(slot, now, State{});
+      slot.eligible_ = false;
+    }
+  }
+
+  void dropped_at(std::size_t lane, std::optional<std::chrono::system_clock::time_point> at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || !stamp(now) || lane >= lanes_.size()) {
+      return;
+    }
+    record(lanes_[lane], now, State{});
+  }
+
+  void dropped_all_at(std::optional<std::chrono::system_clock::time_point> at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || !stamp(now)) {
+      return;
+    }
+    for (auto& slot : lanes_) {
+      record(slot, now, State{});
+    }
+  }
+
+  std::optional<TopOfBook> top_at_time(
+    std::size_t lane, std::chrono::system_clock::time_point end, std::chrono::system_clock::time_point not_before,
+    std::optional<std::chrono::system_clock::time_point> at
+  ) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || !stamp(now) || lane >= lanes_.size() || now < end || !on_minute(end)) {
+      return std::nullopt;
+    }
+    const Lane& slot = lanes_[lane];
+    const auto minute = minute_of(end);
+    const State* state = nullptr;
+    if (slot.head_ == none) {
+      return std::nullopt;
+    }
+    if (slot.head_ < minute) {
+      state = &slot.current_;
+    } else if (minute - 1 > slot.head_ - ring) {
+      const Cell& cell = slot.ring_[index(minute - 1)];
+      if (cell.minute_ == minute - 1) {
+        state = &cell.state_;
+      }
+    }
+    if (state == nullptr || !serves(*state, end, not_before)) {
+      return std::nullopt;
+    }
+    return state->top_;
+  }
+
+  Readiness readiness_at(std::optional<std::chrono::system_clock::time_point> at) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = at ? *at : std::chrono::system_clock::now();
+    if (given_up_ || !stamp(now)) {
+      return Readiness::GIVEN_UP;
+    }
+    if (lanes_.empty()) {
+      return Readiness::WAITING;
+    }
+    for (const auto& slot : lanes_) {
+      const auto& state = slot.current_;
+      if (!slot.eligible_ || !state.top_ || (state.valid_until_ && !(now < *state.valid_until_))) {
+        return Readiness::WAITING;
+      }
+    }
+    return Readiness::READY;
+  }
   static constexpr std::int64_t none = std::numeric_limits<std::int64_t>::min();
   static constexpr auto ring = static_cast<std::int64_t>(ring_minutes);
 
