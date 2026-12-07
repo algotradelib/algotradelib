@@ -1756,6 +1756,87 @@ TEST_CASE("a limit from a quote inside a daily bar's session gets the next sessi
   }
 }
 
+namespace {
+
+/** A one-level book of Samsung received at `at`, served by KRX and keyed by the instrument subscribed. */
+strategy::DepthEvent book_at(Clock::time_point at) {
+  DepthSnapshot book;
+  book.instrument_ = InstrumentId{Country::KR, Venue::KRX, "005930"};
+  book.bids_ = {DepthLevel{Decimal64::parse("80000"), Decimal64::parse("5")}};
+  book.received_at_ = at;
+  return strategy::DepthEvent{samsung(), book};
+}
+
+/** Buys ten shares at market on its first book; records the clock and the last price each book sees. */
+struct BuysOnFirstBook {
+  std::vector<Clock::time_point> now_;
+  std::vector<std::optional<Decimal64>> last_price_;
+
+  template <class Ctx>
+  void on_depth(Ctx& ctx, const strategy::DepthEvent& event) {
+    now_.push_back(ctx.now());
+    last_price_.push_back(ctx.last_price(event.instrument_));
+    if (now_.size() == 1) {
+      ctx.submit(
+        strategy::OrderIntent::market(event.instrument_, OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64(10, 0)))
+      );
+    }
+  }
+};
+
+/** Records whether `on_start` and each bar saw a book; declares no `on_depth`. */
+struct ReadsCachedBook {
+  bool start_saw_book_{true};
+  std::vector<bool> bar_saw_book_;
+
+  template <class Ctx>
+  void on_start(Ctx& ctx) {
+    start_saw_book_ = ctx.depth(samsung()) != nullptr;
+  }
+
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
+    bar_saw_book_.push_back(ctx.depth(bar.instrument_) != nullptr);
+  }
+};
+
+} // namespace
+
+TEST_CASE("an order from on_depth is dated at the book and fills at a later bar's open") {
+  // Books at 10:00 and 10:30 on the 11th: the order decided on the first cannot fill against the 11th's bar,
+  // whose session began at 09:00, and fills at the 12th's open. A book prices nothing.
+  backtest::Backtester<BuysOnFirstBook> engine(BuysOnFirstBook{}, replay_config());
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(book_at(utc(2026, 3, 11, 1, 0)));
+  engine.feed(book_at(utc(2026, 3, 11, 1, 30)));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "71000", "71500"));
+  REQUIRE(engine.result().executions_.empty());
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "72000", "72500"));
+  engine.finish();
+
+  const auto& seen = engine.strategy();
+  CHECK(seen.now_ == std::vector<Clock::time_point>{utc(2026, 3, 11, 1, 0), utc(2026, 3, 11, 1, 30)});
+  CHECK(seen.last_price_ == std::vector<std::optional<Decimal64>>(2, Decimal64::parse("70000")));
+  REQUIRE(engine.result().executions_.size() == 1);
+  CHECK(engine.result().executions_[0].fill_.price_ == Decimal64::parse("72000"));
+  CHECK(engine.result().books_ == 2);
+  CHECK(backtest::summarize(engine.result(), engine.fills()).caveats_.books_ == 2);
+}
+
+TEST_CASE("a first book is kept from on_start and read by a later bar while an earlier bar is refused") {
+  backtest::Backtester<ReadsCachedBook> engine(ReadsCachedBook{}, replay_config());
+  engine.feed(book_at(utc(2026, 3, 11, 1, 0)));
+  CHECK_FALSE(engine.strategy().start_saw_book_);
+  CHECK(engine.result().books_ == 1);
+  CHECK_THROWS_AS(
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000")), std::invalid_argument
+  );
+  CHECK(engine.result().bars_ == 0);
+  CHECK(engine.strategy().bar_saw_book_.empty());
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  CHECK(engine.strategy().bar_saw_book_ == std::vector<bool>{true});
+}
+
 TEST_CASE("a DAY order on open-stamped daily bars lasts one session too") {
   // The stamp every shipped adapter uses: Seoul midnight, with a nominal period end. The decision at
   // the 10th's nominal end is the 11th's start, so the order trades in the 11th's session and

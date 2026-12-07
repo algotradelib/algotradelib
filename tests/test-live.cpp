@@ -10287,3 +10287,146 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   REQUIRE(plain_runner.strategy().flows_.size() == 1);
   CHECK_FALSE(plain_runner.strategy().flows_[0]);
 }
+
+namespace {
+
+/** An order stream that also carries books: `start()` puts three frames on lane 0, after `set_books`. */
+class DepthCountingStream : public CountingStream {
+public:
+  void set_books(const std::vector<InstrumentId>& universe) {
+    books_.set_lanes(universe.size());
+  }
+
+  void start() {
+    CountingStream::start();
+    for (int frame = 1; frame <= 3; ++frame) {
+      books_.put(0, book(frame));
+    }
+  }
+
+  BookSlots& books() {
+    return books_;
+  }
+
+  /** A one-level book of Samsung on KRX, the venue served, bid at 70,000 won plus `frame`. */
+  static DepthSnapshot book(int frame) {
+    DepthSnapshot snapshot;
+    snapshot.instrument_ = InstrumentId{Country::KR, Venue::KRX, "005930"};
+    snapshot.bids_ = {DepthLevel{Decimal64(70000 + frame, 0), Decimal64(1, 0)}};
+    snapshot.received_at_ = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 200);
+    return snapshot;
+  }
+
+private:
+  BookSlots books_;
+};
+
+/** Sessions whose `Traits` name a depth stream, name only a trade stream, or are absent (`FakeSession`). */
+struct NamesDepthStream {
+  struct Traits {
+    using DepthStream = DepthCountingStream;
+  };
+};
+struct NamesTradeStreamOnly {
+  struct Traits {
+    using TradeStream = TradeCountingStream;
+  };
+};
+
+static_assert(is_depth_stream<DepthCountingStream>);
+static_assert(!is_depth_stream<CountingStream> && !is_depth_stream<NoStream>);
+static_assert(std::is_same_v<depth_stream_t<NamesDepthStream>, DepthCountingStream>);
+static_assert(std::is_same_v<depth_stream_t<NamesTradeStreamOnly>, NoStream>);
+static_assert(std::is_same_v<depth_stream_t<FakeSession<WithWorkingOrders>>, NoStream>);
+
+/** A broker reporting buying power without a working-order inquiry: its order list is read from history. */
+struct HistoryListing : strategy::NoCaps {
+  static constexpr bool has_working_orders = false;
+  static constexpr bool has_buying_power = true;
+};
+
+/** Records whether each bar saw a book, and each book; buys one share on each book. */
+struct BuysOnDepth {
+  std::vector<bool> bar_saw_book_;
+  std::vector<strategy::DepthEvent> books_;
+  std::function<void()> on_depth_;
+
+  template <class Ctx>
+  void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
+    bar_saw_book_.push_back(ctx.depth(bar.instrument_) != nullptr);
+  }
+
+  template <class Ctx>
+  void on_depth(Ctx& ctx, const strategy::DepthEvent& event) {
+    books_.push_back(event);
+    if (on_depth_) {
+      on_depth_();
+    }
+    ctx.submit(
+      strategy::OrderIntent::market(event.instrument_, OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64(1, 0)))
+    );
+  }
+};
+
+} // namespace
+
+TEST_CASE("a depth stream's latest book reaches on_depth once and no warm-up bar sees it", "[stream]") {
+  using Session = FakeSession<HistoryListing>;
+  using DepthRunner = runner::Runner<BuysOnDepth, HistoryListing, FakeBroker, live::SessionExecutor<Session>>;
+  using DepthSource = live::SessionSource<Session, runner::MemoryJournal, Session, DepthCountingStream>;
+  Session session;
+  session.set_bars(history_bars(3));
+  // The startup order-list read fails at every iteration, so its hold stands through the depth poll.
+  session.fail_history_with(ErrorCategory::HTTP, 500);
+  strategy::RiskLimits any_phase;
+  any_phase.permitted_phases_ = std::nullopt;
+  const strategy::RiskGuard* guard = nullptr;
+  std::optional<strategy::HaltReason> hold_at_depth;
+  BuysOnDepth strategy;
+  strategy.on_depth_ = [&] {
+    hold_at_depth = guard->blocking_reason();
+  };
+  DepthRunner live_runner(std::move(strategy), any_phase, 512, live::SessionExecutor<Session>(session));
+  guard = &live_runner.guard();
+  live_runner.context().set_instrument(samsung_reference());
+  live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
+  DepthCountingStream stream;
+  DepthSource source(session, session, stream, {samsung()});
+
+  runner::PollSchedule schedule;
+  schedule.bars_ = std::chrono::seconds(1);
+  schedule.holdings_ = std::chrono::seconds(1);
+  schedule.depth_ = std::chrono::seconds(1);
+  schedule.tick_ = std::chrono::seconds(1);
+  schedule.calendar_.reset();
+  const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 200);
+  runner::PollingLoop<DepthRunner, DepthSource, runner::ManualClock> loop(
+    live_runner, source, schedule, runner::ManualClock{start}
+  );
+  loop.allow_unbounded_portfolio_age();
+  loop.allow_absent_portfolio();
+  runner::StopSource stop;
+  loop.run(stop, 1);
+
+  const auto& seen = live_runner.strategy();
+  // Two warm-up bars saw no book; the newest, live, saw the book polled before it.
+  CHECK(seen.bar_saw_book_ == std::vector<bool>{false, false, true});
+  // Only the third frame, keyed by the instrument subscribed.
+  REQUIRE(seen.books_.size() == 1);
+  CHECK(seen.books_[0].book_.sequence_ == 3);
+  CHECK(seen.books_[0].instrument_.venue_ == Venue::COMBINED);
+  CHECK(seen.books_[0].book_.instrument_.venue_ == Venue::KRX);
+  // Its order met the startup hold and nothing was sent.
+  CHECK(hold_at_depth == strategy::HaltReason::ORDER_LIST_UNREAD);
+  CHECK(live_runner.orders_guard_refused() == 1);
+  CHECK(session.placed().empty());
+
+  // A frame put before the books give up and first polled after is not delivered; the last book stays.
+  stream.books().put(0, DepthCountingStream::book(4));
+  stream.books().give_up("lost");
+  CHECK(source.poll(runner::PollKind::DEPTH, live_runner) == runner::PollOutcome::UNCHANGED);
+  CHECK(seen.books_.size() == 1);
+  const auto* kept = live_runner.context().depth(samsung());
+  REQUIRE(kept != nullptr);
+  CHECK(kept->sequence_ == 3);
+}

@@ -608,6 +608,41 @@ TEST_CASE("a slice handler is found by name and called through dispatch") {
   strategy::dispatch::bars(bars_only, context, slice);
 }
 
+namespace {
+
+/** Reacts to books only: records each book's sequence and whether `ctx.depth` finds it by the instrument subscribed. */
+struct DepthOnly {
+  std::vector<std::uint64_t> sequences_;
+  bool found_{false};
+
+  template <class Ctx>
+  void on_depth(Ctx& ctx, const strategy::DepthEvent& event) {
+    sequences_.push_back(event.book_.sequence_);
+    found_ = ctx.depth(event.instrument_) == &event.book_;
+  }
+};
+
+} // namespace
+
+ATL_ASSERT_STRATEGY(DepthOnly, MinimalContext);
+
+TEST_CASE("a book handler is called through dispatch and finds the book by the instrument subscribed") {
+  STATIC_REQUIRE(strategy::strategy_detail::declares_any_handler<DepthOnly>);
+  auto served = samsung();
+  served.venue_ = Venue::KRX;
+  DepthSnapshot book;
+  book.instrument_ = served;
+  book.sequence_ = 3;
+  MinimalContext context;
+  context.books_.push_back(strategy::DepthEvent{samsung(), book});
+  DepthOnly strategy;
+  strategy::dispatch::depth(strategy, context, context.books_.back());
+  CHECK(strategy.sequences_ == std::vector<std::uint64_t>{3});
+  CHECK(strategy.found_);
+  // The book's own venue is not the key.
+  CHECK(context.depth(served) == nullptr);
+}
+
 TEST_CASE("a slice finds an instrument's bar and nothing for one it lacks") {
   strategy::BarSlice slice;
   strategy::BarEvent event;
