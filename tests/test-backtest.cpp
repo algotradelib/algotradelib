@@ -5748,3 +5748,574 @@ TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
     CHECK(execution.fill_.quantity_ == Decimal64::parse("714"));
   }
 }
+
+// ---------------------------------------------------------------------------
+// Fills against recorded books and trades (`BookFillModel`)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+using Levels = std::vector<std::pair<const char*, const char*>>;
+
+/** Levels from (price, quantity) pairs. */
+std::vector<DepthLevel> depth_levels(const Levels& levels) {
+  std::vector<DepthLevel> out;
+  for (const auto& level : levels) {
+    out.push_back(DepthLevel{Decimal64::parse(level.first), Decimal64::parse(level.second)});
+  }
+  return out;
+}
+
+/** A recorded book of `key` at `at` on `tape`, asks and bids best first. */
+backtest::RecordedBook recorded_book(
+  Clock::time_point at, const Levels& asks, const Levels& bids, bool continuous = true, Venue tape = Venue::KRX,
+  InstrumentId key = samsung()
+) {
+  backtest::RecordedBook recorded;
+  recorded.event_.instrument_ = key;
+  recorded.event_.book_.instrument_ = key;
+  recorded.event_.book_.instrument_.venue_ = tape;
+  recorded.event_.book_.asks_ = depth_levels(asks);
+  recorded.event_.book_.bids_ = depth_levels(bids);
+  recorded.event_.book_.received_at_ = at;
+  recorded.continuous_ = continuous;
+  return recorded;
+}
+
+/** A recorded trade of Samsung on KRX's tape. */
+backtest::RecordedTrade recorded_trade(
+  Clock::time_point at, const char* price, const char* quantity, TradeSide side, bool continuous = true
+) {
+  backtest::RecordedTrade trade;
+  trade.instrument_ = samsung();
+  trade.tape_ = Venue::KRX;
+  trade.price_ = Decimal64::parse(price);
+  trade.quantity_ = Decimal64::parse(quantity);
+  trade.side_ = side;
+  trade.continuous_ = continuous;
+  trade.received_at_ = at;
+  return trade;
+}
+
+/** 10:00 KST on 2026-03-10, a Tuesday, plus `ms` milliseconds. */
+Clock::time_point book_time(long long ms) {
+  return utc(2026, 3, 10, 1, 0) + std::chrono::milliseconds(ms);
+}
+
+backtest::BookFillModel book_model(
+  long long latency_ms, Venue route = Venue::UNSPECIFIED,
+  backtest::NextBarFillModel costs = backtest::NextBarFillModel{}
+) {
+  return backtest::BookFillModel(std::move(costs), std::chrono::milliseconds(latency_ms), route);
+}
+
+strategy::OrderIntent market_order(OrderSide side, const char* quantity, TimeInForce condition) {
+  return strategy::OrderIntent::market(
+    samsung(), side, strategy::SizeSpec::quantity(Decimal64::parse(quantity)), condition
+  );
+}
+
+strategy::OrderIntent limit_order(
+  OrderSide side, const char* quantity, const char* price, TimeInForce condition = TimeInForce::DAY,
+  InstrumentId instrument = samsung()
+) {
+  return strategy::OrderIntent::limit(
+    std::move(instrument), side, strategy::SizeSpec::quantity(Decimal64::parse(quantity)),
+    *strategy::Price::checked(Decimal64::parse(price), krx_grid()), condition
+  );
+}
+
+/**
+ * Submits each scripted order at the first book or quote at or after its instant, and records what it is told: fills,
+ * the installed row's filled quantity and remainder at each order update, phases and handler calls.
+ */
+struct BookScript {
+  std::vector<std::pair<Clock::time_point, strategy::OrderIntent>> script_;
+  std::size_t next_{0};
+  std::vector<strategy::Fill> fills_;
+  std::vector<std::pair<std::string, std::pair<Decimal64, Decimal64>>> updates_;
+  std::vector<std::string> log_;
+  std::size_t calls_{0};
+
+  template <class Ctx>
+  void submit_due(Ctx& ctx) {
+    while (next_ < script_.size() && !(ctx.now() < script_[next_].first)) {
+      ctx.submit(script_[next_++].second);
+    }
+  }
+
+  template <class Ctx>
+  void on_depth(Ctx& ctx, const strategy::DepthEvent&) {
+    ++calls_;
+    submit_due(ctx);
+  }
+
+  template <class Ctx>
+  void on_quote(Ctx& ctx, const strategy::QuoteEvent&) {
+    ++calls_;
+    submit_due(ctx);
+  }
+
+  template <class Ctx>
+  void on_fill(Ctx&, const strategy::Fill& fill) {
+    ++calls_;
+    fills_.push_back(fill);
+    log_.push_back("fill");
+  }
+
+  template <class Ctx>
+  void on_phase(Ctx&, strategy::MarketPhase) {
+    ++calls_;
+  }
+
+  template <class Ctx>
+  void on_order_update(Ctx& ctx, const OrderSnapshot& order) {
+    ++calls_;
+    for (const auto& row : ctx.portfolio().working_) {
+      if (row.order_.order_id_ == order.order_id_) {
+        updates_.push_back(
+          {order.order_id_, {row.order_.execution_.filled_quantity_, row.amendable_quantity_.value_or(Decimal64{})}}
+        );
+      }
+    }
+  }
+};
+
+/** The same, reading bars a period at a time. */
+struct BookScriptOnBars : BookScript {
+  template <class Ctx>
+  void on_bars(Ctx&, const strategy::BarSlice&) {
+    log_.push_back("bars");
+  }
+};
+
+template <typename S = BookScript>
+using BookReplay = backtest::Backtester<S, strategy::NoCaps, backtest::BookFillModel>;
+
+/** A replay of `script` under `model`, its strategy's script set. */
+template <typename S = BookScript>
+BookReplay<S> book_replay(
+  std::vector<std::pair<Clock::time_point, strategy::OrderIntent>> script, backtest::BookFillModel model,
+  backtest::ReplayConfig config = replay_config()
+) {
+  S strategy;
+  strategy.script_ = std::move(script);
+  return BookReplay<S>(std::move(strategy), std::move(config), std::move(model));
+}
+
+} // namespace
+
+TEST_CASE("a book taker walks the levels and a batch commits whole or not at all", "[book-fills]") {
+  const Levels asks{{"100", "5"}, {"101", "5"}};
+  SECTION("an IOC market buy takes two levels and withdraws the rest; a FOK too large fills nothing") {
+    auto replay = book_replay(
+      {{book_time(0), market_order(OrderSide::BUY, "12", TimeInForce::IMMEDIATE_OR_CANCEL)}}, book_model(10)
+    );
+    replay.feed(recorded_book(book_time(0), asks, {}));
+    replay.feed(recorded_book(book_time(50), asks, {}));
+    replay.finish();
+    const auto& result = replay.result();
+    REQUIRE(result.executions_.size() == 2);
+    CHECK(result.executions_[0].fill_.price_ == Decimal64::parse("100"));
+    CHECK(result.executions_[1].fill_.price_ == Decimal64::parse("101"));
+    CHECK(result.taker_fills_ == 2);
+    CHECK(result.partial_fills_ == 2);
+    CHECK(replay.strategy().fills_.size() == 2);
+    CHECK(result.unfilled_ == 0);
+
+    auto whole =
+      book_replay({{book_time(0), market_order(OrderSide::BUY, "12", TimeInForce::FILL_OR_KILL)}}, book_model(10));
+    whole.feed(recorded_book(book_time(0), asks, {}));
+    whole.feed(recorded_book(book_time(50), asks, {}));
+    whole.finish();
+    CHECK(whole.result().executions_.empty());
+    CHECK(whole.result().orders_without_book_ == 0);
+  }
+
+  SECTION("a batch whose last leg or only leg cannot be booked halts with nothing booked") {
+    const Levels huge{{"100", "5"}, {"2000000000000000000", "5"}};
+    for (const char* quantity : {"10", "5"}) {
+      INFO(quantity);
+      const bool only_leg = std::string(quantity) == "5";
+      auto replay = book_replay(
+        {{book_time(0), limit_order(OrderSide::BUY, quantity, "2000000000000000000", TimeInForce::FILL_OR_KILL)}},
+        book_model(10)
+      );
+      replay.feed(recorded_book(book_time(0), huge, {}));
+      replay.feed(recorded_book(book_time(50), only_leg ? Levels{{"2000000000000000000", "5"}} : huge, {}));
+      replay.finish();
+      CHECK(replay.result().halted_.has_value());
+      CHECK(replay.result().executions_.empty());
+      CHECK(replay.strategy().fills_.empty());
+      CHECK(replay.ledger().cash_in(Currency{"KRW"}) == std::optional<Decimal64>(Decimal64::parse("100000000")));
+      CHECK_FALSE(replay.ledger().lot_of(samsung()).has_value());
+    }
+  }
+
+  SECTION("a fee paid before a refused batch reaches closing equity") {
+    auto replay = book_replay(
+      {{book_time(0), limit_order(OrderSide::BUY, "5", "100", TimeInForce::IMMEDIATE_OR_CANCEL)},
+        {book_time(50), limit_order(OrderSide::BUY, "5", "2000000000000000000", TimeInForce::IMMEDIATE_OR_CANCEL)}},
+      book_model(
+        10, Venue::UNSPECIFIED, backtest::NextBarFillModel(backtest::CommissionModel::of(Decimal64::parse("0.01")))
+      )
+    );
+    replay.feed(recorded_book(book_time(0), asks, {}));
+    replay.feed(recorded_book(book_time(50), asks, {}));
+    replay.feed(recorded_book(book_time(100), {{"2000000000000000000", "5"}}, {}));
+    replay.finish();
+    REQUIRE(replay.result().halted_.has_value());
+    REQUIRE(replay.result().executions_.size() == 1);
+    const auto report = backtest::summarize(replay.result(), replay.fills());
+    CHECK(report.opening_equity_ == Decimal64::parse("100000000"));
+    CHECK(report.closing_equity_ == Decimal64::parse("99999995"));
+  }
+
+  SECTION("a halt at a bar's mark ends the curve at the last successful mark") {
+    auto config = replay_config();
+    config.instruments_.push_back(hynix_reference());
+    auto both = book_replay(
+      {{book_time(0), market_order(OrderSide::BUY, "5", TimeInForce::IMMEDIATE_OR_CANCEL)},
+        {book_time(0),
+          strategy::OrderIntent::market(
+            hynix(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
+            TimeInForce::IMMEDIATE_OR_CANCEL
+          )}},
+      book_model(10), config
+    );
+    both.feed(recorded_book(book_time(0), asks, {}));
+    both.feed(recorded_book(book_time(50), asks, {}));
+    both.feed(recorded_book(book_time(60), {{"100", "10"}}, {}, true, Venue::KRX, hynix()));
+    REQUIRE(both.result().executions_.size() == 2);
+    const auto t2 = utc(2026, 3, 10, 1, 1);
+    both.feed(moving_bar(t2, BarInterval::ONE_MINUTE, "200", "200"));
+    auto overflow = moving_bar(t2, BarInterval::ONE_MINUTE, "1000000000000000000", "1000000000000000000");
+    overflow.instrument_ = hynix();
+    both.feed(overflow);
+    both.finish();
+    REQUIRE(both.result().halted_.has_value());
+    REQUIRE_FALSE(both.result().equity_.empty());
+    CHECK(both.result().equity_.back().at_ == t2);
+    // Cash less 1500, Samsung's five marked at 200, hynix's ten at their fill price of 100.
+    CHECK(both.result().equity_.back().equity_ == Decimal64::parse("100000500"));
+  }
+}
+
+TEST_CASE("an order arrives its latency after the decision and takers share each level's size", "[book-fills]") {
+  SECTION("the first matchable book strictly after the arrival") {
+    for (
+      const auto& [latency, price] :
+      std::vector<std::pair<long long, const char*>>{{10, "100"}, {100, "105"}, {0, "100"}}
+    ) {
+      INFO(latency);
+      auto replay = book_replay(
+        {{book_time(0), market_order(OrderSide::BUY, "5", TimeInForce::IMMEDIATE_OR_CANCEL)}}, book_model(latency)
+      );
+      replay.feed(recorded_book(book_time(0), {{"90", "5"}}, {}));
+      replay.feed(recorded_book(book_time(50), {{"100", "5"}}, {}));
+      replay.feed(recorded_book(book_time(200), {{"105", "5"}}, {}));
+      replay.finish();
+      REQUIRE(replay.result().executions_.size() == 1);
+      CHECK(replay.result().executions_[0].fill_.price_ == Decimal64::parse(price));
+    }
+  }
+
+  SECTION("two orders before one book share its levels; a new book resets them") {
+    auto replay = book_replay(
+      {{book_time(0), market_order(OrderSide::BUY, "5", TimeInForce::IMMEDIATE_OR_CANCEL)},
+        {book_time(0), market_order(OrderSide::BUY, "5", TimeInForce::IMMEDIATE_OR_CANCEL)},
+        {book_time(50), market_order(OrderSide::BUY, "5", TimeInForce::IMMEDIATE_OR_CANCEL)}},
+      book_model(10)
+    );
+    replay.feed(recorded_book(book_time(0), {{"100", "5"}}, {}));
+    replay.feed(recorded_book(book_time(50), {{"100", "5"}, {"101", "5"}}, {}));
+    replay.feed(recorded_book(book_time(100), {{"100", "5"}}, {}));
+    replay.finish();
+    const auto& executions = replay.result().executions_;
+    REQUIRE(executions.size() == 3);
+    CHECK(executions[0].fill_.price_ == Decimal64::parse("100"));
+    CHECK(executions[1].fill_.price_ == Decimal64::parse("101"));
+    CHECK(executions[2].fill_.price_ == Decimal64::parse("100"));
+  }
+}
+
+TEST_CASE("resting limits share one queue per price and a trade is spent once by its side", "[book-fills]") {
+  auto replay = book_replay(
+    {{book_time(0), limit_order(OrderSide::BUY, "10", "100")}, {book_time(0), limit_order(OrderSide::BUY, "5", "99")},
+      {book_time(0), limit_order(OrderSide::SELL, "5", "103")}},
+    book_model(10), short_replay_config()
+  );
+  const Levels asks{{"102", "5"}, {"103", "5"}};
+  replay.feed(recorded_book(book_time(0), asks, {{"100", "5"}, {"99", "3"}}));
+  replay.feed(recorded_book(book_time(50), asks, {{"100", "5"}, {"99", "3"}}));
+  // A buyer-initiated and an unknown-side trade fill no buy.
+  replay.feed(recorded_trade(book_time(60), "98", "10", TradeSide::BUY));
+  replay.feed(recorded_trade(book_time(70), "98", "10", TradeSide::UNKNOWN));
+  REQUIRE(replay.result().executions_.empty());
+  // Seven at 100 clear the five ahead and fill two of A; five more fill five.
+  replay.feed(recorded_trade(book_time(80), "100", "7", TradeSide::SELL));
+  replay.feed(recorded_trade(book_time(90), "100", "5", TradeSide::SELL));
+  // A book not showing 100 keeps the queue; four through it at 98 fill A's last three at 100 and one of B at 99.
+  replay.feed(recorded_book(book_time(100), asks, {{"99", "3"}}));
+  replay.feed(recorded_trade(book_time(110), "98", "4", TradeSide::SELL));
+  replay.finish();
+
+  const auto& result = replay.result();
+  REQUIRE(result.executions_.size() == 4);
+  const std::pair<const char*, const char*> expected[] = {{"2", "100"}, {"5", "100"}, {"3", "100"}, {"1", "99"}};
+  for (std::size_t at = 0; at < 4; ++at) {
+    CHECK(result.executions_[at].fill_.quantity_ == Decimal64::parse(expected[at].first));
+    CHECK(result.executions_[at].fill_.price_ == Decimal64::parse(expected[at].second));
+  }
+  CHECK(result.queue_fills_ == 2);
+  CHECK(result.through_fills_ == 2);
+  CHECK(result.unfilled_ == 2); // B's remainder and C
+  std::vector<std::pair<Decimal64, Decimal64>> a_updates;
+  for (const auto& update : replay.strategy().updates_) {
+    if (update.first == result.executions_[0].fill_.order_id_) {
+      a_updates.push_back(update.second);
+    }
+  }
+  REQUIRE(a_updates.size() >= 2);
+  CHECK(a_updates[a_updates.size() - 2].second == Decimal64::parse("8"));
+  CHECK(a_updates.back().second == Decimal64::parse("3"));
+  CHECK(a_updates.back().first == Decimal64::parse("7"));
+}
+
+TEST_CASE("no fill without the importer's statement of continuous trading or a session", "[book-fills]") {
+  const Levels asks{{"101", "5"}};
+  const Levels bids{{"99", "5"}};
+  SECTION("a gap drops the key's book until a fresh matchable one") {
+    for (const bool empty_book : {false, true}) {
+      INFO(empty_book);
+      auto replay = book_replay({{book_time(0), limit_order(OrderSide::BUY, "1", "100")}}, book_model(10));
+      replay.feed(recorded_book(book_time(0), asks, bids));
+      replay.feed(recorded_book(book_time(50), asks, bids));
+      if (empty_book) {
+        replay.feed(recorded_book(book_time(60), {}, {}));
+      } else {
+        replay.feed(recorded_trade(book_time(60), "100", "5", TradeSide::SELL, false));
+      }
+      replay.feed(recorded_trade(book_time(70), "100", "5", TradeSide::SELL));
+      CHECK(replay.result().executions_.empty());
+      replay.feed(recorded_book(book_time(80), asks, bids));
+      replay.feed(recorded_trade(book_time(90), "100", "5", TradeSide::SELL));
+      CHECK(replay.result().executions_.size() == 1);
+    }
+  }
+
+  SECTION("a plain or indicative book does not match, the next continuous one does") {
+    auto replay = book_replay(
+      {{book_time(0), market_order(OrderSide::BUY, "1", TimeInForce::IMMEDIATE_OR_CANCEL)}}, book_model(10)
+    );
+    replay.feed(recorded_book(book_time(0), asks, bids));
+    replay.feed(recorded_book(book_time(50), asks, bids).event_);
+    auto indicative = recorded_book(book_time(60), asks, bids);
+    indicative.event_.book_.indicative_ = true;
+    replay.feed(indicative);
+    CHECK(replay.result().executions_.empty());
+    replay.feed(recorded_book(book_time(70), asks, bids));
+    CHECK(replay.result().executions_.size() == 1);
+    CHECK(replay.result().unmatchable_books_ == 2);
+  }
+
+  // Friday 2026-03-13 15:40 KST, after the close; Monday the 16th and Tuesday the 17th at 10:00.
+  const auto friday = utc(2026, 3, 13, 6, 40);
+  const auto monday = utc(2026, 3, 16, 1, 0);
+  const auto tuesday = utc(2026, 3, 17, 1, 0);
+  const auto calendar = [](bool monday_trades) {
+    TradingCalendar days;
+    for (
+      const auto& [day, open] :
+      std::vector<std::pair<unsigned, bool>>{{13, true}, {14, false}, {15, false}, {16, monday_trades}, {17, true}}
+    ) {
+      TradingDay entry;
+      entry.date_ = Date{2026, 3, day};
+      entry.open_ = open;
+      days.days_.push_back(entry);
+    }
+    return days;
+  };
+  const auto friday_order = [&](bool monday_trades) {
+    auto config = replay_config();
+    config.calendar_ = calendar(monday_trades);
+    return book_replay({{friday, limit_order(OrderSide::BUY, "1", "101")}}, book_model(10), config);
+  };
+
+  SECTION("a known session with no capture expires the order; an explicit answer overrides the calendar") {
+    {
+      auto replay = friday_order(true);
+      replay.feed(recorded_book(friday, asks, bids));
+      replay.feed(recorded_book(tuesday, asks, bids));
+      replay.finish();
+      CHECK(replay.result().executions_.empty());
+      CHECK(replay.result().expired_day_orders_ == 1);
+      CHECK(replay.result().orders_without_book_ == 1);
+    }
+    {
+      auto replay = friday_order(false);
+      replay.feed(recorded_book(friday, asks, bids));
+      replay.feed(quote_at(monday, "100"), true);
+      replay.feed(recorded_book(tuesday, asks, bids));
+      replay.finish();
+      CHECK(replay.result().executions_.empty());
+      CHECK(replay.result().expired_day_orders_ == 1);
+    }
+    {
+      auto replay = friday_order(true);
+      replay.feed(recorded_book(friday, asks, bids));
+      replay.feed(quote_at(monday, "100"), false);
+      replay.feed(recorded_book(tuesday, asks, bids));
+      replay.finish();
+      CHECK(replay.result().executions_.size() == 1);
+    }
+  }
+
+  SECTION("a traded event out of order, or contradicting a kept answer, is refused before anything changes") {
+    {
+      auto replay = friday_order(true);
+      replay.feed(recorded_book(friday, asks, bids));
+      replay.feed(quote_at(tuesday, "100"));
+      const auto calls = replay.strategy().calls_;
+      CHECK_THROWS_AS(replay.feed(quote_at(monday, "100")), std::invalid_argument);
+      CHECK(replay.strategy().calls_ == calls);
+      CHECK(replay.result().quotes_ == 1);
+    }
+    {
+      // A quote fed true places the order; a book that day fed no answer fills it; a later `false` is refused.
+      auto replay = book_replay({{tuesday, limit_order(OrderSide::BUY, "1", "101")}}, book_model(10));
+      replay.feed(quote_at(tuesday, "100"), true);
+      replay.feed(recorded_book(tuesday + std::chrono::minutes(1), asks, bids), std::nullopt);
+      CHECK(replay.result().executions_.size() == 1);
+      const auto calls = replay.strategy().calls_;
+      CHECK_THROWS_AS(replay.feed(quote_at(tuesday + std::chrono::minutes(2), "100"), false), std::invalid_argument);
+      CHECK(replay.strategy().calls_ == calls);
+    }
+    {
+      // The calendar's answer that Monday trades, once an order is assigned to it, is kept.
+      auto replay = friday_order(true);
+      replay.feed(recorded_book(friday, asks, bids));
+      replay.feed(quote_at(monday - std::chrono::minutes(30), "100"), std::nullopt);
+      CHECK_THROWS_AS(replay.feed(quote_at(monday, "100"), false), std::invalid_argument);
+      REQUIRE(replay.result().unfilled_ == 0);
+      replay.finish();
+      CHECK(replay.result().unfilled_ == 1);
+    }
+    {
+      // And once a fill relied on it, the clock and the callbacks stay where the fill left them.
+      auto config = replay_config();
+      config.calendar_ = calendar(true);
+      auto replay = book_replay({{monday, limit_order(OrderSide::BUY, "1", "101")}}, book_model(10), config);
+      replay.feed(recorded_book(monday, asks, bids), std::nullopt);
+      replay.feed(recorded_book(monday + std::chrono::minutes(1), asks, bids), std::nullopt);
+      REQUIRE(replay.result().executions_.size() == 1);
+      const auto calls = replay.strategy().calls_;
+      CHECK_THROWS_AS(replay.feed(quote_at(monday + std::chrono::minutes(2), "100"), false), std::invalid_argument);
+      CHECK(replay.strategy().calls_ == calls);
+      CHECK(replay.result().quotes_ == 0);
+    }
+  }
+}
+
+TEST_CASE("book fills keep the event boundary and the equity points around them", "[book-fills]") {
+  const auto costs = backtest::NextBarFillModel(backtest::CommissionModel::of(Decimal64::parse("0.01")));
+  const Levels asks{{"101", "5"}};
+  const Levels bids{{"99", "1"}};
+  const auto t = utc(2026, 3, 10, 1, 0); // 10:00 KST
+
+  SECTION("a bar's slice and point come before a trade at its instant fills") {
+    auto replay = book_replay<BookScriptOnBars>(
+      {{t - std::chrono::seconds(60), limit_order(OrderSide::BUY, "2", "100")}},
+      book_model(10, Venue::UNSPECIFIED, costs)
+    );
+    replay.feed(recorded_book(t - std::chrono::seconds(60), asks, bids));
+    replay.feed(recorded_book(t - std::chrono::seconds(30), asks, bids));
+    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.feed(recorded_trade(t, "100", "1", TradeSide::SELL));
+    replay.feed(recorded_trade(t + std::chrono::seconds(30), "100", "1", TradeSide::SELL));
+    replay.finish();
+    CHECK(replay.strategy().log_ == std::vector<std::string>{"bars", "fill", "fill"});
+    const auto& equity = replay.result().equity_;
+    REQUIRE(equity.size() == 2);
+    CHECK(equity[0].at_ == t);
+    CHECK(equity[0].equity_ == Decimal64::parse("100000000"));
+    CHECK(equity[1].at_ == t + std::chrono::seconds(30));
+    CHECK(equity[1].equity_ == Decimal64::parse("99999998"));
+    CHECK(!math::observed(equity[1].period_return_));
+  }
+
+  SECTION("a first fill before the first bar gives a synthetic opening point and no return across it") {
+    auto replay = book_replay(
+      {{t - std::chrono::seconds(60), market_order(OrderSide::BUY, "1", TimeInForce::IMMEDIATE_OR_CANCEL)}},
+      book_model(10, Venue::UNSPECIFIED, costs)
+    );
+    replay.feed(recorded_book(t - std::chrono::seconds(60), {{"100", "5"}}, bids));
+    replay.feed(recorded_book(t - std::chrono::seconds(30), {{"100", "5"}}, bids));
+    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.finish();
+    const auto input = backtest::measure_input(replay.result(), replay.fills());
+    REQUIRE(replay.result().equity_.size() == 2);
+    CHECK(replay.result().equity_[0].at_ == t - std::chrono::seconds(30));
+    CHECK(replay.result().equity_[0].equity_ == Decimal64::parse("100000000"));
+    for (math::Index at = 0; at < input.returns_.size(); ++at) {
+      CHECK(!math::observed(input.returns_[at]));
+    }
+    CHECK(input.report_.closing_equity_ == Decimal64::parse("99999999"));
+  }
+
+  SECTION("a last bar and a fill at one instant end with a terminal point after the fill") {
+    auto replay = book_replay(
+      {{t - std::chrono::seconds(60), limit_order(OrderSide::BUY, "1", "100")}},
+      book_model(10, Venue::UNSPECIFIED, costs)
+    );
+    replay.feed(recorded_book(t - std::chrono::seconds(60), asks, bids));
+    replay.feed(recorded_book(t - std::chrono::seconds(30), asks, bids));
+    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.feed(recorded_trade(t, "100", "1", TradeSide::SELL));
+    replay.finish();
+    const auto& equity = replay.result().equity_;
+    REQUIRE(equity.size() == 2);
+    CHECK(equity[0].at_ == t);
+    CHECK(equity[1].at_ == t);
+    const auto report = backtest::summarize(replay.result(), replay.fills());
+    CHECK(report.closing_equity_ == Decimal64::parse("99999999"));
+    CHECK(report.caveats_.limit_fill_ == backtest::LimitFillPrice::AT_LIMIT);
+  }
+}
+
+TEST_CASE("one route and one tape per key under a book model", "[book-fills]") {
+  SECTION("a route refuses another venue's tape before anything changes") {
+    auto replay = book_replay({}, book_model(10, Venue::KRX));
+    CHECK_THROWS_AS(
+      replay.feed(recorded_book(book_time(0), {{"100", "5"}}, {}, true, Venue::COMBINED)), std::invalid_argument
+    );
+    CHECK(replay.result().books_ == 0);
+  }
+
+  SECTION("an unrouted order on a merged tape fills, counted as approximate") {
+    auto replay = book_replay(
+      {{book_time(0), market_order(OrderSide::BUY, "1", TimeInForce::IMMEDIATE_OR_CANCEL)}}, book_model(10)
+    );
+    replay.feed(recorded_book(book_time(0), {{"100", "5"}}, {}, true, Venue::COMBINED));
+    replay.feed(recorded_book(book_time(50), {{"100", "5"}}, {}, true, Venue::COMBINED));
+    replay.finish();
+    CHECK(replay.result().executions_.size() == 1);
+    CHECK(replay.result().approximate_tape_fills_ == 1);
+    CHECK(replay.result().book_route_ == std::optional<Venue>(Venue::UNSPECIFIED));
+  }
+
+  SECTION("under a route an order naming another venue is refused at placement") {
+    backtest::QueueingExecutor<backtest::BacktestTag> executor;
+    executor.set_book_rules(Venue::KRX);
+    strategy::PlannedOrder order;
+    order.instrument_ = samsung();
+    order.type_ = OrderType::LIMIT;
+    order.price_ = Decimal64::parse("100");
+    order.quantity_ = Decimal64::parse("1");
+    order.venue_ = Venue::NXT;
+    CHECK(executor.place(order) == runner::SendOutcome::REFUSED_LOCALLY);
+    order.venue_ = Venue::UNSPECIFIED;
+    CHECK(executor.place(order) == runner::SendOutcome::ACCEPTED);
+    CHECK(executor.queued().front().order_.venue_ == Venue::KRX);
+  }
+}
