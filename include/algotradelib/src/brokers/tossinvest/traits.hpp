@@ -11,6 +11,7 @@
 
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
+#include "../../core/order_stream.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -18,6 +19,16 @@
 #include <utility>
 
 namespace algotradelib {
+
+namespace tossinvest {
+
+class TossDepthStream;
+
+} // namespace tossinvest
+
+/** @brief Toss's stream carries books and no order notices (`tossinvest/stream.hpp`). */
+template <>
+struct stream_order_notices<tossinvest::TossDepthStream> : std::false_type {};
 
 namespace tossinvest {
 
@@ -756,6 +767,9 @@ struct BrokerTraits<tossinvest::TossBlockingClient>
 
   /** @brief The working-order result type. */
   using WorkingOrdersResult = OrderPage;
+
+  /** @brief The book stream, `orderbook:kr`, with no order notices (`tossinvest/stream.hpp`). */
+  using DepthStream = tossinvest::TossDepthStream;
 
   /** @brief The account-listing item type. */
   using AccountListItem = tossinvest::TossAccount;
