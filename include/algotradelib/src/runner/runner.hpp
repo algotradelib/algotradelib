@@ -2043,6 +2043,7 @@ public:
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
     context_.set_now(event.period_end_);
+    const DepthHidden hidden(context_);
     dispatch::bar(strategy_, context_, event);
     warmup_instructions_discarded_ += context_.drain().size();
   }
@@ -2105,6 +2106,7 @@ public:
    * @param slice The period's bars.
    */
   void feed_warmup(const strategy::BarSlice& slice) {
+    const DepthHidden hidden(context_);
     dispatch::bars(strategy_, context_, slice);
     warmup_instructions_discarded_ += context_.drain().size();
   }
@@ -2124,6 +2126,7 @@ public:
     );
     static_assert(std::is_same_v<T, DataRecord>, "a record must be of the strategy's data_type");
     context_.set_now(event.known_at_);
+    const DepthHidden hidden(context_);
     dispatch::data(strategy_, context_, event);
     warmup_instructions_discarded_ += context_.drain().size();
   }
@@ -2148,6 +2151,28 @@ public:
     confirm_reservations();
     dispatch::quote(strategy_, context_, event);
     return settle();
+  }
+
+  /**
+   * @brief Feeds one book: stores it for `ctx.depth` under the instrument subscribed; for a strategy declaring
+   *   `on_depth`, then sets the clock to when it was received, calls `on_depth`, and settles.
+   *
+   * It sets no last price.
+   *
+   * @param event The book and the instrument subscribed.
+   * @return The pass's report; empty for a strategy that does not declare `on_depth`.
+   */
+  Report feed(const strategy::DepthEvent& event) {
+    context_.set_depth(event.instrument_, event.book_);
+    if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
+      return Report{};
+    } else {
+      const auto batch = begin_batch();
+      context_.set_now(event.book_.received_at_);
+      confirm_reservations();
+      dispatch::depth(strategy_, context_, event);
+      return settle();
+    }
   }
 
   /**
@@ -5421,6 +5446,22 @@ private:
         context_detail::PortfolioAccess::restore_queued(*context_, std::move(held_), /*keep_later=*/!unwinding);
       }
     }
+  };
+
+  // Hides `ctx.depth` for one history dispatch, so no book-derived state forms on bars from before it arrived.
+  class DepthHidden {
+  public:
+    explicit DepthHidden(Context& context) noexcept
+    : context_(context), was_(context_detail::PortfolioAccess::hide_depth(context, true)) {}
+    DepthHidden(const DepthHidden&) = delete;
+    DepthHidden& operator=(const DepthHidden&) = delete;
+    ~DepthHidden() {
+      context_detail::PortfolioAccess::hide_depth(context_, was_);
+    }
+
+  private:
+    Context& context_;
+    bool was_;
   };
 
   // Under the intraday policy, opens a batch whose session is the event's, else the session now; a batch nested in

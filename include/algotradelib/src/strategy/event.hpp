@@ -935,6 +935,14 @@ struct QuoteEvent {
   QuoteSnapshot quote_;
 };
 
+/** @brief A book the runner has just taken from a stream, or a replay was given, delivered to `on_depth`. */
+struct DepthEvent {
+  /** @brief The instrument subscribed, the key `ctx.depth` finds the book under; its venue may differ from the book's. */
+  InstrumentId instrument_;
+  /** @brief The whole book, replacing the last one for `instrument_`. */
+  DepthSnapshot book_;
+};
+
 /**
  * @brief A record of data from outside the broker, delivered to `on_data`.
  *

@@ -30,6 +30,7 @@ namespace strategy {
  *   template <class Ctx> void on_start(Ctx& ctx);
  *   template <class Ctx> void on_bar(Ctx& ctx, const BarEvent& bar); // or on_bars, not both
  *   template <class Ctx> void on_quote(Ctx& ctx, const QuoteEvent& quote);
+ *   template <class Ctx> void on_depth(Ctx& ctx, const DepthEvent& book);
  *   template <class Ctx> void on_fill(Ctx& ctx, const Fill& fill);
  *   template <class Ctx> void on_order_update(Ctx& ctx, const OrderSnapshot& order);
  *   template <class Ctx> void on_phase(Ctx& ctx, const MarketPhase& phase);
@@ -93,6 +94,7 @@ ATL_DETECT_DECLARED(on_stop);
 ATL_DETECT_DECLARED(on_bar);
 ATL_DETECT_DECLARED(on_bars);
 ATL_DETECT_DECLARED(on_quote);
+ATL_DETECT_DECLARED(on_depth);
 ATL_DETECT_DECLARED(on_fill);
 ATL_DETECT_DECLARED(on_order_update);
 ATL_DETECT_DECLARED(on_phase);
@@ -188,7 +190,8 @@ using data_record_t = typename data_policy<S>::type;
 template <typename S>
 constexpr bool declares_any_handler =
   declares_on_start<S> || declares_on_stop<S> || declares_on_bar<S> || declares_on_bars<S> || declares_on_quote<S> ||
-  declares_on_fill<S> || declares_on_order_update<S> || declares_on_phase<S> || declares_on_data<S>;
+  declares_on_depth<S> || declares_on_fill<S> || declares_on_order_update<S> || declares_on_phase<S> ||
+  declares_on_data<S>;
 
 /** Whether `S`'s handler names can be looked up: a class, and not `final`. */
 template <typename S>
@@ -341,6 +344,27 @@ void quote(S& strategy, Ctx& context, const QuoteEvent& event) {
 }
 
 /**
+ * @brief Calls `strategy.on_depth(context, event)` if the strategy declares `on_depth`; otherwise does nothing.
+ *
+ * @tparam S The strategy type; a class that is not `final`.
+ * @tparam Ctx The context type.
+ * @param strategy The strategy.
+ * @param context The context passed to the handler.
+ * @param event The event passed to the handler.
+ */
+template <typename S, typename Ctx>
+void depth(S& strategy, Ctx& context, const DepthEvent& event) {
+  strategy_detail::require_readable_names<S>();
+  if constexpr (strategy_detail::declares_on_depth<S>) {
+    strategy.on_depth(context, event);
+  } else {
+    static_cast<void>(strategy);
+    static_cast<void>(context);
+    static_cast<void>(event);
+  }
+}
+
+/**
  * @brief Calls `strategy.on_fill(context, event)` if the strategy declares `on_fill`; otherwise does nothing.
  *
  * @tparam S The strategy type; a class that is not `final`.
@@ -432,8 +456,9 @@ namespace strategy_detail {
 /** Makes every call a runner makes to `S` with context `Ctx`. Compiled by `StrategyConformance`, never run. */
 template <typename S, typename Ctx>
 void call_every_handler(
-  S& strategy, Ctx& context, const BarEvent& bar, const BarSlice& slice, const QuoteEvent& quote, const Fill& fill,
-  const OrderSnapshot& order, const MarketPhase& phase, const DataEvent<data_record_t<S>>& data
+  S& strategy, Ctx& context, const BarEvent& bar, const BarSlice& slice, const QuoteEvent& quote,
+  const DepthEvent& depth, const Fill& fill, const OrderSnapshot& order, const MarketPhase& phase,
+  const DataEvent<data_record_t<S>>& data
 ) {
   dispatch::start(strategy, context);
   dispatch::stop(strategy, context);
@@ -446,6 +471,7 @@ void call_every_handler(
     dispatch::bar(strategy, context, bar);
   }
   dispatch::quote(strategy, context, quote);
+  dispatch::depth(strategy, context, depth);
   dispatch::fill(strategy, context, fill);
   dispatch::order_update(strategy, context, order);
   dispatch::phase(strategy, context, phase);
@@ -613,7 +639,7 @@ struct ProbeBroker {
 /**
  * @brief A context for testing a strategy without a runner: it records what the strategy asks for.
  *
- * Set the public fields (`now_`, `phase_`, `session_`, `calendar_`, `portfolio_`, `instruments_`), call a
+ * Set the public fields (`now_`, `phase_`, `session_`, `calendar_`, `portfolio_`, `instruments_`, `books_`), call a
  * handler, then read `submitted()`, `targets()`, `canceled()` and `log().lines()`.
  * `ATL_ASSERT_STRATEGY(S, MinimalContext)` compiles a strategy's handlers against it.
  *
@@ -726,6 +752,20 @@ public:
   }
 
   /**
+   * @brief Returns the last book in `books_` for an instrument subscribed.
+   * @param id The instrument subscribed, compared with each event's `instrument_`.
+   * @return The book, or `nullptr` if `books_` holds none for `id`.
+   */
+  const DepthSnapshot* depth(const InstrumentId& id) const {
+    for (auto it = books_.rbegin(); it != books_.rend(); ++it) {
+      if (it->instrument_ == id) {
+        return &it->book_;
+      }
+    }
+    return nullptr;
+  }
+
+  /**
    * @brief Records an order intent.
    * @param intent The intent, appended to `submitted()`.
    */
@@ -791,6 +831,8 @@ public:
   Portfolio<ProbeBroker> portfolio_;
   /** @brief The reference data `instrument()` searches. */
   std::vector<Instrument> instruments_;
+  /** @brief The books `depth()` searches, the last for an instrument winning. */
+  std::vector<DepthEvent> books_;
 
 private:
   std::vector<OrderIntent> submitted_;
@@ -831,7 +873,7 @@ struct StrategyConformance {
   static_assert(
     strategy_detail::declares_any_handler<S>,
     "This type declares no strategy handler. Expected at least one of on_start, on_bar, on_bars, "
-    "on_quote, on_fill, on_order_update, on_phase, on_data, or on_stop"
+    "on_quote, on_depth, on_fill, on_order_update, on_phase, on_data, or on_stop"
   );
   static_assert(
     !(strategy_detail::declares_on_bar<S> && strategy_detail::declares_on_bars<S>),

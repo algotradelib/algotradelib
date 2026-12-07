@@ -27,6 +27,7 @@ namespace runner {
 using strategy::BarEvent;
 using strategy::CancelIntent;
 using strategy::DataEvent;
+using strategy::DepthEvent;
 using strategy::Fill;
 using strategy::MarketPhase;
 using strategy::OrderIntent;
@@ -125,6 +126,14 @@ class PortfolioAccess {
   template <typename Ctx>
   static Decimal64& set_price(Ctx& context, const InstrumentId& id, const Decimal64& price) {
     return context.prices_.insert_or_assign(id, price).first->second;
+  }
+
+  // Hides `ctx.depth` while the runner delivers history, and shows it again; returns what it was.
+  template <typename Ctx>
+  static bool hide_depth(Ctx& context, bool hidden) noexcept {
+    const bool was = context.depth_hidden_;
+    context.depth_hidden_ = hidden;
+    return was;
   }
 
   // Puts requests taken out earlier back in front of what is queued now, or with `keep_later` false in its place.
@@ -413,6 +422,20 @@ public:
   }
 
   /**
+   * @brief Returns the last book delivered for an instrument subscribed.
+   * @param id The instrument subscribed (`DepthEvent::instrument_`), whose venue may differ from the book's.
+   * @return The book, or `nullptr` before the first one and while the runner delivers history; the pointer stays
+   *   valid for the context's life, its book replaced by the next one.
+   */
+  const DepthSnapshot* depth(const InstrumentId& id) const {
+    if (depth_hidden_) {
+      return nullptr;
+    }
+    const auto found = books_.find(id);
+    return found == books_.end() ? nullptr : &found->second;
+  }
+
+  /**
    * @brief Returns the cached trailing bars of an instrument at an interval.
    *
    * Use `SeriesBuffer::full()` to check there are enough bars for a window.
@@ -558,6 +581,15 @@ public:
   }
 
   /**
+   * @brief Records the latest book of an instrument subscribed, replacing the last one.
+   * @param subscribed The instrument subscribed, the key `depth` finds the book under.
+   * @param book The book.
+   */
+  void set_depth(const InstrumentId& subscribed, DepthSnapshot book) {
+    books_.insert_or_assign(subscribed, std::move(book));
+  }
+
+  /**
    * @brief Appends a bar to its cached series, creating the series at the configured capacity.
    * @param event The bar.
    * @throws std::invalid_argument if the bar is not later than the series' newest bar, or the series
@@ -626,6 +658,9 @@ private:
   std::uint64_t reference_changes_{0};
   std::unordered_map<InstrumentId, Instrument, InstrumentHash> instruments_;
   std::unordered_map<InstrumentId, Decimal64, InstrumentHash> prices_;
+  // The last book delivered for each instrument subscribed; a map node, so `depth`'s pointer stays valid.
+  std::unordered_map<InstrumentId, DepthSnapshot, InstrumentHash> books_;
+  bool depth_hidden_{false};
   // Each instrument's cached series by interval, or with no history kept, their newest bar times.
   context_detail::BarHistory history_;
   std::vector<Instruction<BrokerTag>> queued_;
