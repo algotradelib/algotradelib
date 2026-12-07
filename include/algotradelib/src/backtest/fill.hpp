@@ -551,14 +551,7 @@ public:
       return decision;
     }
     const auto& charged_on = at_open && open_date ? *open_date : date;
-    auto executed = execute(order, order.quantity_, slipped->first, next.period_end_, charged_on);
-    if (executed.costing_error_) {
-      // A cost that cannot be resolved halts the engine; it is neither a non-fill nor silent.
-      decision.costing_error_ = std::move(executed.costing_error_);
-      return decision;
-    }
-    executed.execution_->slippage_ = slipped->second;
-    decision.execution_ = std::move(executed.execution_);
+    cost_into(decision, order, order.quantity_, slipped->first, next.period_end_, charged_on, slipped->second);
     return decision;
   }
 
@@ -580,10 +573,22 @@ public:
     std::chrono::system_clock::time_point at, const Date& charge_date
   ) const {
     FillDecision decision;
+    cost_into(decision, order, quantity, price, at, charge_date, Decimal64{});
+    return decision;
+  }
+
+private:
+  // Costs one execution into `decision`: the execution, with `slippage` recorded, or the costing error. `decide` and
+  // `execute` share it.
+  void cost_into(
+    FillDecision& decision, const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
+    std::chrono::system_clock::time_point at, const Date& charge_date, const Decimal64& slippage
+  ) const {
     auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_);
     if (!charged) {
+      // A cost that cannot be resolved halts the engine; it is neither a non-fill nor silent.
       decision.costing_error_ = std::move(charged.error());
-      return decision;
+      return;
     }
 
     // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's quantum.
@@ -600,7 +605,7 @@ public:
         error.broker_code_ = "tax_not_representable";
         error.message_ = "the tax on that sale does not fit an exact decimal";
         decision.costing_error_ = std::move(error);
-        return decision;
+        return;
       }
     }
 
@@ -614,15 +619,13 @@ public:
     execution.commission_ = charged.value().broker_;
     execution.institution_fee_ = charged.value().institution_;
     execution.applied_ = std::move(charged.value().applied_);
-    execution.slippage_ = Decimal64::parse("0");
+    execution.slippage_ = slippage;
     if (tax) {
       execution.tax_ = *tax;
     }
     decision.execution_ = std::move(execution);
-    return decision;
   }
 
-private:
   // Where in a bar a dormant stop released, if it did.
   enum class Release {
     // The bar never reached the trigger.
