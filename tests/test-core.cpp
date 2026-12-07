@@ -740,6 +740,13 @@ TEST_CASE(
   static_assert(
     std::is_same_v<order_stream_t<BlockingSession<kis::KisBlockingClient>>, kis::KisOrderStream<kis::KisBlockingClient>>
   );
+  // The books ride the notice connection: an order and a depth stream, not a trade stream.
+  using KisDepth = depth_stream_t<BlockingSession<kis::KisBlockingClient>>;
+  static_assert(std::is_same_v<KisDepth, kis::KisDepthStream<kis::KisBlockingClient>>);
+  static_assert(
+    std::is_constructible_v<KisDepth, ssl::context&, std::shared_ptr<kis::KisBlockingClient>, const kis::KisAccount&>
+  );
+  static_assert(is_order_stream<KisDepth> && is_depth_stream<KisDepth> && !is_trade_stream<KisDepth>);
   kis::KisOrderStream<kis::KisBlockingClient> stream(
     context, std::make_shared<kis::KisBlockingClient>(context, config), kis::KisAccount{}
   );
