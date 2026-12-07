@@ -8,6 +8,7 @@
 
 #include <algotradelib/core>
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <stdexcept>
@@ -550,9 +551,37 @@ public:
       return decision;
     }
     const auto& charged_on = at_open && open_date ? *open_date : date;
-    auto charged = commission_.charge(order.quantity_, slipped->first, charged_on, order.instrument_.country_);
-    if (!charged) {
+    auto executed = execute(order, order.quantity_, slipped->first, next.period_end_, charged_on);
+    if (executed.costing_error_) {
       // A cost that cannot be resolved halts the engine; it is neither a non-fill nor silent.
+      decision.costing_error_ = std::move(executed.costing_error_);
+      return decision;
+    }
+    executed.execution_->slippage_ = slipped->second;
+    decision.execution_ = std::move(executed.execution_);
+    return decision;
+  }
+
+  /**
+   * @brief Costs one execution of an order at a price already decided: commission, institution fee and any sale tax.
+   *
+   * `decide` ends here, and a book fill model (`BookFillModel`) calls it once per execution, so a minimum
+   * commission and the tax's flooring apply per execution. No slippage is applied or recorded.
+   *
+   * @param order The order.
+   * @param quantity The quantity executed, which may be part of the order's.
+   * @param price The execution price.
+   * @param at When the execution happened, stamped on it.
+   * @param charge_date The market-local date the commission rate is read for.
+   * @return The execution, or a costing error (no rate for the date or venue, or a tax that does not fit).
+   */
+  FillDecision execute(
+    const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
+    std::chrono::system_clock::time_point at, const Date& charge_date
+  ) const {
+    FillDecision decision;
+    auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_);
+    if (!charged) {
       decision.costing_error_ = std::move(charged.error());
       return decision;
     }
@@ -560,7 +589,7 @@ public:
     // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's quantum.
     std::optional<Decimal64> tax;
     if (sell_tax_ && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
-      const auto value = decimal_multiply(order.quantity_, slipped->first);
+      const auto value = decimal_multiply(quantity, price);
       const auto charged = value ? decimal_multiply(*value, sell_tax_->rate_) : std::nullopt;
       tax = charged ? decimal_floor_to_multiple(*charged, decimal_normalized(sell_tax_->quantum_)) : std::nullopt;
       if (!tax) {
@@ -578,14 +607,14 @@ public:
     Execution execution;
     execution.fill_.instrument_ = order.instrument_;
     execution.fill_.side_ = order.side_;
-    execution.fill_.quantity_ = order.quantity_;
-    execution.fill_.price_ = slipped->first;
+    execution.fill_.quantity_ = quantity;
+    execution.fill_.price_ = price;
     execution.fill_.tag_ = order.tag_;
-    execution.fill_.at_ = next.period_end_;
+    execution.fill_.at_ = at;
     execution.commission_ = charged.value().broker_;
     execution.institution_fee_ = charged.value().institution_;
     execution.applied_ = std::move(charged.value().applied_);
-    execution.slippage_ = slipped->second;
+    execution.slippage_ = Decimal64::parse("0");
     if (tax) {
       execution.tax_ = *tax;
     }
