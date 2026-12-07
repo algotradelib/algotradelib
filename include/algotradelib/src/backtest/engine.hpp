@@ -566,7 +566,7 @@ public:
   void stamp_arrivals(std::chrono::system_clock::duration latency) noexcept {
     for (auto slot = slots_.rbegin(); slot != slots_.rend() && !slot->arrival_seen_; ++slot) {
       if (slot->entry_.decided_at_) {
-        slot->entry_.arrives_at_ = *slot->entry_.decided_at_ + latency;
+        slot->entry_.arrives_at_ = book_detail::arrival_after(*slot->entry_.decided_at_, latency);
         slot->arrival_seen_ = true;
       }
     }
@@ -2974,7 +2974,7 @@ private:
         book_.session_clock_ = at;
       }
       if (!book_.anchored_) {
-        runner_.executor().anchor_arrivals(at + fills_.latency());
+        runner_.executor().anchor_arrivals(book_detail::arrival_after(at, fills_.latency()));
         book_.anchored_ = true;
       }
       runner_.executor().stamp_arrivals(fills_.latency());

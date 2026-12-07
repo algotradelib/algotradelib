@@ -173,6 +173,16 @@ inline TapeCell tape_cell(Venue route, Venue tape) noexcept {
   return TapeCell::REFUSED;
 }
 
+// The arrival `latency` after `at`, or the latest representable instant when the sum does not fit: an order arriving
+// then meets no book.
+inline std::chrono::system_clock::time_point arrival_after(
+  std::chrono::system_clock::time_point at, std::chrono::system_clock::duration latency
+) noexcept {
+  const auto latest = std::chrono::system_clock::time_point::max();
+  // `latency` is never negative, so `latest - latency` fits.
+  return latest - latency < at ? latest : at + latency;
+}
+
 // Whether two prices are the same number, whatever their scale.
 inline bool same_price(const Decimal64& lhs, const Decimal64& rhs) {
   return !decimal_less(lhs, rhs) && !decimal_less(rhs, lhs);
