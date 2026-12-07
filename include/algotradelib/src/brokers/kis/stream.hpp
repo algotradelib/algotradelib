@@ -685,12 +685,19 @@ private:
     request_book();
   }
 
+  // Whether a frame's fields after `0|` or `1|` start with the book TR as a whole field.
+  static bool is_book_frame(std::string_view rest) noexcept {
+    return rest.substr(0, book_tr_id.size()) == book_tr_id &&
+      (rest.size() == book_tr_id.size() || rest[book_tr_id.size()] == '|');
+  }
+
   // With books: notice frames to the inbox, book frames to the tape, replies by the request they answer.
   void route(std::string_view message) {
     if (message.size() > 2 && (message[0] == '0' || message[0] == '1') && message[1] == '|') {
       if (classify_frame(message, tr_id_) == KisFrame::NOTICE) {
         inbox_->notice();
-      } else if (message.substr(2, book_tr_id.size() + 1) == "H0STASP0|" && books_->live()) {
+      } else if (is_book_frame(message.substr(2)) && books_->live()) {
+        // A frame that does not read (one cut after its TR, say) empties every lane.
         books_->take(message, std::chrono::system_clock::now());
       }
       return;
