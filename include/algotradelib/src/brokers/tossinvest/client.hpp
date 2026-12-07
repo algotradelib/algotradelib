@@ -135,6 +135,67 @@ inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval)
   return error;
 }
 
+namespace detail {
+
+/**
+ * @brief Reads one side of a Toss order book into `levels`, in the order sent.
+ * @param payload The book.
+ * @param key `bids` or `asks`.
+ * @param levels Where the levels go.
+ * @throws std::runtime_error if the side is not an array of objects with decimal `price` and `volume`.
+ */
+inline void append_levels(const json::object& payload, std::string_view key, std::vector<DepthLevel>& levels) {
+  const auto rows = payload.if_contains(key);
+  if (!rows || !rows->is_array()) {
+    throw std::runtime_error("missing array field: " + std::string(key));
+  }
+  levels.reserve(rows->as_array().size());
+  for (const auto& value : rows->as_array()) {
+    if (!value.is_object()) {
+      throw std::runtime_error("order book entry is not an object");
+    }
+    const auto& row = value.as_object();
+    levels.push_back(
+      DepthLevel{
+        Decimal64::parse(broker_detail::json_string(row, "price")),
+        Decimal64::parse(broker_detail::json_string(row, "volume")),
+      }
+    );
+  }
+}
+
+/**
+ * @brief Reads one Toss order book, the REST reply's `result` or a stream frame's `data` (the same shape).
+ *
+ * The levels are sorted (`order_depth`) rather than taken in the order they arrive: Toss documents `asks` as
+ * ascending and its own example lists them descending. Every level sent is kept, and a crossed or locked book is
+ * kept as sent. `exchange_time_` is Toss's `timestamp`, when the book last changed; empty when it is `null` or
+ * absent. `received_at_` is now; `sequence_` and `indicative_` are left for the caller.
+ *
+ * @param data The book: `currency`, `bids`, `asks`, and `timestamp` (a string or `null`).
+ * @param instrument The instrument the book is stamped with.
+ * @return The book.
+ * @throws std::runtime_error if a field is missing or unreadable, a `timestamp` string included.
+ */
+inline DepthSnapshot read_book(const json::object& data, InstrumentId instrument) {
+  DepthSnapshot book;
+  book.instrument_ = std::move(instrument);
+  book.currency_ = Currency(broker_detail::json_string(data, "currency"));
+  append_levels(data, "bids", book.bids_);
+  append_levels(data, "asks", book.asks_);
+  order_depth(book);
+  if (const auto stamp = data.if_contains("timestamp"); stamp && stamp->is_string()) {
+    book.exchange_time_ = parse_iso8601_timestamp(stamp->as_string().c_str());
+    if (!book.exchange_time_) {
+      throw std::runtime_error("invalid order book timestamp");
+    }
+  }
+  book.received_at_ = std::chrono::system_clock::now();
+  return book;
+}
+
+} // namespace detail
+
 class TossBlockingClient;
 
 /**
@@ -1597,12 +1658,8 @@ private:
     ));
   }
 
-  // Normalizes one Toss order book.
-  //
-  // The levels are sorted rather than taken in the order they arrive. Toss's
-  // specification documents `asks` as ascending and its own worked example lists
-  // them descending, so trusting either would be a guess, and reading the best
-  // offer off the wrong end of the book makes the spread negative.
+  // Normalizes one Toss order book (`detail::read_book`, which the book stream shares), stamped with the instrument
+  // asked for.
   static Result<DepthSnapshot> parse_depth(InstrumentId instrument, Result<network::HttpResponse> result) {
     if (!result) {
       return Result<DepthSnapshot>(std::move(result.error()));
@@ -1616,48 +1673,13 @@ private:
       return Result<DepthSnapshot>(toss_error(result.value(), *document));
     }
     try {
-      const auto& payload = required_object(*document, "result");
-      DepthSnapshot book;
-      book.instrument_ = std::move(instrument);
-      book.currency_ = Currency(broker_detail::json_string(payload, "currency"));
-      append_levels(payload, "bids", book.bids_);
-      append_levels(payload, "asks", book.asks_);
-      order_depth(book);
-      if (const auto stamp = payload.if_contains("timestamp"); stamp && stamp->is_string()) {
-        book.exchange_time_ = parse_iso8601_timestamp(stamp->as_string().c_str());
-        if (!book.exchange_time_) {
-          throw std::runtime_error("invalid order book timestamp");
-        }
-      }
-      book.received_at_ = std::chrono::system_clock::now();
-      return Result<DepthSnapshot>(std::move(book));
+      return Result<DepthSnapshot>(detail::read_book(required_object(*document, "result"), std::move(instrument)));
     } catch (const std::exception& exception) {
       BrokerError error;
       error.category_ = ErrorCategory::PROTOCOL;
       error.broker_code_ = "invalid_orderbook_response";
       error.message_ = exception.what();
       return Result<DepthSnapshot>(std::move(error));
-    }
-  }
-
-  // Reads one side of the book into `levels`.
-  static void append_levels(const json::object& payload, std::string_view key, std::vector<DepthLevel>& levels) {
-    const auto rows = payload.if_contains(key);
-    if (!rows || !rows->is_array()) {
-      throw std::runtime_error("missing array field: " + std::string(key));
-    }
-    levels.reserve(rows->as_array().size());
-    for (const auto& value : rows->as_array()) {
-      if (!value.is_object()) {
-        throw std::runtime_error("order book entry is not an object");
-      }
-      const auto& row = value.as_object();
-      levels.push_back(
-        DepthLevel{
-          Decimal64::parse(broker_detail::json_string(row, "price")),
-          Decimal64::parse(broker_detail::json_string(row, "volume")),
-        }
-      );
     }
   }
 
