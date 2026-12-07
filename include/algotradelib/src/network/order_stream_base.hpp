@@ -88,12 +88,10 @@ public:
   }
 
   /**
-   * @brief As `start` above, for a stream that also carries trades, books or both: it starts while the notices or
-   *   any non-null part is live, and a refusal or failure is reported to each.
+   * @brief As `start` above, for a stream that also carries trades, books or both: it starts while the notices or any non-null part is live, and a refusal or failure is reported to each.
    *
-   * A client without a rate-limit budget gives the inbox and the books that reason, and the trades the fixed one; an
-   * exception from `setup`, the launch or a handler gives the inbox its message, and the trades and the books a fixed
-   * reason.
+   * A client without a rate-limit budget gives the inbox and the books that reason, and the trades the fixed one.
+   * An exception from `setup`, the launch or a handler gives the inbox its message, and the trades and the books a fixed reason.
    *
    * @tparam Client The broker client.
    * @tparam Setup A callable taking nothing.

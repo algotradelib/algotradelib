@@ -275,7 +275,7 @@ A broker that pushes order notices names its stream type in its traits, `BrokerT
 The type is constructed as `Stream(ssl::context&, std::shared_ptr<Client>, const Account&)` and provides `start()`, `stop()` (also from its destructor), `inbox()`, `prepare()` and `static constexpr settle`.
 Its notices go to an `OrderNoticeInbox`, which holds one flag: a notice means only "read now".
 `prepare()` runs on the loop's thread before each poll and reads what the stream needs from the client (a token, for instance) without waiting; the stream's own thread never touches the client.
-Run the stream on a `network::StreamThread`, held as its last member: its `start` refuses a client without a rate-limit budget, contains a failure as `gave_up`, and its `stop` waits at most 2 s for the session to close.
+Run the stream on a `network::StreamThread`, held as its last member: its `start` takes the stream's trades and books, if any, and gives them up with the notices, refuses a client without a rate-limit budget, contains a failure as `gave_up`, and its `stop` waits at most 2 s for the session to close.
 The stream's `stop()` calls the host's `stop`, then drops its session, so the session is not destroyed after the context.
 Pass the stream to the source, `live::SessionSource<Session, Journal, Session, Stream> source(session, stream, universe)`, and stop it after the run.
 A stream that also carries books provides `BookSlots& books()` and `set_books(const std::vector<InstrumentId>&)`, called once before `start()` with the universe whose order numbers the lanes, and the broker names it `BrokerTraits<Client>::DepthStream` (`depth_stream_t<Session>`).

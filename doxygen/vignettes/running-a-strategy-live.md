@@ -723,6 +723,7 @@ A broker whose stream also carries books names it in its traits, and `depth_stre
 Set `PollSchedule::depth_` to the tick: each depth poll reads the books the stream holds in memory and feeds each instrument's latest book received since the last poll, in universe order, to `on_depth` and `ctx.depth` (see the strategy guide).
 Universe-order delivery can move the callback clock backward between instruments; compare a book's age against a current observation when freshness matters.
 An exception from `on_depth` during that poll ends the source, because an order the handler submitted may be unsettled: every later poll of it throws `std::logic_error`, so restart with a fresh runner and source.
+Kiwoom's `depth_stream_t` registers `0D` on its notices' session for each instrument on the client's market tape, and its books carry that tape's venue whatever the subscribed instrument names.
 
 ## Poll failures are not send failures
 
