@@ -92,7 +92,7 @@ struct QueuedOrder {
    */
   std::optional<Date> session_;
   /** @brief How much of the order has filled; under the bar model always zero, since it fills whole or not at all. */
-  Decimal64 filled_{Decimal64::parse("0")};
+  Decimal64 filled_{};
   /**
    * @brief Under a `BookFillModel`, when the order arrives: its decision plus the model's latency, or, for an order
    *   placed before trading started, the first traded event plus the latency. Empty under the bar model.
@@ -1531,7 +1531,7 @@ public:
     }
     start_strategy();
     history_over_ = true;
-    latest_trade_at_ = at;
+    book_.latest_trade_at_ = at;
     note_traded(at, trading_day);
     auto& key = book_.keys_[trade.instrument_];
     if (!key.tape_) {
@@ -1554,7 +1554,7 @@ public:
     if (!result_.halted_ && runner_.executor().changes() != changes) {
       publish_order_updates();
     }
-    latched_ = false;
+    book_.latched_ = false;
   }
 
 private:
@@ -1758,9 +1758,9 @@ public:
       if constexpr (fills_books) {
         // The curve still ends where the books stand: a fill or a mark committed after the last point is recorded,
         // at the latest of them, with no return.
-        if (progress_after_point_ && progress_at_ && config_.equity_curve_ != EquityCurve::NONE) {
+        if (book_.progress_after_point_ && book_.progress_at_ && config_.equity_curve_ != EquityCurve::NONE) {
           equity_gap_ = true;
-          record_point(*progress_at_);
+          record_point(*book_.progress_at_);
         }
         count_orders_without_book();
       }
@@ -1784,9 +1784,9 @@ public:
     }
     if constexpr (fills_books) {
       // A fill after the last point: a terminal point at its instant, with no return, so closing equity includes it.
-      if (fill_after_point_ && last_fill_at_ && config_.equity_curve_ != EquityCurve::NONE) {
+      if (book_.fill_after_point_ && book_.last_fill_at_ && config_.equity_curve_ != EquityCurve::NONE) {
         equity_gap_ = true;
-        record_point(*last_fill_at_);
+        record_point(*book_.last_fill_at_);
       }
     }
     install_portfolio();
@@ -1878,6 +1878,16 @@ private:
     std::uint64_t met_{0};
     std::optional<std::chrono::system_clock::time_point> moving_to_;
     bool moved_{false};
+    // When the last trade fed was received; checked with `latest_book_at_`.
+    std::optional<std::chrono::system_clock::time_point> latest_trade_at_;
+    // Set from a batch's commit to its last fill notification: still set, a notification threw.
+    bool latched_{false};
+    // Whether a book or trade filled since the last equity point, and the instant of the last such fill.
+    bool fill_after_point_{false};
+    std::optional<std::chrono::system_clock::time_point> last_fill_at_;
+    // Whether a fill or a successful mark came since the last equity point, and the latest instant of either.
+    bool progress_after_point_{false};
+    std::optional<std::chrono::system_clock::time_point> progress_at_;
   };
 
   // Under the bar model, nothing.
@@ -2143,170 +2153,165 @@ private:
       static_cast<void>(slot);
       assign_and_expire(event.period_end_, false);
     } else {
-      settle_on_bar(event, slot);
-    }
-  }
-
-  // `settle_queued_against` under the bar model.
-  void settle_on_bar(const strategy::BarEvent& event, InstrumentSlot& slot) {
-    // With nothing queued nothing can expire, fill or be assigned a session; only the publication at the end
-    // has work left (it releases deferred targets).
-    if (runner_.executor().queued().empty()) {
-      publish_order_updates();
-      return;
-    }
-    const auto bar_date = clock_.session().local_date(event.bar_.timestamp_);
-    // A session the replay had no closing bar for -- a missing last minute -- still ended: an order
-    // of an earlier date is withdrawn before this bar can fill it.
-    expire_day_orders(event, bar_date, false);
-    std::vector<OrderRef<Tag>> eligible;
-    std::vector<OrderRef<Tag>> first_session;
-    // Only this instrument's orders, oldest first: a different instrument's order waits for that
-    // instrument's next bar, which is what makes an interleaved multi-instrument replay behave. An order
-    // accepted during this bar waits for the next one, which is the no-lookahead rule.
-    runner_.executor().for_each_queued_in(event.instrument_, [&](const QueuedOrder<Tag>& entry) {
-      if (entry.accepted_on_ >= runner_.executor().bar()) {
+      // With nothing queued nothing can expire, fill or be assigned a session; only the publication at the end
+      // has work left (it releases deferred targets).
+      if (runner_.executor().queued().empty()) {
+        publish_order_updates();
         return;
       }
-      // **And, where the event says enough to check it, it cannot fill against a bar whose period
-      // had already begun when it was decided.** The counter above is enough while only bars place
-      // orders and no two periods overlap; a quote arrives inside a period without opening one, so
-      // without this an order decided at 10:30 fills at that day's 09:00 open -- a price from before
-      // the decision. Where the event does *not* say enough, `may_fill` allows the fill and records
-      // that nothing was checked. See it for all three answers.
-      if (!may_fill(entry, event)) {
-        return;
-      }
-      eligible.push_back(entry.ref_);
-      // **Which session a DAY order lives in**, fixed at the first bar it is eligible against: that
-      // bar's session is the one the order trades in. A decision the bar cannot fill without looking
-      // ahead -- a quote at 10:00 against the day's bar, or the day's close -- trades in the next
-      // session, as a market order decided there fills at the next open: one session, shifted, never
-      // the several a resting order had before. Recorded here, beside the one `may_fill` call, so
-      // `unchecked_fill_causality_` still counts each order once per bar.
-      if (!entry.session_ && time_in_force_expires_at_close(entry.order_.time_in_force_)) {
-        first_session.push_back(entry.ref_);
-      }
-    });
-    for (const auto& ref : first_session) {
-      runner_.executor().assign_session(ref, bar_date);
-    }
-
-    for (const auto& ref : eligible) {
-      const auto* entry = runner_.executor().find(ref);
-      if (entry == nullptr) {
-        // Withdrawn by a callback earlier in this loop. Nothing to fill.
-        continue;
-      }
-      const auto order = entry->order_;
-      const auto& rule = rule_for(order.instrument_);
-      // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
-      // end's day is nominal there -- a day late for a daily bar, days into the next month for a
-      // monthly one. See `NextBarFillModel::decide`'s `open_date`.
-      const auto open_date = event.stamp_ == BarStamp::OPEN ?
-        std::optional<Date>(clock_.session().local_date(event.bar_.timestamp_)) :
-        std::nullopt;
-      auto decision = fills_.decide(
-        order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
-        entry->decision_price_, entry->decision_price_at_, entry->decided_at_
-      );
-      if (decision.released_) {
-        // Recorded before anything below can withdraw the order, and whether or not it filled: a stop
-        // that released and still rests is a limit from the next bar on.
-        runner_.executor().release(ref);
-        ++result_.stop_releases_;
-      }
-      if (decision.costing_error_) {
-        // **Checked before the generic no-execution branch**, because that branch would leave a
-        // resting day limit queued to be retried on the next bar, and a refusal is not a bar that
-        // failed to reach a price. The order goes whatever its type, exactly once.
-        runner_.executor().withdraw(ref);
-        result_.halted_ = std::move(*decision.costing_error_);
-        // **The halt governs the engine, not just this order.** Returning here stops the other
-        // orders eligible on this same bar from filling behind a cost the model could not compute,
-        // and `feed` stops consuming bars from its next call onward.
-        abort_queue();
-        return;
-      }
-      if (!decision.execution_) {
-        if (!decision.still_working_) {
-          // A market order the bar could not price, or a limit whose arithmetic did not fit. It does
-          // not rest and it did not trade, so it stops being outstanding.
-          runner_.executor().withdraw(ref);
+      const auto bar_date = clock_.session().local_date(event.bar_.timestamp_);
+      // A session the replay had no closing bar for -- a missing last minute -- still ended: an order
+      // of an earlier date is withdrawn before this bar can fill it.
+      expire_day_orders(event, bar_date, false);
+      std::vector<OrderRef<Tag>> eligible;
+      std::vector<OrderRef<Tag>> first_session;
+      // Only this instrument's orders, oldest first: a different instrument's order waits for that
+      // instrument's next bar, which is what makes an interleaved multi-instrument replay behave. An order
+      // accepted during this bar waits for the next one, which is the no-lookahead rule.
+      runner_.executor().for_each_queued_in(event.instrument_, [&](const QueuedOrder<Tag>& entry) {
+        if (entry.accepted_on_ >= runner_.executor().bar()) {
+          return;
         }
-        continue;
+        // **And, where the event says enough to check it, it cannot fill against a bar whose period
+        // had already begun when it was decided.** The counter above is enough while only bars place
+        // orders and no two periods overlap; a quote arrives inside a period without opening one, so
+        // without this an order decided at 10:30 fills at that day's 09:00 open -- a price from before
+        // the decision. Where the event does *not* say enough, `may_fill` allows the fill and records
+        // that nothing was checked. See it for all three answers.
+        if (!may_fill(entry, event)) {
+          return;
+        }
+        eligible.push_back(entry.ref_);
+        // **Which session a DAY order lives in**, fixed at the first bar it is eligible against: that
+        // bar's session is the one the order trades in. A decision the bar cannot fill without looking
+        // ahead -- a quote at 10:00 against the day's bar, or the day's close -- trades in the next
+        // session, as a market order decided there fills at the next open: one session, shifted, never
+        // the several a resting order had before. Recorded here, beside the one `may_fill` call, so
+        // `unchecked_fill_causality_` still counts each order once per bar.
+        if (!entry.session_ && time_in_force_expires_at_close(entry.order_.time_in_force_)) {
+          first_session.push_back(entry.ref_);
+        }
+      });
+      for (const auto& ref : first_session) {
+        runner_.executor().assign_session(ref, bar_date);
       }
-      // Removed before the ledger moves and before anything is shown a portfolio, so no view ever
-      // carries a filled order as still working.
-      runner_.executor().withdraw(ref);
-      // Stamped from the same reference data the ledger is given, so the two can never disagree
-      // about what currency one fill was in.
-      decision.execution_->currency_ = currency_for(order.instrument_);
-      // From the loop's own reference, not `entry`: the withdrawal above can move another order into its slot.
-      decision.execution_->fill_.order_id_ = ref.primary_;
-      if (!ledger_.apply(*decision.execution_, currency_for(order.instrument_))) {
-        // **A modelled fill the ledger cannot record halts the replay**, for the same reason a cost
-        // it cannot compute does. `apply` is atomic, so nothing is half-written -- but the fill
-        // happened in the model and did not happen in the books, and continuing would carry on from
-        // a portfolio missing a trade the strategy was never told about. This used to `continue`,
-        // which recreated at the ledger boundary exactly the silently-missing-trade path the
-        // costing refusal above exists to remove.
-        BrokerError error;
-        error.category_ = ErrorCategory::INVALID_ARGUMENT;
-        error.reached_broker_ = false;
-        error.broker_code_ = "execution_not_representable";
-        error.message_ =
-          "an execution's cash arithmetic does not fit an exact decimal, so the "
-          "ledger could not record a fill the model produced";
-        result_.halted_ = std::move(error);
-        abort_queue();
-        return;
+
+      for (const auto& ref : eligible) {
+        const auto* entry = runner_.executor().find(ref);
+        if (entry == nullptr) {
+          // Withdrawn by a callback earlier in this loop. Nothing to fill.
+          continue;
+        }
+        const auto order = entry->order_;
+        const auto& rule = rule_for(order.instrument_);
+        // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
+        // end's day is nominal there -- a day late for a daily bar, days into the next month for a
+        // monthly one. See `NextBarFillModel::decide`'s `open_date`.
+        const auto open_date = event.stamp_ == BarStamp::OPEN ?
+          std::optional<Date>(clock_.session().local_date(event.bar_.timestamp_)) :
+          std::nullopt;
+        auto decision = fills_.decide(
+          order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
+          entry->decision_price_, entry->decision_price_at_, entry->decided_at_
+        );
+        if (decision.released_) {
+          // Recorded before anything below can withdraw the order, and whether or not it filled: a stop
+          // that released and still rests is a limit from the next bar on.
+          runner_.executor().release(ref);
+          ++result_.stop_releases_;
+        }
+        if (decision.costing_error_) {
+          // **Checked before the generic no-execution branch**, because that branch would leave a
+          // resting day limit queued to be retried on the next bar, and a refusal is not a bar that
+          // failed to reach a price. The order goes whatever its type, exactly once.
+          runner_.executor().withdraw(ref);
+          result_.halted_ = std::move(*decision.costing_error_);
+          // **The halt governs the engine, not just this order.** Returning here stops the other
+          // orders eligible on this same bar from filling behind a cost the model could not compute,
+          // and `feed` stops consuming bars from its next call onward.
+          abort_queue();
+          return;
+        }
+        if (!decision.execution_) {
+          if (!decision.still_working_) {
+            // A market order the bar could not price, or a limit whose arithmetic did not fit. It does
+            // not rest and it did not trade, so it stops being outstanding.
+            runner_.executor().withdraw(ref);
+          }
+          continue;
+        }
+        // Removed before the ledger moves and before anything is shown a portfolio, so no view ever
+        // carries a filled order as still working.
+        runner_.executor().withdraw(ref);
+        // Stamped from the same reference data the ledger is given, so the two can never disagree
+        // about what currency one fill was in.
+        decision.execution_->currency_ = currency_for(order.instrument_);
+        // From the loop's own reference, not `entry`: the withdrawal above can move another order into its slot.
+        decision.execution_->fill_.order_id_ = ref.primary_;
+        if (!ledger_.apply(*decision.execution_, currency_for(order.instrument_))) {
+          // **A modelled fill the ledger cannot record halts the replay**, for the same reason a cost
+          // it cannot compute does. `apply` is atomic, so nothing is half-written -- but the fill
+          // happened in the model and did not happen in the books, and continuing would carry on from
+          // a portfolio missing a trade the strategy was never told about. This used to `continue`,
+          // which recreated at the ledger boundary exactly the silently-missing-trade path the
+          // costing refusal above exists to remove.
+          BrokerError error;
+          error.category_ = ErrorCategory::INVALID_ARGUMENT;
+          error.reached_broker_ = false;
+          error.broker_code_ = "execution_not_representable";
+          error.message_ =
+            "an execution's cash arithmetic does not fit an exact decimal, so the "
+            "ledger could not record a fill the model produced";
+          result_.halted_ = std::move(error);
+          abort_queue();
+          return;
+        }
+        // **Where the lot is, learnt as soon as it exists.** A fill can only open a lot in this bar's own
+        // instrument, and it is recorded here, before anything below (recording, `on_fill`) can throw, so a
+        // handler's exception caught by the caller cannot leave a held lot that is never marked again.
+        if (!slot.lot_) {
+          slot.lot_ = ledger_.lot_of(order.instrument_);
+        }
+        note_overdraft(*decision.execution_);
+        if (decision.intrabar_release_fill_) {
+          ++result_.stop_fills_intrabar_;
+        }
+        if (decision.bounded_) {
+          ++result_.limit_fills_bounded_;
+        }
+        if (decision.priced_by_rule_) {
+          ++result_.market_fills_by_rule_;
+        }
+        // Moved, not copied: the result is the only record of a replay's executions. Nothing below adds to
+        // `result_.executions_` before `on_fill` returns, so the reference stays valid.
+        result_.executions_.push_back(std::move(*decision.execution_));
+        // **A budgeted run books what the replay filled**, at the replay's own costs, before `on_fill` can place
+        // against it; one it cannot book halts the replay, as a fill the ledger cannot record does.
+        if (runner::runner_detail::ReplayAccess::has_run(runner_) && !book_run(result_.executions_.back())) {
+          BrokerError error;
+          error.category_ = ErrorCategory::INVALID_ARGUMENT;
+          error.reached_broker_ = false;
+          error.broker_code_ = "execution_not_representable";
+          error.message_ = "the run budget's ledger could not book an execution the model produced";
+          result_.halted_ = std::move(error);
+          abort_queue();
+          return;
+        }
+        if constexpr (strategy::strategy_detail::declares_on_fill<Strategy>) {
+          const auto& recorded = result_.executions_.back();
+          // **No handler, nothing to show.** For a strategy without `on_fill` the install would be overwritten
+          // unread (every later dispatch, and `settle_deferred`, installs first) and the pass would settle an
+          // empty instruction list. Skipped at compile time: per fill, the install alone costs a row per queued
+          // order and a copy of every position.
+          install_portfolio();
+          drain_reports(runner_.feed(recorded.fill_));
+        }
       }
-      // **Where the lot is, learnt as soon as it exists.** A fill can only open a lot in this bar's own
-      // instrument, and it is recorded here, before anything below (recording, `on_fill`) can throw, so a
-      // handler's exception caught by the caller cannot leave a held lot that is never marked again.
-      if (!slot.lot_) {
-        slot.lot_ = ledger_.lot_of(order.instrument_);
-      }
-      note_overdraft(*decision.execution_);
-      if (decision.intrabar_release_fill_) {
-        ++result_.stop_fills_intrabar_;
-      }
-      if (decision.bounded_) {
-        ++result_.limit_fills_bounded_;
-      }
-      if (decision.priced_by_rule_) {
-        ++result_.market_fills_by_rule_;
-      }
-      // Moved, not copied: the result is the only record of a replay's executions. Nothing below adds to
-      // `result_.executions_` before `on_fill` returns, so the reference stays valid.
-      result_.executions_.push_back(std::move(*decision.execution_));
-      // **A budgeted run books what the replay filled**, at the replay's own costs, before `on_fill` can place
-      // against it; one it cannot book halts the replay, as a fill the ledger cannot record does.
-      if (runner::runner_detail::ReplayAccess::has_run(runner_) && !book_run(result_.executions_.back())) {
-        BrokerError error;
-        error.category_ = ErrorCategory::INVALID_ARGUMENT;
-        error.reached_broker_ = false;
-        error.broker_code_ = "execution_not_representable";
-        error.message_ = "the run budget's ledger could not book an execution the model produced";
-        result_.halted_ = std::move(error);
-        abort_queue();
-        return;
-      }
-      if constexpr (strategy::strategy_detail::declares_on_fill<Strategy>) {
-        const auto& recorded = result_.executions_.back();
-        // **No handler, nothing to show.** For a strategy without `on_fill` the install would be overwritten
-        // unread (every later dispatch, and `settle_deferred`, installs first) and the pass would settle an
-        // empty instruction list. Skipped at compile time: per fill, the install alone costs a row per queued
-        // order and a copy of every position.
-        install_portfolio();
-        drain_reports(runner_.feed(recorded.fill_));
-      }
+      expire_day_orders(event, bar_date, true);
+      // Closes the settlement batch: every withdrawal this bar made is now done, and so is anything
+      // an `on_fill` handler placed or cancelled in response to one.
+      publish_order_updates();
     }
-    expire_day_orders(event, bar_date, true);
-    // Closes the settlement batch: every withdrawal this bar made is now done, and so is anything
-    // an `on_fill` handler placed or cancelled in response to one.
-    publish_order_updates();
   }
 
   // Books an execution in the runner's run: its amount, and its commission, institution fee and tax as fee.
@@ -2374,10 +2379,12 @@ private:
 
   // Counts this bar's overdrawn and unvalued state, and records its point or keeps its period's for later.
   void count_bar(const strategy::BarEvent& event) {
-    // A successful mark, which a book model's halted curve ends at.
-    progress_after_point_ = true;
-    if (!progress_at_ || *progress_at_ < event.period_end_) {
-      progress_at_ = event.period_end_;
+    if constexpr (fills_books) {
+      // A successful mark, which a book model's halted curve ends at.
+      book_.progress_after_point_ = true;
+      if (!book_.progress_at_ || *book_.progress_at_ < event.period_end_) {
+        book_.progress_at_ = event.period_end_;
+      }
     }
     if (const auto cash = ledger_.cash_in(config_.currency_); cash && cash->coefficient() < 0) {
       ++result_.overdrawn_bars_;
@@ -2425,8 +2432,10 @@ private:
 
   // Records a point, and the return since the previous point.
   void record_point(std::chrono::system_clock::time_point at, const Decimal64& equity) {
-    fill_after_point_ = false;
-    progress_after_point_ = false;
+    if constexpr (fills_books) {
+      book_.fill_after_point_ = false;
+      book_.progress_after_point_ = false;
+    }
     EquityPoint point;
     point.at_ = at;
     point.equity_ = equity;
@@ -2725,9 +2734,14 @@ private:
       if (next == built) {
         break; // this order has no row, so neither has any later one
       }
-      if (!book_detail::same_price(rows[next].order_.execution_.filled_quantity_, entry->filled_)) {
-        rows[kept] = working_row(*entry); // filled in part since: rebuilt, so the row shows the remainder
-      } else if (kept != next) {
+      bool rebuilt = false;
+      if constexpr (fills_books) {
+        if (!book_detail::same_price(rows[next].order_.execution_.filled_quantity_, entry->filled_)) {
+          rows[kept] = working_row(*entry); // filled in part since: rebuilt, so the row shows the remainder
+          rebuilt = true;
+        }
+      }
+      if (!rebuilt && kept != next) {
         rows[kept] = std::move(rows[next]);
       }
       ++kept;
@@ -2771,12 +2785,14 @@ private:
     // Open, and nothing filled: the bar model fills an order whole or not at all, so a row that exists
     // has traded nothing. A book model fills in part; the row then shows the filled quantity, and the remainder
     // can be amended.
-    const auto remainder = remaining_of(entry);
-    if (entry.filled_.coefficient() != 0 && remainder) {
-      row.order_.status_ = OrderStatus::PARTIAL_FILLED;
-      row.order_.execution_.filled_quantity_ = entry.filled_;
-      row.amendable_quantity_ = *remainder;
-      return row;
+    if constexpr (fills_books) {
+      const auto remainder = remaining_of(entry);
+      if (entry.filled_.coefficient() != 0 && remainder) {
+        row.order_.status_ = OrderStatus::PARTIAL_FILLED;
+        row.order_.execution_.filled_quantity_ = entry.filled_;
+        row.amendable_quantity_ = *remainder;
+        return row;
+      }
     }
     row.order_.status_ = OrderStatus::PENDING;
     row.order_.execution_.filled_quantity_ = Decimal64::parse("0");
@@ -2813,8 +2829,13 @@ private:
     if (!price) {
       return;
     }
-    const auto remainder = remaining_of(entry);
-    const auto spent = remainder ? decimal_multiply(*remainder, *price) : std::nullopt;
+    std::optional<Decimal64> spent;
+    if constexpr (fills_books) {
+      const auto remainder = remaining_of(entry);
+      spent = remainder ? decimal_multiply(*remainder, *price) : std::nullopt;
+    } else {
+      spent = decimal_multiply(entry.order_.quantity_, *price);
+    }
     if (!spent) {
       return;
     }
@@ -2899,22 +2920,23 @@ private:
   // The later of the last book's and the last trade's instants: a bar or a record at or before it, and a quote or a
   // book earlier than it, are refused.
   std::optional<std::chrono::system_clock::time_point> latest_book_or_trade() const {
-    if (!latest_trade_at_) {
-      return latest_book_at_;
-    }
-    if (!latest_book_at_ || *latest_book_at_ < *latest_trade_at_) {
-      return latest_trade_at_;
+    if constexpr (fills_books) {
+      if (book_.latest_trade_at_ && (!latest_book_at_ || *latest_book_at_ < *book_.latest_trade_at_)) {
+        return book_.latest_trade_at_;
+      }
     }
     return latest_book_at_;
   }
 
   // Refuses every event after a fill notification threw: the strategy was not told of a fill the books hold.
   void throw_if_latched() const {
-    if (latched_) {
-      throw std::logic_error(
-        "a fill notification threw after its fill was booked, so the replay cannot continue: the strategy was not told "
-        "of a fill the books hold"
-      );
+    if constexpr (fills_books) {
+      if (book_.latched_) {
+        throw std::logic_error(
+          "a fill notification threw after its fill was booked, so the replay cannot continue: the strategy was not "
+          "told of a fill the books hold"
+        );
+      }
     }
   }
 
@@ -3116,7 +3138,7 @@ private:
       match_arrivals(key, event.instrument_, at);
       if (result_.halted_) {
         book_.moving_to_.reset();
-        latched_ = false;
+        book_.latched_ = false;
         return;
       }
     }
@@ -3133,7 +3155,7 @@ private:
       drain_reports(runner_.feed(event));
       publish_order_updates();
     }
-    latched_ = false;
+    book_.latched_ = false;
   }
 
   // A gap on a key: nothing matches and no trade spends until a fresh matchable book; what its takers took is cleared
@@ -3518,7 +3540,7 @@ private:
     flush_period_point();
     opening_point(at);
 
-    latched_ = true;
+    book_.latched_ = true;
     ledger_ = std::move(ledger);
     if (run) {
       runner::runner_detail::ReplayAccess::install_run(runner_, std::move(*run));
@@ -3552,11 +3574,11 @@ private:
       result_.lowest_cash_at_ = at;
     }
     finalize();
-    fill_after_point_ = true;
-    progress_after_point_ = true;
-    last_fill_at_ = at;
-    if (!progress_at_ || *progress_at_ < at) {
-      progress_at_ = at;
+    book_.fill_after_point_ = true;
+    book_.progress_after_point_ = true;
+    book_.last_fill_at_ = at;
+    if (!book_.progress_at_ || *book_.progress_at_ < at) {
+      book_.progress_at_ = at;
     }
     if constexpr (strategy::strategy_detail::declares_on_fill<Strategy>) {
       for (auto at_leg = first; at_leg < result_.executions_.size(); ++at_leg) {
@@ -3635,16 +3657,6 @@ private:
   bool history_over_{false};
   // Under a book model, its state; under the bar model, an empty member.
   std::conditional_t<fills_books, BookState, NoBookState> book_;
-  // When the last trade fed was received; checked with `latest_book_at_`.
-  std::optional<std::chrono::system_clock::time_point> latest_trade_at_;
-  // Set from a book batch's commit to its last fill notification: still set, a notification threw.
-  bool latched_{false};
-  // Whether a book or trade filled since the last equity point, and the instant of the last such fill.
-  bool fill_after_point_{false};
-  std::optional<std::chrono::system_clock::time_point> last_fill_at_;
-  // Whether a fill or a successful mark came since the last equity point, and the latest instant of either.
-  bool progress_after_point_{false};
-  std::optional<std::chrono::system_clock::time_point> progress_at_;
 };
 
 } // namespace backtest
