@@ -1490,7 +1490,8 @@ public:
    * @param trading_day Whether the trade's date trades; empty gives no answer.
    * @throws std::invalid_argument before anything changes if the trade is before `ReplayConfig::trade_from_`, earlier
    *   than a bar period end, a quote, a record, a book or a trade already fed, its `trading_day` contradicts the answer
-   *   kept for its date, or its tape is one the route cannot use or another than its key's.
+   *   kept for its date, or its tape is one the route cannot use or another than its key's; and a continuous trade
+   *   whose price is not above zero or whose quantity is not held (`book_quantity_scale`).
    * @throws std::logic_error if an earlier fill notification threw.
    */
   void feed(const RecordedTrade& trade, std::optional<bool> trading_day = true) {
@@ -1500,6 +1501,9 @@ public:
       return;
     }
     throw_if_latched();
+    if (trade.continuous_) {
+      book_detail::check_recorded_trade(trade.price_, trade.quantity_);
+    }
     const auto at = trade.received_at_;
     if (config_.trade_from_ && at < *config_.trade_from_) {
       throw std::invalid_argument("a trade before trade_from_: a replay feeds no trade as history");
