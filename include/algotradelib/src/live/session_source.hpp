@@ -170,6 +170,25 @@ struct FlowSlot<Stream, true> {
   }
 };
 
+// Each lane's last book sequence delivered, and why a depth poll stopped the source; nothing without books.
+template <typename Stream, bool = is_depth_stream<Stream>>
+struct DepthSlot {};
+
+template <typename Stream>
+struct DepthSlot<Stream, true> {
+  std::vector<std::uint64_t> delivered_;
+  // Set by an exception from `on_depth` during a depth poll; every later poll then throws.
+  std::optional<std::string> depth_interrupted_;
+};
+
+template <typename Runner, typename = void>
+struct feeds_depth : std::false_type {};
+
+template <typename Runner>
+struct feeds_depth<
+  Runner, std::void_t<decltype(std::declval<Runner&>().feed(std::declval<const strategy::DepthEvent&>()))>
+> : std::true_type {};
+
 // `Stream` in a constructor's parameter, kept out of class template argument deduction.
 template <typename T>
 struct NotDeduced {
@@ -224,7 +243,11 @@ struct NotDeduced {
  * is the stream's (it gives up, and polling goes on as without it), never a poll's. A stream that also carries trades
  * (`is_trade_stream`) is given the universe before it starts, so lane `i` is `universe[i]`, and runs while its notices
  * or its trades are live; each instrument's newest one-minute bar then takes its flow (`strategy::BarEvent::flow_`)
- * from `FlowBuckets::flow`, asked once as that instrument's bars arrive, before the next instrument is read.
+ * from `FlowBuckets::flow`, asked once as that instrument's bars arrive, before the next instrument is read. A stream
+ * that also carries books (`is_depth_stream`) is given the universe the same way; each depth poll
+ * (`runner::PollKind::DEPTH`) feeds, in universe order, each instrument's latest book not fed before, as a
+ * `strategy::DepthEvent` keyed by `universe[i]`. An exception from such a feed stops the source: every later poll, of
+ * any kind, throws `std::logic_error`; restart with a fresh runner and source.
  *
  * @tparam Session The broker session for the account (not a market-data-only source).
  * @tparam Journal The journal type, if one is set.
@@ -236,7 +259,8 @@ template <
 >
 class SessionSource
 : private session_source_detail::StreamSlot<Stream>,
-  private session_source_detail::FlowSlot<Stream> {
+  private session_source_detail::FlowSlot<Stream>,
+  private session_source_detail::DepthSlot<Stream> {
 public:
   /** @brief One charge figure of one order, and the filled quantity it was recorded at. */
   struct ObservedFigure {
@@ -530,10 +554,21 @@ public:
    * @param runner_instance The runner.
    * @return `UPDATED` if a read succeeded and fed or installed something (holdings and working
    *   orders: every successful read), `UNCHANGED` if nothing arrived (or the broker does not offer
-   *   the kind), `FAILED` or `RATE_LIMITED` on an error (see `last_error()`).
+   *   the kind), `FAILED` or `RATE_LIMITED` on an error (see `last_error()`). A depth poll makes no request and
+   *   returns only `UPDATED` (a book was fed) or `UNCHANGED`.
+   * @throws std::logic_error after a depth poll threw: the source does not continue.
    */
   template <typename Runner>
   runner::PollOutcome poll(runner::PollKind kind, Runner& runner_instance) {
+    if constexpr (is_depth_stream<Stream>) {
+      if (this->depth_interrupted_) {
+        throw std::logic_error(
+          "a depth poll was interrupted by an exception from on_depth (" + *this->depth_interrupted_ +
+          "); an order it submitted may be unsettled, so this source does not continue: restart the program with a "
+          "fresh runner and source"
+        );
+      }
+    }
     if constexpr (is_order_stream<Stream>) {
       prepare_stream();
     }
@@ -555,6 +590,8 @@ public:
       case runner::PollKind::DATA:
         // Records come from the loop's data poll (`PollingLoop::set_data_poll`), never from a session.
         return runner::PollOutcome::FAILED;
+      case runner::PollKind::DEPTH:
+        return poll_depth(runner_instance);
     }
     return runner::PollOutcome::UNCHANGED;
   }
@@ -640,9 +677,9 @@ public:
   }
 
 private:
-  // Starts the stream once (a trade stream given the universe first, so lane i is `universe_[i]`), then lets it read
-  // what it needs from the client; whatever it throws makes both parts give up, and a stream whose parts all gave up
-  // is left alone.
+  // Starts the stream once (a trade or depth stream given the universe first, so lane i is `universe_[i]`), then lets
+  // it read what it needs from the client; whatever it throws makes every part give up, and a stream whose parts all
+  // gave up is left alone.
   template <typename S = Stream>
   void prepare_stream() {
     if (stream_gone()) {
@@ -654,6 +691,9 @@ private:
         if constexpr (is_trade_stream<S>) {
           this->stream_->set_trades(universe_);
         }
+        if constexpr (is_depth_stream<S>) {
+          this->stream_->set_books(universe_);
+        }
         this->stream_->start();
         if (stream_gone()) {
           return;
@@ -662,27 +702,33 @@ private:
       this->stream_->prepare();
     } catch (const std::exception& error) {
       this->stream_->inbox().gave_up(error.what());
-      give_up_trades();
+      give_up_parts();
     } catch (...) {
       this->stream_->inbox().gave_up("the order stream failed");
-      give_up_trades();
+      give_up_parts();
     }
   }
 
-  // Whether the stream's notices, and its trades where it carries them, gave up.
+  // Whether the stream's notices, and its trades and books where it carries them, gave up.
   template <typename S = Stream>
   bool stream_gone() const {
+    bool gone = this->stream_->inbox().given_up();
     if constexpr (is_trade_stream<S>) {
-      return this->stream_->inbox().given_up() && this->stream_->flow().given_up();
-    } else {
-      return this->stream_->inbox().given_up();
+      gone = gone && this->stream_->flow().given_up();
     }
+    if constexpr (is_depth_stream<S>) {
+      gone = gone && this->stream_->books().given_up();
+    }
+    return gone;
   }
 
   template <typename S = Stream>
-  void give_up_trades() {
+  void give_up_parts() {
     if constexpr (is_trade_stream<S>) {
       this->stream_->flow().give_up("the stream failed");
+    }
+    if constexpr (is_depth_stream<S>) {
+      this->stream_->books().give_up("the stream failed");
     }
   }
 
@@ -1072,6 +1118,43 @@ private:
       } else {
         feed_live(runner_instance, slice, began);
       }
+    }
+  }
+
+  // Feeds, in universe order, each instrument's latest book not fed before, once; the sequence is recorded before the
+  // feed. A throw from the feed stops the source (see `poll`).
+  template <typename Runner>
+  runner::PollOutcome poll_depth(Runner& runner_instance) {
+    if constexpr (!is_depth_stream<Stream>) {
+      static_cast<void>(runner_instance);
+      return runner::PollOutcome::UNCHANGED;
+    } else {
+      static_assert(
+        session_source_detail::feeds_depth<Runner>::value,
+        "a source whose stream carries books feeds them with Runner::feed(const strategy::DepthEvent&)"
+      );
+      if (this->delivered_.size() != universe_.size()) {
+        this->delivered_.assign(universe_.size(), 0);
+      }
+      auto outcome = runner::PollOutcome::UNCHANGED;
+      try {
+        for (std::size_t lane = 0; lane < universe_.size(); ++lane) {
+          auto book = this->stream_->books().latest(lane, this->delivered_[lane]);
+          if (!book) {
+            continue;
+          }
+          this->delivered_[lane] = book->sequence_;
+          runner_instance.feed(strategy::DepthEvent{universe_[lane], std::move(*book)});
+          outcome = runner::PollOutcome::UPDATED;
+        }
+      } catch (const std::exception& error) {
+        this->depth_interrupted_ = error.what();
+        throw;
+      } catch (...) {
+        this->depth_interrupted_ = "an unknown exception";
+        throw;
+      }
+      return outcome;
     }
   }
 

@@ -27,7 +27,7 @@ namespace runner {
  * @brief What a `PollingLoop` polls for; each has a cadence in `PollSchedule`.
  *
  * Each iteration polls in the order of `all_poll_kinds`: calendar, price limits, working orders,
- * holdings, buying power, data, bars, quotes.
+ * holdings, buying power, data, depth, bars, quotes.
  */
 enum class PollKind {
   /** @brief Completed bars. */
@@ -65,6 +65,14 @@ enum class PollKind {
    * Polled before bars, so a record and a bar read in one iteration reach the strategy record first.
    */
   DATA,
+  /**
+   * @brief The latest book of each instrument from the source's stream, for `on_depth` and `ctx.depth`; off by
+   *   default (set `PollSchedule::depth_` to the tick).
+   *
+   * It makes no request, so it never fails: a source without books answers `UNCHANGED`. Polled after data and
+   * before bars, so a bar read in the same iteration sees the books received before it.
+   */
+  DEPTH,
 };
 
 /**
@@ -90,6 +98,8 @@ inline constexpr std::string_view poll_kind_name(PollKind kind) noexcept {
       return "price_limits";
     case PollKind::DATA:
       return "data";
+    case PollKind::DEPTH:
+      return "depth";
   }
   return "";
 }
@@ -108,6 +118,8 @@ inline constexpr PollKind all_poll_kinds[] = {
   PollKind::BUYING_POWER,
   // Before bars, so a bar read in the same iteration sees the records received with it.
   PollKind::DATA,
+  // After data and before bars, so a bar read in the same iteration sees the books received before it.
+  PollKind::DEPTH,
   PollKind::BARS,
   PollKind::QUOTES,
 };
@@ -238,6 +250,11 @@ struct PollSchedule {
    */
   std::optional<std::chrono::nanoseconds> data_;
   /**
+   * @brief How often to deliver the books the source's stream received (`PollKind::DEPTH`); set it to the tick.
+   *   Without it no book reaches the strategy.
+   */
+  std::optional<std::chrono::nanoseconds> depth_;
+  /**
    * @brief Returns the interval for a poll kind.
    * @param kind The kind.
    * @return The interval, or `std::nullopt` if that poll is disabled.
@@ -260,6 +277,8 @@ struct PollSchedule {
         return price_limits_;
       case PollKind::DATA:
         return data_;
+      case PollKind::DEPTH:
+        return depth_;
     }
     return std::nullopt;
   }
