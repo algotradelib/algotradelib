@@ -1539,12 +1539,10 @@ public:
       }
     }
     book_.moving_to_.reset();
-    if (result_.halted_) {
-      return;
-    }
-    if (runner_.executor().changes() != changes) {
+    if (!result_.halted_ && runner_.executor().changes() != changes) {
       publish_order_updates();
     }
+    latched_ = false;
   }
 
 private:
@@ -3106,6 +3104,7 @@ private:
       match_arrivals(key, event.instrument_, at);
       if (result_.halted_) {
         book_.moving_to_.reset();
+        latched_ = false;
         return;
       }
     }
@@ -3122,6 +3121,7 @@ private:
       drain_reports(runner_.feed(event));
       publish_order_updates();
     }
+    latched_ = false;
   }
 
   // A gap on a key: nothing matches and no trade spends until a fresh matchable book; what its takers took is cleared
@@ -3456,7 +3456,9 @@ private:
   // Every leg is costed and applied to a copy of the replay's ledger and, with a run budget, of the run's; a refusal
   // halts the replay with nothing booked and no fill notification. Then, with nothing left that can throw, the copies
   // move in, the executions are appended, and `finalize` sets the orders' state. Only then does `on_fill` run, per leg.
-  // A throw from the commit to the last notification latches the replay: every later `feed` and `finish` throws.
+  // A throw from the commit to the last notification latches the replay: every later `feed` and `finish` throws. The
+  // latch stays set after the batch, through the order updates and the handler of the book or trade that filled; the
+  // feed clears it once they returned.
   template <typename Finalize>
   void commit_batch(
     const InstrumentId& instrument, const KeyBook& key, const std::vector<PlannedLeg>& legs,
@@ -3563,7 +3565,6 @@ private:
         drain_reports(runner_.feed(result_.executions_[at_leg].fill_));
       }
     }
-    latched_ = false;
   }
 
   // Under `EquityCurve::PER_PERIOD`, the pending period's point, before a book or trade fills: a period's point never
