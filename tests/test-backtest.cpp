@@ -27,10 +27,12 @@ void equity(const Equity& running, const Equity& summed);
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -6319,3 +6321,63 @@ TEST_CASE("one route and one tape per key under a book model", "[book-fills]") {
     CHECK(executor.queued().front().order_.venue_ == Venue::KRX);
   }
 }
+
+// A bar replay compiles as it did before the book model: book-only members take no part in overload resolution,
+// constructor deduction or an explicit instantiation. Checked at compile time; coverage cannot see these.
+namespace {
+
+struct StartsWithTemplate {
+  template <class Ctx>
+  void on_start(Ctx&) {}
+};
+
+struct DerivedCosts : backtest::NextBarFillModel {};
+
+template <typename Replay, typename = void>
+struct TakesBracedDepth : std::false_type {};
+
+template <typename Replay>
+struct TakesBracedDepth<
+  Replay,
+  std::void_t<decltype(std::declval<Replay&>().feed(
+    {std::declval<const InstrumentId&>(), std::declval<const DepthSnapshot&>()}
+  ))>
+> : std::true_type {};
+
+static_assert(
+  TakesBracedDepth<backtest::Backtester<StartsWithTemplate>>::value, "a braced depth event is one overload"
+);
+static_assert(TakesBracedDepth<BookReplay<StartsWithTemplate>>::value, "a braced depth event is one overload");
+static_assert(
+  std::is_same_v<
+    decltype(backtest::Backtester{
+      std::declval<StartsWithTemplate>(), std::declval<backtest::ReplayConfig>(),
+      std::declval<std::reference_wrapper<const backtest::NextBarFillModel>>()
+    }),
+    backtest::Backtester<StartsWithTemplate>
+  >,
+  "a wrapped bar model converts to NextBarFillModel"
+);
+static_assert(
+  std::is_same_v<
+    decltype(backtest::Backtester{
+      std::declval<StartsWithTemplate>(), std::declval<backtest::ReplayConfig>(), std::declval<DerivedCosts>()
+    }),
+    backtest::Backtester<StartsWithTemplate>
+  >,
+  "a model derived from NextBarFillModel converts to it"
+);
+static_assert(
+  std::is_same_v<
+    decltype(backtest::Backtester{
+      std::declval<StartsWithTemplate>(), std::declval<backtest::ReplayConfig>(),
+      std::declval<backtest::BookFillModel>()
+    }),
+    BookReplay<StartsWithTemplate>
+  >,
+  "a BookFillModel deduces a book replay"
+);
+
+} // namespace
+
+template class algotradelib::backtest::Backtester<StartsWithTemplate>;
