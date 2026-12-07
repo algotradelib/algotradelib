@@ -5,16 +5,19 @@
 #include "../../core/order_stream.hpp"
 #include "../../network/order_stream_base.hpp"
 #include "../../network/wss_session.hpp"
+#include "../common/krx.hpp"
 
 #include <boost/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ratio>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -432,16 +435,275 @@ private:
 };
 
 /**
- * @brief The session behind `KiwoomOrderStream` and `KiwoomTradeStream`: LOGIN with the REST token, REG for `00`,
- *   PING echoed, and only notices, resyncs, readiness and give-ups to the inbox; with a `TradeTape`, then REG for `0B`.
+ * @brief The books a Kiwoom stream carries: `0D` 주식호가잔량 rows of each lane's item on the client's market tape, each full row one whole `DepthSnapshot` put on its lanes' `BookSlots`, on the stream's thread.
  *
- * It connects once it holds a token. A refused LOGIN closes the connection until a different token arrives; a
- * refused REG of `00`, or `max_reconnect_attempts_` reconnects in a row, gives up for the run (the trades too).
+ * A row is taken only from a `REAL` frame after this connection's `0D` acknowledgement, when its `type` is `0D` and its `item` equals a lane's item exactly (`005930` on KRX, `005930_NX` on NXT, `005930_AL` combined).
+ * The book's `instrument_` is the lane's instrument with the venue the tape serves.
+ * Level `k` (1 to 10) is ask `40+k` by `60+k` and bid `50+k` by `70+k`; a price drops one leading sign (a direction against the previous close), a size takes none.
+ * A price that is empty, blank or 0 leaves its level out.
+ * A key absent, a value not a string, malformed or out of range drops the row, as does a size that does not read on a present level, a `21` (HHmmss, dated by the KST day of the receipt) that does not read, or a `291` that is neither blank nor readable.
+ * The book is `indicative_` when `291` (예상체결가) is non-zero, or when its `21` or its receipt falls in `krx::in_auction_window`.
+ * A dropped row leaves the lane's last book.
+ * Totals, expected sizes, `81..100` and the SOR fields are not read.
+ */
+class BookTape {
+public:
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`) and the books; call before the stream starts.
+   * @param universe The instruments.
+   * @param books The books; must outlive the tape.
+   * @param tape The tape the client reads, which decides each lane's item and the venue its books carry.
+   */
+  void assign(const std::vector<InstrumentId>& universe, BookSlots& books, MarketTape tape) {
+    books_ = &books;
+    subscribe_ = !universe.empty();
+    taking_ = false;
+    const Venue served =
+      tape == MarketTape::KRX ? Venue::KRX : (tape == MarketTape::NXT ? Venue::NXT : Venue::COMBINED);
+    lanes_.clear();
+    for (std::size_t lane = 0; lane < universe.size(); ++lane) {
+      Lane entry{universe[lane].symbol_ + tape_suffix(tape), lane, universe[lane]};
+      entry.instrument_.venue_ = served;
+      lanes_.push_back(std::move(entry));
+    }
+    std::sort(lanes_.begin(), lanes_.end(), [](const Lane& lhs, const Lane& rhs) {
+      return lhs.item_ < rhs.item_ || (lhs.item_ == rhs.item_ && lhs.lane_ < rhs.lane_);
+    });
+  }
+
+  /** @brief Stops registering the books, from the stream's thread or before it starts. */
+  void stop_subscribing() noexcept {
+    subscribe_ = false;
+  }
+
+  /**
+   * @brief Returns whether the books are to be registered on each connection.
+   * @return `true` with lanes, no refusal and the books not given up.
+   */
+  bool subscribes() const {
+    return subscribe_ && live();
+  }
+
+  /**
+   * @brief Returns the books.
+   * @return The books, or null before `assign`.
+   */
+  BookSlots* books() const noexcept {
+    return books_;
+  }
+
+  /**
+   * @brief Returns whether the books are live: assigned and not given up.
+   * @return `true` while the books take rows and acknowledgements.
+   */
+  bool live() const {
+    return books_ != nullptr && !books_->given_up();
+  }
+
+  /**
+   * @brief Gives the books up for the run, and stops registering them.
+   * @param reason A string literal.
+   */
+  void give_up(const char* reason) {
+    subscribe_ = false;
+    if (books_ != nullptr) {
+      books_->give_up(reason);
+    }
+  }
+
+  /**
+   * @brief The `REG` of `0D` for every distinct item, in group 3 with `refresh` 1.
+   * @return The request.
+   */
+  std::string request() const {
+    boost::json::array items;
+    for (std::size_t index = 0; index < lanes_.size(); ++index) {
+      if (index == 0 || lanes_[index].item_ != lanes_[index - 1].item_) {
+        items.emplace_back(lanes_[index].item_);
+      }
+    }
+    boost::json::object data{{"item", std::move(items)}, {"type", boost::json::array{"0D"}}};
+    return boost::json::serialize(
+      boost::json::object{{"trnm", "REG"}, {"grp_no", "3"}, {"refresh", "1"}, {"data", boost::json::array{data}}}
+    );
+  }
+
+  /** @brief Records the `0D` registration's acknowledgement on every lane; rows are taken from now. */
+  void acknowledged() {
+    taking_ = true;
+    for (const auto& lane : lanes_) {
+      books_->acknowledged(lane.lane_);
+    }
+  }
+
+  /** @brief Records that the connection ended; rows are refused until the next acknowledgement. */
+  void disconnected() noexcept {
+    taking_ = false;
+  }
+
+  /**
+   * @brief Puts the full `0D` rows of a frame on their lanes; never throws.
+   * @param frame The parsed frame, or null for a frame that did not parse (ignored).
+   * @param received_at When the frame arrived, on this machine's clock.
+   */
+  void take(const boost::json::value* frame, std::chrono::system_clock::time_point received_at) {
+    const auto* object = frame != nullptr && books_ != nullptr && taking_ ? frame->if_object() : nullptr;
+    const auto* trnm = object != nullptr ? object->if_contains("trnm") : nullptr;
+    if (trnm == nullptr || !trnm->is_string() || trnm->get_string() != "REAL") {
+      return;
+    }
+    const auto* data = object->if_contains("data");
+    if (data == nullptr || !data->is_array()) {
+      return;
+    }
+    for (const auto& entry : data->get_array()) {
+      const auto* row = entry.if_object();
+      const auto* type = row != nullptr ? row->if_contains("type") : nullptr;
+      const auto* item = row != nullptr ? row->if_contains("item") : nullptr;
+      if (
+        type == nullptr || !type->is_string() || type->get_string() != "0D" || item == nullptr || !item->is_string()
+      ) {
+        continue;
+      }
+      const std::string_view code = item->get_string();
+      const auto first =
+        std::lower_bound(lanes_.begin(), lanes_.end(), code, [](const Lane& lane, std::string_view key) {
+          return std::string_view(lane.item_) < key;
+        });
+      if (first == lanes_.end() || first->item_ != code) {
+        continue;
+      }
+      const auto* values = row->if_contains("values");
+      if (values == nullptr || !values->is_object()) {
+        continue;
+      }
+      // An exception would end the stream's thread and the order notices with it: it drops the row instead.
+      try {
+        DepthSnapshot book;
+        if (!read(values->get_object(), received_at, book)) {
+          continue;
+        }
+        for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
+          DepthSnapshot copy = book;
+          copy.instrument_ = lane->instrument_;
+          books_->put(lane->lane_, std::move(copy));
+        }
+      } catch (...) {
+        continue;
+      }
+    }
+  }
+
+  /** @brief How long the `0D` registration waits for its reply before the books give up for the run. */
+  std::chrono::milliseconds deadline_{std::chrono::seconds(15)};
+
+private:
+  struct Lane {
+    std::string item_;
+    std::size_t lane_;
+    InstrumentId instrument_;
+  };
+
+  // A field's two-digit key.
+  static std::array<char, 3> key(int number) noexcept {
+    return {static_cast<char>('0' + number / 10), static_cast<char>('0' + number % 10), '\0'};
+  }
+
+  // A level's price and size onto `side`; `false` drops the row.
+  static bool read_level(
+    const boost::json::object& values, int price_key, int size_key, std::vector<DepthLevel>& side
+  ) {
+    const auto price_name = key(price_key);
+    const auto size_name = key(size_key);
+    const auto* price = values.if_contains(price_name.data());
+    const auto* size = values.if_contains(size_name.data());
+    if (price == nullptr || !price->is_string() || size == nullptr || !size->is_string()) {
+      return false;
+    }
+    if (blank(price->get_string())) {
+      return true;
+    }
+    const auto amount = read_integer(values, price_name.data(), true);
+    if (!amount) {
+      return false;
+    }
+    if (*amount == 0) {
+      return true;
+    }
+    const auto quantity = read_integer(values, size_name.data());
+    if (!quantity) {
+      return false;
+    }
+    side.push_back(DepthLevel{Decimal64(*amount, 0), Decimal64(*quantity, 0)});
+    return true;
+  }
+
+  static bool blank(std::string_view text) noexcept {
+    return text.find_first_not_of(' ') == std::string_view::npos;
+  }
+
+  // A row into `book`; `false` drops it.
+  static bool read(
+    const boost::json::object& values, std::chrono::system_clock::time_point received_at, DepthSnapshot& book
+  ) {
+    const auto clock = text(values, "21");
+    if (!clock_in_range(clock)) {
+      return false;
+    }
+    const auto* expected = values.if_contains("291");
+    if (expected == nullptr || !expected->is_string()) {
+      return false;
+    }
+    std::optional<std::int64_t> auction_price;
+    if (!blank(expected->get_string())) {
+      auction_price = read_integer(values, "291", true);
+      if (!auction_price) {
+        return false;
+      }
+    }
+    // The KST date of the receipt.
+    const auto local = received_at.time_since_epoch() + std::chrono::hours(9);
+    const auto day =
+      date_from_epoch_days(std::chrono::floor<std::chrono::duration<std::int64_t, std::ratio<86400>>>(local).count());
+    book.exchange_time_ = detail::seoul_timestamp(day, clock);
+    if (!book.exchange_time_) {
+      return false;
+    }
+    book.received_at_ = received_at;
+    book.currency_ = Currency::krw();
+    for (int level = 1; level <= 10; ++level) {
+      if (
+        !read_level(values, 40 + level, 60 + level, book.asks_) ||
+        !read_level(values, 50 + level, 70 + level, book.bids_)
+      ) {
+        return false;
+      }
+    }
+    book.indicative_ = (auction_price && *auction_price != 0) || krx::in_auction_window(received_at) ||
+      krx::in_auction_window(*book.exchange_time_);
+    order_depth(book);
+    return true;
+  }
+
+  BookSlots* books_{nullptr};
+  bool subscribe_{false};
+  // Whether this connection's `0D` registration was acknowledged.
+  bool taking_{false};
+  // Each lane's item, number and published instrument, sorted by item.
+  std::vector<Lane> lanes_;
+};
+
+/**
+ * @brief The session behind Kiwoom's streams: LOGIN with the REST token, REG for `00`, PING echoed, and only notices, resyncs, readiness and give-ups to the inbox; with a `BookTape`, then REG for `0D`; with a `TradeTape`, then REG for `0B`.
  *
- * The REGs go one at a time, so a reply (which names no group) acknowledges the one in flight: `0B` only after
- * `00` is acknowledged, with its own deadline (`TradeTape::deadline_`), past which the connection is retired and
- * reconnected (LOGIN and both REGs again) before anything else is registered. A refused `0B` gives up the trades
- * alone. Every disconnect is a loss on every lane.
+ * It connects once it holds a token.
+ * A refused LOGIN closes the connection until a different token arrives; a refused REG of `00`, or `max_reconnect_attempts_` reconnects in a row, gives up for the run (the trades and the books too).
+ *
+ * The REGs go one at a time, so a reply (which names no group) acknowledges the one in flight: `00`, then `0D`, then `0B`, each sent only after the previous one is answered.
+ * A refused `0D` gives up the books alone.
+ * A `0D` unanswered past `BookTape::deadline_` gives them up for the run without retiring the connection: one late REG reply is then ignored, and no other REG is sent on that connection.
+ * A `0B` unanswered past `TradeTape::deadline_` retires the connection, which is reconnected (LOGIN and the REGs again) before anything else is registered; a refused `0B` gives up the trades alone.
+ * Every disconnect is a loss on every trade lane, and the books take no row until the next `0D` acknowledgement.
  */
 class NoticeSession : public network::WssSession {
 public:
@@ -453,24 +715,27 @@ public:
    * @param port The port.
    * @param inbox The stream's inbox; must outlive the session.
    * @param thread The thread host, told when the session has closed; must outlive the session.
-   * @param trades The trades to register after the notices, or null for none; must outlive the session.
+   * @param trades The trades to register after the notices and the books, or null for none; must outlive the session.
+   * @param books The books to register after the notices, or null for none; must outlive the session.
    */
   NoticeSession(
     net::io_context& ioc, ssl::context& tls, std::string host, std::string port, OrderNoticeInbox& inbox,
-    network::StreamThread& thread, TradeTape* trades = nullptr
+    network::StreamThread& thread, TradeTape* trades = nullptr, BookTape* books = nullptr
   )
-  : WssSession(ioc, tls, std::move(host), std::move(port), options()),
+  : WssSession(ioc, tls, std::move(host), std::move(port), options(books != nullptr)),
     inbox_(inbox),
     thread_(thread),
     trades_(trades),
-    trade_deadline_(strand_) {}
+    books_(books),
+    trade_deadline_(strand_),
+    book_deadline_(strand_) {}
 
   /**
-   * @brief The transport options: `/api/websocket`, reconnects 1-60 s capped at 10, 15 s to the REG
-   *   acknowledgement, 64 KiB frames, and no write carried across connections.
+   * @brief The transport options: `/api/websocket`, reconnects 1-60 s capped at 10, 15 s to the REG acknowledgement, 64 KiB frames (1 MiB with books, whose frames may batch rows of many items), and no write carried across connections.
+   * @param books Whether the session carries books.
    * @return The options.
    */
-  static network::WssSessionOptions options() {
+  static network::WssSessionOptions options(bool books = false) {
     network::WssSessionOptions options;
     options.target_ = "/api/websocket";
     options.automatic_reconnect_ = true;
@@ -478,7 +743,7 @@ public:
     options.reconnect_max_ = std::chrono::seconds(60);
     options.max_reconnect_attempts_ = 10;
     options.subscribe_deadline_ = std::chrono::seconds(15);
-    options.max_message_size_ = 64 * 1024;
+    options.max_message_size_ = books ? 1024 * 1024 : 64 * 1024;
     options.max_queued_writes_ = 8;
     options.clear_writes_on_disconnect_ = true;
     return options;
@@ -512,22 +777,29 @@ protected:
   }
 
   /**
-   * @brief Answers a frame, and raises a notice for an order notice. With trades, a LOGIN reply is taken only while
-   *   LOGIN awaits one, and a REG reply only while a REG does (`00`, then `0B`); any other is a protocol error, which
-   *   retires the connection as a passed deadline does. Without trades, every successful REG reply confirms the
-   *   notices (a resync after the first).
+   * @brief Answers a frame, and raises a notice for an order notice.
+   *
+   * With trades or books, a LOGIN reply is taken only while LOGIN awaits one, and a REG reply only while a REG does (`00`, `0D`, then `0B`), apart from the one late reply a `0D` timeout leaves; any other is a protocol error, which retires the connection as a passed deadline does.
+   * Without either, every successful REG reply confirms the notices (a resync after the first).
+   *
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
+    const auto received_at = std::chrono::system_clock::now();
     boost::system::error_code error;
     const auto value = boost::json::parse(frame, error);
     const auto kind = error ? StreamFrame::OTHER : classify_stream_value(value);
     const bool login_reply = kind == StreamFrame::LOGIN_ACCEPTED || kind == StreamFrame::LOGIN_REFUSED;
     const bool reg_reply = kind == StreamFrame::REG_ACCEPTED || kind == StreamFrame::REG_REFUSED;
+    if (reg_reply && stray_reply_ && pending_ == Pending::NONE) {
+      // The silent 0D registration's late reply.
+      stray_reply_ = false;
+      return;
+    }
     if (
-      trades_ != nullptr &&
+      (trades_ != nullptr || books_ != nullptr) &&
       ((login_reply && pending_ != Pending::LOGIN) ||
-        (reg_reply && pending_ != Pending::NOTICES && pending_ != Pending::TRADES))
+        (reg_reply && pending_ != Pending::NOTICES && pending_ != Pending::BOOKS && pending_ != Pending::TRADES))
     ) {
       fail("protocol", boost::system::errc::make_error_code(boost::system::errc::protocol_error));
       return;
@@ -553,6 +825,13 @@ protected:
           trades_->acknowledged();
           break;
         }
+        if (pending_ == Pending::BOOKS) {
+          pending_ = Pending::NONE;
+          book_deadline_.cancel();
+          books_->acknowledged();
+          register_trades();
+          break;
+        }
         pending_ = Pending::NONE;
         confirm_open();
         if (!inbox_.given_up()) {
@@ -562,7 +841,7 @@ protected:
           }
         }
         subscribed_ = true;
-        register_trades();
+        register_books();
         break;
       case StreamFrame::REG_REFUSED:
         if (pending_ == Pending::TRADES) {
@@ -571,9 +850,16 @@ protected:
           trades_->give_up("Kiwoom refused the trade registration (REG of 0B)");
           break;
         }
+        if (pending_ == Pending::BOOKS) {
+          pending_ = Pending::NONE;
+          book_deadline_.cancel();
+          books_->give_up("Kiwoom refused the book registration (REG of 0D)");
+          register_trades();
+          break;
+        }
         pending_ = Pending::NONE;
         inbox_.gave_up("Kiwoom refused the order-notice registration (REG)");
-        give_up_trades("Kiwoom refused the order-notice registration (REG)");
+        give_up_parts("Kiwoom refused the order-notice registration (REG)");
         close();
         break;
       case StreamFrame::ORDER_NOTICE:
@@ -582,8 +868,12 @@ protected:
       case StreamFrame::OTHER:
         break;
     }
+    const auto* parsed = error ? nullptr : &value;
+    if (books_ != nullptr) {
+      books_->take(parsed, received_at);
+    }
     if (trades_ != nullptr) {
-      trades_->take(error ? nullptr : &value, today_in_seoul());
+      trades_->take(parsed, seoul_date(received_at));
     }
   }
 
@@ -596,14 +886,14 @@ protected:
     boost::ignore_unused(error);
     if (stage != "send") {
       inbox_.ready(false);
-      drop_trades();
+      drop_parts();
     }
   }
 
   /** @brief Marks the subscription lost, tells the thread host, and reconnects if a usable token is waiting. */
   void on_closed() override {
     inbox_.ready(false);
-    drop_trades();
+    drop_parts();
     thread_.closed();
     connect_if_waiting();
   }
@@ -611,7 +901,7 @@ protected:
   /** @brief Gives up for the run after the reconnect cap. */
   void on_gave_up() override {
     inbox_.gave_up("the Kiwoom order stream reached its reconnect limit");
-    give_up_trades("the Kiwoom stream reached its reconnect limit");
+    give_up_parts("the Kiwoom stream reached its reconnect limit");
   }
 
 private:
@@ -619,21 +909,49 @@ private:
     return std::static_pointer_cast<NoticeSession>(shared_from_this());
   }
 
-  // Connects once nothing is open, the notices or the trades are live, and a token other than the refused one is
-  // held.
+  // The KST date of an instant.
+  static Date seoul_date(std::chrono::system_clock::time_point at) {
+    const auto local = at.time_since_epoch() + std::chrono::hours(9);
+    return date_from_epoch_days(
+      std::chrono::floor<std::chrono::duration<std::int64_t, std::ratio<86400>>>(local).count()
+    );
+  }
+
+  // Connects once nothing is open, the notices, the trades or the books are live, and a token other than the refused one is held.
   void connect_if_waiting() {
+    const bool live =
+      !inbox_.given_up() || (trades_ != nullptr && trades_->live()) || (books_ != nullptr && books_->live());
     if (
-      waiting_ && !ended_ && (!inbox_.given_up() || (trades_ != nullptr && trades_->live())) && !token_.empty() &&
-      token_ != refused_ && !connected_ && !connecting_ && !closing_
+      waiting_ && !ended_ && live && !token_.empty() && token_ != refused_ && !connected_ && !connecting_ && !closing_
     ) {
       waiting_ = false;
       connect();
     }
   }
 
-  // Sends the REG of 0B, once 00 is acknowledged, and retires the connection if no reply comes in time.
+  // Sends the REG of 0D, once 00 is acknowledged, or else the next part.
+  // A reply not in time gives the books up for the run and ends registration on this connection, which stays up.
+  void register_books() {
+    if (books_ == nullptr || !books_->subscribes()) {
+      register_trades();
+      return;
+    }
+    send(books_->request());
+    pending_ = Pending::BOOKS;
+    book_deadline_.expires_after(books_->deadline_);
+    book_deadline_.async_wait([self = shared_this(), conn = conn_](beast::error_code error) {
+      if (!error && conn == self->conn_ && self->pending_ == Pending::BOOKS) {
+        self->pending_ = Pending::NONE;
+        self->stray_reply_ = true;
+        self->no_more_reg_ = true;
+        self->books_->give_up("Kiwoom did not answer the book registration (REG of 0D)");
+      }
+    });
+  }
+
+  // Sends the REG of 0B, once 00 (and 0D, if registered) is answered, and retires the connection if no reply comes in time.
   void register_trades() {
-    if (trades_ == nullptr || !trades_->subscribes()) {
+    if (no_more_reg_ || trades_ == nullptr || !trades_->subscribes()) {
       return;
     }
     send(trades_->request());
@@ -646,28 +964,39 @@ private:
     });
   }
 
-  // A connection ended: nothing is in flight, and every lane lost its chain.
-  void drop_trades() {
+  // A connection ended: nothing is in flight, every trade lane lost its chain, and the books wait for the next acknowledgement.
+  void drop_parts() {
     pending_ = Pending::NONE;
     trade_deadline_.cancel();
+    book_deadline_.cancel();
+    stray_reply_ = false;
+    no_more_reg_ = false;
     if (trades_ != nullptr) {
       trades_->lost();
     }
-  }
-
-  void give_up_trades(const char* reason) {
-    if (trades_ != nullptr) {
-      trades_->give_up(reason);
+    if (books_ != nullptr) {
+      books_->disconnected();
     }
   }
 
-  // The reply awaited: LOGIN's, the REG of 00's, the REG of 0B's, or none.
-  enum class Pending { NONE, LOGIN, NOTICES, TRADES };
+  void give_up_parts(const char* reason) {
+    if (trades_ != nullptr) {
+      trades_->give_up(reason);
+    }
+    if (books_ != nullptr) {
+      books_->give_up(reason);
+    }
+  }
+
+  // The reply awaited: LOGIN's, the REG of 00's, 0D's or 0B's, or none.
+  enum class Pending { NONE, LOGIN, NOTICES, BOOKS, TRADES };
 
   OrderNoticeInbox& inbox_;
   network::StreamThread& thread_;
   TradeTape* trades_;
+  BookTape* books_;
   net::steady_timer trade_deadline_;
+  net::steady_timer book_deadline_;
   Pending pending_{Pending::NONE};
   // The latest token, the one the last LOGIN carried, and the one LOGIN refused.
   std::string token_;
@@ -676,6 +1005,9 @@ private:
   bool waiting_{true};
   bool subscribed_{false};
   bool ended_{false};
+  // After a 0D timeout on this connection: one late REG reply is ignored, and no other REG is sent.
+  bool stray_reply_{false};
+  bool no_more_reg_{false};
 };
 
 } // namespace stream_detail
@@ -719,19 +1051,26 @@ public:
       if (tape_ != nullptr) {
         tape_->give_up("the Kiwoom stream has no client");
       }
+      if (book_tape_ != nullptr) {
+        book_tape_->give_up("the Kiwoom stream has no client");
+      }
       return;
     }
-    host_.start(*client_, inbox_, tape_ != nullptr ? tape_->flow() : nullptr, [this] {
+    FlowBuckets* trades = tape_ != nullptr ? tape_->flow() : nullptr;
+    BookSlots* books = book_tape_ != nullptr ? book_tape_->books() : nullptr;
+    host_.start(*client_, inbox_, trades, books, [this] {
       const auto& config = client_->config();
       session_ = std::make_shared<stream_detail::NoticeSession>(
-        host_.context(), tls_, config.ws_host(), config.ws_port(), inbox_, host_, tape_
+        host_.context(), tls_, config.ws_host(), config.ws_port(), inbox_, host_, tape_, book_tape_
       );
     });
   }
 
   /** @brief Hands the client's token to the stream when it has changed; on the loop's thread, between REST calls. */
   void prepare() {
-    if (!session_ || !host_.running() || (inbox_.given_up() && (tape_ == nullptr || !tape_->live()))) {
+    const bool live =
+      !inbox_.given_up() || (tape_ != nullptr && tape_->live()) || (book_tape_ != nullptr && book_tape_->live());
+    if (!session_ || !host_.running() || !live) {
       return;
     }
     auto token = client_->token().access_token_;
@@ -765,6 +1104,8 @@ protected:
   std::shared_ptr<KiwoomBlockingClient> client_;
   /** @brief The trades the session registers after the notices; null for an order stream. */
   stream_detail::TradeTape* tape_{nullptr};
+  /** @brief The books the session registers after the notices; null without books. */
+  stream_detail::BookTape* book_tape_{nullptr};
 
 private:
   ssl::context& tls_;
@@ -783,9 +1124,9 @@ private:
  * The lanes are qualified `BrokerTraits<KiwoomBlockingClient>::trade_merges`. Rows reach `flow()` only while
  * `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is set; until then the trades are registered and
  * acknowledged and every minute is left without flow. See `order_stream_t` and `is_trade_stream` for the contract.
- * It is not a `KiwoomOrderStream` to its users (the inheritance is private), so it is never destroyed as one.
+ * It is not a `KiwoomOrderStream` to its users (the inheritance is protected), so it is never destroyed as one.
  */
-class KiwoomTradeStream : private KiwoomOrderStream {
+class KiwoomTradeStream : protected KiwoomOrderStream {
 public:
   using KiwoomOrderStream::inbox;
   using KiwoomOrderStream::prepare;
@@ -846,6 +1187,105 @@ public:
 private:
   FlowBuckets flow_;
   stream_detail::TradeTape trades_;
+};
+
+/**
+ * @brief Kiwoom's order stream with books (`BrokerTraits<KiwoomBlockingClient>::DepthStream`): after the `00` registration, `0D` 주식호가잔량 for each lane's item on the client's market tape on the same connection, each full row a whole book in `books()` (see `stream_detail::BookTape` for the rows and `stream_detail::NoticeSession` for the registrations).
+ *
+ * The client's `KiwoomConfig::market_tape_` chooses the item and the venue served: `005930` and `KRX`, `005930_NX` and `NXT`, or `005930_AL` and `COMBINED`.
+ * Each book's `instrument_` is the lane's instrument with that venue, whatever venue the lane names.
+ * It also carries trades as `KiwoomTradeStream` does, after the books, but while `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is false `set_trades` gives them up and `0B` is never registered.
+ * See `order_stream_t`, `is_depth_stream` and `is_trade_stream` for the contract.
+ * It is not a `KiwoomTradeStream` to its users (the inheritance is private).
+ */
+class KiwoomDepthStream : private KiwoomTradeStream {
+public:
+  using KiwoomTradeStream::flow;
+  using KiwoomTradeStream::inbox;
+  using KiwoomTradeStream::max_symbols;
+  using KiwoomTradeStream::prepare;
+  using KiwoomTradeStream::settle;
+  using KiwoomTradeStream::start;
+  using KiwoomTradeStream::stop;
+
+  /**
+   * @brief Constructs a stream that does nothing until `start()`.
+   * @param tls The TLS context; borrowed, must outlive the stream and must not change after `start()`.
+   * @param client The trading client; its token is read by `prepare()` only.
+   * @param account The account (Kiwoom's key is the account).
+   */
+  KiwoomDepthStream(ssl::context& tls, std::shared_ptr<KiwoomBlockingClient> client, const KiwoomAccount& account)
+  : KiwoomTradeStream(tls, std::move(client), account) {
+    book_tape_ = &rows_;
+  }
+
+  /** @brief Stops the stream before the books are destroyed. */
+  ~KiwoomDepthStream() {
+    stop();
+  }
+
+  /**
+   * @brief Takes the trade lanes as `KiwoomTradeStream::set_trades` does; call once, before `start()`.
+   *
+   * While `BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled` is false the trades give up instead and are never registered.
+   *
+   * @param universe The instruments.
+   */
+  void set_trades(const std::vector<InstrumentId>& universe) {
+    KiwoomTradeStream::set_trades(universe);
+    if constexpr (!BrokerTraits<KiwoomBlockingClient>::trade_flow_enabled) {
+      tape_->give_up("Kiwoom's trade flow is not enabled");
+    }
+  }
+
+  /**
+   * @brief Returns whether a lane can carry Kiwoom books: a domestic code (`Country::KR`, six or seven characters), as Kiwoom's market-data reads accept.
+   * @param instrument The instrument.
+   * @return `true` if `set_books` takes it.
+   */
+  static bool accepts(const InstrumentId& instrument) {
+    return instrument.country_ == Country::KR && broker_detail::valid_symbol(instrument.symbol_) &&
+      (instrument.symbol_.size() == 6 || instrument.symbol_.size() == 7);
+  }
+
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`); call once, before `start()`.
+   *
+   * The books give up instead, and are never registered, with no client, no symbols, more than `max_symbols`, or a lane `accepts` refuses.
+   *
+   * @param universe The instruments.
+   */
+  void set_books(const std::vector<InstrumentId>& universe) {
+    const char* refusal = nullptr;
+    if (!client_) {
+      refusal = "the Kiwoom depth stream has no client";
+    } else if (universe.empty()) {
+      refusal = "the Kiwoom depth stream has no symbols";
+    } else if (universe.size() > max_symbols) {
+      refusal = "more symbols than Kiwoom streams on one session (200)";
+    } else if (!std::all_of(universe.begin(), universe.end(), &KiwoomDepthStream::accepts)) {
+      refusal = "a symbol is not a Kiwoom domestic code, the only kind the depth stream carries";
+    }
+    const std::vector<InstrumentId> none;
+    const auto& lanes = refusal != nullptr ? none : universe;
+    books_.set_lanes(lanes.size());
+    rows_.assign(lanes, books_, client_ ? client_->config().market_tape_ : MarketTape::CONSOLIDATED);
+    if (refusal != nullptr) {
+      rows_.give_up(refusal);
+    }
+  }
+
+  /**
+   * @brief Returns the books.
+   * @return The books.
+   */
+  BookSlots& books() noexcept {
+    return books_;
+  }
+
+private:
+  BookSlots books_;
+  stream_detail::BookTape rows_;
 };
 
 } // namespace kiwoom

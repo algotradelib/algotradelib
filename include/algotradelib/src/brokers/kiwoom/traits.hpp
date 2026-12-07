@@ -29,6 +29,7 @@ namespace kiwoom {
 
 class KiwoomOrderStream;
 class KiwoomTradeStream;
+class KiwoomDepthStream;
 
 /**
  * @brief The Kiwoom broker tag: order references are typed by it, so a Kiwoom reference works with
@@ -875,6 +876,9 @@ struct BrokerTraits<kiwoom::KiwoomBlockingClient>
 
   /** @brief The order stream with `0B` 주식체결 trades of the plain (KRX) codes beside it (`kiwoom/stream.hpp`). */
   using TradeStream = kiwoom::KiwoomTradeStream;
+
+  /** @brief The order stream with `0D` 주식호가잔량 books of the client's market tape beside it (`kiwoom/stream.hpp`). */
+  using DepthStream = kiwoom::KiwoomDepthStream;
 
   /**
    * @brief How `0B` rows that may merge trades are qualified, for the plain-code KRX tape in the regular session:
