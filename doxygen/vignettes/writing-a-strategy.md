@@ -235,7 +235,8 @@ A strategy that decides on bars reads `ctx.depth` and needs no `on_depth`: its b
 Live, a source with a depth stream sets it as an intraday bar is delivered, from the last book published to the stream's store strictly before `period_end_`; it needs no depth poll and no `on_depth`.
 Both instants are this machine's clock and `period_end_` the bar's stamped end, so a book in the last instants may fall on either side; a replay has only the book's `received_at_`, and at that edge it can take a book the live run did not.
 It is empty on a daily or longer bar, on warm-up bars, before the lane's subscription is acknowledged and after a connection loss until the next acknowledgement and book, after a dropped frame until the next book, for a book the feed marked `indicative_`, for a book with no level on either side, for a book published before the session opened on the bar's date, and for a book whose `DepthSnapshot::valid_until_` is at or before `period_end_`.
-The adapter sets `valid_until_` where it knows the exchange's schedule, so an auction's opening empties the top without a timer; a merged book the feed does not mark (Toss's) can still supply a crossed top in an auction.
+The adapter sets `valid_until_` where it knows the exchange's schedule, so an auction's opening empties the top without a timer.
+Toss's merged books are marked and expired by KRX's scheduled windows alone: in an auction period outside them, a crossed top can still appear.
 A one-sided book leaves the other side's price and quantity empty.
 
 **A strategy that reads the top says so**: `static constexpr bool reads_top_of_book = true;` (`strategy::reads_top_of_book_v`, inherited by a derived strategy).

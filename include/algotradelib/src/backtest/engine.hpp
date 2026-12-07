@@ -965,7 +965,8 @@ struct ReplayConfig {
    *
    * Set it to the smallest period end among the first traded date's bars, not to a bar's timestamp: an
    * open-stamped daily bar ends at the next one's timestamp. A quote before it is refused; a book before it is a
-   * seed, which serves only as the top of that instrument's traded bars (`Backtester::feed(const DepthEvent&)`).
+   * seed, which serves only as the top of that instrument's traded bars (`Backtester::feed(const DepthEvent&)`), and
+   * is refused under a `BookFillModel`.
    */
   std::optional<std::chrono::system_clock::time_point> trade_from_;
   /**
@@ -1509,9 +1510,9 @@ public:
    * and is refused after it; a quote at its instant may come on either side. With `on_bars`, a buffered period that
    * ends at or before the book is delivered first, so its slice does not see the book.
    *
-   * A book before `ReplayConfig::trade_from_` is a seed: staged for that instrument's traded bars only
-   * (`strategy::BarEvent::top_of_book_`) until a book for it is fed; it starts nothing, is not counted in `books_`,
-   * and never reaches `on_start`, `on_depth`, `ctx.depth` or the clock.
+   * Under the bar model, a book before `ReplayConfig::trade_from_` is a seed: staged for that instrument's traded bars
+   * only (`strategy::BarEvent::top_of_book_`) until a book for it is fed; it starts nothing, is not counted in
+   * `books_`, and never reaches `on_start`, `on_depth`, `ctx.depth` or the clock. A `BookFillModel` replay refuses it.
    *
    * @param event The book, and the instrument subscribed, whose country and symbol must be the book's (the venue may
    *   differ).

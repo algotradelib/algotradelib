@@ -245,7 +245,7 @@ assumption, which the replay cannot check.
 
 `Backtester::feed` also takes a `strategy::DepthEvent`: a recorded book and the instrument subscribed, whose country and symbol must be the book's (the venue may differ, since a streamed book carries the venue that served it).
 The book replaces the last one `ctx.depth` returns; a strategy declaring `on_depth` is then called at the book's `received_at_`, and one without it only has the book stored.
-A book is refused when it is earlier than a bar period end, a quote, a record or a book already fed; one before `ReplayConfig::trade_from_` is a seed (below).
+A book is refused when it is earlier than a bar period end, a quote, a record or a book already fed; one before `ReplayConfig::trade_from_` is a seed (below), and refused under a `BookFillModel`.
 Once a book is accepted, a bar ending at or before it and a record known at or before it are refused, and so is a quote earlier than it.
 So a bar or a record at a book's instant must come before the book, and a quote at its instant may come on either side; every refusal happens before anything changes.
 Records, then bars, then books and quotes at one instant is the order to feed in; of it, the engine enforces only the ties books add.

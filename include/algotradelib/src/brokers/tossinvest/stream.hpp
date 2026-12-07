@@ -225,7 +225,7 @@ private:
     const auto value = boost::json::parse(frame, error);
     const auto* object = error ? nullptr : value.if_object();
     const auto* type = object != nullptr ? object->if_contains("type") : nullptr;
-    if (type == nullptr || !type->is_string()) {
+    if (type == nullptr || !type->is_string() || type->get_string().empty()) {
       // Unreadable, it may have been any lane's newest book.
       dropped();
       return;
@@ -294,7 +294,9 @@ private:
     }
     std::optional<DepthSnapshot> book;
     const auto* data = frame.if_contains("data");
-    if (data != nullptr && data->is_object()) {
+    // A `timestamp` other than a date-time string, `null` or absent leaves the book without its cutoff: not put.
+    const auto* stamp = data != nullptr && data->is_object() ? data->get_object().if_contains("timestamp") : nullptr;
+    if (data != nullptr && data->is_object() && (stamp == nullptr || stamp->is_null() || stamp->is_string())) {
       try {
         // Toss's Korean books merge KRX and NXT (`TossClient::instrument_venue`).
         book = read_book(data->get_object(), InstrumentId{Country::KR, Venue::COMBINED, std::string(code)});
