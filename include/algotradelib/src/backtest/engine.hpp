@@ -2133,9 +2133,9 @@ private:
   void settle_queued_against(const strategy::BarEvent& event, InstrumentSlot& slot) {
     if constexpr (fills_books) {
       // Bars fill nothing under a book model: they assign sessions and expire, and an order with no book waits.
+      // The bar's publication after its mark and clock reports what this changed.
       static_cast<void>(slot);
       assign_and_expire(event.period_end_, false);
-      publish_order_updates();
     } else {
       settle_on_bar(event, slot);
     }
@@ -3018,7 +3018,7 @@ private:
 
   // At a traded event at `at`: gives every order that has arrived and has no session its session, the first date from
   // its arrival answered as trading (one answered by nothing withdraws it), and withdraws every order whose session has
-  // ended. With `move_clock`, the clock moves to the event before the first change.
+  // ended. With `move_clock`, the clock then moves to the event, after every change.
   void assign_and_expire(std::chrono::system_clock::time_point at, bool move_clock) {
     auto& executor = runner_.executor();
     if (executor.queued().empty()) {
@@ -3051,13 +3051,12 @@ private:
         day = session.opens_at(day) + std::chrono::hours(24);
       }
     }
+    bool changed = false;
     for (const auto& [ref, date] : assigned) {
-      if (move_clock) {
-        move_clock_once();
-      }
       if (executor.find(ref) == nullptr) {
         continue;
       }
+      changed = true;
       if (date) {
         executor.assign_session(ref, *date);
       } else {
@@ -3073,12 +3072,14 @@ private:
       }
     }
     for (const auto& [ref, day_order] : expired) {
-      if (move_clock) {
-        move_clock_once();
-      }
+      changed = true;
       if (executor.withdraw(ref) && day_order) {
         ++result_.expired_day_orders_;
       }
+    }
+    // Then the clock, so `on_phase` sees the event's sessions and expiries applied.
+    if (move_clock && changed) {
+      move_clock_once();
     }
   }
 
@@ -3435,6 +3436,7 @@ private:
     }
     if (legs.empty()) {
       if (ahead_after) {
+        move_clock_once();
         levels[ahead_after->first].ahead_ = ahead_after->second;
       }
       return;
