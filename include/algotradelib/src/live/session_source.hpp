@@ -240,8 +240,10 @@ struct NotDeduced {
  * and an empty `KisAccount` (which refuses every account request and order before any I/O).
  *
  * With an order stream (`Stream`, see `order_stream_t`), the first poll starts it and every poll first calls its
- * `prepare()`; `runner::PollingLoop` then reads working orders and holdings soon after a notice. A stream's failure
- * is the stream's (it gives up, and polling goes on as without it), never a poll's. A stream that also carries trades
+ * `prepare()`; where the stream carries order notices (`is_notice_stream`), `runner::PollingLoop` then reads working
+ * orders and holdings soon after a notice. A stream without notices (books only) feeds its books, and the loop reads
+ * the account on its schedule, as without a stream. A stream's failure is the stream's (it gives up, and polling goes
+ * on as without it), never a poll's. A stream that also carries trades
  * (`is_trade_stream`) is given the universe before it starts, so lane `i` is `universe[i]`, and runs while its notices
  * or its trades are live; each instrument's newest one-minute bar then takes its flow (`strategy::BarEvent::flow_`)
  * from `FlowBuckets::flow`, asked once as that instrument's bars arrive, before the next instrument is read. A stream
@@ -293,6 +295,13 @@ public:
     "SessionSource's first session is the trading session (holdings, orders), and this one's client is a "
     "market-data source (DataOnlyTraits): pass a broker's session first and the data source as the "
     "market-data session, SessionSource<Trading, Journal, MarketData>"
+  );
+
+  // A stream that opts out of notices is in the slot for its trades or books; with neither it would do nothing.
+  static_assert(
+    !is_order_stream<Stream> || is_notice_stream<Stream> || is_trade_stream<Stream> || is_depth_stream<Stream>,
+    "a stream that specializes stream_order_notices as false carries trades or books (set_trades and flow(), or "
+    "set_books and books())"
   );
 
   /**
@@ -372,32 +381,36 @@ public:
     market_data_(&market_data),
     universe_(std::move(universe)) {}
 
-  /** @brief `true` with an order stream: `runner::PollingLoop` then reads the account soon after its notices. */
-  static constexpr bool streams_order_notices = is_order_stream<Stream>;
+  /**
+   * @brief `true` with a stream that carries order notices (`is_notice_stream`): `runner::PollingLoop` then reads the
+   *   account soon after its notices.
+   */
+  static constexpr bool streams_order_notices = is_notice_stream<Stream>;
 
   /**
-   * @brief Takes the stream's pending notice (with an order stream only).
+   * @brief Takes the stream's pending notice (with a stream that carries notices only).
    * @return Whether one was pending.
    */
-  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  template <typename S = Stream, std::enable_if_t<is_notice_stream<S>, int> = 0>
   bool take_order_notices() {
     return this->stream_->inbox().take();
   }
 
   /**
-   * @brief Returns whether the stream gave up for the run (with an order stream only).
+   * @brief Returns whether the stream's notices gave up for the run (with a stream that carries notices only).
    * @return `true` once it did.
    */
-  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  template <typename S = Stream, std::enable_if_t<is_notice_stream<S>, int> = 0>
   bool order_stream_given_up() const {
     return this->stream_->inbox().given_up();
   }
 
   /**
-   * @brief Returns how long after a notice the broker's REST reads show it (`Stream::settle`; with a stream only).
+   * @brief Returns how long after a notice the broker's REST reads show it (`Stream::settle`; with a stream that
+   *   carries notices only).
    * @return The delay.
    */
-  template <typename S = Stream, std::enable_if_t<is_order_stream<S>, int> = 0>
+  template <typename S = Stream, std::enable_if_t<is_notice_stream<S>, int> = 0>
   std::chrono::nanoseconds order_notice_settle() const {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(S::settle);
   }
@@ -702,18 +715,26 @@ private:
       }
       this->stream_->prepare();
     } catch (const std::exception& error) {
-      this->stream_->inbox().gave_up(error.what());
+      if constexpr (is_notice_stream<S>) {
+        this->stream_->inbox().gave_up(error.what());
+      }
       give_up_parts();
     } catch (...) {
-      this->stream_->inbox().gave_up("the order stream failed");
+      if constexpr (is_notice_stream<S>) {
+        this->stream_->inbox().gave_up("the order stream failed");
+      }
       give_up_parts();
     }
   }
 
-  // Whether the stream's notices, and its trades and books where it carries them, gave up.
+  // Whether the stream's notices, and its trades and books where it carries them, gave up; a stream without notices
+  // is gone once every part it carries gave up.
   template <typename S = Stream>
   bool stream_gone() const {
-    bool gone = this->stream_->inbox().given_up();
+    bool gone = true;
+    if constexpr (is_notice_stream<S>) {
+      gone = this->stream_->inbox().given_up();
+    }
     if constexpr (is_trade_stream<S>) {
       gone = gone && this->stream_->flow().given_up();
     }

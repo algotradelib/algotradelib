@@ -143,9 +143,11 @@ struct Of<Session, std::void_t<typename Session::Traits::OrderStream>> {
  *   `NoStream`.
  *
  * A stream type `S` is constructed as `S(ssl::context&, std::shared_ptr<Client>, const Account&)` and provides
- * `start()` (refusing a client without a rate-limit budget), `stop()` (also from its destructor), `inbox()`,
- * `prepare()` (on the loop's thread, between REST calls; it reads what the stream needs from the client and never
- * waits), and `static constexpr settle`, the broker's REST lag after a notice (at least 1 s).
+ * `start()` (refusing a client without a rate-limit budget), `stop()` (also from its destructor) and `prepare()` (on
+ * the loop's thread, between REST calls; it reads what the stream needs from the client and never waits). A stream
+ * with order notices also provides `inbox()` and `static constexpr settle`, the broker's REST lag after a notice (at
+ * least 1 s). A stream without them (books only) specializes `stream_order_notices` as `std::false_type` and provides
+ * `set_books()`, `books()` and `max_symbols` instead (`is_depth_stream`).
  *
  * @tparam Session The trading session.
  */
@@ -153,11 +155,33 @@ template <typename Session>
 using order_stream_t = typename order_stream_detail::Of<Session>::type;
 
 /**
- * @brief `true` for a stream type, `false` for `NoStream`.
+ * @brief `true` for any stream type in a source's stream slot, `false` for `NoStream`; whether it carries order
+ *   notices is `is_notice_stream`.
  * @tparam Stream The type.
  */
 template <typename Stream>
 constexpr bool is_order_stream = !std::is_same_v<Stream, NoStream>;
+
+/**
+ * @brief Whether a stream type carries order notices (`inbox()` and `settle`): `true` unless specialized.
+ *
+ * A stream without notices (one that carries only books) specializes it for its exact type as `std::false_type`,
+ * beside its declaration, so every reader sees it; a type derived from it is a notice stream again. A wrapper of
+ * such a stream forwards it with a partial specialization, `struct stream_order_notices<Wrapper<S>> :
+ * stream_order_notices<S> {}`.
+ *
+ * @tparam Stream The type.
+ */
+template <typename Stream>
+struct stream_order_notices : std::true_type {};
+
+/**
+ * @brief `true` for a stream type that carries order notices: a stream (`is_order_stream`) whose
+ *   `stream_order_notices` is not specialized as `false`. A live source over it reads the account soon after a notice.
+ * @tparam Stream The type.
+ */
+template <typename Stream>
+constexpr bool is_notice_stream = is_order_stream<Stream> && stream_order_notices<Stream>::value;
 
 namespace order_stream_detail {
 
@@ -176,7 +200,7 @@ struct CarriesTrades<
 } // namespace order_stream_detail
 
 /**
- * @brief `true` for an order stream that also carries trades: it provides `FlowBuckets& flow()` and
+ * @brief `true` for a stream that carries trades, and order notices where `is_notice_stream`: it provides `FlowBuckets& flow()` and
  *   `set_trades(const std::vector<InstrumentId>&)`, called once before `start()`, whose order numbers the lanes.
  * @tparam Stream The type.
  */
@@ -198,7 +222,7 @@ struct TradesOf<Session, std::void_t<typename Session::Traits::TradeStream>> {
 } // namespace order_stream_detail
 
 /**
- * @brief The stream type of a session's broker that carries trades as well as order notices:
+ * @brief The stream type of a session's broker that carries trades, and order notices where `is_notice_stream`:
  *   `Session::Traits::TradeStream` where both exist, else `NoStream`.
  * @tparam Session The trading session.
  */
@@ -222,7 +246,7 @@ struct CarriesBooks<
 } // namespace order_stream_detail
 
 /**
- * @brief `true` for an order stream that also carries books: it provides `BookSlots& books()` and
+ * @brief `true` for a stream that carries books, and order notices where `is_notice_stream`: it provides `BookSlots& books()` and
  *   `set_books(const std::vector<InstrumentId>&)`, called once before `start()`, whose order numbers the lanes.
  * @tparam Stream The type.
  */
@@ -244,7 +268,7 @@ struct BooksOf<Session, std::void_t<typename Session::Traits::DepthStream>> {
 } // namespace order_stream_detail
 
 /**
- * @brief The stream type of a session's broker that carries books as well as order notices:
+ * @brief The stream type of a session's broker that carries books, and order notices where `is_notice_stream`:
  *   `Session::Traits::DepthStream` where both exist, else `NoStream`.
  * @tparam Session The trading session.
  */
