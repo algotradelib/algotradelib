@@ -1533,13 +1533,8 @@ public:
     if (!trade.continuous_) {
       drop_book(key);
     } else if (key.book_) {
-      const auto date = clock_.session().local_date(at);
-      const auto phase = clock_.session().phase(at, resolved_answer(date, false));
-      // The calendar's answer is kept only when a resting order of ours could be filled by the trade.
-      const auto& resting = trade.side_ == TradeSide::SELL ? key.buys_ : key.sells_;
-      if (trade.side_ != TradeSide::UNKNOWN && has_orders(resting)) {
-        resolved_answer(date, true);
-      }
+      // Not kept here: an order the trade can fill rests in today's session, whose answer its assignment kept.
+      const auto phase = clock_.session().phase(at, resolved_answer(clock_.session().local_date(at), false));
       if (phase == strategy::MarketPhase::OPEN) {
         match_trade(key, trade);
       }
@@ -3097,13 +3092,8 @@ private:
     const auto changes = runner_.executor().changes();
     assign_and_expire(at, true);
     const auto& book = event.book_;
-    const auto date = clock_.session().local_date(at);
-    const auto phase = clock_.session().phase(at, resolved_answer(date, false));
-    // The calendar's answer is kept only when it decides whether a qualified book matches an order of ours on the key.
-    const bool qualified = continuous && (!book.bids_.empty() || !book.asks_.empty()) && !book.indicative_;
-    if (qualified && has_queued_in(event.instrument_)) {
-      resolved_answer(date, true);
-    }
+    // Not kept here: an order the book can match or rest belongs to today's session, whose answer its assignment kept.
+    const auto phase = clock_.session().phase(at, resolved_answer(clock_.session().local_date(at), false));
     if (!book_detail::book_matchable(book, continuous, phase)) {
       ++result_.unmatchable_books_;
       drop_book(key);
@@ -3133,28 +3123,6 @@ private:
       publish_order_updates();
     }
     latched_ = false;
-  }
-
-  // Whether any order of ours is queued on `instrument`.
-  bool has_queued_in(const InstrumentId& instrument) {
-    bool any = false;
-    runner_.executor().for_each_queued_in(instrument, [&any](const QueuedOrder<Tag>&) {
-      any = true;
-    });
-    return any;
-  }
-
-  // Whether any of a side's levels holds an order of ours.
-  bool has_orders(const std::vector<LevelQueue>& levels) const {
-    const auto& executor = runner_.executor();
-    for (const auto& level : levels) {
-      for (const auto& ref : level.orders_) {
-        if (executor.find(ref) != nullptr) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   // A gap on a key: nothing matches and no trade spends until a fresh matchable book; what its takers took is cleared
