@@ -105,6 +105,71 @@ inline StreamFrame classify_stream_frame(std::string_view frame) {
 namespace stream_detail {
 
 /**
+ * @brief Reads a field's digits as a number, after leading spaces and, with `signed_text`, one sign (`+` or `-`).
+ * @param values The row's values.
+ * @param key The field.
+ * @param signed_text Whether one leading sign is allowed.
+ * @param sign Where the sign read is written (unchanged without one); null to discard it.
+ * @return The number, or nothing for a field absent, not a string, empty, malformed or out of range.
+ */
+inline std::optional<std::int64_t> read_integer(
+  const boost::json::object& values, const char* key, bool signed_text = false, char* sign = nullptr
+) noexcept {
+  const auto* field = values.if_contains(key);
+  if (field == nullptr || !field->is_string()) {
+    return std::nullopt;
+  }
+  std::string_view text = field->get_string();
+  while (!text.empty() && text.front() == ' ') {
+    text.remove_prefix(1);
+  }
+  if (signed_text && !text.empty() && (text.front() == '+' || text.front() == '-')) {
+    if (sign != nullptr) {
+      *sign = text.front();
+    }
+    text.remove_prefix(1);
+  }
+  std::int64_t value = 0;
+  const auto read = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (text.empty() || text.front() == '-' || read.ec != std::errc() || read.ptr != text.data() + text.size()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+/**
+ * @brief Returns a field's text.
+ * @param values The row's values.
+ * @param key The field.
+ * @return The text, or empty for a field absent or not a string.
+ */
+inline std::string_view text(const boost::json::object& values, const char* key) noexcept {
+  const auto* field = values.if_contains(key);
+  return field != nullptr && field->is_string() ? std::string_view(field->get_string()) : std::string_view();
+}
+
+/**
+ * @brief Returns whether a clock time is `HHmmss` with each field in range; anything else is refused, never
+ *   normalized.
+ * @param clock The text.
+ * @return `true` for a valid clock time.
+ */
+inline bool clock_in_range(std::string_view clock) noexcept {
+  if (clock.size() != 6) {
+    return false;
+  }
+  for (const char digit : clock) {
+    if (digit < '0' || digit > '9') {
+      return false;
+    }
+  }
+  const auto field = [&clock](std::size_t at) {
+    return (clock[at] - '0') * 10 + (clock[at + 1] - '0');
+  };
+  return field(0) < 24 && field(2) < 60 && field(4) < 60;
+}
+
+/**
  * @brief The trades a Kiwoom stream carries: `0B` 주식체결 rows of each lane's plain (KRX) code, read into a
  *   `FlowBuckets` on the stream's thread.
  *
@@ -307,68 +372,22 @@ private:
     std::int64_t sells_{0};
   };
 
-  // The field's digits as a number, after leading spaces and, with `signed_text`, one sign (`+` or `-`, returned in
-  // `sign`); nothing for anything else.
-  static std::optional<std::int64_t> number(
-    const boost::json::object& values, const char* key, bool signed_text = false, char* sign = nullptr
-  ) {
-    const auto* field = values.if_contains(key);
-    if (field == nullptr || !field->is_string()) {
-      return std::nullopt;
-    }
-    std::string_view text = field->get_string();
-    while (!text.empty() && text.front() == ' ') {
-      text.remove_prefix(1);
-    }
-    if (signed_text && !text.empty() && (text.front() == '+' || text.front() == '-')) {
-      *sign = text.front();
-      text.remove_prefix(1);
-    }
-    std::int64_t value = 0;
-    const auto read = std::from_chars(text.data(), text.data() + text.size(), value);
-    if (text.empty() || text.front() == '-' || read.ec != std::errc() || read.ptr != text.data() + text.size()) {
-      return std::nullopt;
-    }
-    return value;
-  }
-
-  static std::string_view text(const boost::json::object& values, const char* key) {
-    const auto* field = values.if_contains(key);
-    return field != nullptr && field->is_string() ? std::string_view(field->get_string()) : std::string_view();
-  }
-
-  // `HHmmss` with each field in range; anything else is not normalized but refused.
-  static bool clock_in_range(std::string_view clock) {
-    if (clock.size() != 6) {
-      return false;
-    }
-    for (const char digit : clock) {
-      if (digit < '0' || digit > '9') {
-        return false;
-      }
-    }
-    const auto field = [&clock](std::size_t at) {
-      return (clock[at] - '0') * 10 + (clock[at + 1] - '0');
-    };
-    return field(0) < 24 && field(2) < 60 && field(4) < 60;
-  }
-
   Read read(std::size_t lane, const boost::json::object& values, const Date& day, TradeRow& trade) {
     char sign = ' ';
     if (!clock_in_range(text(values, "20"))) {
       return Read::UNREADABLE;
     }
     const auto stamp = detail::seoul_timestamp(day, text(values, "20"));
-    const auto volume = number(values, "15", true, &sign);
-    const auto cumulative = number(values, "13");
-    const auto buys = number(values, "1031");
-    const auto sells = number(values, "1030");
+    const auto volume = read_integer(values, "15", true, &sign);
+    const auto cumulative = read_integer(values, "13");
+    const auto buys = read_integer(values, "1031");
+    const auto sells = read_integer(values, "1030");
     if (!stamp || !volume || !cumulative || !buys || !sells || text(values, "9081") != "KRX" || *cumulative < *volume) {
       return Read::UNREADABLE;
     }
     // One trade only when the buy and sell trade counts moved by at most one in total, neither backwards.
-    const auto buy_count = number(values, "1072");
-    const auto sell_count = number(values, "1071");
+    const auto buy_count = read_integer(values, "1072");
+    const auto sell_count = read_integer(values, "1071");
     const auto start = *cumulative - *volume;
     Last& last = last_[lane];
     bool several = true;
