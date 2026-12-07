@@ -1885,6 +1885,8 @@ private:
     Decimal64 quantity_;
     Decimal64 price_;
     FillKind kind_{FillKind::TAKER};
+    // Whether the order stays working after the batch: a `DAY` limit's resting remainder.
+    bool works_{false};
   };
 
   // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
@@ -3310,7 +3312,7 @@ private:
     std::vector<PlannedLeg> planned;
     planned.reserve(legs->size());
     for (const auto& leg : *legs) {
-      planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER});
+      planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER, rests});
     }
     // The resting remainder's reference, copied now: after the commit it is only moved into the reserved slot.
     std::optional<OrderRef<Tag>> resting;
@@ -3391,8 +3393,13 @@ private:
           if (!rest) {
             return false;
           }
-          legs.push_back(PlannedLeg{ref, take, *entry->order_.price_, at_price ? FillKind::QUEUE : FillKind::THROUGH});
-          completes.push_back(!decimal_less(take, *remaining));
+          const bool completes_order = !decimal_less(take, *remaining);
+          legs.push_back(
+            PlannedLeg{
+              ref, take, *entry->order_.price_, at_price ? FillKind::QUEUE : FillKind::THROUGH, !completes_order
+            }
+          );
+          completes.push_back(completes_order);
           budget = *rest;
         }
       }
@@ -3530,14 +3537,16 @@ private:
       partial.push_back(decimal_less(*so_far, entry->order_.quantity_));
       executions.push_back(std::move(execution));
     }
-    // An order still working after the batch must have a remainder its row can state.
+    // An order still working after the batch must have a remainder its row can state; one withdrawn needs none.
     for (std::size_t at_leg = 0; at_leg < filled.size(); ++at_leg) {
-      bool last = true;
+      bool stays = legs[at_leg].works_;
       for (auto later = at_leg + 1; later < filled.size(); ++later) {
-        last = last && !(*filled[later].first == *filled[at_leg].first);
+        stays = stays && !(*filled[later].first == *filled[at_leg].first);
       }
       const auto& quantity = executor.find(*filled[at_leg].first)->order_.quantity_;
-      if (last && decimal_less(filled[at_leg].second, quantity) && !decimal_subtract(quantity, filled[at_leg].second)) {
+      if (
+        stays && decimal_less(filled[at_leg].second, quantity) && !decimal_subtract(quantity, filled[at_leg].second)
+      ) {
         halt(not_representable("an order's remaining quantity does not fit an exact decimal"));
         return;
       }
