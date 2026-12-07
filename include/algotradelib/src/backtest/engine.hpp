@@ -3524,6 +3524,18 @@ private:
       partial.push_back(decimal_less(*so_far, entry->order_.quantity_));
       executions.push_back(std::move(execution));
     }
+    // An order still working after the batch must have a remainder its row can state.
+    for (std::size_t at_leg = 0; at_leg < filled.size(); ++at_leg) {
+      bool last = true;
+      for (auto later = at_leg + 1; later < filled.size(); ++later) {
+        last = last && !(*filled[later].first == *filled[at_leg].first);
+      }
+      const auto& quantity = executor.find(*filled[at_leg].first)->order_.quantity_;
+      if (last && decimal_less(filled[at_leg].second, quantity) && !decimal_subtract(quantity, filled[at_leg].second)) {
+        halt(not_representable("an order's remaining quantity does not fit an exact decimal"));
+        return;
+      }
+    }
     result_.executions_.reserve(result_.executions_.size() + executions.size());
     auto& slot = slot_for(instrument);
     const bool approximate =
