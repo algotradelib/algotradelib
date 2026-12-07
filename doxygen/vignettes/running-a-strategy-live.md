@@ -724,6 +724,8 @@ Set `PollSchedule::depth_` to the tick: each depth poll reads the books the stre
 Universe-order delivery can move the callback clock backward between instruments; compare a book's age against a current observation when freshness matters.
 An exception from `on_depth` during that poll ends the source, because an order the handler submitted may be unsettled: every later poll of it throws `std::logic_error`, so restart with a fresh runner and source.
 Kiwoom's `depth_stream_t` registers `0D` on its notices' session for each instrument on the client's market tape, and its books carry that tape's venue whatever the subscribed instrument names.
+KIS's `depth_stream_t` subscribes `H0STASP0` on its order-notice connection, KIS's one stream connection per app key, for at most `max_symbols` distinct symbols, and every lane gets KRX's book with `venue_` `KRX`, whatever venue it names.
+Books KIS marks as expected and books stamped or received inside KRX's call windows are `indicative_`; the demo host closes the connection on the hour, so the books are stale until the reconnect resubscribes them.
 
 ## Poll failures are not send failures
 
