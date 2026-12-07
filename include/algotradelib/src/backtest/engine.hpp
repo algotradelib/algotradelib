@@ -3692,12 +3692,5 @@ private:
   std::conditional_t<fills_books, BookState, NoBookState> book_;
 };
 
-/**
- * @brief Deduces a replay that fills against recorded books from a `BookFillModel` argument; any other fill model
- *   argument converts to `NextBarFillModel`, as before.
- */
-template <typename Strategy>
-Backtester(Strategy, ReplayConfig, BookFillModel) -> Backtester<Strategy, strategy::NoCaps, BookFillModel>;
-
 } // namespace backtest
 } // namespace algotradelib

@@ -6333,6 +6333,13 @@ struct StartsWithTemplate {
 
 struct DerivedCosts : backtest::NextBarFillModel {};
 
+struct ConvertsToAnyModel {
+  template <class Model>
+  operator Model() const {
+    return Model{};
+  }
+};
+
 template <typename Replay, typename = void>
 struct TakesBracedDepth : std::false_type {};
 
@@ -6370,12 +6377,11 @@ static_assert(
 static_assert(
   std::is_same_v<
     decltype(backtest::Backtester{
-      std::declval<StartsWithTemplate>(), std::declval<backtest::ReplayConfig>(),
-      std::declval<backtest::BookFillModel>()
+      std::declval<StartsWithTemplate>(), std::declval<backtest::ReplayConfig>(), std::declval<ConvertsToAnyModel>()
     }),
-    BookReplay<StartsWithTemplate>
+    backtest::Backtester<StartsWithTemplate>
   >,
-  "a BookFillModel deduces a book replay"
+  "deduction gives a bar replay; a book replay names BookFillModel"
 );
 
 } // namespace
