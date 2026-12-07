@@ -403,7 +403,12 @@ public:
           }
         }
       } catch (...) {
-        // A copy that could not be made is a book not put; the notices' thread goes on.
+        // A copy that could not be made is a book not put: none of the symbol's lanes keeps the book it replaces, even
+        // one already given the new book; the notices' thread goes on.
+        try {
+          drop(code);
+        } catch (...) {
+        }
       }
     });
     if (!taken) {
