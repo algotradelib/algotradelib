@@ -542,27 +542,43 @@ public:
   }
 
   /**
-   * @brief Puts the full `0D` rows of a frame on their lanes; never throws.
-   * @param frame The parsed frame, or null for a frame that did not parse (ignored).
-   * @param received_at When the frame arrived, on this machine's clock.
+   * @brief Puts the full `0D` rows of a frame on their lanes, at `received_at`; never throws.
+   *
+   * Once this connection's registration is acknowledged, a frame or row that may have carried any lane (one that did
+   * not parse, a frame without a `trnm`, a `REAL` frame without its `data` array, a row without a `type` or `item`)
+   * empties every lane, and a `0D` row of a lane's item that does not read empties that item's lanes, until each
+   * lane's next book.
+   *
+   * @param frame The parsed frame, or null for a frame that did not parse.
+   * @param received_at When the frame arrived, on this machine's clock; the books are put and emptied at it.
    */
   void take(const boost::json::value* frame, std::chrono::system_clock::time_point received_at) {
-    const auto* object = frame != nullptr && books_ != nullptr && taking_ ? frame->if_object() : nullptr;
+    if (books_ == nullptr || !taking_) {
+      return;
+    }
+    const auto* object = frame != nullptr ? frame->if_object() : nullptr;
     const auto* trnm = object != nullptr ? object->if_contains("trnm") : nullptr;
-    if (trnm == nullptr || !trnm->is_string() || trnm->get_string() != "REAL") {
+    if (trnm == nullptr || !trnm->is_string()) {
+      drop_all(received_at);
+      return;
+    }
+    if (trnm->get_string() != "REAL") {
       return;
     }
     const auto* data = object->if_contains("data");
     if (data == nullptr || !data->is_array()) {
+      drop_all(received_at);
       return;
     }
     for (const auto& entry : data->get_array()) {
       const auto* row = entry.if_object();
       const auto* type = row != nullptr ? row->if_contains("type") : nullptr;
       const auto* item = row != nullptr ? row->if_contains("item") : nullptr;
-      if (
-        type == nullptr || !type->is_string() || type->get_string() != "0D" || item == nullptr || !item->is_string()
-      ) {
+      if (type == nullptr || !type->is_string() || item == nullptr || !item->is_string()) {
+        drop_all(received_at);
+        continue;
+      }
+      if (type->get_string() != "0D") {
         continue;
       }
       const std::string_view code = item->get_string();
@@ -575,21 +591,23 @@ public:
       }
       const auto* values = row->if_contains("values");
       if (values == nullptr || !values->is_object()) {
+        drop_item(first, code, received_at);
         continue;
       }
       // An exception would end the stream's thread and the order notices with it: it drops the row instead.
       try {
         DepthSnapshot book;
         if (!read(values->get_object(), received_at, book)) {
+          drop_item(first, code, received_at);
           continue;
         }
         for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
           DepthSnapshot copy = book;
           copy.instrument_ = lane->instrument_;
-          books_->put(lane->lane_, std::move(copy));
+          books_->put(lane->lane_, std::move(copy), received_at);
         }
       } catch (...) {
-        continue;
+        drop_item(first, code, received_at);
       }
     }
   }
@@ -638,6 +656,26 @@ private:
     return true;
   }
 
+  // Empties every lane until its next book.
+  void drop_all(std::chrono::system_clock::time_point at) noexcept {
+    try {
+      books_->dropped(at);
+    } catch (...) {
+    }
+  }
+
+  // Empties the lanes of the item `first` starts, until each one's next book.
+  void drop_item(
+    std::vector<Lane>::const_iterator first, std::string_view code, std::chrono::system_clock::time_point at
+  ) noexcept {
+    try {
+      for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
+        books_->dropped(lane->lane_, at);
+      }
+    } catch (...) {
+    }
+  }
+
   static bool blank(std::string_view text) noexcept {
     return text.find_first_not_of(' ') == std::string_view::npos;
   }
@@ -681,6 +719,8 @@ private:
     }
     book.indicative_ = (auction_price && *auction_price != 0) || krx::in_auction_window(received_at) ||
       krx::in_auction_window(*book.exchange_time_);
+    // A book stamped before a call window and delivered late serves no bar past the window's opening.
+    book.valid_until_ = krx::next_auction_start(std::min(*book.exchange_time_, received_at));
     order_depth(book);
     return true;
   }
@@ -964,7 +1004,8 @@ private:
     });
   }
 
-  // A connection ended: nothing is in flight, every trade lane lost its chain, and the books wait for the next acknowledgement.
+  // A connection ended: nothing is in flight, every trade lane lost its chain, and every book lane has no top until
+  // the next acknowledgement and its next book.
   void drop_parts() {
     pending_ = Pending::NONE;
     trade_deadline_.cancel();
@@ -976,6 +1017,9 @@ private:
     }
     if (books_ != nullptr) {
       books_->disconnected();
+      if (books_->books() != nullptr) {
+        books_->books()->lost();
+      }
     }
   }
 
