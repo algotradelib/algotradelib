@@ -305,6 +305,100 @@ inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval)
   return error;
 }
 
+namespace detail {
+
+/**
+ * @brief Splits an instant into the KST calendar date and the `HHMMSS` KIS asks for.
+ * @param value The instant.
+ * @param date Set to its date in Seoul.
+ * @param time Set to its time of day in Seoul, `HHMMSS`.
+ */
+inline void korea_calendar(std::chrono::system_clock::time_point value, Date& date, std::string& time) {
+  const auto seoul = value + std::chrono::hours(9);
+  const std::time_t raw =
+    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(seoul));
+  std::tm parts{};
+#ifdef _WIN32
+  gmtime_s(&parts, &raw);
+#else
+  gmtime_r(&raw, &parts);
+#endif
+  date.year_ = parts.tm_year + 1900;
+  date.month_ = static_cast<unsigned>(parts.tm_mon + 1);
+  date.day_ = static_cast<unsigned>(parts.tm_mday);
+  char buffer[7];
+  std::snprintf(buffer, sizeof(buffer), "%02d%02d%02d", parts.tm_hour, parts.tm_min, parts.tm_sec);
+  time.assign(buffer, 6);
+}
+
+/**
+ * @brief Combines KIS's `YYYYMMDD` date and `HHMMSS` time, which KIS's domestic endpoints give in Korea Standard Time.
+ * @param date The date.
+ * @param time The time of day.
+ * @return The instant, or nothing when either is not a valid date or time.
+ */
+inline std::optional<std::chrono::system_clock::time_point> korea_timestamp(
+  std::string_view date, std::string_view time
+) {
+  if (date.size() != 8 || time.size() != 6) {
+    return std::nullopt;
+  }
+  std::string iso;
+  iso.reserve(25);
+  iso.append(date.substr(0, 4))
+    .append("-")
+    .append(date.substr(4, 2))
+    .append("-")
+    .append(date.substr(6, 2))
+    .append("T")
+    .append(time.substr(0, 2))
+    .append(":")
+    .append(time.substr(2, 2))
+    .append(":")
+    .append(time.substr(4, 2))
+    .append("+09:00");
+  return parse_iso8601_timestamp(iso);
+}
+
+/**
+ * @brief Returns whether a symbol has one of KIS's domestic product-number forms: six letters and digits, or seven
+ *   for an ETN (KIS documents `PDNO` both ways).
+ * @param symbol The symbol.
+ * @return `true` for six or seven ASCII letters and digits.
+ */
+inline bool valid_domestic_symbol(std::string_view symbol) {
+  if (symbol.size() != 6 && symbol.size() != 7) {
+    return false;
+  }
+  for (const char ch : symbol) {
+    const bool valid = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    if (!valid) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * @brief Reads one KIS book level from its price and quantity text.
+ * @param price The price.
+ * @param quantity The quantity resting at it.
+ * @return The level, or nothing when either is empty or the price is zero (no level rests there).
+ * @throws std::invalid_argument or std::out_of_range when a non-empty field is not a decimal.
+ */
+inline std::optional<DepthLevel> depth_level(std::string_view price, std::string_view quantity) {
+  if (price.empty() || quantity.empty()) {
+    return std::nullopt;
+  }
+  const auto value = Decimal64::parse(price);
+  if (value.coefficient() == 0) {
+    return std::nullopt;
+  }
+  return DepthLevel{value, Decimal64::parse(quantity)};
+}
+
+} // namespace detail
+
 class KisBlockingClient;
 
 /**
@@ -944,7 +1038,7 @@ private:
     auto operation = std::make_shared<BarOperation>(std::move(query), std::move(completion));
     operation->minutes_ = operation->query_.interval_ == BarInterval::ONE_MINUTE;
     const auto bound = operation->query_.before_ ? *operation->query_.before_ : std::chrono::system_clock::now();
-    korea_calendar(bound, operation->date_, operation->time_);
+    detail::korea_calendar(bound, operation->date_, operation->time_);
 
     ensure_token(TokenHandler([self = shared_from_this(), operation](std::optional<BrokerError> token_error) mutable {
       if (token_error) {
@@ -965,7 +1059,7 @@ private:
       error.message_ = "KIS bars currently cover Korean equities only";
       return error;
     }
-    if (!valid_domestic_symbol(query.instrument_.symbol_)) {
+    if (!detail::valid_domestic_symbol(query.instrument_.symbol_)) {
       error.broker_code_ = "invalid_instrument";
       error.message_ = "KIS bar symbol must contain six letters or digits, or seven for an ETN";
       return error;
@@ -1033,25 +1127,6 @@ private:
         break;
     }
     return 1;
-  }
-
-  // Splits an instant into the KST calendar date and `HHMMSS` KIS asks for.
-  static void korea_calendar(std::chrono::system_clock::time_point value, Date& date, std::string& time) {
-    const auto seoul = value + std::chrono::hours(9);
-    const std::time_t raw =
-      std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(seoul));
-    std::tm parts{};
-#ifdef _WIN32
-    gmtime_s(&parts, &raw);
-#else
-    gmtime_r(&raw, &parts);
-#endif
-    date.year_ = parts.tm_year + 1900;
-    date.month_ = static_cast<unsigned>(parts.tm_mon + 1);
-    date.day_ = static_cast<unsigned>(parts.tm_mday);
-    char buffer[7];
-    std::snprintf(buffer, sizeof(buffer), "%02d%02d%02d", parts.tm_hour, parts.tm_min, parts.tm_sec);
-    time.assign(buffer, 6);
   }
 
   // Returns the calendar day before `date`, without a calendar of trading days.
@@ -1147,7 +1222,7 @@ private:
   static bool today_in_korea(const Date& date) {
     Date today{};
     std::string ignored;
-    korea_calendar(std::chrono::system_clock::now(), today, ignored);
+    detail::korea_calendar(std::chrono::system_clock::now(), today, ignored);
     return today == date;
   }
 
@@ -1179,7 +1254,7 @@ private:
     const auto& oldest = operation->descending_.back();
     Date date{};
     std::string time;
-    korea_calendar(oldest.timestamp_ - std::chrono::seconds(1), date, time);
+    detail::korea_calendar(oldest.timestamp_ - std::chrono::seconds(1), date, time);
     if (operation->minutes_ && !(date == operation->date_)) {
       finish_bars(operation);
       return;
@@ -1264,7 +1339,7 @@ private:
     Bar bar;
     const auto date = broker_detail::json_string(row, "stck_bsop_date");
     const auto time = minutes ? broker_detail::json_string(row, "stck_cntg_hour") : "000000";
-    const auto timestamp = korea_timestamp(date, time);
+    const auto timestamp = detail::korea_timestamp(date, time);
     if (!timestamp) {
       throw std::runtime_error("invalid bar timestamp");
     }
@@ -1322,7 +1397,7 @@ private:
   // the market division every quotation endpoint takes, so it does not go through
   // the shared market-data helper.
   void start_instrument(InstrumentId instrument, InstrumentHandler completion) {
-    if (instrument.country_ != Country::KR || !valid_domestic_symbol(instrument.symbol_)) {
+    if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
       error.reached_broker_ = false;
@@ -1719,7 +1794,7 @@ private:
     InstrumentId instrument, std::string path, std::string transaction, Handler completion, Parse parse
   ) {
     using ResultType = decltype(parse(InstrumentId{}, Result<network::HttpResponse>(BrokerError{})));
-    if (instrument.country_ != Country::KR || !valid_domestic_symbol(instrument.symbol_)) {
+    if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
       error.reached_broker_ = false;
@@ -1858,7 +1933,7 @@ private:
       }
       Date today{};
       std::string ignored;
-      korea_calendar(std::chrono::system_clock::now(), today, ignored);
+      detail::korea_calendar(std::chrono::system_clock::now(), today, ignored);
       const auto date = compact_date(today);
 
       std::vector<TradePrint> prints;
@@ -1877,7 +1952,7 @@ private:
         print.price_ = Decimal64::parse(broker_detail::json_string(row, "stck_prpr"));
         print.quantity_ = Decimal64::parse(broker_detail::json_string(row, "cntg_vol"));
         print.currency_ = Currency::krw();
-        print.exchange_time_ = korea_timestamp(date, time);
+        print.exchange_time_ = detail::korea_timestamp(date, time);
         if (!print.exchange_time_) {
           throw std::runtime_error("invalid execution time");
         }
@@ -1898,7 +1973,7 @@ private:
 
   // Validates the instrument and requests its book.
   void start_depth(InstrumentId instrument, DepthHandler completion) {
-    if (instrument.country_ != Country::KR || !valid_domestic_symbol(instrument.symbol_)) {
+    if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
       error.reached_broker_ = false;
@@ -1984,8 +2059,8 @@ private:
         const std::string time(hour->as_string());
         Date today{};
         std::string ignored;
-        korea_calendar(std::chrono::system_clock::now(), today, ignored);
-        book.exchange_time_ = korea_timestamp(compact_date(today), time);
+        detail::korea_calendar(std::chrono::system_clock::now(), today, ignored);
+        book.exchange_time_ = detail::korea_timestamp(compact_date(today), time);
       }
       book.received_at_ = std::chrono::system_clock::now();
       return Result<DepthSnapshot>(std::move(book));
@@ -2012,16 +2087,9 @@ private:
     if (!price || !price->is_string() || !quantity || !quantity->is_string()) {
       return;
     }
-    const std::string price_text(price->as_string());
-    const std::string quantity_text(quantity->as_string());
-    if (price_text.empty() || quantity_text.empty()) {
-      return;
+    if (const auto read = detail::depth_level(price->as_string(), quantity->as_string())) {
+      levels.push_back(*read);
     }
-    const auto value = Decimal64::parse(price_text);
-    if (value.coefficient() == 0) {
-      return;
-    }
-    levels.push_back(DepthLevel{value, Decimal64::parse(quantity_text)});
   }
 
   void start_quote(InstrumentId instrument, QuoteHandler completion) {
@@ -2870,24 +2938,6 @@ private:
     return std::nullopt;
   }
 
-  // Returns whether a symbol has one of KIS's domestic product-number forms.
-  //
-  // KIS documents `PDNO` as a six-character stock code, or seven characters for
-  // an ETN. Both lengths are accepted so an ETN order is not rejected locally
-  // for a length the broker itself documents.
-  static bool valid_domestic_symbol(std::string_view symbol) {
-    if (symbol.size() != 6 && symbol.size() != 7) {
-      return false;
-    }
-    for (const char ch : symbol) {
-      const bool valid = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
-      if (!valid) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   // Returns whether an order reference can address a KIS order for amendment.
   //
   // The order number is always required and always ten digits. The branch
@@ -2934,7 +2984,7 @@ private:
         "route the order to a particular exchange instead of naming one on the instrument";
       return error;
     }
-    if (!valid_domestic_symbol(order.instrument_.symbol_)) {
+    if (!detail::valid_domestic_symbol(order.instrument_.symbol_)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
       error.reached_broker_ = false;
@@ -3825,7 +3875,7 @@ private:
     order.trigger_price_ = reported_trigger(row);
     order.currency_ = Currency::krw();
     order.ordered_at_ =
-      korea_timestamp(broker_detail::json_string(row, "ord_dt"), broker_detail::json_string(row, "ord_tmd"));
+      detail::korea_timestamp(broker_detail::json_string(row, "ord_dt"), broker_detail::json_string(row, "ord_tmd"));
 
     const auto filled = Decimal64::parse(broker_detail::json_string(row, "tot_ccld_qty"));
     const auto remaining = Decimal64::parse(broker_detail::json_string(row, "rmn_qty"));
@@ -4132,34 +4182,6 @@ private:
     char buffer[9];
     std::snprintf(buffer, sizeof(buffer), "%04d%02u%02u", date.year_, date.month_, date.day_);
     return std::string(buffer);
-  }
-
-  // Combines KIS's `YYYYMMDD` order date and `HHMMSS` order time.
-  //
-  // KIS's domestic trading endpoints report Korea Standard Time, so the fixed
-  // `+09:00` offset is documented broker behaviour rather than an assumption
-  // about the caller's locale.
-  static std::optional<std::chrono::system_clock::time_point> korea_timestamp(
-    std::string_view date, std::string_view time
-  ) {
-    if (date.size() != 8 || time.size() != 6) {
-      return std::nullopt;
-    }
-    std::string iso;
-    iso.reserve(25);
-    iso.append(date.substr(0, 4))
-      .append("-")
-      .append(date.substr(4, 2))
-      .append("-")
-      .append(date.substr(6, 2))
-      .append("T")
-      .append(time.substr(0, 2))
-      .append(":")
-      .append(time.substr(2, 2))
-      .append(":")
-      .append(time.substr(4, 2))
-      .append("+09:00");
-    return parse_iso8601_timestamp(iso);
   }
 
   // Dispatches an order acknowledgement through its associated executor.
@@ -4597,7 +4619,7 @@ private:
       return date;
     }
     std::string ignored;
-    KisClient::korea_calendar(value, date, ignored);
+    detail::korea_calendar(value, date, ignored);
     return date;
   }
 
