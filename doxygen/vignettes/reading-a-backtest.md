@@ -255,6 +255,45 @@ An order placed from `on_depth` follows the quote's rule above: dated at `receiv
 A limit may still rest; live, the same order reaches the broker at once.
 `ReplayResult::books_` and `ReportCaveats::books_` count the books fed.
 
+## Fills against recorded books
+
+With a third template argument, `Backtester<Strategy, Caps, BookFillModel>`, the replay fills against recorded books and trades instead of bars.
+Bars still price the instrument and mark the ledger, but fill nothing; `NextBarFillModel` and every bar replay are unchanged.
+
+```cpp
+const backtest::BookFillModel fills(backtest::NextBarFillModel(commission), std::chrono::milliseconds(20), Venue::KRX);
+backtest::Backtester<MyStrategy, strategy::NoCaps, backtest::BookFillModel> replay(MyStrategy{}, config, fills);
+replay.feed(backtest::RecordedBook{event, true});
+replay.feed(trade); // a backtest::RecordedTrade
+replay.finish();
+const auto report = backtest::summarize(replay.result(), replay.fills());
+```
+
+The latency has no default: an order arrives that long after its decision, and its first matchable book is the first one for its key received strictly after that, never the book it was decided on.
+The cost model charges commission, institution fee and sale tax per execution; slippage and a market-price rule are refused, since the book sets the price.
+
+The input is one tape per key, qualified by whoever imports it.
+`RecordedBook` and `RecordedTrade` carry the importer's `continuous_`: only a book or trade marked continuous fills anything, and the library holds no exchange windows.
+At every break the importer knows of (a disconnect, a detected drop, an auction window's opening) it writes a book with no levels, or one not marked continuous; that is a gap, and nothing fills on the key until a fresh matchable book.
+A book is matchable when it is marked continuous, has a level, is not indicative, and the phase at it is `OPEN`.
+Take trades from one lane of one tape: a merged lane can repeat a venue's trades (Kiwoom's merged lane repeats NXT's), so a tape built from two lanes counts trades twice.
+Every traded event must come at or after the latest one fed, with the tie rules of the section above; a trade adds the same ties as a book.
+
+What happens to an order:
+
+- **Session.** Each date's trading status is the first `trading_day` given with an event on it, else the calendar (`ReplayConfig::calendar_`); once the calendar's answer decides an order, it is kept, and a later event contradicting a kept answer is refused.
+  An order belongs to the first date from its arrival answered as trading; a date nobody answered withdraws it, and an order whose session ended without a book is withdrawn at the next event.
+- **Takers.** A market order, or a limit at or through the opposite best, walks the levels shown at each level's price, up to its limit, one execution per level; fill-or-kill fills nothing unless the whole quantity is there.
+  Two takers share each level's size until a new book, which is taken as the truth.
+- **Resting limits.** A `DAY` limit that is not marketable joins one queue per price, behind the size the book shows there (none inside the spread, unknown beyond the deepest level); a new book only caps that size.
+  A trade is spent once: a seller-initiated trade fills only buys, a buyer-initiated one only sells, first those strictly through its price, then the size ahead, then ours, at their limits; a trade with no side fills nothing.
+- **Commit.** Every batch of executions is costed and booked on copies of the ledgers first; a refusal halts the replay with nothing booked and no notification, and `on_fill` runs only after the batch is in.
+- **Route.** The model's route is given to every order naming no venue; an order naming another venue, and any stop-limit, is refused at placement. A venue route refuses another venue's book or a merged one; an unrouted run may use a merged book, and a smart route any named tape, both counted in `approximate_tape_fills_`.
+- **Curve.** A pending period's point is recorded before a book or trade fills; a run with no point yet gets an opening point at the first fill, and a fill after the last point gives a terminal point, with no return, so closing equity includes it.
+
+The report counts `taker_fills_`, `queue_fills_`, `through_fills_`, `partial_fills_`, `unmatchable_books_`, `orders_without_book_` and `approximate_tape_fills_`, and states `book_latency_` and `book_route_`.
+What it cannot see: cancels are instant, which is optimistic for a strategy that cancels often; a new book resets what the replay took even where it still shows that size; a feed with no aggressor sides gives no resting fills; and an interval the importer marks continuous is replayed as continuous.
+
 ## What it does not model at all
 
 `ReportCaveats::volume_ignored` is always true, and present so you are told rather than left to assume:
