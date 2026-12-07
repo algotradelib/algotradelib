@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./book_fill.hpp"
 #include "./clock.hpp"
 #include "./fill.hpp"
 #include "./ledger.hpp"
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -89,6 +91,15 @@ struct QueuedOrder {
    *   first bar it could trade against); `Backtester` withdraws it when that session ends.
    */
   std::optional<Date> session_;
+  /** @brief How much of the order has filled; under the bar model always zero, since it fills whole or not at all. */
+  Decimal64 filled_{Decimal64::parse("0")};
+  /**
+   * @brief Under a `BookFillModel`, when the order arrives: its decision plus the model's latency, or, for an order
+   *   placed before trading started, the first traded event plus the latency. Empty under the bar model.
+   */
+  std::optional<std::chrono::system_clock::time_point> arrives_at_;
+  /** @brief Under a `BookFillModel`, whether the order has met a matchable book (walked, joined or withdrawn there). */
+  bool met_book_{false};
 };
 
 /**
@@ -133,7 +144,8 @@ public:
     bar_(other.bar_),
     changes_(other.changes_ + 1),
     deciding_at_(other.deciding_at_),
-    decision_is_exact_(other.decision_is_exact_) {
+    decision_is_exact_(other.decision_is_exact_),
+    book_route_(other.book_route_) {
     other.forget_queue();
   }
 
@@ -154,6 +166,7 @@ public:
       changes_ = (changes_ > other.changes_ ? changes_ : other.changes_) + 1;
       deciding_at_ = other.deciding_at_;
       decision_is_exact_ = other.decision_is_exact_;
+      book_route_ = other.book_route_;
       other.forget_queue();
     }
     return *this;
@@ -182,12 +195,19 @@ public:
    *
    * @param order The order.
    * @return `ACCEPTED`, or `REFUSED_LOCALLY` for an order the replay cannot price from bars (see
-   *   `can_model`); a refused order is reported as a `BINDING_REFUSED` rejection
+   *   `can_model`), or, under book rules (`set_book_rules`), a stop-limit order or one naming a venue other than the
+   *   route; a refused order is reported as a `BINDING_REFUSED` rejection
    *   (`ReplayResult::rejected_`, the pass's `Report::rejected_`), as a live binding's refusal is; the
    *   strategy is not told.
    */
   runner::SendOutcome place(const strategy::PlannedOrder& order) {
     if (!can_model(order)) {
+      return runner::SendOutcome::REFUSED_LOCALLY;
+    }
+    if (
+      book_route_ &&
+      (order.type_ == OrderType::STOP_LIMIT || (order.venue_ != Venue::UNSPECIFIED && order.venue_ != *book_route_))
+    ) {
       return runner::SendOutcome::REFUSED_LOCALLY;
     }
     // Room in the instrument's list first, so that once the order is stored nothing below can fail.
@@ -197,6 +217,7 @@ public:
     }
     Slot slot;
     slot.entry_.order_ = order;
+    slot.entry_.order_.venue_ = requested_route(order.venue_);
     slot.serial_ = issued_ + 1;
     slot.entry_.ref_.primary_ = std::to_string(slot.serial_);
     slot.entry_.accepted_on_ = bar_;
@@ -506,6 +527,92 @@ public:
   }
 
   /**
+   * @brief Records an execution of part of a queued order, adding to its `QueuedOrder::filled_`; counted in
+   *   `changes()`, since its working row changes.
+   * @param ref The order.
+   * @param quantity The quantity executed.
+   * @return `true` if the order was queued and the sum fits.
+   */
+  bool record_fill(const OrderRef<BrokerTag>& ref, const Decimal64& quantity) {
+    const auto at = live_slot_of(ref);
+    if (!at) {
+      return false;
+    }
+    auto& entry = slots_[*at].entry_;
+    const auto filled = decimal_add(entry.filled_, quantity);
+    if (!filled) {
+      return false;
+    }
+    entry.filled_ = *filled;
+    ++changes_;
+    return true;
+  }
+
+  /**
+   * @brief Records that a queued order met a matchable book; see `QueuedOrder::met_book_`.
+   * @param ref The order.
+   */
+  void meet_book(const OrderRef<BrokerTag>& ref) noexcept {
+    if (const auto at = live_slot_of(ref)) {
+      slots_[*at].entry_.met_book_ = true;
+    }
+  }
+
+  /**
+   * @brief Sets the arrival of the orders accepted since the last call that carry a decision instant: that instant
+   *   plus `latency`; see `QueuedOrder::arrives_at_`.
+   * @param latency The order latency.
+   */
+  void stamp_arrivals(std::chrono::system_clock::duration latency) noexcept {
+    for (auto slot = slots_.rbegin(); slot != slots_.rend() && !slot->arrival_seen_; ++slot) {
+      if (slot->entry_.decided_at_) {
+        slot->entry_.arrives_at_ = *slot->entry_.decided_at_ + latency;
+        slot->arrival_seen_ = true;
+      }
+    }
+  }
+
+  /**
+   * @brief Sets the arrival of every queued order with neither an arrival nor a decision instant (placed before trading
+   *   started) to `at`.
+   * @param at The first traded event plus the latency.
+   */
+  void anchor_arrivals(std::chrono::system_clock::time_point at) noexcept {
+    for (auto& slot : slots_) {
+      if (!slot.entry_.arrives_at_ && !slot.entry_.decided_at_) {
+        slot.entry_.arrives_at_ = at;
+        slot.arrival_seen_ = true;
+      }
+    }
+  }
+
+  /**
+   * @brief Applies a book fill model's placement rules: an order naming no venue is given `route`, and a stop-limit
+   *   order or one naming another venue is refused.
+   * @param route The run's route (`BookFillModel::route`).
+   */
+  void set_book_rules(Venue route) noexcept {
+    book_route_ = route;
+  }
+
+  /**
+   * @brief Returns the venue an order asking for `venue` is placed at.
+   * @param venue The venue the order names.
+   * @return Under book rules, the route for an order naming none; otherwise `venue`.
+   */
+  Venue requested_route(Venue venue) const noexcept {
+    return book_route_ && venue == Venue::UNSPECIFIED ? *book_route_ : venue;
+  }
+
+  /**
+   * @brief Returns how many orders the executor accepted.
+   * @return The count since construction, filled and withdrawn ones included.
+   */
+  std::uint64_t issued() const noexcept {
+    return issued_;
+  }
+
+  /**
    * @brief Starts the next bar; orders accepted from now on cannot fill against it.
    */
   void open_bar() noexcept {
@@ -521,7 +628,8 @@ public:
   }
 
   /**
-   * @brief Returns how many times the queue gained or lost an order (`place`, `cancel`, `withdraw`).
+   * @brief Returns how many times the queue gained or lost an order (`place`, `cancel`, `withdraw`), or an order
+   *   filled in part (`record_fill`).
    *
    * Releasing a stop and dating an order's session change neither its working row nor the count.
    *
@@ -565,6 +673,8 @@ private:
     bool live_{true};
     // Whether `stamp_decision_prices` has seen it.
     bool priced_{false};
+    // Whether `stamp_arrivals` or `anchor_arrivals` has set its arrival.
+    bool arrival_seen_{false};
   };
 
   // Where the order with `serial` is in `slots_`. Serials rise in placement order, which compaction keeps.
@@ -628,6 +738,8 @@ private:
   std::uint64_t changes_{0};
   std::optional<std::chrono::system_clock::time_point> deciding_at_;
   bool decision_is_exact_{true};
+  // The run's route under book rules; empty under the bar model.
+  std::optional<Venue> book_route_;
 };
 
 /**
@@ -764,6 +876,30 @@ struct ReplayResult {
   std::size_t history_bars_{0};
   /** @brief The books fed; see `ReportCaveats::books_` for what book-driven orders mean in a replay. */
   std::size_t books_{0};
+  /** @brief Under a `BookFillModel`, its order latency; empty under the bar model. */
+  std::optional<std::chrono::system_clock::duration> book_latency_;
+  /** @brief Under a `BookFillModel`, its route; empty under the bar model. */
+  std::optional<Venue> book_route_;
+  /** @brief Executions of orders taking from a book's levels. */
+  std::size_t taker_fills_{0};
+  /** @brief Executions of resting orders by a trade at their price, after the size ahead of them. */
+  std::size_t queue_fills_{0};
+  /** @brief Executions of resting orders by a trade strictly through their price. */
+  std::size_t through_fills_{0};
+  /** @brief Executions that left part of their order unfilled. */
+  std::size_t partial_fills_{0};
+  /**
+   * @brief Books not matchable when fed (not marked continuous, indicative, empty, or outside `OPEN`), counted at the
+   *   feed only; each is a gap for its key.
+   */
+  std::size_t unmatchable_books_{0};
+  /**
+   * @brief Under a `BookFillModel`, orders that ended or were left at `finish` without ever meeting a matchable book;
+   *   it says nothing of a gap while an order was working.
+   */
+  std::size_t orders_without_book_{0};
+  /** @brief Executions against a merged tape, or under a smart route, which approximate where the order could trade. */
+  std::size_t approximate_tape_fills_{0};
 };
 
 /** @brief A replay's settings, besides the strategy and the bars. */
@@ -838,11 +974,23 @@ struct ReplayConfig {
  * writes only to its own objects. What they share (bars, records, instruments, price rules) must not change
  * meanwhile, and code of yours they call (a market-price rule, the strategy's own) must be safe on two threads.
  *
+ * With `Fills = BookFillModel` the replay fills against recorded books and trades instead
+ * (`feed(const RecordedBook&, std::optional<bool>)`, `feed(const RecordedTrade&, std::optional<bool>)`), and bars fill
+ * nothing; see the vignette "Reading a backtest".
+ *
  * @tparam Strategy The strategy type.
  * @tparam CapsType The broker capabilities the strategy sees as `Ctx::caps`.
+ * @tparam Fills The fill model: `NextBarFillModel` (bars) or `BookFillModel` (recorded books and trades).
  */
-template <typename Strategy, typename CapsType = strategy::NoCaps>
+template <typename Strategy, typename CapsType = strategy::NoCaps, typename Fills = NextBarFillModel>
 class Backtester {
+  static_assert(
+    std::is_same_v<Fills, NextBarFillModel> || is_book_fill_model_v<Fills>,
+    "a Backtester fills with NextBarFillModel or BookFillModel"
+  );
+  // Whether the replay fills against recorded books and trades.
+  static constexpr bool fills_books = is_book_fill_model_v<Fills>;
+
 public:
   /** @brief The order-reference tag. */
   using Tag = BacktestTag;
@@ -855,9 +1003,9 @@ public:
    * @brief Constructs a replay.
    * @param strategy The strategy.
    * @param config The settings.
-   * @param fills The fill model (commission, slippage, limit pricing, sale tax).
+   * @param fills The fill model (commission, slippage, limit pricing, sale tax; or a `BookFillModel`).
    */
-  Backtester(Strategy strategy = {}, ReplayConfig config = {}, NextBarFillModel fills = NextBarFillModel{})
+  Backtester(Strategy strategy = {}, ReplayConfig config = {}, Fills fills = Fills{})
   : config_(std::move(config)),
     fills_(std::move(fills)),
     ledger_(config_.cash_, config_.currency_, ExecutionHistory::NONE),
@@ -872,7 +1020,13 @@ public:
     runner::runner_detail::ReplayAccess::rows_listed(runner_);
     // So a report can compare an execution's currency with the curve's.
     result_.currency_ = config_.currency_;
-    result_.market_price_rule_ = fills_.market_price_rule();
+    if constexpr (fills_books) {
+      runner_.executor().set_book_rules(fills_.route());
+      result_.book_latency_ = fills_.latency();
+      result_.book_route_ = fills_.route();
+    } else {
+      result_.market_price_rule_ = fills_.market_price_rule();
+    }
   }
 
   /**
@@ -898,7 +1052,7 @@ public:
    * @brief Returns the fill model, for `summarize`.
    * @return The fill model.
    */
-  const NextBarFillModel& fills() const noexcept {
+  const Fills& fills() const noexcept {
     return fills_;
   }
 
@@ -969,15 +1123,19 @@ public:
       pending_.clear();
       return;
     }
+    throw_if_latched();
     // A bar ending at or before a book already fed would be decided on with that book in view. Refused before
     // anything changes.
-    if (latest_book_at_ && !(*latest_book_at_ < event.period_end_)) {
+    if (const auto book_at = latest_book_or_trade(); book_at && !(*book_at < event.period_end_)) {
       throw std::invalid_argument(
         "a bar ending at or before a book already fed: feed books and bars in time order, the bars of an instant "
         "before its books"
       );
     }
     const bool history = is_history(event.period_end_);
+    if (!history) {
+      check_traded(event.period_end_, trading_day);
+    }
     if constexpr (Runner::takes_records) {
       // A bar that ended before a record already fed would be decided on with that record in view: data from
       // after the bar. Refused before anything changes, rather than replayed with a look-ahead.
@@ -1022,6 +1180,7 @@ public:
       return;
     }
     history_over_ = true;
+    note_traded(event.period_end_, trading_day);
     ++result_.bars_;
     if (previous_ && !ReplayClock::contiguous(previous_->first, previous_->second, event)) {
       // A gap is counted rather than interpolated across: nothing happened in it that a strategy
@@ -1090,7 +1249,7 @@ public:
     // positions beside it say 100, which can admit an order those limits exist to refuse.
     set_price(slot, event);
 
-    if (clock_.advance(event, trading_day)) {
+    if (clock_.advance(event, phase_answer(event.period_end_, trading_day))) {
       runner_.context().set_phase(clock_.phase());
       // **The clock moves with the price and the portfolio, for the same reason.**
       // `Runner::feed(MarketPhase)` does not advance the context's time -- only `feed(BarEvent)`
@@ -1168,12 +1327,16 @@ public:
       pending_.clear();
       return;
     }
+    throw_if_latched();
     if (config_.trade_from_ && event.quote_.received_at_ < *config_.trade_from_) {
       throw std::invalid_argument("a quote before trade_from_: a replay feeds no quote as history");
     }
-    if (latest_book_at_ && event.quote_.received_at_ < *latest_book_at_) {
-      throw std::invalid_argument("a quote earlier than a book already fed: feed quotes and books in time order");
+    if (const auto book_at = latest_book_or_trade(); book_at && event.quote_.received_at_ < *book_at) {
+      throw std::invalid_argument(
+        "a quote earlier than a book or a trade already fed: feed quotes, books and trades in time order"
+      );
     }
+    check_traded(event.quote_.received_at_, trading_day);
     if constexpr (Runner::takes_bar_slices) {
       // A quote at or after the pending period comes after it: the period is delivered while its own
       // price, clock and phase are still installed, before this quote changes any of them.
@@ -1208,6 +1371,10 @@ public:
     // After the dating, unlike the bar path: an order `on_start` places here carries the quote's
     // instant, so a bar whose period began before it cannot fill it.
     start_strategy();
+    note_traded(event.quote_.received_at_, trading_day);
+    if constexpr (fills_books) {
+      assign_and_expire(event.quote_.received_at_, false);
+    }
 
     // **The phase is re-derived at the quote's own instant, before the handler runs.** Without this
     // a quote at 10:30 was shown the phase as it stood at the previous close, and the default
@@ -1216,7 +1383,8 @@ public:
     // each due poll, this is the same rule, and a change is announced first for the reason
     // `feed(const BarEvent&)` announces it first: a handler placing an order from `on_phase` must
     // decide against the phase this instant established, not the one before it.
-    const bool phase_changed = clock_.advance_to(event.quote_.received_at_, trading_day);
+    const bool phase_changed =
+      clock_.advance_to(event.quote_.received_at_, phase_answer(event.quote_.received_at_, trading_day));
     runner_.context().set_phase(clock_.phase());
     if (phase_changed) {
       // **The price and the clock move first, then the change is announced.** `Runner::feed` sets
@@ -1252,6 +1420,9 @@ public:
    * `received_at_` and fills against a later bar (see `ReportCaveats::books_`). On the replay's first event,
    * `on_start` is called first, before the book is stored, and its orders are undated, as on a bar.
    *
+   * Under a `BookFillModel` such a book, without the importer's statement (`RecordedBook`), is never matchable: it is
+   * stored and dispatched as above, counted in `ReplayResult::unmatchable_books_`, and is a gap for its key.
+   *
    * Feed books in time order with the other events. A bar or a record at a book's instant must be fed before the book,
    * and is refused after it; a quote at its instant may come on either side. With `on_bars`, a buffered period that
    * ends at or before the book is delivered first, so its slice does not see the book.
@@ -1260,13 +1431,130 @@ public:
    *   differ).
    * @param trading_day Whether the book's date trades; empty gives `UNKNOWN`.
    * @throws std::invalid_argument before anything changes if the instruments differ, the book is before
-   *   `ReplayConfig::trade_from_`, or it is earlier than a bar period end, a quote, a record or a book already fed.
+   *   `ReplayConfig::trade_from_`, or it is earlier than a bar period end, a quote, a record or a book already fed;
+   *   under a `BookFillModel` also as `feed(const RecordedBook&, std::optional<bool>)` says.
    */
   void feed(const strategy::DepthEvent& event, std::optional<bool> trading_day = true) {
+    feed_book(event, trading_day, false);
+  }
+
+  /**
+   * @brief Replays one recorded book with the importer's statement of continuity: under a `BookFillModel` it fills
+   *   orders that arrived before it, then is stored or dispatched as `feed(const strategy::DepthEvent&,
+   *   std::optional<bool>)` does.
+   *
+   * In order: sessions are assigned and ended orders withdrawn; the book replaces its key's book (what this replay's
+   * takers took is reset, and the size ahead of resting orders capped at what it shows); every order that arrived before
+   * it and has met no matchable book walks the levels, joins its level's queue or is withdrawn, each fill committed
+   * before `on_fill`; then the book is stored or goes to `on_depth`. The clock, `Context::now()` and the phase move to
+   * the book before the first of those changes, and not at all for a book that changes nothing.
+   *
+   * A book is matchable when `continuous_` is set, it has a level, it is not indicative, and the phase at its
+   * `received_at_` is `OPEN`, from its date's answer (a `trading_day` given on that date, else
+   * `ReplayConfig::calendar_`). Anything else is a gap: nothing fills on the key until a fresh matchable book. Under the
+   * bar model this is `feed(const strategy::DepthEvent&, std::optional<bool>)`.
+   *
+   * @param recorded The book and the importer's statement.
+   * @param trading_day Whether the book's date trades; empty gives no answer.
+   * @throws std::invalid_argument before anything changes as `feed(const strategy::DepthEvent&, std::optional<bool>)`
+   *   does, and under a `BookFillModel` if the book is earlier than a traded event already fed, its `trading_day`
+   *   contradicts the answer kept for its date, or its tape is one the route cannot use or another than its key's.
+   * @throws std::logic_error if an earlier fill notification threw.
+   */
+  void feed(const RecordedBook& recorded, std::optional<bool> trading_day = true) {
+    feed_book(recorded.event_, trading_day, recorded.continuous_);
+  }
+
+  /**
+   * @brief Replays one recorded trade under a `BookFillModel`: it fills resting orders on the other side of its
+   *   aggressor, at their limits.
+   *
+   * In order: sessions are assigned and ended orders withdrawn; then, when the trade is marked continuous, the phase at
+   * it is `OPEN` and its key has a matchable book, its quantity is spent once: first on resting orders strictly through
+   * its price (best price first, oldest first), then on the size ahead at its price, then on resting orders at its
+   * price, oldest first. A seller-initiated trade fills only buys, a buyer-initiated one only sells, and an unknown
+   * side nothing. A trade not marked continuous is a gap for its key. The fills are committed before `on_fill`, and
+   * order updates are published when the queue changed.
+   *
+   * Feed trades in time order with every other event; a book and a trade at one instant go in feed order. After a trade,
+   * a bar ending at or before it and a record known at or before it are refused, and so is a quote or a book earlier
+   * than it.
+   *
+   * @param trade The trade.
+   * @param trading_day Whether the trade's date trades; empty gives no answer.
+   * @throws std::invalid_argument before anything changes if the trade is before `ReplayConfig::trade_from_`, earlier
+   *   than a bar period end, a quote, a record, a book or a trade already fed, its `trading_day` contradicts the answer
+   *   kept for its date, or its tape is one the route cannot use or another than its key's.
+   * @throws std::logic_error if an earlier fill notification threw.
+   */
+  void feed(const RecordedTrade& trade, std::optional<bool> trading_day = true) {
+    static_assert(fills_books, "a trade fills only under a BookFillModel: construct the Backtester with one");
     if (result_.halted_) {
       pending_.clear();
       return;
     }
+    throw_if_latched();
+    const auto at = trade.received_at_;
+    if (config_.trade_from_ && at < *config_.trade_from_) {
+      throw std::invalid_argument("a trade before trade_from_: a replay feeds no trade as history");
+    }
+    const auto book_at = latest_book_or_trade();
+    if (
+      (max_bar_end_ && at < *max_bar_end_) || (latest_quote_at_ && at < *latest_quote_at_) ||
+      (latest_record_at_ && at < *latest_record_at_) || (book_at && at < *book_at)
+    ) {
+      throw std::invalid_argument(
+        "a trade earlier than a bar, a quote, a record, a book or a trade already fed: feed trades in time order with "
+        "the rest"
+      );
+    }
+    check_traded(at, trading_day);
+    check_tape(trade.instrument_, trade.tape_);
+    if constexpr (Runner::takes_bar_slices) {
+      if (!pending_.empty()) {
+        deliver_pending();
+        if (result_.halted_) {
+          return;
+        }
+      }
+    }
+    start_strategy();
+    history_over_ = true;
+    latest_trade_at_ = at;
+    note_traded(at, trading_day);
+    auto& key = book_.keys_[trade.instrument_];
+    if (!key.tape_) {
+      key.tape_ = trade.tape_;
+    }
+    book_.moving_to_ = at;
+    book_.moved_ = false;
+    const auto changes = runner_.executor().changes();
+    assign_and_expire(at, true);
+    if (!trade.continuous_) {
+      drop_book(key);
+    } else if (key.book_) {
+      const auto phase = clock_.session().phase(at, resolved_answer(clock_.session().local_date(at), true));
+      if (phase == strategy::MarketPhase::OPEN) {
+        match_trade(key, trade);
+      }
+    }
+    book_.moving_to_.reset();
+    if (result_.halted_) {
+      return;
+    }
+    if (runner_.executor().changes() != changes) {
+      publish_order_updates();
+    }
+  }
+
+private:
+  // The path of both book overloads of `feed`; `continuous` is the importer's statement, `false` for a plain book.
+  void feed_book(const strategy::DepthEvent& event, std::optional<bool> trading_day, bool continuous) {
+    if (result_.halted_) {
+      pending_.clear();
+      return;
+    }
+    throw_if_latched();
     const auto at = event.book_.received_at_;
     if (
       event.instrument_.country_ != event.book_.instrument_.country_ ||
@@ -1280,13 +1568,21 @@ public:
       throw std::invalid_argument("a book before trade_from_: a replay feeds no book as history");
     }
     // Every check before anything changes: a book earlier than anything already fed would be seen out of order.
+    const auto book_at = latest_book_or_trade();
     if (
       (max_bar_end_ && at < *max_bar_end_) || (latest_quote_at_ && at < *latest_quote_at_) ||
-      (latest_record_at_ && at < *latest_record_at_) || (latest_book_at_ && at < *latest_book_at_)
+      (latest_record_at_ && at < *latest_record_at_) || (book_at && at < *book_at)
     ) {
       throw std::invalid_argument(
-        "a book earlier than a bar, a quote, a record or a book already fed: feed books in time order with the rest"
+        "a book earlier than a bar, a quote, a record, a book or a trade already fed: feed books in time order with "
+        "the rest"
       );
+    }
+    if constexpr (fills_books) {
+      check_traded(at, trading_day);
+      check_tape(event.instrument_, event.book_.instrument_.venue_);
+    } else {
+      static_cast<void>(continuous);
     }
     if constexpr (Runner::takes_bar_slices) {
       // A buffered period ends at or before the book (checked above), so it is delivered first, without the book.
@@ -1302,7 +1598,9 @@ public:
     history_over_ = true;
     ++result_.books_;
     latest_book_at_ = at;
-    if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
+    if constexpr (fills_books) {
+      book_steps(event, trading_day, continuous);
+    } else if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
       static_cast<void>(trading_day);
       static_cast<void>(runner_.feed(event));
     } else {
@@ -1321,6 +1619,7 @@ public:
     }
   }
 
+public:
   /**
    * @brief Replays one record: moves the clock to when it became known, re-derives the phase (calling
    *   `on_phase` on a change), calls `on_data`, and publishes order updates.
@@ -1357,6 +1656,7 @@ public:
       pending_.clear();
       return;
     }
+    throw_if_latched();
     const auto at = event.known_at_;
     const bool history = is_history(at);
     // Records come in time order, with each other and with the bars: one earlier than either was fed out of
@@ -1364,11 +1664,14 @@ public:
     if (latest_record_at_ && at < *latest_record_at_) {
       throw std::invalid_argument("a record earlier than a record already fed: feed records in time order");
     }
-    if (latest_book_at_ && !(*latest_book_at_ < at)) {
+    if (const auto book_at = latest_book_or_trade(); book_at && !(*book_at < at)) {
       throw std::invalid_argument(
-        "a record known at or before a book already fed: feed records and books in time order, the records of an "
-        "instant before its books"
+        "a record known at or before a book or a trade already fed: feed records, books and trades in time order, the "
+        "records of an instant before its books and trades"
       );
+    }
+    if (!history) {
+      check_traded(at, trading_day);
     }
     if (previous_ && at < previous_->second) {
       throw std::invalid_argument(
@@ -1408,7 +1711,11 @@ public:
     history_over_ = true;
     runner_.executor().deciding_at(at);
     start_strategy();
-    const bool phase_changed = clock_.advance_to(at, trading_day);
+    note_traded(at, trading_day);
+    if constexpr (fills_books) {
+      assign_and_expire(at, false);
+    }
+    const bool phase_changed = clock_.advance_to(at, phase_answer(at, trading_day));
     runner_.context().set_phase(clock_.phase());
     if (phase_changed) {
       runner_.context().set_now(at);
@@ -1430,6 +1737,7 @@ public:
    * After a halt it does nothing; `on_stop` is not called.
    */
   void finish() {
+    throw_if_latched();
     if (result_.halted_) {
       // **The strategy is not stopped normally, and that is deliberate.** `Runner::stop` calls
       // `on_stop`, which may place or flatten -- and an order placed into a replay that has already
@@ -1437,6 +1745,15 @@ public:
       // a shutdown a reader could interpret, so nothing runs: the queue was cleared at the halt and
       // `aborted_` says how much was in it. The report states that the strategy never saw a stop.
       pending_.clear();
+      if constexpr (fills_books) {
+        // The curve still ends where the books stand: a fill or a mark committed after the last point is recorded,
+        // at the latest of them, with no return.
+        if (progress_after_point_ && progress_at_ && config_.equity_curve_ != EquityCurve::NONE) {
+          equity_gap_ = true;
+          record_point(*progress_at_);
+        }
+        count_orders_without_book();
+      }
       return;
     }
     // A replay given no event still starts the strategy before stopping it.
@@ -1455,12 +1772,22 @@ public:
     if (period_point_) {
       record_point(*period_point_);
     }
+    if constexpr (fills_books) {
+      // A fill after the last point: a terminal point at its instant, with no return, so closing equity includes it.
+      if (fill_after_point_ && last_fill_at_ && config_.equity_curve_ != EquityCurve::NONE) {
+        equity_gap_ = true;
+        record_point(*last_fill_at_);
+      }
+    }
     install_portfolio();
     drain_reports(runner_.stop());
     // The only boundary that can observe what `on_stop` placed or withdrew. Before `unfilled_` is
     // counted, so the count describes the queue the run actually ended with.
     publish_order_updates();
     result_.unfilled_ = runner_.executor().queued().size();
+    if constexpr (fills_books) {
+      count_orders_without_book();
+    }
   }
 
 private:
@@ -1509,6 +1836,56 @@ private:
       intervals_.push_back(added);
       return intervals_.back();
     }
+  };
+
+  // Under a book model, one price's queue of our resting orders on one side: the size ahead of the first of them, unknown
+  // until a book shows the price, and their references, oldest first. A withdrawn order leaves at the next lookup.
+  struct LevelQueue {
+    Decimal64 price_;
+    std::optional<Decimal64> ahead_;
+    std::vector<OrderRef<Tag>> orders_;
+  };
+
+  // Under a book model, what the replay keeps of one key (the instrument subscribed): its tape, its latest book while
+  // matchable, what this replay's takers took from that book at each price, and its level queues, best price first.
+  struct KeyBook {
+    std::optional<Venue> tape_;
+    std::optional<DepthSnapshot> book_;
+    std::vector<std::pair<Decimal64, Decimal64>> taken_bids_;
+    std::vector<std::pair<Decimal64, Decimal64>> taken_asks_;
+    std::vector<LevelQueue> buys_;
+    std::vector<LevelQueue> sells_;
+  };
+
+  // Under a book model: each key's book, each date's kept answer, the session clock (the latest traded event), whether
+  // orders placed before trading started were given their arrival, how many orders met a matchable book, and the
+  // instant the clock moves to once during a book or trade.
+  struct BookState {
+    std::unordered_map<InstrumentId, KeyBook, id_detail::InstrumentIdHash> keys_;
+    std::map<Date, bool> answers_;
+    std::optional<std::chrono::system_clock::time_point> session_clock_;
+    bool anchored_{false};
+    std::uint64_t met_{0};
+    std::optional<std::chrono::system_clock::time_point> moving_to_;
+    bool moved_{false};
+  };
+
+  // Under the bar model, nothing.
+  struct NoBookState {};
+
+  // How a book execution was made, for the report's counts.
+  enum class FillKind {
+    TAKER,
+    QUEUE,
+    THROUGH,
+  };
+
+  // One execution a batch plans: the order, its quantity and price, and how it was made.
+  struct PlannedLeg {
+    OrderRef<Tag> ref_;
+    Decimal64 quantity_;
+    Decimal64 price_;
+    FillKind kind_{FillKind::TAKER};
   };
 
   // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
@@ -1750,6 +2127,18 @@ private:
   // The queue is never emptied, so an order this loop has not reached yet is outstanding, visible in
   // every portfolio installed along the way, and addressable by a cancellation from any callback.
   void settle_queued_against(const strategy::BarEvent& event, InstrumentSlot& slot) {
+    if constexpr (fills_books) {
+      // Bars fill nothing under a book model: they assign sessions and expire, and an order with no book waits.
+      static_cast<void>(slot);
+      assign_and_expire(event.period_end_, false);
+      publish_order_updates();
+    } else {
+      settle_on_bar(event, slot);
+    }
+  }
+
+  // `settle_queued_against` under the bar model.
+  void settle_on_bar(const strategy::BarEvent& event, InstrumentSlot& slot) {
     // With nothing queued nothing can expire, fill or be assigned a session; only the publication at the end
     // has work left (it releases deferred targets).
     if (runner_.executor().queued().empty()) {
@@ -1975,6 +2364,11 @@ private:
 
   // Counts this bar's overdrawn and unvalued state, and records its point or keeps its period's for later.
   void count_bar(const strategy::BarEvent& event) {
+    // A successful mark, which a book model's halted curve ends at.
+    progress_after_point_ = true;
+    if (!progress_at_ || *progress_at_ < event.period_end_) {
+      progress_at_ = event.period_end_;
+    }
     if (const auto cash = ledger_.cash_in(config_.currency_); cash && cash->coefficient() < 0) {
       ++result_.overdrawn_bars_;
       if (!result_.first_overdrawn_) {
@@ -2021,6 +2415,8 @@ private:
 
   // Records a point, and the return since the previous point.
   void record_point(std::chrono::system_clock::time_point at, const Decimal64& equity) {
+    fill_after_point_ = false;
+    progress_after_point_ = false;
     EquityPoint point;
     point.at_ = at;
     point.equity_ = equity;
@@ -2319,7 +2715,9 @@ private:
       if (next == built) {
         break; // this order has no row, so neither has any later one
       }
-      if (kept != next) {
+      if (!book_detail::same_price(rows[next].order_.execution_.filled_quantity_, entry->filled_)) {
+        rows[kept] = working_row(*entry); // filled in part since: rebuilt, so the row shows the remainder
+      } else if (kept != next) {
         rows[kept] = std::move(rows[next]);
       }
       ++kept;
@@ -2360,8 +2758,16 @@ private:
     row.order_.trigger_price_ = entry.order_.trigger_price_;
     row.order_.quantity_ = entry.order_.quantity_;
     row.order_.currency_ = currency_for(entry.order_.instrument_);
-    // Open, and nothing filled: a replay fills an order whole or not at all, so a row that exists
-    // has traded nothing.
+    // Open, and nothing filled: the bar model fills an order whole or not at all, so a row that exists
+    // has traded nothing. A book model fills in part; the row then shows the filled quantity, and the remainder
+    // can be amended.
+    const auto remainder = remaining_of(entry);
+    if (entry.filled_.coefficient() != 0 && remainder) {
+      row.order_.status_ = OrderStatus::PARTIAL_FILLED;
+      row.order_.execution_.filled_quantity_ = entry.filled_;
+      row.amendable_quantity_ = *remainder;
+      return row;
+    }
     row.order_.status_ = OrderStatus::PENDING;
     row.order_.execution_.filled_quantity_ = Decimal64::parse("0");
     row.amendable_quantity_ = entry.order_.quantity_;
@@ -2397,7 +2803,8 @@ private:
     if (!price) {
       return;
     }
-    const auto spent = decimal_multiply(entry.order_.quantity_, *price);
+    const auto remainder = remaining_of(entry);
+    const auto spent = remainder ? decimal_multiply(*remainder, *price) : std::nullopt;
     if (!spent) {
       return;
     }
@@ -2429,7 +2836,10 @@ private:
   void drain_reports(const Report& report) {
     // Every pass that can place ends here, so each new order is stamped with its instrument's price as it was
     // decided; only a market-price rule reads it.
-    if (fills_.has_market_price_rule()) {
+    if constexpr (fills_books) {
+      // And with its arrival, under a book model.
+      runner_.executor().stamp_arrivals(fills_.latency());
+    } else if (fills_.has_market_price_rule()) {
       runner_.executor().stamp_decision_prices([this](const InstrumentId& id) {
         return std::make_pair(runner_.context().last_price(id), slot_for(id).priced_at_);
       });
@@ -2467,8 +2877,701 @@ private:
     collect(runner_.retry_deferred_on_one_snapshot());
   }
 
+  // What is left of an order to fill: its quantity less what filled (the quantity itself while nothing has), or
+  // nothing if the arithmetic does not fit.
+  static std::optional<Decimal64> remaining_of(const QueuedOrder<Tag>& entry) {
+    if (entry.filled_.coefficient() == 0) {
+      return entry.order_.quantity_;
+    }
+    return decimal_subtract(entry.order_.quantity_, entry.filled_);
+  }
+
+  // The later of the last book's and the last trade's instants: a bar or a record at or before it, and a quote or a
+  // book earlier than it, are refused.
+  std::optional<std::chrono::system_clock::time_point> latest_book_or_trade() const {
+    if (!latest_trade_at_) {
+      return latest_book_at_;
+    }
+    if (!latest_book_at_ || *latest_book_at_ < *latest_trade_at_) {
+      return latest_trade_at_;
+    }
+    return latest_book_at_;
+  }
+
+  // Refuses every event after a fill notification threw: the strategy was not told of a fill the books hold.
+  void throw_if_latched() const {
+    if (latched_) {
+      throw std::logic_error(
+        "a fill notification threw after its fill was booked, so the replay cannot continue: the strategy was not told "
+        "of a fill the books hold"
+      );
+    }
+  }
+
+  // Under a book model, the answer the phase at `at` is derived from: its date's resolved answer, never the event's own
+  // argument. Under the bar model, the event's own.
+  std::optional<bool> phase_answer(std::chrono::system_clock::time_point at, std::optional<bool> trading_day) {
+    if constexpr (fills_books) {
+      static_cast<void>(trading_day);
+      return resolved_answer(clock_.session().local_date(at), false);
+    } else {
+      static_cast<void>(at);
+      return trading_day;
+    }
+  }
+
+  // A date's resolved answer: the answer kept for it, else the calendar where it covers the date, else none. With
+  // `keep`, for an order decision, a calendar answer is kept from then on, so a later explicit answer contradicting it is
+  // refused.
+  std::optional<bool> resolved_answer(const Date& date, bool keep) {
+    const auto found = book_.answers_.find(date);
+    if (found != book_.answers_.end()) {
+      return found->second;
+    }
+    const auto answer = config_.calendar_.is_trading_day(date);
+    if (answer && keep) {
+      book_.answers_.emplace(date, *answer);
+    }
+    return answer;
+  }
+
+  // Under a book model, refuses before anything changes a traded event earlier than the latest one fed (one session
+  // clock), or one whose answer contradicts the answer kept for its date.
+  void check_traded(std::chrono::system_clock::time_point at, std::optional<bool> trading_day) const {
+    if constexpr (fills_books) {
+      if (book_.session_clock_ && at < *book_.session_clock_) {
+        throw std::invalid_argument(
+          "a traded event earlier than one already fed: under a book fill model, feed bars, quotes, records, books and "
+          "trades in time order"
+        );
+      }
+      if (trading_day) {
+        const auto found = book_.answers_.find(clock_.session().local_date(at));
+        if (found != book_.answers_.end() && found->second != *trading_day) {
+          throw std::invalid_argument(
+            "a trading_day contradicting the answer already given for that date, or relied on from the calendar"
+          );
+        }
+      }
+    } else {
+      static_cast<void>(at);
+      static_cast<void>(trading_day);
+    }
+  }
+
+  // Under a book model, records a traded event once its checks passed: its date's answer, the session clock, and the
+  // arrival of orders placed since (those placed before trading started arrive the latency after this first event).
+  void note_traded(std::chrono::system_clock::time_point at, std::optional<bool> trading_day) {
+    if constexpr (fills_books) {
+      if (trading_day) {
+        book_.answers_.emplace(clock_.session().local_date(at), *trading_day);
+      }
+      if (!book_.session_clock_ || *book_.session_clock_ < at) {
+        book_.session_clock_ = at;
+      }
+      if (!book_.anchored_) {
+        runner_.executor().anchor_arrivals(at + fills_.latency());
+        book_.anchored_ = true;
+      }
+      runner_.executor().stamp_arrivals(fills_.latency());
+    } else {
+      static_cast<void>(at);
+      static_cast<void>(trading_day);
+    }
+  }
+
+  // Refuses a book or trade on a tape the route cannot use, or on another tape than its key's first.
+  void check_tape(const InstrumentId& key, Venue tape) const {
+    if (book_detail::tape_cell(fills_.route(), tape) == book_detail::TapeCell::REFUSED) {
+      throw std::invalid_argument(
+        "a book or trade on a tape the route cannot use: a venue route takes only its venue's tape, and no route takes "
+        "an unspecified one"
+      );
+    }
+    const auto found = book_.keys_.find(key);
+    if (found != book_.keys_.end() && found->second.tape_ && *found->second.tape_ != tape) {
+      throw std::invalid_argument("a book or trade on another tape than its key's first: one tape per key");
+    }
+  }
+
+  // Moves the clock, `Context::now()`, the decision instant and the phase to the book or trade being fed, once, before
+  // the first thing it changes (calling `on_phase` on a change).
+  void move_clock_once() {
+    if (!book_.moving_to_ || book_.moved_) {
+      return;
+    }
+    book_.moved_ = true;
+    const auto at = *book_.moving_to_;
+    runner_.executor().deciding_at(at);
+    runner_.context().set_now(at);
+    const bool changed = clock_.advance_to(at, phase_answer(at, std::nullopt));
+    runner_.context().set_phase(clock_.phase());
+    if (changed) {
+      install_portfolio();
+      drain_reports(runner_.feed(clock_.phase()));
+    }
+  }
+
+  // At a traded event at `at`: gives every order that has arrived and has no session its session, the first date from
+  // its arrival answered as trading (one answered by nothing withdraws it), and withdraws every order whose session has
+  // ended. With `move_clock`, the clock moves to the event before the first change.
+  void assign_and_expire(std::chrono::system_clock::time_point at, bool move_clock) {
+    auto& executor = runner_.executor();
+    if (executor.queued().empty()) {
+      return;
+    }
+    const auto& session = clock_.session();
+    const auto today = session.local_date(at);
+    std::vector<std::pair<OrderRef<Tag>, std::optional<Date>>> assigned;
+    for (const auto& entry : executor.queued()) {
+      if (entry.session_ || !entry.arrives_at_ || at < *entry.arrives_at_) {
+        continue;
+      }
+      // From the arrival's own date when it is before that date's close, else the next date.
+      const auto arrival = *entry.arrives_at_;
+      auto day = arrival < session.closes_at(arrival) ? arrival : session.opens_at(arrival) + std::chrono::hours(24);
+      for (;;) {
+        const auto date = session.local_date(day);
+        if (today < date) {
+          break; // no trading date yet: it waits
+        }
+        const auto answer = resolved_answer(date, true);
+        if (!answer) {
+          assigned.emplace_back(entry.ref_, std::nullopt);
+          break;
+        }
+        if (*answer) {
+          assigned.emplace_back(entry.ref_, date);
+          break;
+        }
+        day = session.opens_at(day) + std::chrono::hours(24);
+      }
+    }
+    for (const auto& [ref, date] : assigned) {
+      if (move_clock) {
+        move_clock_once();
+      }
+      if (executor.find(ref) == nullptr) {
+        continue;
+      }
+      if (date) {
+        executor.assign_session(ref, *date);
+      } else {
+        // A date answered by nothing: a traded day without a capture and a holiday need opposite answers.
+        executor.withdraw(ref);
+      }
+    }
+    std::vector<std::pair<OrderRef<Tag>, bool>> expired;
+    const auto closes = session.closes_at(at);
+    for (const auto& entry : executor.queued()) {
+      if (entry.session_ && (*entry.session_ < today || (*entry.session_ == today && !(at < closes)))) {
+        expired.emplace_back(entry.ref_, time_in_force_expires_at_close(entry.order_.time_in_force_));
+      }
+    }
+    for (const auto& [ref, day_order] : expired) {
+      if (move_clock) {
+        move_clock_once();
+      }
+      if (executor.withdraw(ref) && day_order) {
+        ++result_.expired_day_orders_;
+      }
+    }
+  }
+
+  // A book's steps under a book model, after the event boundary: sessions and expiry, the key's book replaced, the
+  // orders that arrived before it matched, then the store or `on_depth`.
+  void book_steps(const strategy::DepthEvent& event, std::optional<bool> trading_day, bool continuous) {
+    const auto at = event.book_.received_at_;
+    note_traded(at, trading_day);
+    auto& key = book_.keys_[event.instrument_];
+    if (!key.tape_) {
+      key.tape_ = event.book_.instrument_.venue_;
+    }
+    book_.moving_to_ = at;
+    book_.moved_ = false;
+    const auto changes = runner_.executor().changes();
+    assign_and_expire(at, true);
+    const auto& book = event.book_;
+    // The calendar's answer is kept only when it decides whether a qualified book matches.
+    const bool qualified = continuous && (!book.bids_.empty() || !book.asks_.empty()) && !book.indicative_;
+    const auto phase = clock_.session().phase(at, resolved_answer(clock_.session().local_date(at), qualified));
+    if (!book_detail::book_matchable(book, continuous, phase)) {
+      ++result_.unmatchable_books_;
+      drop_book(key);
+    } else {
+      key.book_ = book;
+      key.taken_bids_.clear();
+      key.taken_asks_.clear();
+      cap_queues(key);
+      match_arrivals(key, event.instrument_, at);
+      if (result_.halted_) {
+        book_.moving_to_.reset();
+        return;
+      }
+    }
+    if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
+      static_cast<void>(runner_.feed(event));
+      book_.moving_to_.reset();
+      if (runner_.executor().changes() != changes) {
+        publish_order_updates();
+      }
+    } else {
+      move_clock_once();
+      book_.moving_to_.reset();
+      install_portfolio();
+      drain_reports(runner_.feed(event));
+      publish_order_updates();
+    }
+  }
+
+  // A gap on a key: nothing matches and no trade spends until a fresh matchable book; what its takers took is cleared
+  // and its queues are kept as they were.
+  static void drop_book(KeyBook& key) noexcept {
+    key.book_.reset();
+    key.taken_bids_.clear();
+    key.taken_asks_.clear();
+  }
+
+  // Drops the references of orders no longer queued from a level.
+  void prune(LevelQueue& level) const {
+    const auto& executor = runner_.executor();
+    level.orders_.erase(
+      std::remove_if(
+        level.orders_.begin(), level.orders_.end(),
+        [&executor](const OrderRef<Tag>& ref) {
+          return executor.find(ref) == nullptr;
+        }
+      ),
+      level.orders_.end()
+    );
+  }
+
+  // At a new matchable book: drops emptied levels and caps the size ahead at each remaining level at what the book shows.
+  void cap_queues(KeyBook& key) const {
+    const auto cap = [this](std::vector<LevelQueue>& levels, const std::vector<DepthLevel>& shown) {
+      for (auto& level : levels) {
+        prune(level);
+      }
+      levels.erase(
+        std::remove_if(
+          levels.begin(), levels.end(),
+          [](const LevelQueue& level) {
+            return level.orders_.empty();
+          }
+        ),
+        levels.end()
+      );
+      for (auto& level : levels) {
+        book_detail::cap_ahead(level.ahead_, shown, level.price_);
+      }
+    };
+    cap(key.buys_, key.book_->bids_);
+    cap(key.sells_, key.book_->asks_);
+  }
+
+  // The place of the level an order on `side` at `price` joins, created if new; when no order of ours is left there, its
+  // size ahead is what `book` shows at the price. Room is reserved for one more reference, so the join cannot fail.
+  std::size_t level_for(
+    std::vector<LevelQueue>& levels, OrderSide side, const Decimal64& price, const DepthSnapshot& book
+  ) const {
+    std::size_t at = 0;
+    while (at < levels.size() && book_detail::better(side, levels[at].price_, price)) {
+      ++at;
+    }
+    if (at == levels.size() || !book_detail::same_price(levels[at].price_, price)) {
+      LevelQueue added;
+      added.price_ = price;
+      levels.insert(levels.begin() + static_cast<std::ptrdiff_t>(at), std::move(added));
+    }
+    auto& level = levels[at];
+    prune(level);
+    if (level.orders_.empty()) {
+      level.ahead_ = book_detail::ahead_on_join(book, side, price);
+    }
+    level.orders_.reserve(level.orders_.size() + 1);
+    return at;
+  }
+
+  // The order's state at its first matchable book, when it ends there: met, and withdrawn.
+  void withdraw_met(const OrderRef<Tag>& ref) {
+    runner_.executor().meet_book(ref);
+    ++book_.met_;
+    runner_.executor().withdraw(ref);
+  }
+
+  // Matches every order on the key that arrived before the book at `at`, of the book's session, and has met no
+  // matchable book, in arrival then placement order.
+  void match_arrivals(KeyBook& key, const InstrumentId& instrument, std::chrono::system_clock::time_point at) {
+    auto& executor = runner_.executor();
+    const auto today = clock_.session().local_date(at);
+    std::vector<std::pair<std::chrono::system_clock::time_point, OrderRef<Tag>>> arrived;
+    executor.for_each_queued_in(instrument, [&](const QueuedOrder<Tag>& entry) {
+      if (
+        !entry.met_book_ && entry.arrives_at_ && *entry.arrives_at_ < at && entry.session_ && *entry.session_ == today
+      ) {
+        arrived.emplace_back(*entry.arrives_at_, entry.ref_);
+      }
+    });
+    std::stable_sort(arrived.begin(), arrived.end(), [](const auto& lhs, const auto& rhs) {
+      return lhs.first < rhs.first;
+    });
+    for (const auto& candidate : arrived) {
+      if (result_.halted_) {
+        return;
+      }
+      // Looked up again: a callback of an earlier order's fill may have withdrawn it.
+      move_clock_once();
+      const auto* entry = executor.find(candidate.second);
+      if (entry == nullptr || entry->met_book_) {
+        continue;
+      }
+      take_first_book(key, instrument, candidate.second, at);
+    }
+  }
+
+  // One order at its first matchable book: a marketable one walks the levels, a non-marketable `DAY` limit joins its
+  // level's queue, and any other is withdrawn.
+  void take_first_book(
+    KeyBook& key, const InstrumentId& instrument, const OrderRef<Tag>& ref, std::chrono::system_clock::time_point at
+  ) {
+    auto& executor = runner_.executor();
+    const auto& book = *key.book_;
+    const auto* entry = executor.find(ref);
+    const auto order = entry->order_;
+    const auto remaining = remaining_of(*entry);
+    const bool day_limit = order.time_in_force_ == TimeInForce::DAY && order.type_ == OrderType::LIMIT;
+    if (!remaining || !book_detail::marketable(order, book)) {
+      if (remaining && day_limit) {
+        auto& levels = order.side_ == OrderSide::BUY ? key.buys_ : key.sells_;
+        const auto place = level_for(levels, order.side_, *order.price_, book);
+        executor.meet_book(ref);
+        ++book_.met_;
+        levels[place].orders_.push_back(ref);
+      } else {
+        withdraw_met(ref);
+      }
+      return;
+    }
+    const auto& taken = order.side_ == OrderSide::BUY ? key.taken_asks_ : key.taken_bids_;
+    const auto limit = order.type_ == OrderType::LIMIT ? order.price_ : std::nullopt;
+    const auto legs = book_detail::walk(book, order.side_, limit, *remaining, taken);
+    auto total = Decimal64::parse("0");
+    auto consumed = taken;
+    bool fits = legs.has_value();
+    for (std::size_t at_leg = 0; fits && at_leg < legs->size(); ++at_leg) {
+      const auto& leg = (*legs)[at_leg];
+      const auto sum = decimal_add(total, leg.quantity_);
+      const auto took = decimal_add(book_detail::taken_at(consumed, leg.price_), leg.quantity_);
+      fits = sum && took;
+      if (fits) {
+        total = *sum;
+        bool found = false;
+        for (auto& entry_taken : consumed) {
+          if (book_detail::same_price(entry_taken.first, leg.price_)) {
+            entry_taken.second = *took;
+            found = true;
+          }
+        }
+        if (!found) {
+          consumed.emplace_back(leg.price_, *took);
+        }
+      }
+    }
+    if (!fits) {
+      halt(not_representable("a walk's quantities do not fit an exact decimal"));
+      return;
+    }
+    const bool short_of_whole = decimal_less(total, *remaining);
+    if (order.time_in_force_ == TimeInForce::FILL_OR_KILL && short_of_whole) {
+      withdraw_met(ref);
+      return;
+    }
+    // A `DAY` limit's remainder rests, last in its level's queue; a market order never rests.
+    const bool rests = short_of_whole && day_limit;
+    std::optional<std::size_t> place;
+    auto& levels = order.side_ == OrderSide::BUY ? key.buys_ : key.sells_;
+    if (rests) {
+      place = level_for(levels, order.side_, *order.price_, book);
+    }
+    std::vector<PlannedLeg> planned;
+    planned.reserve(legs->size());
+    for (const auto& leg : *legs) {
+      planned.push_back(PlannedLeg{ref, leg.quantity_, leg.price_, FillKind::TAKER});
+    }
+    auto& taken_side = order.side_ == OrderSide::BUY ? key.taken_asks_ : key.taken_bids_;
+    commit_batch(instrument, key, planned, at, [&]() {
+      taken_side.swap(consumed);
+      executor.meet_book(ref);
+      ++book_.met_;
+      if (rests) {
+        if (total.coefficient() != 0) {
+          executor.record_fill(ref, total);
+        }
+        levels[*place].orders_.push_back(ref);
+      } else {
+        executor.withdraw(ref);
+      }
+    });
+  }
+
+  // Spends a continuous trade's quantity once on the resting orders of the side it could have traded with: first those
+  // strictly through its price, best price first, then the size ahead at its price, then ours there, oldest first.
+  void match_trade(KeyBook& key, const RecordedTrade& trade) {
+    if (trade.side_ == TradeSide::UNKNOWN) {
+      return;
+    }
+    const auto resting = trade.side_ == TradeSide::SELL ? OrderSide::BUY : OrderSide::SELL;
+    auto& levels = resting == OrderSide::BUY ? key.buys_ : key.sells_;
+    auto& executor = runner_.executor();
+    const auto zero = Decimal64::parse("0");
+    std::vector<PlannedLeg> legs;
+    std::vector<bool> completes;
+    std::optional<std::pair<std::size_t, Decimal64>> ahead_after;
+    const auto plan = [&]() {
+      legs.clear();
+      completes.clear();
+      ahead_after.reset();
+      auto budget = trade.quantity_;
+      for (std::size_t at = 0; at < levels.size() && decimal_less(zero, budget); ++at) {
+        auto& level = levels[at];
+        prune(level);
+        const bool at_price = book_detail::same_price(level.price_, trade.price_);
+        if (!at_price && !book_detail::better(resting, level.price_, trade.price_)) {
+          break;
+        }
+        if (at_price) {
+          // An unknown size ahead takes the whole trade until a book shows the price.
+          if (!level.ahead_) {
+            break;
+          }
+          const auto spent = decimal_less(budget, *level.ahead_) ? budget : *level.ahead_;
+          const auto left = decimal_subtract(*level.ahead_, spent);
+          const auto rest = decimal_subtract(budget, spent);
+          if (!left || !rest) {
+            return false;
+          }
+          ahead_after = std::make_pair(at, *left);
+          budget = *rest;
+        }
+        for (const auto& ref : level.orders_) {
+          if (!decimal_less(zero, budget)) {
+            break;
+          }
+          const auto* entry = executor.find(ref);
+          const auto remaining = remaining_of(*entry);
+          if (!remaining || !decimal_less(zero, *remaining)) {
+            return false;
+          }
+          const auto take = decimal_less(budget, *remaining) ? budget : *remaining;
+          const auto rest = decimal_subtract(budget, take);
+          if (!rest) {
+            return false;
+          }
+          legs.push_back(PlannedLeg{ref, take, *entry->order_.price_, at_price ? FillKind::QUEUE : FillKind::THROUGH});
+          completes.push_back(!decimal_less(take, *remaining));
+          budget = *rest;
+        }
+      }
+      return true;
+    };
+    bool fits = plan();
+    if (fits && !legs.empty() && !book_.moved_) {
+      // The clock moves before the first fill; `on_phase` may have withdrawn an order, so the plan is made again.
+      move_clock_once();
+      fits = plan();
+    }
+    if (!fits) {
+      halt(not_representable("a trade's allocation does not fit an exact decimal"));
+      return;
+    }
+    if (legs.empty()) {
+      if (ahead_after) {
+        levels[ahead_after->first].ahead_ = ahead_after->second;
+      }
+      return;
+    }
+    commit_batch(trade.instrument_, key, legs, trade.received_at_, [&]() {
+      if (ahead_after) {
+        levels[ahead_after->first].ahead_ = ahead_after->second;
+      }
+      for (std::size_t at = 0; at < legs.size(); ++at) {
+        if (completes[at]) {
+          executor.withdraw(legs[at].ref_);
+        } else {
+          executor.record_fill(legs[at].ref_, legs[at].quantity_);
+        }
+      }
+    });
+  }
+
+  // A replay halt for arithmetic that does not fit.
+  static BrokerError not_representable(std::string message) {
+    BrokerError error;
+    error.category_ = ErrorCategory::INVALID_ARGUMENT;
+    error.reached_broker_ = false;
+    error.broker_code_ = "execution_not_representable";
+    error.message_ = std::move(message);
+    return error;
+  }
+
+  // Halts the replay, clearing the queue.
+  void halt(BrokerError error) {
+    result_.halted_ = std::move(error);
+    abort_queue();
+  }
+
+  // Books an execution in a copy of the run's ledger, as `book_run` books it in the run.
+  static bool book_into(runner::RunLedger& run, const Execution& execution) {
+    const auto& fill = execution.fill_;
+    const auto amount = decimal_multiply(fill.quantity_, fill.price_);
+    auto fee = decimal_add(execution.commission_, execution.tax_);
+    if (fee && execution.institution_fee_) {
+      fee = decimal_add(*fee, *execution.institution_fee_);
+    }
+    if (!amount || !fee) {
+      return false;
+    }
+    return run.book(fill.instrument_, fill.side_, fill.quantity_, Money{*amount, execution.currency_}, *fee);
+  }
+
+  // Commits one batch of executions on `instrument` at `at`, one leg or many, then notifies.
+  //
+  // Every leg is costed and applied to a copy of the replay's ledger and, with a run budget, of the run's; a refusal
+  // halts the replay with nothing booked and no fill notification. Then, with nothing left that can throw, the copies
+  // move in, the executions are appended, and `finalize` sets the orders' state. Only then does `on_fill` run, per leg.
+  // A throw from the commit to the last notification latches the replay: every later `feed` and `finish` throws.
+  template <typename Finalize>
+  void commit_batch(
+    const InstrumentId& instrument, const KeyBook& key, const std::vector<PlannedLeg>& legs,
+    std::chrono::system_clock::time_point at, Finalize&& finalize
+  ) {
+    auto& executor = runner_.executor();
+    const auto charge_date = clock_.session().local_date(at);
+    ReplayLedger ledger(ledger_);
+    auto run = runner::runner_detail::ReplayAccess::run_copy(runner_);
+    std::vector<Execution> executions;
+    executions.reserve(legs.size());
+    std::vector<bool> partial;
+    partial.reserve(legs.size());
+    // What each order has filled so far in the batch, for the partial count.
+    std::vector<std::pair<const OrderRef<Tag>*, Decimal64>> filled;
+    for (const auto& leg : legs) {
+      const auto* entry = executor.find(leg.ref_);
+      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date);
+      if (decision.costing_error_) {
+        halt(std::move(*decision.costing_error_));
+        return;
+      }
+      auto& execution = *decision.execution_;
+      execution.currency_ = currency_for(instrument);
+      execution.fill_.order_id_ = leg.ref_.primary_;
+      if (!ledger.apply(execution, execution.currency_)) {
+        halt(not_representable(
+          "an execution's cash arithmetic does not fit an exact decimal, so the ledger could not record a fill the "
+          "model produced"
+        ));
+        return;
+      }
+      if (run && !book_into(*run, execution)) {
+        halt(not_representable("the run budget's ledger could not book an execution the model produced"));
+        return;
+      }
+      std::optional<Decimal64> so_far = entry->filled_;
+      for (const auto& seen : filled) {
+        if (*seen.first == leg.ref_) {
+          so_far = seen.second;
+        }
+      }
+      so_far = so_far ? decimal_add(*so_far, leg.quantity_) : std::nullopt;
+      if (!so_far) {
+        halt(not_representable("an order's filled quantity does not fit an exact decimal"));
+        return;
+      }
+      filled.emplace_back(&leg.ref_, *so_far);
+      partial.push_back(decimal_less(*so_far, entry->order_.quantity_));
+      executions.push_back(std::move(execution));
+    }
+    result_.executions_.reserve(result_.executions_.size() + executions.size());
+    auto& slot = slot_for(instrument);
+    const bool approximate =
+      key.tape_ && book_detail::tape_cell(fills_.route(), *key.tape_) == book_detail::TapeCell::COUNTED;
+    // The points before the fill: a pending period's, else an opening point when the curve has none.
+    flush_period_point();
+    opening_point(at);
+
+    latched_ = true;
+    ledger_ = std::move(ledger);
+    if (run) {
+      runner::runner_detail::ReplayAccess::install_run(runner_, std::move(*run));
+    }
+    if (!slot.lot_) {
+      slot.lot_ = ledger_.lot_of(instrument);
+    }
+    const auto first = result_.executions_.size();
+    for (std::size_t at_leg = 0; at_leg < executions.size(); ++at_leg) {
+      switch (legs[at_leg].kind_) {
+        case FillKind::TAKER:
+          ++result_.taker_fills_;
+          break;
+        case FillKind::QUEUE:
+          ++result_.queue_fills_;
+          break;
+        case FillKind::THROUGH:
+          ++result_.through_fills_;
+          break;
+      }
+      if (partial[at_leg]) {
+        ++result_.partial_fills_;
+      }
+      if (approximate) {
+        ++result_.approximate_tape_fills_;
+      }
+      result_.executions_.push_back(std::move(executions[at_leg]));
+    }
+    note_overdraft(result_.executions_.back());
+    finalize();
+    fill_after_point_ = true;
+    progress_after_point_ = true;
+    last_fill_at_ = at;
+    if (!progress_at_ || *progress_at_ < at) {
+      progress_at_ = at;
+    }
+    if constexpr (strategy::strategy_detail::declares_on_fill<Strategy>) {
+      for (auto at_leg = first; at_leg < result_.executions_.size(); ++at_leg) {
+        install_portfolio();
+        drain_reports(runner_.feed(result_.executions_[at_leg].fill_));
+      }
+    }
+    latched_ = false;
+  }
+
+  // Under `EquityCurve::PER_PERIOD`, the pending period's point, before a book or trade fills: a period's point never
+  // includes a later fill.
+  void flush_period_point() {
+    if (period_point_) {
+      record_point(*period_point_);
+    }
+  }
+
+  // When the curve has no point yet at a book or trade's first fill, an opening point at the starting equity at that
+  // instant, before the fill; the point after it carries no return.
+  void opening_point(std::chrono::system_clock::time_point at) {
+    if (config_.equity_curve_ == EquityCurve::NONE || !result_.equity_.empty()) {
+      return;
+    }
+    if (const auto equity = ledger_.equity()) {
+      record_point(at, *equity);
+      equity_gap_ = true;
+    }
+  }
+
+  // Orders the replay accepted that never met a matchable book.
+  void count_orders_without_book() {
+    result_.orders_without_book_ = static_cast<std::size_t>(runner_.executor().issued() - book_.met_);
+  }
+
   ReplayConfig config_;
-  NextBarFillModel fills_;
+  Fills fills_;
   ReplayLedger ledger_;
   ReplayClock clock_;
   Runner runner_;
@@ -2509,6 +3612,18 @@ private:
   std::optional<std::chrono::system_clock::time_point> max_bar_end_;
   // Whether history ended (`finish_history`, or a traded event), after which an event before `trade_from_` is refused.
   bool history_over_{false};
+  // Under a book model, its state; under the bar model, an empty member.
+  std::conditional_t<fills_books, BookState, NoBookState> book_;
+  // When the last trade fed was received; checked with `latest_book_at_`.
+  std::optional<std::chrono::system_clock::time_point> latest_trade_at_;
+  // Set from a book batch's commit to its last fill notification: still set, a notification threw.
+  bool latched_{false};
+  // Whether a book or trade filled since the last equity point, and the instant of the last such fill.
+  bool fill_after_point_{false};
+  std::optional<std::chrono::system_clock::time_point> last_fill_at_;
+  // Whether a fill or a successful mark came since the last equity point, and the latest instant of either.
+  bool progress_after_point_{false};
+  std::optional<std::chrono::system_clock::time_point> progress_at_;
 };
 
 } // namespace backtest

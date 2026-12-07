@@ -87,7 +87,8 @@ struct ReportCaveats {
    *   bar (a market order at that bar's open), at the earliest the first bar whose period began at or
    *   after the decision, where the engine can tell when a period began. Live, the same order reaches
    *   the broker at once. So a quote-driven strategy's replayed fills can be later, and at a
-   *   different price, than its live ones. The same holds for a book (`books_`).
+   *   different price, than its live ones. The same holds for a book (`books_`). Under a `BookFillModel` it fills
+   *   against later books instead.
    */
   std::size_t quotes_{0};
 
@@ -108,8 +109,9 @@ struct ReportCaveats {
   std::size_t unchecked_fill_causality_{0};
 
   /**
-   * @brief Always `true`: fills are never capped by traded volume, and queue position, market
-   *   impact and borrow availability are not modelled.
+   * @brief Always `true` of the bar model (`NextBarFillModel`): fills are never capped by traded volume, and queue
+   *   position, market impact and borrow availability are not modelled. A `BookFillModel` caps fills by the levels
+   *   shown and the trades fed (`taker_fills_`, `queue_fills_`).
    */
   static constexpr bool volume_ignored = true;
 
@@ -213,8 +215,44 @@ struct ReportCaveats {
    *   earliest eligible one being the first whose period began at or after the book, where the engine can tell when
    *   a period began; where it cannot, the engine counts an unchecked decision in `unchecked_fill_causality_` and
    *   lets the fill model consider the bar. A limit may still rest. Live, the same order reaches the broker at once.
+   *   Under a `BookFillModel` an order from `on_depth` or `on_quote` fills against later books instead (`book_latency_`).
    */
   std::size_t books_{0};
+  /** @brief Under a `BookFillModel`, its order latency: an order arrives this long after its decision. */
+  std::optional<std::chrono::system_clock::duration> book_latency_;
+  /** @brief Under a `BookFillModel`, its route, given to every order naming no venue. */
+  std::optional<Venue> book_route_;
+  /**
+   * @brief Executions of orders taking from a book's levels, each at its level's price.
+   *
+   * A new book is taken as the truth: it resets what this replay's takers took, even where it still shows size they
+   * took.
+   */
+  std::size_t taker_fills_{0};
+  /**
+   * @brief Executions of resting orders by a trade from the other side at their price, after the size shown ahead of
+   *   them; each at the order's limit.
+   *
+   * Cancels are instant, which is optimistic for a strategy that cancels often, and a feed without aggressor sides
+   * gives no resting fills at all.
+   */
+  std::size_t queue_fills_{0};
+  /** @brief Executions of resting orders by a trade from the other side strictly through their price, at their limit. */
+  std::size_t through_fills_{0};
+  /** @brief Executions that left part of their order unfilled. */
+  std::size_t partial_fills_{0};
+  /**
+   * @brief Books not matchable when fed: not marked continuous by the importer, indicative, with no level, or outside
+   *   `OPEN`. Each is a gap: nothing fills on its key until a fresh matchable book.
+   */
+  std::size_t unmatchable_books_{0};
+  /** @brief Orders that ended or were left at the end without ever meeting a matchable book. */
+  std::size_t orders_without_book_{0};
+  /**
+   * @brief Executions against a merged tape or under a smart route: a merged book can be crossed by orders that cannot
+   *   meet, and one venue's book misses the other's size, so each is an approximation.
+   */
+  std::size_t approximate_tape_fills_{0};
 };
 
 /**
@@ -373,6 +411,15 @@ inline Report summarize(
   report.caveats_.lowest_cash_at_ = result.lowest_cash_at_;
   report.caveats_.expired_day_orders_ = result.expired_day_orders_;
   report.caveats_.books_ = result.books_;
+  report.caveats_.book_latency_ = result.book_latency_;
+  report.caveats_.book_route_ = result.book_route_;
+  report.caveats_.taker_fills_ = result.taker_fills_;
+  report.caveats_.queue_fills_ = result.queue_fills_;
+  report.caveats_.through_fills_ = result.through_fills_;
+  report.caveats_.partial_fills_ = result.partial_fills_;
+  report.caveats_.unmatchable_books_ = result.unmatchable_books_;
+  report.caveats_.orders_without_book_ = result.orders_without_book_;
+  report.caveats_.approximate_tape_fills_ = result.approximate_tape_fills_;
 
   // Costs summed exactly, because they are money -- and **per currency**, because a replay whose
   // instruments span markets would otherwise have won added to dollars to make one scalar.
@@ -575,6 +622,29 @@ inline Report summarize(
 }
 
 /**
+ * @brief Summarizes a replay made with a book fill model into a `Report`.
+ *
+ * As `summarize(const ReplayResult&, const NextBarFillModel&, ...)`, with the costs of `fills.costs()`;
+ * `ReportCaveats::limit_fill_` reads `AT_LIMIT`, since takers trade at the levels' prices and resting orders at their
+ * limits.
+ *
+ * @param result The replay's result.
+ * @param fills The book fill model the replay used.
+ * @param periods_per_year Periods in a year, for the annualized Sharpe ratio; absent leaves it `missing()`.
+ * @param risk_free The risk-free rate per period, in the units of the returns.
+ * @return The report.
+ * @throws std::invalid_argument if `periods_per_year` is given, not positive, and the equity curve is not empty.
+ */
+inline Report summarize(
+  const ReplayResult& result, const BookFillModel& fills, std::optional<math::Scalar> periods_per_year = std::nullopt,
+  math::Scalar risk_free = math::Scalar{0}
+) {
+  auto report = summarize(result, fills.costs(), periods_per_year, risk_free);
+  report.caveats_.limit_fill_ = LimitFillPrice::AT_LIMIT;
+  return report;
+}
+
+/**
  * @brief What a measure of a finished replay reads: the replay, its report, and its equity curve's levels and
  *   returns as the columns `analytics::sharpe`, `analytics::sortino` and `analytics::max_drawdown` take.
  *
@@ -636,6 +706,32 @@ MeasureInput measure_input(
 ) = delete;
 
 /**
+ * @brief Builds the input a measure reads from a finished replay made with a book fill model; see
+ *   `measure_input(const ReplayResult&, const NextBarFillModel&, std::optional<math::Scalar>)`.
+ *
+ * @param result The replay's result; it must outlive the input (see `MeasureInput`).
+ * @param fills The book fill model the replay used.
+ * @param periods_per_year Periods in a year, as for `summarize`.
+ * @return The input, whose report reads `ReportCaveats::limit_fill_` as `AT_LIMIT`.
+ * @throws std::invalid_argument if `periods_per_year` is given, not positive, and the equity curve is not empty.
+ */
+inline MeasureInput measure_input(
+  const ReplayResult& result, const BookFillModel& fills, std::optional<math::Scalar> periods_per_year = std::nullopt
+) {
+  auto input = measure_input(result, fills.costs(), periods_per_year);
+  input.report_.caveats_.limit_fill_ = LimitFillPrice::AT_LIMIT;
+  return input;
+}
+
+/**
+ * @brief Refused: the input would refer to a temporary result that is gone before the input is read.
+ * @return Nothing; it does not compile.
+ */
+MeasureInput measure_input(
+  const ReplayResult&&, const BookFillModel&, std::optional<math::Scalar> = std::nullopt
+) = delete;
+
+/**
  * @brief Chains test replays into one result, so `summarize` and `measure_input` give the chain's figures.
  *
  * The chain is a synthetic account reset to the previous fold's close at each boundary, not a continuously held
@@ -646,12 +742,14 @@ MeasureInput measure_input(
  * Executions, rejections and refusals are concatenated and counts summed; each `first_*` instant and the
  * market-price rule come from the first fold that has one, and `lowest_cash_` is the lowest over the folds, each in
  * its own capital. `summarize` measures turnover against fold 0's opening equity. The folds should share one fill
- * model and one `ReplayConfig` but for `trade_from_`; this is not checked.
+ * model and one `ReplayConfig` but for `trade_from_`; this is not checked, except that folds made with a
+ * `BookFillModel` must share its latency and route.
  *
  * @param results The test replays, in order.
  * @return The chained result.
  * @throws std::invalid_argument if `results` is empty or holds a null pointer, a halted result, one with no curve
- *   point or one in another currency; if a fold does not start after the previous one ends, its first equity or
+ *   point or one in another currency, or one whose book latency or route differs from the first fold's; if a fold
+ *   does not start after the previous one ends, its first equity or
  *   the close it follows is not positive, or a scaled equity does not fit a decimal (too large, or nonzero and
  *   zero once rounded to 255 places).
  */
@@ -669,7 +767,12 @@ inline ReplayResult chain_results(const std::vector<const ReplayResult*>& result
     if (f == 0) {
       out.currency_ = fold->currency_;
       out.equity_ = fold->equity_;
+      out.book_latency_ = fold->book_latency_;
+      out.book_route_ = fold->book_route_;
     } else {
+      if (fold->book_latency_ != out.book_latency_ || fold->book_route_ != out.book_route_) {
+        throw std::invalid_argument(refused + "has another book latency or route than the first fold");
+      }
       const auto close = out.equity_.back();
       const auto& first = fold->equity_.front();
       const auto from = analytics::to_scalar(first.equity_);
@@ -708,7 +811,10 @@ inline ReplayResult chain_results(const std::vector<const ReplayResult*>& result
         {&out.limit_fills_bounded_, fold->limit_fills_bounded_},
         {&out.market_fills_by_rule_, fold->market_fills_by_rule_}, {&out.overdrawn_bars_, fold->overdrawn_bars_},
         {&out.expired_day_orders_, fold->expired_day_orders_}, {&out.history_bars_, fold->history_bars_},
-        {&out.books_, fold->books_}
+        {&out.books_, fold->books_}, {&out.taker_fills_, fold->taker_fills_}, {&out.queue_fills_, fold->queue_fills_},
+        {&out.through_fills_, fold->through_fills_}, {&out.partial_fills_, fold->partial_fills_},
+        {&out.unmatchable_books_, fold->unmatchable_books_}, {&out.orders_without_book_, fold->orders_without_book_},
+        {&out.approximate_tape_fills_, fold->approximate_tape_fills_}
       }
     ) {
       *total += count;

@@ -53,7 +53,7 @@ class Runner;
 } // namespace runner
 
 namespace backtest {
-template <typename Strategy, typename CapsType>
+template <typename Strategy, typename CapsType, typename Fills>
 class Backtester;
 } // namespace backtest
 
@@ -90,7 +90,7 @@ struct Revision {
 class PortfolioAccess {
   template <typename Strategy, typename CapsType, typename BrokerTag, typename Executor>
   friend class runner::Runner;
-  template <typename Strategy, typename CapsType>
+  template <typename Strategy, typename CapsType, typename Fills>
   friend class backtest::Backtester;
 
   // For a runner editing working rows and buying power in place; counted as a runner edit.
