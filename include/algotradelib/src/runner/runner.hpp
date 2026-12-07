@@ -346,6 +346,13 @@ public:
   static constexpr bool records_bar_history = strategy::strategy_detail::reads_bar_history<Strategy>;
 
   /**
+   * @brief `true` when the strategy declares `static constexpr bool reads_top_of_book = true;`
+   *   (`strategy::reads_top_of_book_v`). The live bar overloads of `feed` then throw `std::logic_error` until
+   *   `expect_books` or `allow_undefined_book` is called.
+   */
+  static constexpr bool reads_top_of_book = strategy::reads_top_of_book_v<Strategy>;
+
+  /**
    * @brief `true` when this runner keeps each order it sends in `Portfolio::working_` until a broker
    *   listing accounts for it: a live runner whose broker lists working orders (every shipped
    *   binding).
@@ -1981,6 +1988,7 @@ public:
    * @throws std::invalid_argument if the bar is not later than the cached series' newest bar.
    */
   Report feed(const strategy::BarEvent& event) {
+    refuse_bar_without_books();
     const auto batch = begin_batch();
     return feed_bar(event);
   }
@@ -1994,6 +2002,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::BarEvent& event, const strategy::MarketSession& began_in) {
+    refuse_bar_without_books();
     const auto batch = begin_batch(&began_in);
     return feed_bar(event);
   }
@@ -2005,13 +2014,43 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::BarSlice& slice, const strategy::MarketSession& began_in) {
+    refuse_bar_without_books();
     const auto batch = begin_batch(&began_in);
     confirm_reservations();
     dispatch::bars(strategy_, context_, slice);
     return settle();
   }
 
+  /**
+   * @brief Says that a source attaches tops to the bars it feeds (`live::SessionSource` with a depth stream, a replay
+   *   given books), which lets a strategy declaring `reads_top_of_book` take live bars.
+   */
+  void expect_books() noexcept {
+    books_stated_ = true;
+  }
+
+  /**
+   * @brief Says that the caller accepts `strategy::BarEvent::top_of_book_` undefined on every bar it feeds, which
+   *   lets a strategy declaring `reads_top_of_book` take live bars without books.
+   */
+  void allow_undefined_book() noexcept {
+    books_stated_ = true;
+  }
+
 private:
+  // A strategy reading the top takes no live bar until something said whether books come; compiled away otherwise.
+  void refuse_bar_without_books() const {
+    if constexpr (reads_top_of_book) {
+      if (!books_stated_) {
+        throw std::logic_error(
+          "this strategy reads the top of the book (reads_top_of_book), and nothing said whether books come: feed bars "
+          "through a source with a depth stream, call expect_books() where your source attaches tops, or "
+          "allow_undefined_book() to run with the top undefined"
+        );
+      }
+    }
+  }
+
   Report feed_bar(const strategy::BarEvent& event) {
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
@@ -2090,6 +2129,7 @@ public:
    * @return The pass's report.
    */
   Report feed(const strategy::BarSlice& slice) {
+    refuse_bar_without_books();
     const auto batch = begin_batch();
     confirm_reservations();
     dispatch::bars(strategy_, context_, slice);
@@ -6037,6 +6077,8 @@ private:
   // Plans held back whole, for any of three reasons; see `plans_withheld`.
   std::size_t plans_withheld_{0};
   std::size_t warmup_instructions_discarded_{0};
+  // Whether `expect_books` or `allow_undefined_book` was called.
+  bool books_stated_{false};
   // Whether `start` has run; see `start`.
   bool started_{false};
   // A stop a deferred target waits on, with the order time its listing showed (if any) to tell it from
