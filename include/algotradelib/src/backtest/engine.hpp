@@ -195,8 +195,8 @@ public:
    *
    * @param order The order.
    * @return `ACCEPTED`, or `REFUSED_LOCALLY` for an order the replay cannot price from bars (see
-   *   `can_model`), or, under book rules (`set_book_rules`), a stop-limit order or one naming a venue other than the
-   *   route; a refused order is reported as a `BINDING_REFUSED` rejection
+   *   `can_model`), or, under book rules (`set_book_rules`), a stop-limit order, one naming a venue other than the
+   *   route, or one whose quantity a book fill model does not hold (`book_quantity_scale`); a refused order is reported as a `BINDING_REFUSED` rejection
    *   (`ReplayResult::rejected_`, the pass's `Report::rejected_`), as a live binding's refusal is; the
    *   strategy is not told.
    */
@@ -206,7 +206,8 @@ public:
     }
     if (
       book_route_ &&
-      (order.type_ == OrderType::STOP_LIMIT || (order.venue_ != Venue::UNSPECIFIED && order.venue_ != *book_route_))
+      (order.type_ == OrderType::STOP_LIMIT || (order.venue_ != Venue::UNSPECIFIED && order.venue_ != *book_route_) ||
+        !book_quantity_held(order.quantity_))
     ) {
       return runner::SendOutcome::REFUSED_LOCALLY;
     }
