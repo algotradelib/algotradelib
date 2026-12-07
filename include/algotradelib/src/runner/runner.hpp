@@ -6140,6 +6140,18 @@ struct ReplayAccess {
   ) {
     return runner.run_->book(instrument, side, filled, amount, fee);
   }
+
+  // A copy of the runner's run, if it keeps one, for a replay to book a batch of executions into before any is final.
+  template <typename R>
+  static std::optional<RunLedger> run_copy(const R& runner) {
+    return runner.run_;
+  }
+
+  // Replaces the runner's run, which must be open, with a copy `run_copy` returned and the replay booked.
+  template <typename R>
+  static void install_run(R& runner, RunLedger&& run) {
+    *runner.run_ = std::move(run);
+  }
 };
 
 } // namespace runner_detail
