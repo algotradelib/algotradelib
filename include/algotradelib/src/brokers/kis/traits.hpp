@@ -683,6 +683,9 @@ struct BrokerTraits<kis::KisBlockingClient> : kis::traits_detail::Normalizers, k
   /** @brief The order-notice stream; inert without an HTS ID (`kis::KisOrderStream`). */
   using OrderStream = kis::KisOrderStream<kis::KisBlockingClient>;
 
+  /** @brief The order-notice stream with KRX books on the same connection (`kis::KisDepthStream`). */
+  using DepthStream = kis::KisDepthStream<kis::KisBlockingClient>;
+
   /** @brief The broker's name. */
   static constexpr std::string_view name = kis::Broker::name;
 
