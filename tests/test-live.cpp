@@ -10568,3 +10568,138 @@ TEST_CASE("a books-only stream feeds books, claims no notices, and gives up on a
   CHECK(source.poll(runner::PollKind::DEPTH, live_runner) == runner::PollOutcome::UNCHANGED);
   CHECK(stream.prepares_ == prepared + 1);
 }
+
+namespace {
+
+/** An order stream carrying books that puts none itself: the test scripts the store at explicit instants. */
+class ScriptedDepthStream : public CountingStream {
+public:
+  void set_books(const std::vector<InstrumentId>& universe) {
+    books_.set_lanes(universe.size());
+  }
+
+  BookSlots& books() {
+    return books_;
+  }
+
+private:
+  BookSlots books_;
+};
+
+/** Reads the top of the book: records each bar's top, warm-up bars included. */
+struct RecordsTop {
+  static constexpr bool reads_top_of_book = true;
+  std::vector<std::optional<TopOfBook>> tops_;
+
+  template <class Ctx>
+  void on_bar(Ctx&, const strategy::BarEvent& bar) {
+    tops_.push_back(bar.top_of_book_);
+  }
+};
+
+/** A book with a bid at 70,000 won plus `frame` for one share and an offer at 70,100 for two. */
+DepthSnapshot top_book(int frame, std::chrono::system_clock::time_point received_at) {
+  DepthSnapshot book;
+  book.instrument_ = InstrumentId{Country::KR, Venue::KRX, "005930"};
+  book.bids_ = {DepthLevel{Decimal64(70000 + frame, 0), Decimal64(1, 0)}};
+  book.asks_ = {DepthLevel{Decimal64(70100, 0), Decimal64(2, 0)}};
+  book.received_at_ = received_at;
+  return book;
+}
+
+/** Two one-minute bars stamped at their opens, `minute` and the next minute into the day. */
+BarSeries two_minutes(std::chrono::system_clock::time_point day, int minute) {
+  auto series = minute_bar(day, minute, 1);
+  series.bars_.push_back(minute_bar(day, minute + 1, 1).bars_.front());
+  return series;
+}
+
+} // namespace
+
+TEST_CASE("a live bar takes the top published before its end on an acknowledged lane, and is counted", "[stream]") {
+  using Session = FakeSession<WithWorkingOrders>;
+  using TopRunner = runner::Runner<RecordsTop, WithWorkingOrders, FakeBroker, live::SessionExecutor<Session>>;
+  static_assert(TopRunner::reads_top_of_book);
+  Session session;
+  TopRunner live_runner(RecordsTop{}, {}, 512, live::SessionExecutor<Session>(session));
+  for (const auto& id : {samsung(), hynix()}) {
+    auto reference = samsung_reference();
+    reference.id_ = id;
+    live_runner.context().set_instrument(reference);
+  }
+  // 09:00 KST.
+  const auto day = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 20425);
+  const auto at = [&](int seconds) {
+    return day + std::chrono::seconds(seconds);
+  };
+
+  // Fed directly, before any source said books come, a live bar is refused.
+  CHECK_THROWS_AS(
+    live_runner.feed(
+      strategy::make_bar_event(samsung(), BarInterval::ONE_MINUTE, BarStamp::OPEN, minute_bar(day, 0, 1).bars_.front())
+    ),
+    std::logic_error
+  );
+
+  ScriptedDepthStream stream;
+  live::SessionSource<Session, runner::MemoryJournal, Session, ScriptedDepthStream> source(
+    session, session, stream, {samsung(), hynix()}
+  );
+  REQUIRE(source.poll(runner::PollKind::HOLDINGS, live_runner) == runner::PollOutcome::UPDATED);
+  auto& books = stream.books();
+  // Lane 0 is acknowledged; lane 1's first book comes before its acknowledgement.
+  books.acknowledged(0);
+  books.put(1, top_book(9, at(20)), at(20));
+  books.put(0, top_book(1, at(30)), at(30));
+  CHECK(books.readiness(at(40)) == BookSlots::Readiness::WAITING);
+  books.put(0, top_book(2, at(60)), at(60));
+  books.acknowledged(1);
+  books.put(1, top_book(8, at(80)), at(80));
+  CHECK(books.readiness(at(90)) == BookSlots::Readiness::READY);
+  // The connection ends at 09:02:10; a book before the next acknowledgement gives none.
+  books.lost(at(130));
+  books.put(0, top_book(3, at(140)), at(140));
+  books.acknowledged(0);
+  books.acknowledged(1);
+  CHECK(books.readiness(at(150)) == BookSlots::Readiness::WAITING);
+  books.put(0, top_book(4, at(190)), at(190));
+
+  const auto& tops = live_runner.strategy().tops_;
+  // Bars ending 09:00 (warm-up) and 09:01 (live): Samsung's takes the 09:00:30 book, not the one at 09:01:00 exactly;
+  // Hynix's book came before its acknowledgement.
+  session.set_bars_for(samsung().symbol_, two_minutes(day, -1));
+  session.set_bars_for(hynix().symbol_, two_minutes(day, -1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(tops.size() == 4);
+  CHECK_FALSE(tops[0]);
+  CHECK_FALSE(tops[1]);
+  REQUIRE(tops[2]);
+  CHECK(tops[2]->bid_price_ == Decimal64(70001, 0));
+  CHECK(tops[2]->bid_quantity_ == Decimal64(1, 0));
+  CHECK(tops[2]->ask_price_ == Decimal64(70100, 0));
+  CHECK(tops[2]->ask_quantity_ == Decimal64(2, 0));
+  CHECK_FALSE(tops[3]);
+
+  // Bars ending 09:02 (warm-up, which a live bar's top would have reached) and 09:03 (live, after the loss).
+  session.set_bars_for(samsung().symbol_, two_minutes(day, 1));
+  session.set_bars_for(hynix().symbol_, two_minutes(day, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(tops.size() == 8);
+  CHECK(std::none_of(tops.begin() + 4, tops.end(), [](const auto& top) {
+    return top.has_value();
+  }));
+
+  // The bar ending 09:04 takes the book put after the new acknowledgement.
+  session.set_bars_for(samsung().symbol_, minute_bar(day, 3, 1));
+  REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
+  REQUIRE(tops.size() == 9);
+  REQUIRE(tops[8]);
+  CHECK(tops[8]->bid_price_ == Decimal64(70004, 0));
+
+  // Live intraday bars only: two with a top, three without, the first Hynix's at 09:01.
+  CHECK(source.tops_attached() == 2);
+  CHECK(source.tops_missing() == 3);
+  REQUIRE(source.first_missing());
+  CHECK(source.first_missing()->instrument_ == hynix());
+  CHECK(source.first_missing()->period_end_ == day + std::chrono::minutes(1));
+}

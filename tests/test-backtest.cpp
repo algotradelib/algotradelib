@@ -1839,6 +1839,72 @@ TEST_CASE("a first book is kept from on_start and read by a later bar while an e
   CHECK(engine.strategy().bar_saw_book_ == std::vector<bool>{true});
 }
 
+namespace {
+
+/** Reads the top of the book: records whether `on_start` saw a book, and each bar's top. */
+struct RecordsReplayedTop {
+  static constexpr bool reads_top_of_book = true;
+  bool start_saw_book_{true};
+  std::vector<std::optional<TopOfBook>> tops_;
+
+  template <class Ctx>
+  void on_start(Ctx& ctx) {
+    start_saw_book_ = ctx.depth(samsung()) != nullptr;
+  }
+
+  template <class Ctx>
+  void on_bar(Ctx&, const strategy::BarEvent& bar) {
+    tops_.push_back(bar.top_of_book_);
+  }
+};
+
+} // namespace
+
+TEST_CASE("a replayed bar takes its top from the books, a seed before trade_from_ included") {
+  // 10:01 KST on the 11th.
+  const auto first_end = utc(2026, 3, 11, 1, 1);
+  const auto minute_ending = [](Clock::time_point end) {
+    return moving_bar(end, BarInterval::ONE_MINUTE, "70000", "70000");
+  };
+
+  // Without a book, refused at the first traded bar before anything changes; allowed with the top undefined.
+  backtest::Backtester<RecordsReplayedTop> refused(RecordsReplayedTop{}, replay_config());
+  CHECK_THROWS_AS(refused.feed(minute_ending(first_end)), std::logic_error);
+  CHECK(refused.result().bars_ == 0);
+  auto undefined = replay_config();
+  undefined.undefined_book_ = true;
+  backtest::Backtester<RecordsReplayedTop> allowed(RecordsReplayedTop{}, undefined);
+  allowed.feed(minute_ending(first_end));
+  REQUIRE(allowed.strategy().tops_.size() == 1);
+  CHECK_FALSE(allowed.strategy().tops_[0]);
+
+  // A seed at 10:00:50, before trade_from_, as the first input: on_start does not see it, the first traded bar
+  // takes its top, and it is not counted as a book.
+  auto config = replay_config();
+  config.trade_from_ = first_end;
+  backtest::Backtester<RecordsReplayedTop> engine(RecordsReplayedTop{}, config);
+  engine.feed(book_at(first_end - std::chrono::seconds(10)));
+  engine.feed(minute_ending(first_end));
+  CHECK_FALSE(engine.strategy().start_saw_book_);
+  CHECK(engine.result().books_ == 0);
+  // A book expiring at 10:02 gives none to the bar ending then; a daily bar takes none.
+  auto expiring = book_at(first_end + std::chrono::seconds(30));
+  expiring.book_.valid_until_ = first_end + std::chrono::minutes(1);
+  engine.feed(expiring);
+  engine.feed(minute_ending(first_end + std::chrono::minutes(1)));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+
+  const auto& tops = engine.strategy().tops_;
+  REQUIRE(tops.size() == 3);
+  REQUIRE(tops[0]);
+  CHECK(tops[0]->bid_price_ == Decimal64::parse("80000"));
+  CHECK(tops[0]->bid_quantity_ == Decimal64::parse("5"));
+  CHECK_FALSE(tops[0]->ask_price_);
+  CHECK_FALSE(tops[1]);
+  CHECK_FALSE(tops[2]);
+  CHECK(engine.result().books_ == 1);
+}
+
 TEST_CASE("a DAY order on open-stamped daily bars lasts one session too") {
   // The stamp every shipped adapter uses: Seoul midnight, with a nominal period end. The decision at
   // the 10th's nominal end is the 11th's start, so the order trades in the 11th's session and
