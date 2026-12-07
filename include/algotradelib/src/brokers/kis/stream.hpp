@@ -2,6 +2,7 @@
 
 #include "./client.hpp"
 
+#include "../../core/book_slots.hpp"
 #include "../../core/order_stream.hpp"
 #include "../../network/http_client.hpp"
 #include "../../network/order_stream_base.hpp"
@@ -10,13 +11,16 @@
 #include <boost/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace algotradelib {
 namespace kis {
@@ -109,6 +113,319 @@ inline std::optional<KisWebsocket> approval_key_from(int status, std::string_vie
   parsed.from_json(*doc);
   return parsed;
 }
+
+/** @brief The fields that route a JSON reply on KIS's stream; each is empty when absent, empty or `(null)`. */
+struct KisReply {
+  /** @brief The header's `tr_id`. */
+  std::string tr_id_;
+  /** @brief The header's `tr_key`. */
+  std::string tr_key_;
+  /** @brief The body's `rt_cd`, `0` for success. */
+  std::string rt_cd_;
+  /** @brief The body's `msg_cd`. */
+  std::string msg_cd_;
+};
+
+/**
+ * @brief Reads a JSON reply on KIS's stream once.
+ * @param frame The frame.
+ * @return Its routing fields, or nothing when it is not a JSON object.
+ */
+inline std::optional<KisReply> read_reply(std::string_view frame) {
+  boost::system::error_code error;
+  const auto value = json::parse(frame, error);
+  const auto* doc = !error ? value.if_object() : nullptr;
+  if (!doc) {
+    return std::nullopt;
+  }
+  const auto part = [doc](std::string_view key) {
+    const auto* field = doc->if_contains(key);
+    return field ? field->if_object() : nullptr;
+  };
+  const auto text = [](const json::object* object, std::string_view key) {
+    const auto* field = object ? object->if_contains(key) : nullptr;
+    const auto read = field && field->is_string() ? std::string_view(field->get_string()) : std::string_view();
+    return read == "(null)" ? std::string() : std::string(read);
+  };
+  const auto* header = part("header");
+  const auto* body = part("body");
+  KisReply reply;
+  reply.tr_id_ = text(header, "tr_id");
+  reply.tr_key_ = text(header, "tr_key");
+  reply.rt_cd_ = text(body, "rt_cd");
+  reply.msg_cd_ = text(body, "msg_cd");
+  return reply;
+}
+
+/** @brief KIS's domestic real-time book `tr_id` (실시간호가, KRX), the same on real and demo. */
+inline constexpr std::string_view book_tr_id = "H0STASP0";
+
+namespace stream_detail {
+
+// One `H0STASP0` record, `width` fields from `record`, or nothing when it does not read: a symbol, a `BSOP_HOUR`
+// of six digits on the KST date `day` (`YYYYMMDD`), and ten levels a side whose fields parse.
+inline std::optional<DepthSnapshot> read_book_record(
+  const std::string_view* record, std::string_view day, std::chrono::system_clock::time_point received
+) {
+  const auto symbol = record[0];
+  const auto hour = record[1];
+  const auto phase = record[2];
+  const bool digits = std::all_of(hour.begin(), hour.end(), [](char c) {
+    return c >= '0' && c <= '9';
+  });
+  const auto exchange = digits ? detail::korea_timestamp(day, hour) : std::nullopt;
+  if (symbol.empty() || !exchange) {
+    return std::nullopt;
+  }
+  DepthSnapshot book;
+  book.instrument_.country_ = Country::KR;
+  book.instrument_.venue_ = Venue::KRX;
+  book.instrument_.symbol_ = std::string(symbol);
+  book.currency_ = Currency::krw();
+  book.exchange_time_ = exchange;
+  book.received_at_ = received;
+  // Fields 4-13 are the asks, 14-23 the bids, 24-33 the ask sizes and 34-43 the bid sizes (1-based).
+  for (std::size_t level = 0; level < 10; ++level) {
+    if (auto ask = detail::depth_level(record[3 + level], record[23 + level])) {
+      book.asks_.push_back(*ask);
+    }
+    if (auto bid = detail::depth_level(record[13 + level], record[33 + level])) {
+      book.bids_.push_back(*bid);
+    }
+  }
+  order_depth(book);
+  // A phase other than 0 is an expected book (A after the close, B before the open, C a VI, D the after-hours
+  // single price); inside KRX's auction windows a book is marked whatever its phase says.
+  book.indicative_ =
+    (!phase.empty() && phase != "0") || krx::in_auction_window(*exchange) || krx::in_auction_window(received);
+  return book;
+}
+
+} // namespace stream_detail
+
+/**
+ * @brief Reads an `H0STASP0` frame: `0|H0STASP0|<count>|<fields>`, `count` records of equal width joined by `^`.
+ *
+ * Reads fields 1-43 of each record (`MKSC_SHRN_ISCD`, `BSOP_HOUR`, `HOUR_CLS_CODE`, ten ask and bid prices, then
+ * their sizes). A record under 43 fields, without a symbol, with a `BSOP_HOUR` that is not a time, or with a field
+ * that does not parse is rejected; an empty or zero price is no level. Each book carries `venue_` `KRX`, KRW, the
+ * `BSOP_HOUR` on the KST date of `received` as `exchange_time_`, and `indicative_` for a `HOUR_CLS_CODE` other than
+ * `0` or either instant inside `krx::in_auction_window`. Never throws itself.
+ *
+ * @tparam Emit A callable taking `(std::string_view symbol, std::optional<DepthSnapshot> book)`.
+ * @param frame The frame.
+ * @param received When it arrived, on this machine's clock.
+ * @param emit Called for each record in wire order: the book, or nothing for a rejected record, with the record's
+ *   symbol (empty when it has none).
+ * @return `false` for a rejected frame (`1|`, a count of zero or unreadable, or fields not divisible by it), with
+ *   nothing emitted.
+ */
+template <typename Emit>
+bool read_books(std::string_view frame, std::chrono::system_clock::time_point received, Emit&& emit) {
+  constexpr std::string_view prefix = "0|H0STASP0|";
+  if (frame.substr(0, prefix.size()) != prefix) {
+    return false;
+  }
+  const auto rest = frame.substr(prefix.size());
+  const auto bar = rest.find('|');
+  if (bar == std::string_view::npos) {
+    return false;
+  }
+  std::size_t count = 0;
+  const auto counted = std::from_chars(rest.data(), rest.data() + bar, count);
+  if (counted.ec != std::errc() || counted.ptr != rest.data() + bar || count == 0) {
+    return false;
+  }
+  std::vector<std::string_view> fields;
+  char day[9];
+  try {
+    for (auto data = rest.substr(bar + 1);;) {
+      const auto caret = data.find('^');
+      fields.push_back(data.substr(0, caret));
+      if (caret == std::string_view::npos) {
+        break;
+      }
+      data.remove_prefix(caret + 1);
+    }
+    Date date{};
+    std::string ignored;
+    detail::korea_calendar(received, date, ignored);
+    std::snprintf(day, sizeof(day), "%04d%02u%02u", date.year_, date.month_, date.day_);
+  } catch (...) {
+    return false;
+  }
+  if (fields.size() % count != 0) {
+    return false;
+  }
+  const auto width = fields.size() / count;
+  for (std::size_t index = 0; index < count; ++index) {
+    const auto* record = fields.data() + index * width;
+    std::optional<DepthSnapshot> book;
+    if (width >= 43) {
+      try {
+        book = stream_detail::read_book_record(record, std::string_view(day, 8), received);
+      } catch (...) {
+        book.reset();
+      }
+    }
+    emit(record[0], std::move(book));
+  }
+  return true;
+}
+
+namespace stream_detail {
+
+/**
+ * @brief The books `KisDepthStream` subscribes on the notice connection: the lanes, their distinct symbols in
+ *   subscription order, and the store.
+ *
+ * Its subscription state is the session's, on the strand; `live` and `give_up` go through `BookSlots`' locks, so
+ * the loop's thread may call them.
+ */
+class KisBookTape {
+public:
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`) and the store; call before the stream starts.
+   * @param universe The instruments, already checked by `KisDepthStream::accepts`.
+   * @param books The store; must outlive the tape.
+   */
+  void assign(const std::vector<InstrumentId>& universe, BookSlots& books) {
+    books_ = &books;
+    instruments_ = universe;
+    lanes_.clear();
+    symbols_.clear();
+    for (std::size_t lane = 0; lane < universe.size(); ++lane) {
+      instruments_[lane].venue_ = Venue::KRX;
+      lanes_.push_back({universe[lane].symbol_, lane});
+      if (std::find(symbols_.begin(), symbols_.end(), universe[lane].symbol_) == symbols_.end()) {
+        symbols_.push_back(universe[lane].symbol_);
+      }
+    }
+    std::sort(lanes_.begin(), lanes_.end());
+  }
+
+  /**
+   * @brief Returns the store.
+   * @return The store, or null before `assign`.
+   */
+  BookSlots* books() const noexcept {
+    return books_;
+  }
+
+  /**
+   * @brief Returns whether the books are live: assigned and not given up.
+   * @return `true` while books are subscribed and taken.
+   */
+  bool live() const {
+    return books_ != nullptr && !books_->given_up();
+  }
+
+  /**
+   * @brief Returns whether a connection subscribes books.
+   * @return `true` while live with a symbol.
+   */
+  bool subscribes() const {
+    return live() && !symbols_.empty();
+  }
+
+  /**
+   * @brief Returns how many distinct symbols are subscribed.
+   * @return The count.
+   */
+  std::size_t count() const noexcept {
+    return symbols_.size();
+  }
+
+  /**
+   * @brief Returns a subscribed symbol.
+   * @param index Its place in subscription order, below `count()`.
+   * @return The symbol.
+   */
+  const std::string& symbol(std::size_t index) const {
+    return symbols_[index];
+  }
+
+  /**
+   * @brief The subscription request for a symbol.
+   * @param index Its place in subscription order, below `count()`.
+   * @param key The approval key.
+   * @return The request.
+   */
+  std::string request(std::size_t index, const std::string& key) const {
+    json::object header{{"approval_key", key}, {"custtype", "P"}, {"tr_type", "1"}, {"content-type", "utf-8"}};
+    json::object input{{"tr_id", book_tr_id}, {"tr_key", symbols_[index]}};
+    return json::serialize(
+      json::object{{"header", std::move(header)}, {"body", json::object{{"input", std::move(input)}}}}
+    );
+  }
+
+  /**
+   * @brief Records a symbol's acknowledgement on each of its lanes.
+   * @param index Its place in subscription order, below `count()`.
+   */
+  void acknowledged(std::size_t index) {
+    const auto& code = symbols_[index];
+    for (auto lane = first(code); lane != lanes_.end() && lane->first == code; ++lane) {
+      books_->acknowledged(lane->second);
+    }
+  }
+
+  /**
+   * @brief Puts each valid record of an `H0STASP0` frame to every lane of its symbol, in wire order; a record of an
+   *   unsubscribed symbol is ignored. Never throws.
+   * @param frame The frame.
+   * @param received When it arrived, on this machine's clock.
+   */
+  void take(std::string_view frame, std::chrono::system_clock::time_point received) {
+    if (books_ == nullptr) {
+      return;
+    }
+    // A rejected frame (`read_books` false) or record (no book) leaves every lane as it was.
+    read_books(frame, received, [this](std::string_view code, std::optional<DepthSnapshot> book) {
+      if (!book) {
+        return;
+      }
+      try {
+        for (auto lane = first(code); lane != lanes_.end() && lane->first == code; ++lane) {
+          DepthSnapshot copy = *book;
+          copy.instrument_ = instruments_[lane->second];
+          books_->put(lane->second, std::move(copy));
+        }
+      } catch (...) {
+        // A copy that could not be made is a book not put; the notices' thread goes on.
+      }
+    });
+  }
+
+  /**
+   * @brief Gives the books up for the run.
+   * @param reason A string literal.
+   */
+  void give_up(const char* reason) {
+    if (books_ != nullptr) {
+      books_->give_up(reason);
+    }
+  }
+
+  /** @brief How long a book subscription after the connection's first waits for its reply before the books give up. */
+  std::chrono::milliseconds deadline_{std::chrono::seconds(15)};
+
+private:
+  std::vector<std::pair<std::string, std::size_t>>::const_iterator first(std::string_view code) const {
+    return std::lower_bound(lanes_.begin(), lanes_.end(), code, [](const auto& entry, std::string_view key) {
+      return std::string_view(entry.first) < key;
+    });
+  }
+
+  BookSlots* books_{nullptr};
+  // Each lane's instrument as its books carry it (`venue_` KRX), its code and number sorted by code, and the
+  // distinct codes in subscription order.
+  std::vector<InstrumentId> instruments_;
+  std::vector<std::pair<std::string, std::size_t>> lanes_;
+  std::vector<std::string> symbols_;
+};
+
+} // namespace stream_detail
 
 /**
  * @brief KIS's order-notice connection: subscribes with the HTS ID on every connect and tells the inbox only that an
