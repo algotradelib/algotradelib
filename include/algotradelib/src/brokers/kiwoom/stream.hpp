@@ -542,15 +542,17 @@ public:
   }
 
   /**
-   * @brief Puts the full `0D` rows of a frame on their lanes, at `received_at`; never throws.
+   * @brief Puts the full `0D` rows of a frame on their lanes; never throws.
    *
    * Once this connection's registration is acknowledged, a frame or row that may have carried any lane (one that did
-   * not parse, a frame without a `trnm`, a `REAL` frame without its `data` array, a row without a `type` or `item`)
-   * empties every lane, and a `0D` row of a lane's item that does not read empties that item's lanes, until each
-   * lane's next book.
+   * not parse, a frame without a `trnm`, a `REAL` frame without its `data` array, a row without a `type`, a `0D` row
+   * without an `item`; an empty string counts as none) empties every lane, and a `0D` row of a lane's item that does
+   * not read empties that item's lanes, until each lane's next book.
+   * The books are put and emptied at the store's clock, read when it takes them (`publish_at_` in its place).
    *
    * @param frame The parsed frame, or null for a frame that did not parse.
-   * @param received_at When the frame arrived, on this machine's clock; the books are put and emptied at it.
+   * @param received_at When the frame arrived, on this machine's clock: each book's `received_at_`, from which its
+   *   expiry and its mark are read.
    */
   void take(const boost::json::value* frame, std::chrono::system_clock::time_point received_at) {
     if (books_ == nullptr || !taking_) {
@@ -558,8 +560,8 @@ public:
     }
     const auto* object = frame != nullptr ? frame->if_object() : nullptr;
     const auto* trnm = object != nullptr ? object->if_contains("trnm") : nullptr;
-    if (trnm == nullptr || !trnm->is_string()) {
-      drop_all(received_at);
+    if (!named(trnm)) {
+      drop_all();
       return;
     }
     if (trnm->get_string() != "REAL") {
@@ -567,18 +569,22 @@ public:
     }
     const auto* data = object->if_contains("data");
     if (data == nullptr || !data->is_array()) {
-      drop_all(received_at);
+      drop_all();
       return;
     }
     for (const auto& entry : data->get_array()) {
       const auto* row = entry.if_object();
       const auto* type = row != nullptr ? row->if_contains("type") : nullptr;
-      const auto* item = row != nullptr ? row->if_contains("item") : nullptr;
-      if (type == nullptr || !type->is_string() || item == nullptr || !item->is_string()) {
-        drop_all(received_at);
+      if (!named(type)) {
+        drop_all();
         continue;
       }
       if (type->get_string() != "0D") {
+        continue;
+      }
+      const auto* item = row->if_contains("item");
+      if (!named(item)) {
+        drop_all();
         continue;
       }
       const std::string_view code = item->get_string();
@@ -591,29 +597,36 @@ public:
       }
       const auto* values = row->if_contains("values");
       if (values == nullptr || !values->is_object()) {
-        drop_item(first, code, received_at);
+        drop_item(first, code);
         continue;
       }
       // An exception would end the stream's thread and the order notices with it: it drops the row instead.
       try {
         DepthSnapshot book;
         if (!read(values->get_object(), received_at, book)) {
-          drop_item(first, code, received_at);
+          drop_item(first, code);
           continue;
         }
         for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
           DepthSnapshot copy = book;
           copy.instrument_ = lane->instrument_;
-          books_->put(lane->lane_, std::move(copy), received_at);
+          if (publish_at_ != nullptr) {
+            books_->put(lane->lane_, std::move(copy), *publish_at_);
+          } else {
+            books_->put(lane->lane_, std::move(copy));
+          }
         }
       } catch (...) {
-        drop_item(first, code, received_at);
+        drop_item(first, code);
       }
     }
   }
 
   /** @brief How long the `0D` registration waits for its reply before the books give up for the run. */
   std::chrono::milliseconds deadline_{std::chrono::seconds(15)};
+
+  /** @brief For tests: when set, the instant books are put and emptied at, in place of the store's clock. */
+  const std::chrono::system_clock::time_point* publish_at_{nullptr};
 
 private:
   struct Lane {
@@ -656,21 +669,32 @@ private:
     return true;
   }
 
+  // Whether `value` is a non-empty string.
+  static bool named(const boost::json::value* value) noexcept {
+    return value != nullptr && value->is_string() && !value->get_string().empty();
+  }
+
   // Empties every lane until its next book.
-  void drop_all(std::chrono::system_clock::time_point at) noexcept {
+  void drop_all() noexcept {
     try {
-      books_->dropped(at);
+      if (publish_at_ != nullptr) {
+        books_->dropped(*publish_at_);
+      } else {
+        books_->dropped();
+      }
     } catch (...) {
     }
   }
 
   // Empties the lanes of the item `first` starts, until each one's next book.
-  void drop_item(
-    std::vector<Lane>::const_iterator first, std::string_view code, std::chrono::system_clock::time_point at
-  ) noexcept {
+  void drop_item(std::vector<Lane>::const_iterator first, std::string_view code) noexcept {
     try {
       for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
-        books_->dropped(lane->lane_, at);
+        if (publish_at_ != nullptr) {
+          books_->dropped(lane->lane_, *publish_at_);
+        } else {
+          books_->dropped(lane->lane_);
+        }
       }
     } catch (...) {
     }
