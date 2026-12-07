@@ -188,10 +188,9 @@ using data_record_t = typename data_policy<S>::type;
 
 /** Whether `S` declares any handler at all. */
 template <typename S>
-constexpr bool declares_any_handler =
-  declares_on_start<S> || declares_on_stop<S> || declares_on_bar<S> || declares_on_bars<S> || declares_on_quote<S> ||
-  declares_on_depth<S> || declares_on_fill<S> || declares_on_order_update<S> || declares_on_phase<S> ||
-  declares_on_data<S>;
+constexpr bool declares_any_handler = declares_on_start<S> || declares_on_stop<S> || declares_on_bar<S> ||
+  declares_on_bars<S> || declares_on_quote<S> || declares_on_depth<S> || declares_on_fill<S> ||
+  declares_on_order_update<S> || declares_on_phase<S> || declares_on_data<S>;
 
 /** Whether `S`'s handler names can be looked up: a class, and not `final`. */
 template <typename S>

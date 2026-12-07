@@ -219,8 +219,8 @@ decision. Non-zero means those fill prices are not guaranteed to come from after
 **any dated order can be one of them** — a quote is the obvious way in, and a bars-only replay
 reaches it too.
 
-**You can discharge it yourself**: with no quotes, one interval per instrument, and series whose
-periods do not overlap, the fills were causal whatever this figure says. The engine simply could not
+**You can discharge it yourself**: with bars only (no quotes, books or records), one interval per
+instrument, and series whose periods do not overlap, the fills were causal whatever this figure says. The engine simply could not
 prove it from the events it was handed.
 
 ## Records of external data
@@ -240,6 +240,20 @@ bar, one that began at or after the record wherever a bar's start can be establi
 A record prices nothing, marks nothing and fills nothing; `ReplayResult::records_` counts them.
 `known_at_` is your statement of when the record was available: a date with no time of publication is an
 assumption, which the replay cannot check.
+
+## Books
+
+`Backtester::feed` also takes a `strategy::DepthEvent`: a recorded book and the instrument subscribed, whose country and symbol must be the book's (the venue may differ, since a streamed book carries the venue that served it).
+The book replaces the last one `ctx.depth` returns; a strategy declaring `on_depth` is then called at the book's `received_at_`, and one without it only has the book stored.
+A book is refused when it is earlier than a bar period end, a quote, a record or a book already fed, or before `ReplayConfig::trade_from_`.
+Once a book is accepted, a bar ending at or before it and a record known at or before it are refused, and so is a quote earlier than it.
+So a bar or a record at a book's instant must come before the book, and a quote at its instant may come on either side; every refusal happens before anything changes.
+Records, then bars, then books and quotes at one instant is the order to feed in; of it, the engine enforces only the ties books add.
+With `on_bars`, a buffered period ending at or before the book is delivered first, so its slice does not see the book.
+A book prices nothing, marks nothing and fills nothing.
+An order placed from `on_depth` follows the quote's rule above: dated at `received_at_`, it fills against a later bar, the earliest eligible one being the first that began at or after the book wherever a bar's start can be established; where it cannot, the engine counts an unchecked decision in `unchecked_fill_causality_` and lets the fill model consider the bar.
+A limit may still rest; live, the same order reaches the broker at once.
+`ReplayResult::books_` and `ReportCaveats::books_` count the books fed.
 
 ## What it does not model at all
 

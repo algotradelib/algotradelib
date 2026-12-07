@@ -941,7 +941,7 @@ public:
    *
    * For a strategy declaring `on_bars`, the bar is cached instead and held with the rest of its period;
    * the period goes to `on_bars` (one call per interval) when the first later bar arrives, before that
-   * bar settles, or at a quote at or after it, or at `finish`. Its orders wait for a later period's
+   * bar settles, or at a quote or a book at or after it, or at `finish`. Its orders wait for a later period's
    * bar, as `on_bar`'s do. Such a strategy is fed every bar of a period before anything later.
    *
    * A bar before `ReplayConfig::trade_from_` is history: it is priced and goes to `on_bar` (or its period to
@@ -1252,9 +1252,9 @@ public:
    * `received_at_` and fills against a later bar (see `ReportCaveats::books_`). On the replay's first event,
    * `on_start` is called first, before the book is stored, and its orders are undated, as on a bar.
    *
-   * At one instant, feed records, then bars, then books and quotes (books and quotes in either order). With
-   * `on_bars`, a buffered period that ends at or before the book is delivered first, so its slice does not see the
-   * book.
+   * Feed books in time order with the other events. A bar or a record at a book's instant must be fed before the book,
+   * and is refused after it; a quote at its instant may come on either side. With `on_bars`, a buffered period that
+   * ends at or before the book is delivered first, so its slice does not see the book.
    *
    * @param event The book, and the instrument subscribed, whose country and symbol must be the book's (the venue may
    *   differ).

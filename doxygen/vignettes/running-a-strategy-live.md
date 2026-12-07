@@ -717,6 +717,12 @@ A triggered read never comes sooner than `settle` after the last account read, a
 The stream starts only over a client with a rate-limit budget, so the reads it triggers are paced like every poll; a stream that fails or gives up leaves the run polling as before.
 Its owner stops it after the run, the journal and the report.
 
+## Books from a stream
+
+A broker whose stream also carries books names it in its traits, and `depth_stream_t<Session>` is that type (`NoStream` otherwise); pass it to the source as its order stream.
+Set `PollSchedule::depth_` to the tick: each depth poll makes no request and feeds each instrument's latest book received since the last poll, in universe order, to `on_depth` and `ctx.depth` (see the strategy guide).
+An exception from `on_depth` during that poll ends the source, because an order the handler submitted may be unsettled: every later poll of it throws `std::logic_error`, so restart with a fresh runner and source.
+
 ## Poll failures are not send failures
 
 A poll that fails sent nothing, so nothing needs reconciling and no ledger entry is owed. A quote that

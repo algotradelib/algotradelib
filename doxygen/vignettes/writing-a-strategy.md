@@ -44,6 +44,7 @@ only `on_bar` and costs nothing for the rest.
 | `on_bar(Ctx&, const BarEvent&)` | a bar has **closed** |
 | `on_bars(Ctx&, const BarSlice&)` | every instrument's bar of a period has closed — instead of `on_bar`, see [below](#several-instruments) |
 | `on_quote(Ctx&, const QuoteEvent&)` | a quote was read |
+| `on_depth(Ctx&, const DepthEvent&)` | a broker's stream delivered an instrument's book — see [below](#books) |
 | `on_fill(Ctx&, const Fill&)` | one execution happened against an order of yours — **in a backtest only**, see below |
 | `on_order_update(Ctx&, const OrderSnapshot&)` | an order the broker is still listing changed — see below |
 | `on_phase(Ctx&, MarketPhase)` | the session moved between phases |
@@ -221,6 +222,15 @@ that keeps each record's `known_at_` and reads, for a bar, only what was known b
 the same live and in a backtest.
 A record fed to a strategy without `on_data` does not compile.
 
+<a id="books"></a>
+**`on_depth` and `ctx.depth` take live books**, from a broker stream that carries them: each book whole, the latest per instrument at each loop turn.
+`ctx.depth(id)` returns the last book delivered for the instrument subscribed, the one in your universe (`DepthEvent::instrument_`).
+The book's own `instrument_.venue_` is the venue that served it, which can differ (`KRX` for a `COMBINED` subscription).
+It is null before the first book and while the runner delivers history (warm-up bars, slices and records), so no state built on old bars comes from a book received after them.
+For a bar that may trade, it is the latest book at live decision time, which can be newer than the bar's close; no book history is kept.
+After the stream stops, the last book stays; its age is in `received_at_`, so compare it with a current observation when freshness matters.
+A strategy that decides on bars reads `ctx.depth` and needs no `on_depth`: its books are stored and nothing else runs.
+
 **Declare each as a template on the context, taking it by reference and the event as `const&`.**
 The runner calls every handler whose name your strategy declares, and nothing else. So a handler the call
 does not fit is a compile error at the call, never a handler skipped in silence:
@@ -337,6 +347,7 @@ a request:
 - `ctx.instrument(id)` — reference data, carrying the `PriceRule` a limit price needs. Absent means
   the runner has not loaded it, not that there is no grid.
 - `ctx.last_price(id)`, `ctx.now()`, `ctx.phase()`, `ctx.calendar()`.
+- `ctx.depth(id)` — the last book delivered for the instrument subscribed, or `nullptr`; see [above](#books).
 - `ctx.bars(id, interval)` — a contiguous trailing series.
   Returns `nullptr` when that series has no bars yet.
   A strategy declaring `reads_bar_history = false` keeps none: its bars are still delivered, and `ctx.bars()` throws `std::logic_error`.

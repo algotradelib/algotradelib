@@ -278,6 +278,8 @@ Its notices go to an `OrderNoticeInbox`, which holds one flag: a notice means on
 Run the stream on a `network::StreamThread`, held as its last member: its `start` refuses a client without a rate-limit budget, contains a failure as `gave_up`, and its `stop` waits at most 2 s for the session to close.
 The stream's `stop()` calls the host's `stop`, then drops its session, so the session is not destroyed after the context.
 Pass the stream to the source, `live::SessionSource<Session, Journal, Session, Stream> source(session, stream, universe)`, and stop it after the run.
+A stream that also carries books provides `BookSlots& books()` and `set_books(const std::vector<InstrumentId>&)`, called once before `start()` with the universe whose order numbers the lanes, and the broker names it `BrokerTraits<Client>::DepthStream` (`depth_stream_t<Session>`).
+Each frame is one whole book, its levels sorted with `order_depth` and put on its lane with `BookSlots::put`, and its `instrument_.venue_` is the venue that served it.
 
 ## What each broker will tell you about the account
 
