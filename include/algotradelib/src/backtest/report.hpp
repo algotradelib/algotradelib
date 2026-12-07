@@ -87,7 +87,7 @@ struct ReportCaveats {
    *   bar (a market order at that bar's open), at the earliest the first bar whose period began at or
    *   after the decision, where the engine can tell when a period began. Live, the same order reaches
    *   the broker at once. So a quote-driven strategy's replayed fills can be later, and at a
-   *   different price, than its live ones.
+   *   different price, than its live ones. The same holds for a book (`books_`).
    */
   std::size_t quotes_{0};
 
@@ -102,8 +102,8 @@ struct ReportCaveats {
    * bar's nominal end (Monday to Monday) counts nothing; a close-stamped weekly series counts every
    * decision.
    *
-   * With no quotes, one interval per instrument and non-overlapping periods, the fills were causal
-   * whatever this says. See `ReplayResult::unchecked_fill_causality_`.
+   * With bars only (no quotes, books or records), one interval per instrument and non-overlapping periods, the
+   * fills were causal whatever this says. See `ReplayResult::unchecked_fill_causality_`.
    */
   std::size_t unchecked_fill_causality_{0};
 
@@ -206,6 +206,15 @@ struct ReportCaveats {
   std::optional<SellTax> sell_tax_;
   /** @brief `DAY` orders withdrawn unfilled when their session ended, as they would expire live. */
   std::size_t expired_day_orders_{0};
+  /**
+   * @brief How many books the replay was fed (zero without books).
+   *
+   * @note A book prices nothing and fills nothing. An order placed from `on_depth` fills against a later bar, the
+   *   earliest eligible one being the first whose period began at or after the book, where the engine can tell when
+   *   a period began; where it cannot, the engine counts an unchecked decision in `unchecked_fill_causality_` and
+   *   lets the fill model consider the bar. A limit may still rest. Live, the same order reaches the broker at once.
+   */
+  std::size_t books_{0};
 };
 
 /**
@@ -363,6 +372,7 @@ inline Report summarize(
   report.caveats_.lowest_cash_ = result.lowest_cash_;
   report.caveats_.lowest_cash_at_ = result.lowest_cash_at_;
   report.caveats_.expired_day_orders_ = result.expired_day_orders_;
+  report.caveats_.books_ = result.books_;
 
   // Costs summed exactly, because they are money -- and **per currency**, because a replay whose
   // instruments span markets would otherwise have won added to dollars to make one scalar.
@@ -697,7 +707,8 @@ inline ReplayResult chain_results(const std::vector<const ReplayResult*>& result
         {&out.stop_releases_, fold->stop_releases_}, {&out.stop_fills_intrabar_, fold->stop_fills_intrabar_},
         {&out.limit_fills_bounded_, fold->limit_fills_bounded_},
         {&out.market_fills_by_rule_, fold->market_fills_by_rule_}, {&out.overdrawn_bars_, fold->overdrawn_bars_},
-        {&out.expired_day_orders_, fold->expired_day_orders_}, {&out.history_bars_, fold->history_bars_}
+        {&out.expired_day_orders_, fold->expired_day_orders_}, {&out.history_bars_, fold->history_bars_},
+        {&out.books_, fold->books_}
       }
     ) {
       *total += count;

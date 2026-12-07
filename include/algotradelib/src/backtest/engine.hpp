@@ -762,6 +762,8 @@ struct ReplayResult {
   std::size_t expired_day_orders_{0};
   /** @brief The bars fed as history, before `ReplayConfig::trade_from_`. */
   std::size_t history_bars_{0};
+  /** @brief The books fed; see `ReportCaveats::books_` for what book-driven orders mean in a replay. */
+  std::size_t books_{0};
 };
 
 /** @brief A replay's settings, besides the strategy and the bars. */
@@ -955,7 +957,7 @@ public:
    *   delivered, it is earlier than bars already fed, or its instrument and interval already have a bar for
    *   that period; thrown before anything changes.
    * @throws std::invalid_argument if the bar is history and history has ended (`finish_history`, or a traded
-   *   event), before anything changes.
+   *   event), or it ends at or before a book already fed, before anything changes.
    */
   void feed(const strategy::BarEvent& event, std::optional<bool> trading_day = true) {
     // **A halted replay consumes nothing further.** `feed` keeps returning `void` so no caller has to
@@ -966,6 +968,14 @@ public:
     if (result_.halted_) {
       pending_.clear();
       return;
+    }
+    // A bar ending at or before a book already fed would be decided on with that book in view. Refused before
+    // anything changes.
+    if (latest_book_at_ && !(*latest_book_at_ < event.period_end_)) {
+      throw std::invalid_argument(
+        "a bar ending at or before a book already fed: feed books and bars in time order, the bars of an instant "
+        "before its books"
+      );
     }
     const bool history = is_history(event.period_end_);
     if constexpr (Runner::takes_records) {
@@ -992,6 +1002,9 @@ public:
           return;
         }
       }
+    }
+    if (!max_bar_end_ || *max_bar_end_ < event.period_end_) {
+      max_bar_end_ = event.period_end_;
     }
     // Before anything this bar changes, so an order `on_start` places is queued ahead of the first
     // `open_bar`: eligible on this bar, undated, decided before anything was seen.
@@ -1144,7 +1157,8 @@ public:
    * @param trading_day Whether the quote's date trades; empty gives `UNKNOWN`.
    * @throws std::invalid_argument for a strategy declaring `on_bars`, if the quote is earlier than bars
    *   already fed; a quote at or after a pending period first delivers that period to `on_bars`.
-   * @throws std::invalid_argument if the quote is before `ReplayConfig::trade_from_`.
+   * @throws std::invalid_argument if the quote is before `ReplayConfig::trade_from_`, or earlier than a book already
+   *   fed.
    */
   void feed(const strategy::QuoteEvent& event, std::optional<bool> trading_day = true) {
     // The same rule `feed(const BarEvent&)` opens with: a halted replay consumes nothing further,
@@ -1156,6 +1170,9 @@ public:
     }
     if (config_.trade_from_ && event.quote_.received_at_ < *config_.trade_from_) {
       throw std::invalid_argument("a quote before trade_from_: a replay feeds no quote as history");
+    }
+    if (latest_book_at_ && event.quote_.received_at_ < *latest_book_at_) {
+      throw std::invalid_argument("a quote earlier than a book already fed: feed quotes and books in time order");
     }
     if constexpr (Runner::takes_bar_slices) {
       // A quote at or after the pending period comes after it: the period is delivered while its own
@@ -1180,6 +1197,9 @@ public:
     }
     history_over_ = true;
     ++result_.quotes_;
+    if (!latest_quote_at_ || *latest_quote_at_ < event.quote_.received_at_) {
+      latest_quote_at_ = event.quote_.received_at_;
+    }
     // The runner prices the instrument at this quote before any handler runs on it.
     slot_for(event.quote_.instrument_).priced_at_ = event.quote_.received_at_;
     // Dated before anything can place an order, so a decision made here is not credited a price from
@@ -1224,6 +1244,84 @@ public:
   }
 
   /**
+   * @brief Replays one book: stores it for `ctx.depth` under the instrument subscribed; for a strategy declaring
+   *   `on_depth`, moves the clock to it, re-derives the phase (calling `on_phase` on a change), calls `on_depth`, and
+   *   publishes order updates.
+   *
+   * A book prices nothing, marks nothing and fills nothing. An order placed from `on_depth` is dated at the book's
+   * `received_at_` and fills against a later bar (see `ReportCaveats::books_`). On the replay's first event,
+   * `on_start` is called first, before the book is stored, and its orders are undated, as on a bar.
+   *
+   * At one instant, feed records, then bars, then books and quotes (books and quotes in either order). With
+   * `on_bars`, a buffered period that ends at or before the book is delivered first, so its slice does not see the
+   * book.
+   *
+   * @param event The book, and the instrument subscribed, whose country and symbol must be the book's (the venue may
+   *   differ).
+   * @param trading_day Whether the book's date trades; empty gives `UNKNOWN`.
+   * @throws std::invalid_argument before anything changes if the instruments differ, the book is before
+   *   `ReplayConfig::trade_from_`, or it is earlier than a bar period end, a quote, a record or a book already fed.
+   */
+  void feed(const strategy::DepthEvent& event, std::optional<bool> trading_day = true) {
+    if (result_.halted_) {
+      pending_.clear();
+      return;
+    }
+    const auto at = event.book_.received_at_;
+    if (
+      event.instrument_.country_ != event.book_.instrument_.country_ ||
+      event.instrument_.symbol_ != event.book_.instrument_.symbol_
+    ) {
+      throw std::invalid_argument(
+        "a book keyed by another instrument: the instrument subscribed must have the book's country and symbol"
+      );
+    }
+    if (config_.trade_from_ && at < *config_.trade_from_) {
+      throw std::invalid_argument("a book before trade_from_: a replay feeds no book as history");
+    }
+    // Every check before anything changes: a book earlier than anything already fed would be seen out of order.
+    if (
+      (max_bar_end_ && at < *max_bar_end_) || (latest_quote_at_ && at < *latest_quote_at_) ||
+      (latest_record_at_ && at < *latest_record_at_) || (latest_book_at_ && at < *latest_book_at_)
+    ) {
+      throw std::invalid_argument(
+        "a book earlier than a bar, a quote, a record or a book already fed: feed books in time order with the rest"
+      );
+    }
+    if constexpr (Runner::takes_bar_slices) {
+      // A buffered period ends at or before the book (checked above), so it is delivered first, without the book.
+      if (!pending_.empty()) {
+        deliver_pending();
+        if (result_.halted_) {
+          return;
+        }
+      }
+    }
+    // Before the book is stored, so `on_start` does not see it; undated, as on the bar path.
+    start_strategy();
+    history_over_ = true;
+    ++result_.books_;
+    latest_book_at_ = at;
+    if constexpr (!strategy::strategy_detail::declares_on_depth<Strategy>) {
+      static_cast<void>(trading_day);
+      static_cast<void>(runner_.feed(event));
+    } else {
+      // Dated before anything can place an order, as on the quote path, without the quote's price.
+      runner_.executor().deciding_at(at);
+      const bool phase_changed = clock_.advance_to(at, trading_day);
+      runner_.context().set_phase(clock_.phase());
+      if (phase_changed) {
+        runner_.context().set_now(at);
+        install_portfolio();
+        drain_reports(runner_.feed(clock_.phase()));
+      }
+      install_portfolio();
+      drain_reports(runner_.feed(event));
+      publish_order_updates();
+    }
+  }
+
+  /**
    * @brief Replays one record: moves the clock to when it became known, re-derives the phase (calling
    *   `on_phase` on a change), calls `on_data`, and publishes order updates.
    *
@@ -1245,7 +1343,8 @@ public:
    * @param event The record.
    * @param trading_day Whether the record's date trades; empty gives `UNKNOWN`.
    * @throws std::invalid_argument if the record is earlier than a record or a bar already fed, or, for a strategy
-   *   declaring `on_bars`, than a period already delivered, or is history after history ended.
+   *   declaring `on_bars`, than a period already delivered, or is history after history ended, or is known at or
+   *   before a book already fed.
    */
   template <typename T>
   void feed(const strategy::DataEvent<T>& event, std::optional<bool> trading_day = true) {
@@ -1264,6 +1363,12 @@ public:
     // order, and is refused before anything changes.
     if (latest_record_at_ && at < *latest_record_at_) {
       throw std::invalid_argument("a record earlier than a record already fed: feed records in time order");
+    }
+    if (latest_book_at_ && !(*latest_book_at_ < at)) {
+      throw std::invalid_argument(
+        "a record known at or before a book already fed: feed records and books in time order, the records of an "
+        "instant before its books"
+      );
     }
     if (previous_ && at < previous_->second) {
       throw std::invalid_argument(
@@ -2395,6 +2500,13 @@ private:
   std::optional<std::chrono::system_clock::time_point> delivered_through_;
   // When the last record fed became known; a bar that ended before it is refused.
   std::optional<std::chrono::system_clock::time_point> latest_record_at_;
+  // When the last book fed was received; a bar ending at or before it, a record known at or before it and a quote
+  // earlier than it are refused.
+  std::optional<std::chrono::system_clock::time_point> latest_book_at_;
+  // The greatest quote time and bar period end accepted (history included), which a book may not be earlier than;
+  // `previous_` is the last bar's, in feed order, for the gap count.
+  std::optional<std::chrono::system_clock::time_point> latest_quote_at_;
+  std::optional<std::chrono::system_clock::time_point> max_bar_end_;
   // Whether history ended (`finish_history`, or a traded event), after which an event before `trade_from_` is refused.
   bool history_over_{false};
 };
