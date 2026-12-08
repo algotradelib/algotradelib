@@ -3178,8 +3178,9 @@ private:
   // `409 opposite-pending-order-exists` answering a placement or an amendment is Toss's documented
   // refusal while an opposite order on the instrument is open or being cancelled: `INVALID_ARGUMENT`,
   // with `opposing_order_pending_` set. Matched on the status and the whole code. Every other refusal
-  // stays `PROTOCOL`, the other 409 included (`request-in-progress`: the earlier request with the same
-  // client order id may still be placed), and so does every reply to a cancellation.
+  // but a rate limit (429, `RATE_LIMIT`) is `PROTOCOL`, the other 409 included (`request-in-progress`:
+  // the earlier request with the same client order id may still be placed), and so does every reply to a
+  // cancellation.
   static Result<OrderAck> parse_order_ack(
     Result<network::HttpResponse> result, OrderOperation operation = OrderOperation::UNCLASSIFIED
   ) {

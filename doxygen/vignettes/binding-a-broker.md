@@ -352,13 +352,14 @@ balance (`571445`, a sell of what is not held), and a Kiwoom cancellation with n
 original order's number, echoed, is not one); it is then `INVALID_ARGUMENT` with `reached_broker_` set, and
 its message ends by naming the rule: `recognized refusal: KIS demo, cash cancellation, 40330000)` or
 `recognized refusal: Kiwoom real, cash placement, 571445)`, for example.
+A demo code from a real server, or a real code from a demo server, is not recognized.
 At Toss, which has no demo server, one refusal is recognized from its documentation (1.2.32), not from a
 run: `409 opposite-pending-order-exists` on a placement or an amendment, which Toss sends while an opposite
 order on the instrument is open or its cancellation is in progress. It is `INVALID_ARGUMENT` with
 `reached_broker_` and `opposing_order_pending_` set, and keeps Toss's own message; the other 409 on a
 placement (`request-in-progress`, the same client order id still being processed) is `PROTOCOL`, and no
-reply to a cancellation is recognized this way. A demo code from a real server, or
-a real code from a demo server, is not recognized, and every other refusal the clients do not classify
+reply to a cancellation is recognized this way.
+Every other refusal the clients do not classify
 further (a rate limit, an authentication failure, a documented invalid argument) is still an unknown
 outcome (Toss, for one, answered a second cancellation of a cancelled order with a reply that is not JSON,
 `invalid_json`). A refused cancellation says that the cancellation did nothing,
