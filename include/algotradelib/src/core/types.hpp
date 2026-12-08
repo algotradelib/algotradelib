@@ -1015,6 +1015,14 @@ struct BrokerError {
    */
   bool reached_broker_{true};
   /**
+   * @brief Whether the broker refused an order because an opposite order on the instrument is open or
+   *   being cancelled (Toss's `409 opposite-pending-order-exists`), with `INVALID_ARGUMENT`.
+   *
+   * The order does not exist. A `Runner` does not carry such an exit to the next permitted phase:
+   * opening the phase says nothing about the opposite order.
+   */
+  bool opposing_order_pending_{false};
+  /**
    * @brief The HTTP status of the reply: set for an HTTP error and for a reply whose body is not a JSON
    *   object. `0` if no reply arrived, and on some errors built from a reply that did parse (a declared
    *   failure, a missing field) that do not carry it.
@@ -1046,14 +1054,6 @@ struct BrokerError {
    * Empty if the broker stated none or an unusable one. KIS never states one.
    */
   std::optional<int> rate_limit_;
-  /**
-   * @brief Whether the broker refused an order because an opposite order on the instrument is open or
-   *   being cancelled (Toss's `409 opposite-pending-order-exists`), with `INVALID_ARGUMENT`.
-   *
-   * The order does not exist. A `Runner` does not carry such an exit to the next permitted phase:
-   * opening the phase says nothing about the opposite order.
-   */
-  bool opposing_order_pending_{false};
 };
 
 /**
