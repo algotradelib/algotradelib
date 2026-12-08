@@ -197,6 +197,20 @@ inline bool broker_rate_limited(const BrokerError& error) noexcept {
 }
 
 /**
+ * @brief Tests whether an error is the broker's refusal of an order for an opposite order on the
+ *   instrument, open or being cancelled (Toss's `409 opposite-pending-order-exists`).
+ *
+ * It is `REJECTED`. `Runner` does not carry such an exit, admitted outside the permitted phases, to the
+ * next permitted phase: the phase opening says nothing about the opposite order.
+ *
+ * @param error The error.
+ * @return `true` if the request reached the broker and `BrokerError::opposing_order_pending_` is set.
+ */
+inline bool broker_refused_for_opposing_order(const BrokerError& error) noexcept {
+  return error.reached_broker_ && error.opposing_order_pending_;
+}
+
+/**
  * @brief Tests whether an outcome means a request reached the broker.
  * @param outcome The outcome.
  * @return `false` for `UNAVAILABLE` and `REFUSED_LOCALLY`; `true` otherwise.

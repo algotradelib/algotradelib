@@ -959,8 +959,8 @@ enum class ErrorCategory {
   /**
    * @brief The reply could not be read, or the broker declared a failure this client does not
    *   classify further: at KIS an unrecognized reply with `rt_cd` not `0` (such as insufficient balance), at Toss
-   *   any refusal but a rate limit or a refused token (`AUTHENTICATION`), at Kiwoom a `return_code` outside its documented error list. For
-   *   an order it means the outcome is unknown.
+   *   any refusal but a rate limit, a refused token (`AUTHENTICATION`) and the opposite-order refusal below, at
+   *   Kiwoom a `return_code` outside its documented error list. For an order it means the outcome is unknown.
    */
   PROTOCOL,
   /**
@@ -969,7 +969,9 @@ enum class ErrorCategory {
    * By the broker: `reached_broker_` is set. That includes the order refusals the KIS and Kiwoom
    * clients recognize, each from the server it was seen from: from their demo servers nothing to
    * sell, the market not yet open or closed, and nothing left to cancel; from their real servers KIS's after-market
-   * session refusal and Kiwoom's no-balance and nothing-left-to-cancel refusals.
+   * session refusal and Kiwoom's no-balance and nothing-left-to-cancel refusals. At Toss, the refusal it
+   * documents for a placement or an amendment while an opposite order on the instrument is open or being
+   * cancelled (`409 opposite-pending-order-exists`; `BrokerError::opposing_order_pending_`).
    */
   INVALID_ARGUMENT,
 };
@@ -1044,6 +1046,14 @@ struct BrokerError {
    * Empty if the broker stated none or an unusable one. KIS never states one.
    */
   std::optional<int> rate_limit_;
+  /**
+   * @brief Whether the broker refused an order because an opposite order on the instrument is open or
+   *   being cancelled (Toss's `409 opposite-pending-order-exists`), with `INVALID_ARGUMENT`.
+   *
+   * The order does not exist. A `Runner` does not carry such an exit to the next permitted phase:
+   * opening the phase says nothing about the opposite order.
+   */
+  bool opposing_order_pending_{false};
 };
 
 /**

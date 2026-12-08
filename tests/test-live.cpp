@@ -7,6 +7,7 @@
 #include "live_program.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstddef>
 #include <cstdio>
@@ -2750,6 +2751,9 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
   closed.category_ = ErrorCategory::INVALID_ARGUMENT;
   closed.broker_code_ = "40580000";
   closed.message_ = "not an order-acceptance time";
+  // A refusal for an opposite order on the instrument is not carried: the open says nothing about it.
+  const bool opposing = GENERATE(false, true);
+  closed.opposing_order_pending_ = opposing;
   session.fail_place_with(closed);
   PhaseRunner<SellsAll> live_runner(SellsAll{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session));
   live_runner.context().set_instrument(samsung_reference());
@@ -2769,11 +2773,15 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
   const auto night = loop.run(stop, 17);
   CHECK(night.orders_broker_refused_ == 1);
   CHECK(session.placed().size() == 1);
-  CHECK(live_runner.targets_retained_for_phase() == 1);
+  CHECK(live_runner.targets_retained_for_phase() == (opposing ? 0 : 1));
 
   // The broker takes orders again, and the exit goes out once at the open.
   session.heal_place();
   loop.run(stop, 6);
+  if (opposing) {
+    CHECK(session.placed().size() == 1);
+    return;
+  }
   REQUIRE(session.placed().size() == 2);
   CHECK(session.placed()[1].side_ == OrderSide::SELL);
   CHECK(session.placed()[1].quantity_ == Decimal64::parse("10"));

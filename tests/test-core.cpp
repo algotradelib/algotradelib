@@ -324,6 +324,12 @@ struct TossClientTestAccess {
     return TossClient::parse_order_ack(std::move(response));
   }
 
+  using Operation = TossClient::OrderOperation;
+
+  static Result<OrderAck> parse_order_ack(Result<network::HttpResponse> response, Operation operation) {
+    return TossClient::parse_order_ack(std::move(response), operation);
+  }
+
   static Result<OrderPage> parse_orders(Result<network::HttpResponse> response) {
     return TossClient::parse_orders(std::move(response));
   }
@@ -2902,6 +2908,52 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
     REQUIRE(*result.error().retry_after_ == std::chrono::seconds(2));
     REQUIRE(result.error().rate_limit_.has_value());
     REQUIRE(*result.error().rate_limit_ == 5);
+  }
+
+  SECTION("a Toss opposite-order refusal of a placement or an amendment is an answer, and nothing else is") {
+    // Toss 1.2.32 documents `409 opposite-pending-order-exists` as refusing the order while an opposite
+    // order is open or being cancelled. Only that status and the whole code, on a placement or an
+    // amendment; the other 409 (`request-in-progress`) names a request that may still be placed.
+    using Operation = tossinvest::TossClientTestAccess::Operation;
+    const std::string code = "opposite-pending-order-exists";
+    const auto body = [](const std::string& error_code) {
+      return R"({"error":{"requestId":"r-1","code":")" + error_code + R"(","message":"opposite order"}})";
+    };
+    struct Row {
+      Operation operation_;
+      int status_;
+      std::string code_;
+      bool refused_;
+    };
+    const Row rows[] = {
+      {Operation::PLACE, 409, code, true},
+      {Operation::REPLACE, 409, code, true},
+      {Operation::PLACE, 409, "request-in-progress", false},
+      {Operation::PLACE, 422, code, false},
+      {Operation::PLACE, 500, code, false},
+      {Operation::PLACE, 409, code + "\\u0000suffix", false},
+      {Operation::CANCEL, 409, code, false},
+      {Operation::UNCLASSIFIED, 409, code, false},
+    };
+    for (const auto& row : rows) {
+      CAPTURE(static_cast<int>(row.operation_), row.status_, row.code_);
+      const auto result =
+        tossinvest::TossClientTestAccess::parse_order_ack(json_response(body(row.code_), row.status_), row.operation_);
+      REQUIRE_FALSE(result);
+      const auto& error = result.error();
+      CHECK(error.category_ == (row.refused_ ? ErrorCategory::INVALID_ARGUMENT : ErrorCategory::PROTOCOL));
+      CHECK(error.reached_broker_);
+      CHECK(error.opposing_order_pending_ == row.refused_);
+      CHECK(error.request_id_ == "r-1");
+      CHECK(
+        runner::outcome_of(error) == (row.refused_ ? runner::SendOutcome::REJECTED : runner::SendOutcome::INDETERMINATE)
+      );
+    }
+    // The suffixed code is kept whole, not cut at the NUL.
+    const auto suffixed = tossinvest::TossClientTestAccess::parse_order_ack(
+      json_response(body(code + "\\u0000suffix"), 409), Operation::PLACE
+    );
+    CHECK(suffixed.error().broker_code_ == code + std::string(1, '\0') + "suffix");
   }
 
   SECTION("a rate limit declared in the response body is categorized as one") {

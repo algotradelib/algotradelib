@@ -578,7 +578,10 @@ public:
    * The request is never resent. After an error for which `runner::outcome_of` returns
    * `INDETERMINATE` (`BrokerError::reached_broker_` set and a category of `TRANSPORT`, `CANCELLED`
    * or `PROTOCOL`, or `HTTP` with a status of 500 or more), the outcome is unknown. Toss's
-   * refusals other than a rate limit are reported as `PROTOCOL`, so they count too. With
+   * refusals other than a rate limit are reported as `PROTOCOL`, so they count too, with one exception:
+   * `409 opposite-pending-order-exists`, which Toss documents as a refusal while an opposite order on
+   * the instrument is open or its cancel is in progress, is `INVALID_ARGUMENT` with
+   * `BrokerError::opposing_order_pending_` set, so the order does not exist. With
    * `OrderRequest::client_order_id_` set, Toss treats it as an idempotency key for ten minutes, so
    * sending the same order again returns the original result; without one, read `async_orders` before
    * placing again.
@@ -615,7 +618,8 @@ public:
    * @brief Amends an open order's price, and for a Korean order its quantity.
    *
    * After an error of unknown outcome (see `async_place_order`) the amendment may have been made; an
-   * amendment has no idempotency key.
+   * amendment has no idempotency key. `409 opposite-pending-order-exists` is a refusal, as for a
+   * placement: the amendment was not made.
    * Toss answers with a new id in `OrderAck::order_id_`, naming this amendment. If Toss carries it
    * out, the original becomes `REPLACED` and the order rests under the new id; if Toss rejects it,
    * the new id names a `REPLACE_REJECTED` row and the original rests unchanged under its own id. Read
@@ -825,6 +829,10 @@ public:
 private:
   friend struct TossClientTestAccess;
   friend class TossBlockingClient;
+
+  // Which order instruction a reply answers. Known where the request is built and carried to the
+  // parser with it; never recovered from the reply.
+  enum class OrderOperation { UNCLASSIFIED, PLACE, REPLACE, CANCEL };
 
   net::strand<net::any_io_executor> strand_;
   TossConfig config_;
@@ -2486,14 +2494,15 @@ private:
       return result;
     }
     const auto& object = error->as_object();
+    // Copied whole, an embedded NUL included, so a code is compared as Toss sent it.
     if (const auto value = object.if_contains("code"); value && value->is_string()) {
-      result.broker_code_ = value->as_string().c_str();
+      result.broker_code_ = std::string(value->as_string());
     }
     if (const auto value = object.if_contains("requestId"); value && value->is_string()) {
-      result.request_id_ = value->as_string().c_str();
+      result.request_id_ = std::string(value->as_string());
     }
     if (const auto value = object.if_contains("message"); value && value->is_string()) {
-      result.message_ = value->as_string().c_str();
+      result.message_ = std::string(value->as_string());
     }
     return result;
   }
@@ -3001,7 +3010,7 @@ private:
           return;
         }
         auto request = make_place_order_request(account_sequence, self->token_.access_token_, order);
-        self->request_order_ack(std::move(request), std::move(completion));
+        self->request_order_ack(std::move(request), OrderOperation::PLACE, std::move(completion));
       }
     ));
   }
@@ -3034,7 +3043,7 @@ private:
           return;
         }
         auto request = make_replace_order_request(account_sequence, self->token_.access_token_, amendment);
-        self->request_order_ack(std::move(request), std::move(completion));
+        self->request_order_ack(std::move(request), OrderOperation::REPLACE, std::move(completion));
       }
     ));
   }
@@ -3058,19 +3067,22 @@ private:
           return;
         }
         auto request = make_cancel_order_request(account_sequence, self->token_.access_token_, order_id);
-        self->request_order_ack(std::move(request), std::move(completion));
+        self->request_order_ack(std::move(request), OrderOperation::CANCEL, std::move(completion));
       }
     ));
   }
 
   // Sends an order-writing request and dispatches its parsed acknowledgement.
-  void request_order_ack(network::HttpRequest request, OrderAckHandler completion) {
+  void request_order_ack(network::HttpRequest request, OrderOperation operation, OrderAckHandler completion) {
     send(
       std::move(request),
-      [self = shared_from_this(), completion = std::move(completion)](Result<network::HttpResponse> result) mutable {
-        net::post(self->strand_, [self, completion = std::move(completion), result = std::move(result)]() mutable {
-          self->complete_order_ack(std::move(completion), parse_order_ack(std::move(result)));
-        });
+      [self = shared_from_this(), operation,
+        completion = std::move(completion)](Result<network::HttpResponse> result) mutable {
+        net::post(
+          self->strand_, [self, operation, completion = std::move(completion), result = std::move(result)]() mutable {
+            self->complete_order_ack(std::move(completion), parse_order_ack(std::move(result), operation));
+          }
+        );
       }
     );
   }
@@ -3162,7 +3174,15 @@ private:
   }
 
   // Parses a Toss order-instruction response into an acknowledgement.
-  static Result<OrderAck> parse_order_ack(Result<network::HttpResponse> result) {
+  //
+  // `409 opposite-pending-order-exists` answering a placement or an amendment is Toss's documented
+  // refusal while an opposite order on the instrument is open or being cancelled: `INVALID_ARGUMENT`,
+  // with `opposing_order_pending_` set. Matched on the status and the whole code. Every other refusal
+  // stays `PROTOCOL`, the other 409 included (`request-in-progress`: the earlier request with the same
+  // client order id may still be placed), and so does every reply to a cancellation.
+  static Result<OrderAck> parse_order_ack(
+    Result<network::HttpResponse> result, OrderOperation operation = OrderOperation::UNCLASSIFIED
+  ) {
     if (!result) {
       return Result<OrderAck>(std::move(result.error()));
     }
@@ -3173,6 +3193,13 @@ private:
     }
     if (result.value().result_int() < 200 || result.value().result_int() >= 300) {
       auto error = toss_error(result.value(), *document);
+      if (
+        (operation == OrderOperation::PLACE || operation == OrderOperation::REPLACE) && error.http_status_ == 409 &&
+        error.broker_code_ == std::string_view("opposite-pending-order-exists")
+      ) {
+        error.category_ = ErrorCategory::INVALID_ARGUMENT;
+        error.opposing_order_pending_ = true;
+      }
       return Result<OrderAck>(std::move(error));
     }
     try {

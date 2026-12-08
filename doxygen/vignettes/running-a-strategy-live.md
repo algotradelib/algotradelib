@@ -339,7 +339,7 @@ refused flatten is reported once rather than twice.
 | `orders_unconfirmed_timed_out_` | an order this run sent was not confirmed by holdings, a listing or its history within the confirmation timeout, or, once its history settled it, a holdings read a timeout later did not show the fill. A serialized runner goes on owing it: its instrument waits for holdings or the order's history, or for you if no sweep ever named it. An overlapping runner withholds the instrument until you clear the ledger or the process restarts (below) |
 | `orders_guard_refused_` | `RiskGuard` refused it — **a hold as well as a limit**, since it checks the active holds first, so a halted run reports every order here. Nothing was sent |
 | `orders_binding_refused_` | the binding would not send it, or could not reach the broker (a DNS, connect or TLS failure; such an order is kept and retried, see the kept-instructions rules); no request went out |
-| `orders_broker_refused_` | the broker was asked and said no; a request was spent. At KIS, Toss and Kiwoom most refusals are counted in the next row instead (counted here: on the KIS and Kiwoom demo servers a sell with nothing to sell and an order sent before the market opens or after it has closed; on the real servers a KIS order of the wrong type for the after-market session and a Kiwoom sell with nothing held) |
+| `orders_broker_refused_` | the broker was asked and said no; a request was spent. At KIS, Toss and Kiwoom most refusals are counted in the next row instead (counted here: on the KIS and Kiwoom demo servers a sell with nothing to sell and an order sent before the market opens or after it has closed; on the real servers a KIS order of the wrong type for the after-market session and a Kiwoom sell with nothing held; at Toss a placement refused because an opposite order on the instrument is open or being cancelled, `409 opposite-pending-order-exists`, as Toss documents it) |
 | `orders_indeterminate_` | the outcome is unknown, so the order may or may not exist: the request failed in transit or was cancelled, the reply could not be read, the broker answered with an HTTP 5xx, or (at KIS, Toss and Kiwoom) its refusal arrived as `PROTOCOL` |
 | `cancels_rejected_` | a withdrawal refused outright — **by the broker or by the binding**; `RejectedCancel::by_broker_` distinguishes them and this figure does not. On the KIS and Kiwoom demo servers and on Kiwoom's real server, a withdrawal of an order with nothing left to cancel (one that has filled or already ended) is counted here; on a real KIS account it is still in `cancels_indeterminate_` |
 | `cancels_refused_` | a hold refused the withdrawal before anything was sent |
@@ -551,7 +551,10 @@ midnight), and the strategy decides while the market is shut. A `TargetPosition`
 the phase limit refused, or whose exit it admitted and the broker (or the binding) then refused (a
 broker not taking orders at midnight does), is kept (`Runner::targets_retained_for_phase`) and planned again in the
 first iteration whose phase the limit admits — against that iteration's holdings, listing and prices.
-That is what a replay does by filling at the next bar's open. The rules around it:
+That is what a replay does by filling at the next bar's open. An exit refused because an opposite order
+on the instrument is open or being cancelled (`BrokerError::opposing_order_pending_`, Toss's
+`409 opposite-pending-order-exists`) is not kept: the open says nothing about that order, so the
+strategy's next statement decides. The rules around it:
 
 - One per instrument, the latest statement kept; a later target or order for the instrument replaces
   it, as does an `on_phase` target at the open.

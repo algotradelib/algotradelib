@@ -334,7 +334,7 @@ So a failure is classified by whether the order might exist, and four categories
 | --- | --- |
 | `TRANSPORT` | the connection failed; did the bytes arrive? |
 | `CANCELLED` | a *local* deadline or a closing session says nothing about what was already sent |
-| `PROTOCOL` | the answer could not be parsed — it may have been an ack — or the broker declared a failure the client does not classify (at KIS an unrecognized reply with `rt_cd` not `0`, such as insufficient balance; at Toss any refusal but a rate limit or a refused token; at Kiwoom a `return_code` outside its documented error list) |
+| `PROTOCOL` | the answer could not be parsed — it may have been an ack — or the broker declared a failure the client does not classify (at KIS an unrecognized reply with `rt_cd` not `0`, such as insufficient balance; at Toss any refusal but a rate limit, a refused token or the opposite-order refusal below; at Kiwoom a `return_code` outside its documented error list) |
 | `HTTP` 5xx | the broker's own infrastructure failing, possibly after the engine took the order |
 
 An HTTP 4xx, an authentication failure, an invalid argument and a rate-limit refusal are *answers*:
@@ -348,10 +348,16 @@ closed (KIS `40580000`, Kiwoom `RC4058`), and a cancellation refused because not
 `40330000`, Kiwoom `RC4033`), which is what a cancellation of an order that has just filled gets. On the **real** servers: a KIS cash order of a type the
 after-market session does not accept (`APBK3061`), a Kiwoom cash order refused for want of a securities
 balance (`571445`, a sell of what is not held), and a Kiwoom cancellation with nothing left to cancel
-(`506550`). The reply must be an HTTP 200 that states the code and carries no new acknowledgement (the
+(`506550`). These KIS and Kiwoom refusals are recognized only on an HTTP 200 that states the code and carries no new acknowledgement (the
 original order's number, echoed, is not one); it is then `INVALID_ARGUMENT` with `reached_broker_` set, and
 its message ends by naming the rule: `recognized refusal: KIS demo, cash cancellation, 40330000)` or
-`recognized refusal: Kiwoom real, cash placement, 571445)`, for example. A demo code from a real server, or
+`recognized refusal: Kiwoom real, cash placement, 571445)`, for example.
+At Toss, which has no demo server, one refusal is recognized from its documentation (1.2.32), not from a
+run: `409 opposite-pending-order-exists` on a placement or an amendment, which Toss sends while an opposite
+order on the instrument is open or its cancellation is in progress. It is `INVALID_ARGUMENT` with
+`reached_broker_` and `opposing_order_pending_` set, and keeps Toss's own message; the other 409 on a
+placement (`request-in-progress`, the same client order id still being processed) stays `PROTOCOL`, and a
+cancellation's replies are classified as before. A demo code from a real server, or
 a real code from a demo server, is not recognized, and every other refusal the clients do not classify
 further (a rate limit, an authentication failure, a documented invalid argument) is still an unknown
 outcome (Toss, for one, answered a second cancellation of a cancelled order with a reply that is not JSON,

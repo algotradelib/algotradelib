@@ -2786,8 +2786,10 @@ private:
           ++orders_broker_refused_;
           // An exit the phase limit let out of session, refused by a broker not taking orders then:
           // the target waits for the session instead of for its next bar, which may be a day away.
+          // Not one refused for an opposite order on the instrument: the session opening says nothing
+          // about that order, and the carried send could revive a superseded target or spend a request.
           if (decision.admitted_outside_phase_) {
-            if (keep_for_phase_) {
+            if (keep_for_phase_ && !last_error_is(broker_refused_for_opposing_order)) {
               retain_for_phase(source_instruction, /*broker_answered=*/true);
             }
           } else if (last_error_is(broker_rate_limited)) {
