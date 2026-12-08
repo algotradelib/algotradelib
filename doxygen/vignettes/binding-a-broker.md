@@ -356,8 +356,8 @@ At Toss, which has no demo server, one refusal is recognized from its documentat
 run: `409 opposite-pending-order-exists` on a placement or an amendment, which Toss sends while an opposite
 order on the instrument is open or its cancellation is in progress. It is `INVALID_ARGUMENT` with
 `reached_broker_` and `opposing_order_pending_` set, and keeps Toss's own message; the other 409 on a
-placement (`request-in-progress`, the same client order id still being processed) stays `PROTOCOL`, and a
-cancellation's replies are classified as before. A demo code from a real server, or
+placement (`request-in-progress`, the same client order id still being processed) is `PROTOCOL`, and no
+reply to a cancellation is recognized this way. A demo code from a real server, or
 a real code from a demo server, is not recognized, and every other refusal the clients do not classify
 further (a rate limit, an authentication failure, a documented invalid argument) is still an unknown
 outcome (Toss, for one, answered a second cancellation of a cancelled order with a reply that is not JSON,
