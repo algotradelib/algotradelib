@@ -193,8 +193,7 @@ Scalar sum_of(SeriesView values, Op op) {
   return total;
 }
 
-// 2^52 keeps every partial count below 2^53, where doubles are exact; it is formed in 64 bits before the cap.
-/** @brief The longest segment one count sums in floating point: 2^52, or `Index`'s maximum where that is smaller. */
+/** @brief The longest segment one count sums in floating point: 2^52, so every partial count is exact, or `Index`'s maximum where that is smaller. */
 inline constexpr Index count_chunk =
   static_cast<Index>((std::min)(std::int64_t{1} << 52, static_cast<std::int64_t>((std::numeric_limits<Index>::max)())));
 
