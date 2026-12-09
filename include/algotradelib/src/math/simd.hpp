@@ -244,6 +244,7 @@ Scalar sum_observed(SeriesView values) {
  * @param values The values.
  * @param out The first of `values.size()` writable values; `Scalar` alignment suffices.
  * @param op The function.
+ * @pre `out` is `values.data()` or does not overlap `values`.
  */
 template <class B = Batch, class Op>
 void transform(SeriesView values, Scalar* out, Op op) {
