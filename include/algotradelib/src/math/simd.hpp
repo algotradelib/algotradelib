@@ -307,21 +307,21 @@ Scalar sum_observed(SeriesView values) {
 }
 
 /**
- * @brief Sums `(x - mean)^2` over the observed `x` in `values`.
+ * @brief Sums `(x - center)^2` over the observed `x` in `values`, in one pass.
  *
- * An absent value adds exactly zero, even when `mean` is not finite.
+ * A center of 0 gives the plain sum of squares; the mean gives the sum of squared deviations.
  * The last bits can differ where a compiler fuses the multiply and the add.
  *
  * @tparam B The batch type.
- * @param values The values; NaN entries are skipped.
- * @param mean The value the deviations are taken from.
- * @return The sum of squared deviations.
+ * @param values The values; NaN entries are skipped, even when `center` is not finite.
+ * @param center The value subtracted from each `x`.
+ * @return The sum of squares.
  */
 template <class B = Batch>
-Scalar squared_deviation(SeriesView values, Scalar mean) {
-  return sum_of<B>(values, [mean](auto acc, auto x) {
-    const auto deviation = keep_present(x, x - mean);
-    return acc + deviation * deviation;
+Scalar sum_of_squares(SeriesView values, Scalar center = 0) {
+  return sum_of<B>(values, [center](auto acc, auto x) {
+    const auto d = keep_present(x, x - center);
+    return acc + d * d;
   });
 }
 

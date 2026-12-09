@@ -43,7 +43,7 @@ inline Summary summarize(math::SeriesView values) {
     return result;
   }
   result.mean_ = math::simd::sum_observed(values) / static_cast<Scalar>(count);
-  result.squared_ = math::simd::squared_deviation(values, result.mean_);
+  result.squared_ = math::simd::sum_of_squares(values, result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
     result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);
