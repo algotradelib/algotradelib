@@ -20,7 +20,10 @@
 #include "./matrix.hpp"
 #include "./scalar.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 // Nested: `#if defined(__has_attribute) && __has_attribute(...)` fails to preprocess where the probe is absent.
@@ -184,7 +187,9 @@ Scalar sum_of(SeriesView values, Op op) {
 }
 
 // The most values one count adds in floating point: every partial count up to 2^53 is exact.
-inline constexpr Index count_chunk = Index{1} << 52;
+// 2^52 is formed in 64 bits and capped at `Index`'s maximum, so where `Index` has 32 bits every view is one segment.
+inline constexpr Index count_chunk =
+  static_cast<Index>((std::min)(std::int64_t{1} << 52, static_cast<std::int64_t>((std::numeric_limits<Index>::max)())));
 
 // How many of `values` are observed, counted in segments of at most `chunk` values (`0 < chunk <= count_chunk`), each converted to an integer before it is added.
 template <class B = Batch>
