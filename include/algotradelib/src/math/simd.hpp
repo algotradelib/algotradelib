@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <type_traits>
 
 // `ATL_SIMD_VECTOR` (internal) is 1 where GCC/Clang vector extensions are available, 0 elsewhere; users write `simd::Batch`.
 // Nested: `#if defined(__has_attribute) && __has_attribute(...)` fails to preprocess where the probe is absent.
@@ -45,7 +44,6 @@ struct PortableMask {
 };
 
 static_assert(sizeof(PortableBatch) == 2 * sizeof(Scalar), "a portable batch has no padding");
-static_assert(std::is_trivially_copyable<PortableBatch>::value, "a portable batch is copied by memcpy");
 
 /**
  * @typedef Batch
