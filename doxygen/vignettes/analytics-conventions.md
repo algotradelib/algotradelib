@@ -142,13 +142,13 @@ KRX trading days, 252 US, 12 months — that no default answers correctly for ev
 Three places where the obvious formula is the wrong one, all of them tested at the level
 where they break:
 
-- **Variance.** The statistics find the mean in passes of its own before they sum the deviations from it, rather than computing
+- **Variance.** The statistics find the mean in passes of its own before they sum the squared deviations from it, rather than computing
   `E[x²] - E[x]²`. At price levels near `1e8` the one-pass form returns a variance of 2 where the
   answer is 1, a standard deviation wrong by 41%, with no diagnostic, because the two terms agree
   to more digits than a `double` has. It can even come out negative and become a `NaN` at the
   square root, with nothing to say arithmetic rather than data produced it.
-- **Gaps are skipped inside the reductions.** `summarize`, behind `sharpe`, takes three passes over the series with no temporary vectors: one for the count of the observed entries, one for their sum, one for their squared deviations from the mean.
-  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), so the loop's body takes two entries at a time with no branch; where the compiler has no vector extensions, a struct of two entries does the same operations in the same order.
+- **Gaps are skipped inside the reductions.** `summarize`, behind `sharpe`, reads the series with no temporary vectors: one pass counts the observed entries, and when there is at least one, a second sums them and a third sums their squared deviations from the mean (a series with no observed entry is read once).
+  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), so the loop's body takes two entries at a time; with the compiler's vector extensions it does so with no branch, and where there are none, a struct of two entries does the same operations in the same order.
   Adding zero is exact, so while the intermediate sums stay finite the answers are those of a loop over the observed entries alone, up to rounding: the order of the additions and the compiler's floating-point contraction both affect it.
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
