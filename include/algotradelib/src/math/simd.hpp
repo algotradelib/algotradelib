@@ -9,7 +9,8 @@
 // Both forms are compiled where both exist, so a test can compare them.
 // The primitives follow `std::simd` in shape (operators, a mask from a comparison, `select`, `reduce` for the lane sum); only the overloads the reductions call are defined.
 //
-// Each computation is a generic lambda, called with a batch in the loop's body and with a `Scalar` in its tail.
+// Each computation is a generic lambda that takes the running sum and a value and returns the sum plus its term, called with batches in the loop's body and with `Scalar`s in its tail.
+// Adding the term inside the lambda keeps the squared deviation's multiplication and addition in one expression, which a compiler may fuse.
 // Both forms perform the same operations in the same order.
 // The count is exact, and the sum adds in that fixed order.
 // The sum contains no multiplication, so a numeric (non-NaN) sum has the same bits in either form and on every compiler whose additions round to binary64 under the same rounding and subnormal modes, without reassociation.
@@ -164,7 +165,7 @@ T keep_present(T x, T value) {
   return select(x == x, value, broadcast<T>(0));
 }
 
-// The sum of `op(x)` over `values`: four batch accumulators, combined as `(s0 + s1) + (s2 + s3)`, then the lane sum, then the remaining values in order through the same `op` on a `Scalar`.
+// The sum of the terms `op` adds over `values`, where `op(acc, x)` returns `acc` plus the term of `x`: four batch accumulators, combined as `(s0 + s1) + (s2 + s3)`, then the lane sum, then the remaining values in order through the same `op` on `Scalar`s.
 template <class B, class Op>
 Scalar sum_of(SeriesView values, Op op) {
   constexpr Index lanes = lanes_v<B>;
@@ -176,14 +177,14 @@ Scalar sum_of(SeriesView values, Op op) {
   B s3 = broadcast<B>(0);
   Index i = 0;
   for (; values.size() - i >= step; i += step) {
-    s0 = s0 + op(load<B>(data + i));
-    s1 = s1 + op(load<B>(data + i + lanes));
-    s2 = s2 + op(load<B>(data + i + 2 * lanes));
-    s3 = s3 + op(load<B>(data + i + 3 * lanes));
+    s0 = op(s0, load<B>(data + i));
+    s1 = op(s1, load<B>(data + i + lanes));
+    s2 = op(s2, load<B>(data + i + 2 * lanes));
+    s3 = op(s3, load<B>(data + i + 3 * lanes));
   }
   Scalar total = reduce((s0 + s1) + (s2 + s3));
   for (; i < values.size(); ++i) {
-    total = total + op(data[i]);
+    total = op(total, data[i]);
   }
   return total;
 }
@@ -196,8 +197,8 @@ inline constexpr Index count_chunk =
 // How many of `values` are observed, counted in segments of at most `chunk` values (`0 < chunk <= count_chunk`), each converted to an integer before it is added.
 template <class B = Batch>
 Index count_observed(SeriesView values, Index chunk = count_chunk) {
-  const auto one = [](auto x) {
-    return keep_present(x, broadcast<decltype(x)>(1));
+  const auto one = [](auto acc, auto x) {
+    return acc + keep_present(x, broadcast<decltype(x)>(1));
   };
   Index count = 0;
   Index start = 0;
@@ -210,8 +211,8 @@ Index count_observed(SeriesView values, Index chunk = count_chunk) {
 // The sum of the observed `values`.
 template <class B = Batch>
 Scalar sum_observed(SeriesView values) {
-  return sum_of<B>(values, [](auto x) {
-    return keep_present(x, x);
+  return sum_of<B>(values, [](auto acc, auto x) {
+    return acc + keep_present(x, x);
   });
 }
 
@@ -219,9 +220,9 @@ Scalar sum_observed(SeriesView values) {
 // An absent value's deviation is zeroed before it is squared, so it adds exactly zero even when `mean` is not finite.
 template <class B = Batch>
 Scalar squared_deviation(SeriesView values, Scalar mean) {
-  return sum_of<B>(values, [mean](auto x) {
+  return sum_of<B>(values, [mean](auto acc, auto x) {
     const auto deviation = keep_present(x, x - mean);
-    return deviation * deviation;
+    return acc + deviation * deviation;
   });
 }
 
