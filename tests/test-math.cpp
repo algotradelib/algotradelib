@@ -130,17 +130,24 @@ TEST_CASE("reductions skip absent values", "[math]") {
         squared += (data[i] - mean) * (data[i] - mean);
       }
     }
+    const auto centered = [&values, mean](auto batch) {
+      Vector out(values.size());
+      simd::transform<decltype(batch)>(values, out.data(), [mean](auto x) {
+        return x - mean;
+      });
+      return out;
+    };
     CHECK(simd::count_observed(values) == count);
     CHECK(simd::count_observed(values, 3) == count);
     CHECK(simd::sum_observed(values) == sum);
-    CHECK(simd::sum_of_squares(values, mean) == squared);
+    CHECK(simd::sum_of_squares(values - mean) == squared);
     CHECK(simd::count_observed<simd::PortableBatch>(values) == count);
     CHECK(simd::sum_observed<simd::PortableBatch>(values) == sum);
-    CHECK(simd::sum_of_squares<simd::PortableBatch>(values, mean) == squared);
+    CHECK(simd::sum_of_squares<simd::PortableBatch>(centered(simd::PortableBatch{})) == squared);
 #if ATL_SIMD_VECTOR
     CHECK(simd::count_observed<simd::VectorBatch>(values) == count);
     CHECK(simd::sum_observed<simd::VectorBatch>(values) == sum);
-    CHECK(simd::sum_of_squares<simd::VectorBatch>(values, mean) == squared);
+    CHECK(simd::sum_of_squares<simd::VectorBatch>(centered(simd::VectorBatch{})) == squared);
 #endif
   };
 

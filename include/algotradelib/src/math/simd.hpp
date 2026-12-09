@@ -333,22 +333,19 @@ void transform(SeriesView values, Scalar* out, Op op) {
 }
 
 /**
- * @brief Sums `(x - center)^2` over the observed `x` in `values`, in one pass.
+ * @brief Sums `x * x` over the observed `x` in `values`; for squared deviations, pass `values - mean`.
  *
- * A center of 0 gives the plain sum of squares; the mean gives the sum of squared deviations.
  * Where a compiler fuses the multiply and the add, the rounding can differ, and so can whether the sum overflows.
- * A NaN result is only guaranteed to be a NaN.
  *
  * @tparam B The batch type.
- * @param values The values; NaN entries are skipped, even when `center` is not finite.
- * @param center The value subtracted from each `x`.
+ * @param values The values; NaN entries are skipped.
  * @return The sum of squares.
  */
 template <class B = Batch>
-Scalar sum_of_squares(SeriesView values, Scalar center = 0) {
-  return sum_of<B>(values, [center](auto acc, auto x) {
-    const auto d = keep_present(x, x - center);
-    return acc + d * d;
+Scalar sum_of_squares(SeriesView values) {
+  return sum_of<B>(values, [](auto acc, auto x) {
+    const auto k = keep_present(x, x);
+    return acc + k * k;
   });
 }
 

@@ -31,9 +31,9 @@ struct Summary {
 };
 
 /**
- * Summarizes `values`, skipping absent entries inside the reductions, with no temporary vectors.
+ * Summarizes `values`, skipping absent entries inside the reductions.
  *
- * Three passes, for the count, the sum and the squared deviations, so the mean is known before the deviations are summed: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
+ * The count and the sum come first, so the mean is known before the squared deviations are summed: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
   const math::Index count = math::simd::count_observed(values);
@@ -43,7 +43,7 @@ inline Summary summarize(math::SeriesView values) {
     return result;
   }
   result.mean_ = math::simd::sum_observed(values) / static_cast<Scalar>(count);
-  result.squared_ = math::simd::sum_of_squares(values, result.mean_);
+  result.squared_ = math::simd::sum_of_squares(values - result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
     result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);
