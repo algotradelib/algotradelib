@@ -1,24 +1,7 @@
 #pragma once
 
-// Two values at a time, written once: the batch types, a few primitives, one reduction loop, and the reductions that skip absent values (any NaN) for the statistics in `analytics`.
+// Two-lane batches, their primitives, one reduction loop, and the reductions that skip absent values (any NaN).
 // `simd_detail` is not public API.
-//
-// A batch is two `Scalar`s.
-// `VectorBatch` is a 16-byte GCC/Clang vector extension, one NEON or SSE2 register, so it needs no compiler flag; `PortableBatch` is a struct of two `Scalar`s in standard C++.
-// `ATL_SIMD_VECTOR` (internal) is 1 where vector extensions are available (GCC, Clang, Apple Clang, clang-cl, Intel oneAPI) and 0 elsewhere (MSVC, Intel classic, NVHPC); `Batch` is the vector form where it is 1 and the struct form elsewhere.
-// Both forms are compiled where both exist, so a test can compare them.
-// The primitives follow `std::simd` in shape (operators, a mask from a comparison, `select`, `reduce` for the lane sum); only the overloads the reductions call are defined.
-//
-// Each computation is a generic lambda that takes the running sum and a value and returns the sum plus its term, called with batches in the loop's body and with `Scalar`s in its tail.
-// Adding the term inside the lambda keeps the squared deviation's multiplication and addition in one expression, which a compiler may fuse.
-// Both forms perform the same operations in the same order.
-// The count is exact, and the sum adds in that fixed order.
-// The sum contains no multiplication, so a numeric (non-NaN) sum has the same bits in either form and on every compiler whose additions round to binary64 under the same rounding and subnormal modes, without reassociation.
-// A NaN the arithmetic produces (opposite infinities, or partial sums that overflow) is guaranteed only to be a NaN: its sign and payload depend on the architecture (0x7ff8... on arm64, 0xfff8... with x86 SSE2).
-// The squared deviation has the same order too, but a compiler may fuse its multiplication into the addition in one form and not in the other, so its last bits can differ.
-//
-// Every reduction takes a `SeriesView`, which holds a valid pointer and length; only `load` takes an address.
-// The loop reads through the view's `data()`, not its checked `operator[]`, so a debug build checks no element.
 
 #include "./matrix.hpp"
 #include "./scalar.hpp"
@@ -33,6 +16,7 @@
 #if defined(__has_attribute)
 #if __has_attribute(vector_size) && (defined(__clang__) || defined(__GNUC__)) && !defined(__INTEL_COMPILER) && \
   !defined(__NVCOMPILER) && !defined(__PGI)
+/** @brief 1 where GCC/Clang vector extensions are available (not Intel classic, NVHPC or PGI), 0 elsewhere. */
 #define ATL_SIMD_VECTOR 1
 #endif
 #endif
@@ -46,12 +30,12 @@ namespace simd_detail {
 
 static_assert(sizeof(Scalar) == 8, "a batch holds two 8-byte values in 16 bytes");
 
-// Two values as a plain struct, for compilers without vector extensions.
+/** @brief Two values in a struct, for compilers without vector extensions. */
 struct PortableBatch {
   Scalar lane_[2];
 };
 
-// Which lanes of a `PortableBatch` comparison hold.
+/** @brief Which lanes of a `PortableBatch` comparison hold. */
 struct PortableMask {
   bool lane_[2];
 };
@@ -61,25 +45,28 @@ static_assert(std::is_trivially_copyable<PortableBatch>::value, "a portable batc
 
 #if ATL_SIMD_VECTOR
 
-// Two values in one 16-byte vector; a comparison gives a mask of the same size, all ones where it holds.
+/** @brief Two values in one 16-byte vector (one NEON or SSE2 register, no compiler flag). */
 typedef Scalar VectorBatch __attribute__((vector_size(16)));
+/** @brief A `VectorBatch` comparison: all ones in a lane where it holds, zeros elsewhere. */
 using VectorMask = decltype(VectorBatch{} == VectorBatch{});
 static_assert(sizeof(VectorBatch) == 2 * sizeof(Scalar), "a vector batch holds two values");
 static_assert(sizeof(VectorMask) == sizeof(VectorBatch), "a comparison mask has the size of the vector it compares");
 
+/** @brief The default batch: `VectorBatch` where `ATL_SIMD_VECTOR` is 1. */
 using Batch = VectorBatch;
 
 #else
 
+/** @brief The default batch: `PortableBatch` where `ATL_SIMD_VECTOR` is 0. */
 using Batch = PortableBatch;
 
 #endif
 
-// How many values a batch holds.
+/** @brief How many values a batch of type `B` holds. */
 template <class B>
 inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
-// Copies `lanes_v<B>` values from `data` into a batch: no alignment needed, and no access through a vector type aliases the input.
+/** @brief Copies `lanes_v<B>` values from `data` into a batch: unaligned, and no access through a vector type. */
 template <class B>
 B load(const Scalar* data);
 
@@ -90,7 +77,7 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
   return x;
 }
 
-// `value` in every lane.
+/** @brief A batch of type `B` (or a `Scalar`) with `value` in every lane. */
 template <class B>
 B broadcast(Scalar value);
 
@@ -104,32 +91,37 @@ inline PortableBatch broadcast<PortableBatch>(Scalar value) {
   return PortableBatch{{value, value}};
 }
 
+/** @brief Adds lane by lane. */
 inline PortableBatch operator+(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] + b.lane_[0], a.lane_[1] + b.lane_[1]}};
 }
 
+/** @brief Subtracts `b` from every lane of `a`. */
 inline PortableBatch operator-(PortableBatch a, Scalar b) {
   return PortableBatch{{a.lane_[0] - b, a.lane_[1] - b}};
 }
 
+/** @brief Multiplies lane by lane. */
 inline PortableBatch operator*(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] * b.lane_[0], a.lane_[1] * b.lane_[1]}};
 }
 
+/** @brief Compares lane by lane. */
 inline PortableMask operator==(PortableBatch a, PortableBatch b) {
   return PortableMask{{a.lane_[0] == b.lane_[0], a.lane_[1] == b.lane_[1]}};
 }
 
-// `a` where `mask` holds, `b` elsewhere, lane by lane; a selection copies a value exactly.
+/** @brief `a` where `mask` holds, `b` elsewhere; a selection copies a value exactly. */
 inline Scalar select(bool mask, Scalar a, Scalar b) {
   return mask ? a : b;
 }
 
+/** @brief `a` where `mask` holds, `b` elsewhere, lane by lane. */
 inline PortableBatch select(PortableMask mask, PortableBatch a, PortableBatch b) {
   return PortableBatch{{mask.lane_[0] ? a.lane_[0] : b.lane_[0], mask.lane_[1] ? a.lane_[1] : b.lane_[1]}};
 }
 
-// The sum of the lanes.
+/** @brief The sum of the lanes, lane 0 plus lane 1. */
 inline Scalar reduce(PortableBatch x) {
   return x.lane_[0] + x.lane_[1];
 }
@@ -148,24 +140,36 @@ inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-// Bit by bit, through equal-width casts, which reinterpret and do not convert.
+/** @brief `a` where `mask` holds, `b` elsewhere, lane by lane. */
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
+  // Bit by bit, through equal-width casts, which reinterpret and do not convert.
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
 }
 
+/** @brief The sum of the lanes, lane 0 plus lane 1. */
 inline Scalar reduce(VectorBatch x) {
   return x[0] + x[1];
 }
 
 #endif
 
-// `value` where `x` is observed, zero where it is absent (any NaN).
+/** @brief `value` where `x` is observed, zero where it is absent (any NaN), for a `Scalar` or a batch. */
 template <class T>
 T keep_present(T x, T value) {
   return select(x == x, value, broadcast<T>(0));
 }
 
-// The sum of the terms `op` adds over `values`, where `op(acc, x)` returns `acc` plus the term of `x`: four batch accumulators, combined as `(s0 + s1) + (s2 + s3)`, then the lane sum, then the remaining values in order through the same `op` on `Scalar`s.
+/**
+ * @brief Sums the terms `op` adds over `values`, with four batch accumulators in a fixed order.
+ *
+ * The accumulators combine as `(s0 + s1) + (s2 + s3)`, then the lanes, then the remaining values in order.
+ *
+ * @tparam B The batch type.
+ * @tparam Op A generic callable; `op(acc, x)` returns `acc` plus the term of `x`, for batches and for `Scalar`s.
+ * @param values The values.
+ * @param op The term.
+ * @return The sum.
+ */
 template <class B, class Op>
 Scalar sum_of(SeriesView values, Op op) {
   constexpr Index lanes = lanes_v<B>;
@@ -189,12 +193,21 @@ Scalar sum_of(SeriesView values, Op op) {
   return total;
 }
 
-// The most values one count adds in floating point: every partial count up to 2^53 is exact.
-// 2^52 is formed in 64 bits and capped at `Index`'s maximum, so where `Index` has 32 bits every view is one segment.
+// 2^52 keeps every partial count below 2^53, where doubles are exact; it is formed in 64 bits before the cap.
+/** @brief The longest segment one count sums in floating point: 2^52, or `Index`'s maximum where that is smaller. */
 inline constexpr Index count_chunk =
   static_cast<Index>((std::min)(std::int64_t{1} << 52, static_cast<std::int64_t>((std::numeric_limits<Index>::max)())));
 
-// How many of `values` are observed, counted in segments of at most `chunk` values (`0 < chunk <= count_chunk`), each converted to an integer before it is added.
+/**
+ * @brief Counts the observed `values`; the count is exact and integral.
+ *
+ * Each segment of at most `chunk` values is converted to `Index` before it is added.
+ *
+ * @tparam B The batch type.
+ * @param values The values.
+ * @param chunk The longest segment (`0 < chunk <= count_chunk`).
+ * @return How many values are not NaN.
+ */
 template <class B = Batch>
 Index count_observed(SeriesView values, Index chunk = count_chunk) {
   const auto one = [](auto acc, auto x) {
@@ -208,7 +221,16 @@ Index count_observed(SeriesView values, Index chunk = count_chunk) {
   return count + static_cast<Index>(sum_of<B>(values.segment(start, values.size() - start), one));
 }
 
-// The sum of the observed `values`.
+/**
+ * @brief Sums the observed `values`.
+ *
+ * A non-NaN sum has the same bits in either batch form and on any compiler whose additions round to binary64 without reassociation.
+ * A NaN result is only guaranteed to be a NaN.
+ *
+ * @tparam B The batch type.
+ * @param values The values; NaN entries are skipped.
+ * @return The sum.
+ */
 template <class B = Batch>
 Scalar sum_observed(SeriesView values) {
   return sum_of<B>(values, [](auto acc, auto x) {
@@ -216,8 +238,17 @@ Scalar sum_observed(SeriesView values) {
   });
 }
 
-// The sum of `(x - mean)^2` over the observed `x` in `values`.
-// An absent value's deviation is zeroed before it is squared, so it adds exactly zero even when `mean` is not finite.
+/**
+ * @brief Sums `(x - mean)^2` over the observed `x` in `values`.
+ *
+ * An absent value adds exactly zero, even when `mean` is not finite.
+ * The last bits can differ where a compiler fuses the multiply and the add.
+ *
+ * @tparam B The batch type.
+ * @param values The values; NaN entries are skipped.
+ * @param mean The value the deviations are taken from.
+ * @return The sum of squared deviations.
+ */
 template <class B = Batch>
 Scalar squared_deviation(SeriesView values, Scalar mean) {
   return sum_of<B>(values, [mean](auto acc, auto x) {
