@@ -14,12 +14,7 @@
 #include <limits>
 #include <type_traits>
 
-/**
- * @def ATL_SIMD_VECTOR
- * @brief 1 where GCC/Clang vector extensions are available (not Intel classic, NVHPC or PGI), 0 elsewhere.
- *
- * Internal: write `simd::Batch`, which is `VectorBatch` where this is 1 and `PortableBatch` where it is 0.
- */
+// `ATL_SIMD_VECTOR` (internal) is 1 where GCC/Clang vector extensions are available, 0 elsewhere; users write `simd::Batch`.
 // Nested: `#if defined(__has_attribute) && __has_attribute(...)` fails to preprocess where the probe is absent.
 #if defined(__has_attribute)
 #if __has_attribute(vector_size) && (defined(__clang__) || defined(__GNUC__)) && !defined(__INTEL_COMPILER) && \
