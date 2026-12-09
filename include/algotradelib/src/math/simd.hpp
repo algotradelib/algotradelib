@@ -226,7 +226,7 @@ T keep_present(T x, T value) {
  * @param op The term; one that uses only the primitives in this namespace compiles with both batch forms.
  * @return The sum.
  */
-template <class B, class Op>
+template <class B = Batch, class Op>
 Scalar sum_of(SeriesView values, Op op) {
   constexpr Index lanes = lanes_v<B>;
   constexpr Index step = 4 * lanes;
