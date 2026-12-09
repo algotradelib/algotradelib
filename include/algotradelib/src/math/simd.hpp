@@ -11,7 +11,9 @@
 //
 // Each computation is a generic lambda, called with a batch in the loop's body and with a `Scalar` in its tail.
 // Both forms perform the same operations in the same order.
-// The count and the sum contain no multiplication, so they give the same bits in either form and on every compiler that keeps IEEE arithmetic and NaNs.
+// The count is exact, and the sum adds in that fixed order.
+// The sum contains no multiplication, so a numeric (non-NaN) sum has the same bits in either form and on every compiler whose additions round to binary64 under the same rounding and subnormal modes, without reassociation.
+// A NaN the arithmetic produces (opposite infinities, or partial sums that overflow) is guaranteed only to be a NaN: its sign and payload depend on the architecture (0x7ff8... on arm64, 0xfff8... with x86 SSE2).
 // The squared deviation has the same order too, but a compiler may fuse its multiplication into the addition in one form and not in the other, so its last bits can differ.
 //
 // Every reduction takes a `SeriesView`, which holds a valid pointer and length; only `load` takes an address.
