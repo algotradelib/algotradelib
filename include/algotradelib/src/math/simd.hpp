@@ -79,6 +79,7 @@ inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
 /**
  * @brief Copies `lanes_v<B>` values into a batch: unaligned, and no access through a vector type.
+ * @tparam B The batch type.
  * @param data The first value.
  * @return The batch.
  */
@@ -94,7 +95,8 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
 }
 
 /**
- * @brief Puts `value` in every lane of a batch of type `B` (or a `Scalar`).
+ * @brief Puts `value` in every lane of a batch.
+ * @tparam B The batch type, or `Scalar`.
  * @param value The value.
  * @return The batch.
  */
@@ -195,22 +197,13 @@ inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-/**
- * @brief Chooses `a` where `mask` holds, `b` elsewhere, lane by lane.
- * @param mask The condition.
- * @param a,b The batches.
- * @return The chosen values.
- */
+/** @copydoc select(PortableMask, PortableBatch, PortableBatch) */
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
   // Bit by bit, through equal-width casts, which reinterpret and do not convert.
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
 }
 
-/**
- * @brief Adds the lanes, lane 0 plus lane 1.
- * @param x The batch.
- * @return The sum.
- */
+/** @copydoc reduce(PortableBatch) */
 inline Scalar reduce(VectorBatch x) {
   return x[0] + x[1];
 }
@@ -218,7 +211,8 @@ inline Scalar reduce(VectorBatch x) {
 #endif
 
 /**
- * @brief Keeps `value` where `x` is observed and puts zero where `x` is absent (any NaN), for a `Scalar` or a batch.
+ * @brief Keeps `value` where `x` is observed and puts zero where `x` is absent (any NaN).
+ * @tparam T A batch type, or `Scalar`.
  * @param x The values tested.
  * @param value The values kept.
  * @return `value` with zeros in the absent lanes.
