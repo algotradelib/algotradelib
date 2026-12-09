@@ -2,9 +2,10 @@
 
 /**
  * @file
- * @brief Basic mathematics: the scalar type and the dense types (`Matrix`, `Vector`, `SeriesView`, `Index`).
+ * @brief Basic mathematics: the scalar type, the dense types (`Matrix`, `Vector`, `SeriesView`, `Index`), and the two-lane batches and reductions under them (`simd`).
  */
 
 #include "src/math/scalar.hpp"
 
 #include "src/math/matrix.hpp"
+#include "src/math/simd.hpp"

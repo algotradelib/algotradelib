@@ -36,14 +36,14 @@ struct Summary {
  * Three passes, for the count, the sum and the squared deviations, so the mean is known before the deviations are summed: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
-  const math::Index count = math::simd_detail::count_observed(values);
+  const math::Index count = math::simd::count_observed(values);
   Summary result;
   result.count_ = static_cast<std::size_t>(count);
   if (result.count_ == 0) {
     return result;
   }
-  result.mean_ = math::simd_detail::sum_observed(values) / static_cast<Scalar>(count);
-  result.squared_ = math::simd_detail::squared_deviation(values, result.mean_);
+  result.mean_ = math::simd::sum_observed(values) / static_cast<Scalar>(count);
+  result.squared_ = math::simd::squared_deviation(values, result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
     result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);

@@ -1,8 +1,7 @@
-// The library's own dense owner and series view (math/matrix.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/simd.hpp).
+// The library's own dense owner and series view (math/matrix.hpp), and the reductions that skip absent values (math/simd.hpp), both through <algotradelib/math>.
 // More cases are in the lab suite; the first case reaches every line of matrix.hpp.
 
 #include <algotradelib/math>
-#include <algotradelib/src/math/simd.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,7 +13,7 @@
 
 // The header must not pull Eigen in: Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
-#error "<algotradelib/math> or math/simd.hpp included Eigen"
+#error "<algotradelib/math> included Eigen"
 #endif
 
 namespace {
@@ -102,7 +101,7 @@ TEST_CASE("dense owners and series views", "[math]") {
 
 // Both batch forms are compiled wherever both exist, so this compares the struct form MSVC takes with the vector form GCC and Clang take; ASan sees any read past the end of the buffer.
 TEST_CASE("reductions skip absent values", "[math]") {
-  namespace simd = algotradelib::math::simd_detail;
+  namespace simd = algotradelib::math::simd;
   // Distinct small integers and a dyadic mean, so every sum is exact in any order and `==` holds.
   alignas(16) Scalar buffer[18];
   for (int k = 0; k < 18; ++k) {

@@ -1,7 +1,9 @@
 #pragma once
 
-// Two-lane batches, their primitives, one reduction loop, and the reductions that skip absent values (any NaN).
-// `simd_detail` is not public API.
+/**
+ * @file
+ * @brief Two-lane batches of `Scalar`s, their primitives, and the reductions over a `SeriesView` that skip absent values (any NaN).
+ */
 
 #include "./matrix.hpp"
 #include "./scalar.hpp"
@@ -12,11 +14,16 @@
 #include <limits>
 #include <type_traits>
 
+/**
+ * @def ATL_SIMD_VECTOR
+ * @brief 1 where GCC/Clang vector extensions are available (not Intel classic, NVHPC or PGI), 0 elsewhere.
+ *
+ * Internal: write `simd::Batch`, which is `VectorBatch` where this is 1 and `PortableBatch` where it is 0.
+ */
 // Nested: `#if defined(__has_attribute) && __has_attribute(...)` fails to preprocess where the probe is absent.
 #if defined(__has_attribute)
 #if __has_attribute(vector_size) && (defined(__clang__) || defined(__GNUC__)) && !defined(__INTEL_COMPILER) && \
   !defined(__NVCOMPILER) && !defined(__PGI)
-/** @brief 1 where GCC/Clang vector extensions are available (not Intel classic, NVHPC or PGI), 0 elsewhere. */
 #define ATL_SIMD_VECTOR 1
 #endif
 #endif
@@ -26,23 +33,29 @@
 
 namespace algotradelib {
 namespace math {
-namespace simd_detail {
+namespace simd {
 
 static_assert(sizeof(Scalar) == 8, "a batch holds two 8-byte values in 16 bytes");
 
 /** @brief Two values in a struct, for compilers without vector extensions. */
 struct PortableBatch {
+  /** @brief The values, lane 0 first. */
   Scalar lane_[2];
 };
 
 /** @brief Which lanes of a `PortableBatch` comparison hold. */
 struct PortableMask {
+  /** @brief Whether each lane holds, lane 0 first. */
   bool lane_[2];
 };
 
 static_assert(sizeof(PortableBatch) == 2 * sizeof(Scalar), "a portable batch has no padding");
 static_assert(std::is_trivially_copyable<PortableBatch>::value, "a portable batch is copied by memcpy");
 
+/**
+ * @typedef Batch
+ * @brief The batch the reductions use by default: `VectorBatch` where `ATL_SIMD_VECTOR` is 1, `PortableBatch` elsewhere.
+ */
 #if ATL_SIMD_VECTOR
 
 /** @brief Two values in one 16-byte vector (one NEON or SSE2 register, no compiler flag). */
@@ -52,12 +65,10 @@ using VectorMask = decltype(VectorBatch{} == VectorBatch{});
 static_assert(sizeof(VectorBatch) == 2 * sizeof(Scalar), "a vector batch holds two values");
 static_assert(sizeof(VectorMask) == sizeof(VectorBatch), "a comparison mask has the size of the vector it compares");
 
-/** @brief The default batch: `VectorBatch` where `ATL_SIMD_VECTOR` is 1. */
 using Batch = VectorBatch;
 
 #else
 
-/** @brief The default batch: `PortableBatch` where `ATL_SIMD_VECTOR` is 0. */
 using Batch = PortableBatch;
 
 #endif
@@ -66,10 +77,15 @@ using Batch = PortableBatch;
 template <class B>
 inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
-/** @brief Copies `lanes_v<B>` values from `data` into a batch: unaligned, and no access through a vector type. */
+/**
+ * @brief Copies `lanes_v<B>` values into a batch: unaligned, and no access through a vector type.
+ * @param data The first value.
+ * @return The batch.
+ */
 template <class B>
 B load(const Scalar* data);
 
+/** @copydoc load */
 template <>
 inline PortableBatch load<PortableBatch>(const Scalar* data) {
   PortableBatch x;
@@ -77,57 +93,95 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
   return x;
 }
 
-/** @brief A batch of type `B` (or a `Scalar`) with `value` in every lane. */
+/**
+ * @brief Puts `value` in every lane of a batch of type `B` (or a `Scalar`).
+ * @param value The value.
+ * @return The batch.
+ */
 template <class B>
 B broadcast(Scalar value);
 
+/** @copydoc broadcast */
 template <>
 inline Scalar broadcast<Scalar>(Scalar value) {
   return value;
 }
 
+/** @copydoc broadcast */
 template <>
 inline PortableBatch broadcast<PortableBatch>(Scalar value) {
   return PortableBatch{{value, value}};
 }
 
-/** @brief Adds lane by lane. */
+/**
+ * @brief Adds lane by lane.
+ * @param a,b The batches.
+ * @return The sums.
+ */
 inline PortableBatch operator+(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] + b.lane_[0], a.lane_[1] + b.lane_[1]}};
 }
 
-/** @brief Subtracts `b` from every lane of `a`. */
+/**
+ * @brief Subtracts `b` from every lane of `a`.
+ * @param a The batch.
+ * @param b The value.
+ * @return The differences.
+ */
 inline PortableBatch operator-(PortableBatch a, Scalar b) {
   return PortableBatch{{a.lane_[0] - b, a.lane_[1] - b}};
 }
 
-/** @brief Multiplies lane by lane. */
+/**
+ * @brief Multiplies lane by lane.
+ * @param a,b The batches.
+ * @return The products.
+ */
 inline PortableBatch operator*(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] * b.lane_[0], a.lane_[1] * b.lane_[1]}};
 }
 
-/** @brief Compares lane by lane. */
+/**
+ * @brief Compares lane by lane.
+ * @param a,b The batches.
+ * @return Which lanes are equal.
+ */
 inline PortableMask operator==(PortableBatch a, PortableBatch b) {
   return PortableMask{{a.lane_[0] == b.lane_[0], a.lane_[1] == b.lane_[1]}};
 }
 
-/** @brief `a` where `mask` holds, `b` elsewhere; a selection copies a value exactly. */
+/**
+ * @brief Chooses `a` where `mask` holds, `b` elsewhere; a selection copies a value exactly.
+ * @param mask The condition.
+ * @param a,b The values.
+ * @return The chosen value.
+ */
 inline Scalar select(bool mask, Scalar a, Scalar b) {
   return mask ? a : b;
 }
 
-/** @brief `a` where `mask` holds, `b` elsewhere, lane by lane. */
+/**
+ * @brief Chooses `a` where `mask` holds, `b` elsewhere, lane by lane.
+ * @param mask The condition.
+ * @param a,b The batches.
+ * @return The chosen values.
+ */
 inline PortableBatch select(PortableMask mask, PortableBatch a, PortableBatch b) {
   return PortableBatch{{mask.lane_[0] ? a.lane_[0] : b.lane_[0], mask.lane_[1] ? a.lane_[1] : b.lane_[1]}};
 }
 
-/** @brief The sum of the lanes, lane 0 plus lane 1. */
+/**
+ * @brief Adds the lanes, lane 0 plus lane 1.
+ * @param x The batch.
+ * @return The sum.
+ */
 inline Scalar reduce(PortableBatch x) {
   return x.lane_[0] + x.lane_[1];
 }
 
 #if ATL_SIMD_VECTOR
 
+/** @copydoc load */
 template <>
 inline VectorBatch load<VectorBatch>(const Scalar* data) {
   VectorBatch x;
@@ -135,25 +189,40 @@ inline VectorBatch load<VectorBatch>(const Scalar* data) {
   return x;
 }
 
+/** @copydoc broadcast */
 template <>
 inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-/** @brief `a` where `mask` holds, `b` elsewhere, lane by lane. */
+/**
+ * @brief Chooses `a` where `mask` holds, `b` elsewhere, lane by lane.
+ * @param mask The condition.
+ * @param a,b The batches.
+ * @return The chosen values.
+ */
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
   // Bit by bit, through equal-width casts, which reinterpret and do not convert.
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
 }
 
-/** @brief The sum of the lanes, lane 0 plus lane 1. */
+/**
+ * @brief Adds the lanes, lane 0 plus lane 1.
+ * @param x The batch.
+ * @return The sum.
+ */
 inline Scalar reduce(VectorBatch x) {
   return x[0] + x[1];
 }
 
 #endif
 
-/** @brief `value` where `x` is observed, zero where it is absent (any NaN), for a `Scalar` or a batch. */
+/**
+ * @brief Keeps `value` where `x` is observed and puts zero where `x` is absent (any NaN), for a `Scalar` or a batch.
+ * @param x The values tested.
+ * @param value The values kept.
+ * @return `value` with zeros in the absent lanes.
+ */
 template <class T>
 T keep_present(T x, T value) {
   return select(x == x, value, broadcast<T>(0));
@@ -256,6 +325,6 @@ Scalar squared_deviation(SeriesView values, Scalar mean) {
   });
 }
 
-} // namespace simd_detail
+} // namespace simd
 } // namespace math
 } // namespace algotradelib
