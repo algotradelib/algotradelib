@@ -2,7 +2,7 @@
 
 /**
  * @file
- * @brief Two-lane batches of `Scalar`s, their primitives, and the reductions over a `SeriesView` that skip absent values (any NaN).
+ * @brief Batches of two `Scalar`s: element-wise loops and reductions over a `SeriesView` that skip absent values (any NaN), and `SeriesView - Scalar`.
  */
 
 #include "./matrix.hpp"
@@ -31,55 +31,37 @@ namespace simd {
 
 static_assert(sizeof(Scalar) == 8, "a batch holds two 8-byte values in 16 bytes");
 
-/** @brief Two values in a struct, for compilers without vector extensions. */
+/** @cond */
+
+// Two values in a struct, for compilers without vector extensions.
 struct PortableBatch {
-  /** @brief The values, lane 0 first. */
   Scalar lane_[2];
 };
 
-/** @brief Which lanes of a `PortableBatch` comparison hold. */
 struct PortableMask {
-  /** @brief Whether each lane holds, lane 0 first. */
   bool lane_[2];
 };
 
 static_assert(sizeof(PortableBatch) == 2 * sizeof(Scalar), "a portable batch has no padding");
 
-/**
- * @typedef Batch
- * @brief The batch the reductions use by default: `VectorBatch` where GCC/Clang vector extensions are available, `PortableBatch` elsewhere.
- */
 #if ATL_SIMD_VECTOR
 
-/** @brief Two values in one 16-byte vector: one NEON or SSE2 register on arm64 and x86-64. */
+// Two values in one 16-byte NEON or SSE2 register.
 typedef Scalar VectorBatch __attribute__((vector_size(16)));
-/** @brief A `VectorBatch` comparison: all ones in a lane where it holds, zeros elsewhere. */
+// All ones in a lane where a comparison holds, zeros elsewhere.
 using VectorMask = decltype(VectorBatch{} == VectorBatch{});
 static_assert(sizeof(VectorBatch) == 2 * sizeof(Scalar), "a vector batch holds two values");
 static_assert(sizeof(VectorMask) == sizeof(VectorBatch), "a comparison mask has the size of the vector it compares");
 
-using Batch = VectorBatch;
-
-#else
-
-using Batch = PortableBatch;
-
 #endif
 
-/** @brief How many values a batch of type `B` holds. */
 template <class B>
 inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
-/**
- * @brief Copies `lanes_v<B>` values into a batch.
- * @tparam B The batch type.
- * @param data The first of at least `lanes_v<B>` readable values; `Scalar` alignment suffices.
- * @return The batch.
- */
+// `load` and `store` copy `lanes_v<B>` values; `data` needs only `Scalar` alignment.
 template <class B>
 B load(const Scalar* data);
 
-/** @copydoc load */
 template <>
 inline PortableBatch load<PortableBatch>(const Scalar* data) {
   PortableBatch x;
@@ -87,110 +69,55 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
   return x;
 }
 
-/**
- * @brief Copies the lanes of `x` to `data`.
- * @param x The batch.
- * @param data The first of at least `lanes_v` writable values; `Scalar` alignment suffices.
- */
 inline void store(PortableBatch x, Scalar* data) {
   std::memcpy(data, x.lane_, sizeof x.lane_);
 }
 
-/**
- * @brief Puts `value` in every lane of a batch.
- * @tparam B The batch type, or `Scalar`.
- * @param value The value.
- * @return The batch.
- */
 template <class B>
 B broadcast(Scalar value);
 
-/** @copydoc broadcast */
 template <>
 inline Scalar broadcast<Scalar>(Scalar value) {
   return value;
 }
 
-/** @copydoc broadcast */
 template <>
 inline PortableBatch broadcast<PortableBatch>(Scalar value) {
   return PortableBatch{{value, value}};
 }
 
-/**
- * @brief Adds lane by lane.
- * @param a The first batch.
- * @param b The second batch.
- * @return The sums.
- */
 inline PortableBatch operator+(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] + b.lane_[0], a.lane_[1] + b.lane_[1]}};
 }
 
-/**
- * @brief Subtracts `b` from every lane of `a`.
- * @param a The batch.
- * @param b The value.
- * @return The differences.
- */
 inline PortableBatch operator-(PortableBatch a, Scalar b) {
   return PortableBatch{{a.lane_[0] - b, a.lane_[1] - b}};
 }
 
-/**
- * @brief Multiplies lane by lane.
- * @param a The first batch.
- * @param b The second batch.
- * @return The products.
- */
 inline PortableBatch operator*(PortableBatch a, PortableBatch b) {
   return PortableBatch{{a.lane_[0] * b.lane_[0], a.lane_[1] * b.lane_[1]}};
 }
 
-/**
- * @brief Compares lane by lane.
- * @param a The first batch.
- * @param b The second batch.
- * @return Which lanes are equal.
- */
 inline PortableMask operator==(PortableBatch a, PortableBatch b) {
   return PortableMask{{a.lane_[0] == b.lane_[0], a.lane_[1] == b.lane_[1]}};
 }
 
-/**
- * @brief Chooses `a` where `mask` holds, `b` elsewhere; a selection copies a value exactly.
- * @param mask The condition.
- * @param a The first value.
- * @param b The second value.
- * @return The chosen value.
- */
+// `a` where `mask` holds, `b` elsewhere, copied exactly.
 inline Scalar select(bool mask, Scalar a, Scalar b) {
   return mask ? a : b;
 }
 
-/**
- * @brief Chooses `a` where `mask` holds, `b` elsewhere, lane by lane.
- * @param mask The condition.
- * @param a The first batch.
- * @param b The second batch.
- * @return The chosen values.
- */
 inline PortableBatch select(PortableMask mask, PortableBatch a, PortableBatch b) {
   return PortableBatch{{mask.lane_[0] ? a.lane_[0] : b.lane_[0], mask.lane_[1] ? a.lane_[1] : b.lane_[1]}};
 }
 
-/**
- * @brief Adds the lanes, lane 0 plus lane 1.
- * @param x The batch.
- * @return The sum.
- */
+// Lane 0 plus lane 1.
 inline Scalar reduce(PortableBatch x) {
   return x.lane_[0] + x.lane_[1];
 }
 
 #if ATL_SIMD_VECTOR
 
-/** @copydoc load */
 template <>
 inline VectorBatch load<VectorBatch>(const Scalar* data) {
   VectorBatch x;
@@ -198,44 +125,43 @@ inline VectorBatch load<VectorBatch>(const Scalar* data) {
   return x;
 }
 
-/** @copydoc store(PortableBatch, Scalar*) */
 inline void store(VectorBatch x, Scalar* data) {
   std::memcpy(data, &x, sizeof x);
 }
 
-/** @copydoc broadcast */
 template <>
 inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-/**
- * @copydoc select(PortableMask, PortableBatch, PortableBatch)
- * @pre Each lane of `mask` is all ones or all zeros, as a comparison gives.
- */
+// Bit by bit, through equal-width casts; each lane of `mask` is all ones or all zeros, as a comparison gives.
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
-  // Bit by bit, through equal-width casts, which reinterpret and do not convert.
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
 }
 
-/** @copydoc reduce(PortableBatch) */
 inline Scalar reduce(VectorBatch x) {
   return x[0] + x[1];
 }
 
 #endif
 
-/**
- * @brief Keeps `value` where `x` is observed and puts zero where `x` is absent (any NaN).
- * @tparam T A batch type, or `Scalar`.
- * @param x The values tested.
- * @param value The values kept.
- * @return `value` with zeros in the absent lanes.
- */
+// `value` where `x` is observed, zero where `x` is absent (any NaN).
 template <class T>
 T keep_present(T x, T value) {
   return select(x == x, value, broadcast<T>(0));
 }
+
+/** @endcond */
+
+/**
+ * @typedef Batch
+ * @brief The batch the loops use by default: two values in one vector register where GCC/Clang vector extensions are available, in a struct elsewhere.
+ */
+#if ATL_SIMD_VECTOR
+using Batch = VectorBatch;
+#else
+using Batch = PortableBatch;
+#endif
 
 /**
  * @brief Sums the terms `op` adds over `values` in a fixed order: four batch accumulators combined as `(s0 + s1) + (s2 + s3)`, then the lanes, then the remaining values.
