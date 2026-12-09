@@ -1,19 +1,20 @@
-// The library's own dense owner and series view (math/matrix.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/reduce.hpp).
+// The library's own dense owner and series view (math/matrix.hpp, through <algotradelib/math>), and the reductions that skip absent values (math/simd.hpp).
 // More cases are in the lab suite; the first case reaches every line of matrix.hpp.
 
 #include <algotradelib/math>
-#include <algotradelib/src/math/reduce.hpp>
+#include <algotradelib/src/math/simd.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
+#include <cstring>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 // The header must not pull Eigen in: Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
-#error "<algotradelib/math> or math/reduce.hpp included Eigen"
+#error "<algotradelib/math> or math/simd.hpp included Eigen"
 #endif
 
 namespace {
@@ -99,9 +100,9 @@ TEST_CASE("dense owners and series views", "[math]") {
   CHECK(view.tail(1)[0] == 0.0);
 }
 
-// Both kernels are compiled wherever both exist, so this compares the portable one MSVC takes with the vector one GCC and Clang take; ASan sees any read past the end of the buffer.
+// Both batch forms are compiled wherever both exist, so this compares the struct form MSVC takes with the vector form GCC and Clang take; ASan sees any read past the end of the buffer.
 TEST_CASE("reductions skip absent values", "[math]") {
-  namespace reduce = algotradelib::math::reduce_detail;
+  namespace simd = algotradelib::math::simd_detail;
   // Distinct small integers and a dyadic mean, so every sum is exact in any order and `==` holds.
   alignas(16) Scalar buffer[18];
   for (int k = 0; k < 18; ++k) {
@@ -130,16 +131,18 @@ TEST_CASE("reductions skip absent values", "[math]") {
         squared += (data[i] - mean) * (data[i] - mean);
       }
     }
-    const auto expect = [&](reduce::CountSum totals, Scalar deviations) {
-      CHECK(totals.count_ == count);
-      CHECK(totals.sum_ == sum);
-      CHECK(deviations == squared);
-    };
-    expect(reduce::count_sum_portable(values), reduce::squared_deviation_portable(values, mean));
-#if ATL_REDUCE_VECTOR
-    expect(reduce::count_sum_vector(values), reduce::squared_deviation_vector(values, mean));
+    CHECK(simd::count_observed(values) == count);
+    CHECK(simd::count_observed(values, 3) == count);
+    CHECK(simd::sum_observed(values) == sum);
+    CHECK(simd::squared_deviation(values, mean) == squared);
+    CHECK(simd::count_observed<simd::PortableBatch>(values) == count);
+    CHECK(simd::sum_observed<simd::PortableBatch>(values) == sum);
+    CHECK(simd::squared_deviation<simd::PortableBatch>(values, mean) == squared);
+#if ATL_SIMD_VECTOR
+    CHECK(simd::count_observed<simd::VectorBatch>(values) == count);
+    CHECK(simd::sum_observed<simd::VectorBatch>(values) == sum);
+    CHECK(simd::squared_deviation<simd::VectorBatch>(values, mean) == squared);
 #endif
-    expect(reduce::count_sum(values), reduce::squared_deviation(values, mean));
   };
 
   check(nullptr, 0);
@@ -150,4 +153,17 @@ TEST_CASE("reductions skip absent values", "[math]") {
   // Eight bytes off 16-byte alignment, ending at the end of the buffer.
   check(buffer + 1, 17);
   check(absent, 11);
+
+#if ATL_SIMD_VECTOR
+  // Inexact values, so a different order of additions would change the bits; the count and the sum have no multiplication, so no contraction can either.
+  Scalar inexact[37];
+  for (int k = 0; k < 37; ++k) {
+    inexact[k] = k % 7 == 3 ? missing() : static_cast<Scalar>(k) / 3.0 + 0.1;
+  }
+  const SeriesView values(inexact, 37);
+  const Scalar portable = simd::sum_observed<simd::PortableBatch>(values);
+  const Scalar vector = simd::sum_observed<simd::VectorBatch>(values);
+  CHECK(std::memcmp(&portable, &vector, sizeof portable) == 0);
+  CHECK(simd::count_observed<simd::PortableBatch>(values) == simd::count_observed<simd::VectorBatch>(values));
+#endif
 }

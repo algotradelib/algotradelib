@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../math/reduce.hpp"
+#include "../math/simd.hpp"
 #include "./numeric.hpp"
 
 #include <cmath>
@@ -33,17 +33,17 @@ struct Summary {
 /**
  * Summarizes `values`, skipping absent entries inside the reductions, with no temporary vectors.
  *
- * Two passes, one for the count and sum and one for the squared deviations: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
+ * Three passes, for the count, the sum and the squared deviations, so the mean is known before the deviations are summed: the one-pass `E[x²] - E[x]²` form loses almost all its significant digits when the mean is large relative to the dispersion.
  */
 inline Summary summarize(math::SeriesView values) {
-  const auto totals = math::reduce_detail::count_sum(values);
+  const math::Index count = math::simd_detail::count_observed(values);
   Summary result;
-  result.count_ = static_cast<std::size_t>(totals.count_);
+  result.count_ = static_cast<std::size_t>(count);
   if (result.count_ == 0) {
     return result;
   }
-  result.mean_ = totals.sum_ / static_cast<Scalar>(totals.count_);
-  result.squared_ = math::reduce_detail::squared_deviation(values, result.mean_);
+  result.mean_ = math::simd_detail::sum_observed(values) / static_cast<Scalar>(count);
+  result.squared_ = math::simd_detail::squared_deviation(values, result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
     result.constant_ = constant_detail::rounded_constant(deviation, result.mean_, result.count_, values);
