@@ -110,7 +110,8 @@ inline PortableBatch broadcast<PortableBatch>(Scalar value) {
 
 /**
  * @brief Adds lane by lane.
- * @param a,b The batches.
+ * @param a The first batch.
+ * @param b The second batch.
  * @return The sums.
  */
 inline PortableBatch operator+(PortableBatch a, PortableBatch b) {
@@ -129,7 +130,8 @@ inline PortableBatch operator-(PortableBatch a, Scalar b) {
 
 /**
  * @brief Multiplies lane by lane.
- * @param a,b The batches.
+ * @param a The first batch.
+ * @param b The second batch.
  * @return The products.
  */
 inline PortableBatch operator*(PortableBatch a, PortableBatch b) {
@@ -138,7 +140,8 @@ inline PortableBatch operator*(PortableBatch a, PortableBatch b) {
 
 /**
  * @brief Compares lane by lane.
- * @param a,b The batches.
+ * @param a The first batch.
+ * @param b The second batch.
  * @return Which lanes are equal.
  */
 inline PortableMask operator==(PortableBatch a, PortableBatch b) {
@@ -148,7 +151,8 @@ inline PortableMask operator==(PortableBatch a, PortableBatch b) {
 /**
  * @brief Chooses `a` where `mask` holds, `b` elsewhere; a selection copies a value exactly.
  * @param mask The condition.
- * @param a,b The values.
+ * @param a The first value.
+ * @param b The second value.
  * @return The chosen value.
  */
 inline Scalar select(bool mask, Scalar a, Scalar b) {
@@ -158,7 +162,8 @@ inline Scalar select(bool mask, Scalar a, Scalar b) {
 /**
  * @brief Chooses `a` where `mask` holds, `b` elsewhere, lane by lane.
  * @param mask The condition.
- * @param a,b The batches.
+ * @param a The first batch.
+ * @param b The second batch.
  * @return The chosen values.
  */
 inline PortableBatch select(PortableMask mask, PortableBatch a, PortableBatch b) {
