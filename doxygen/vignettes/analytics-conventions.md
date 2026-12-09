@@ -148,7 +148,7 @@ where they break:
   to more digits than a `double` has. It can even come out negative and become a `NaN` at the
   square root, with nothing to say arithmetic rather than data produced it.
 - **Gaps are skipped inside the reductions.** `summarize`, behind `sharpe`, reads the series in passes: one counts the observed entries, and when there is at least one, a second sums them, the deviations from the mean are written to a temporary vector, and a last pass sums their squares (a series with no observed entry is read once).
-  Each pass puts zero in place of an absent entry (its deviation is zeroed before it is squared), so the loop's body takes two entries at a time; with the compiler's vector extensions it does so with no branch, and where there are none, a struct of two entries does the same operations in the same order.
+  Each sum puts zero in place of an absent entry (its deviation stays NaN and is zeroed before it is squared), so the loop's body takes two entries at a time; with the compiler's vector extensions it does so with no branch, and where there are none, a struct of two entries does the same operations in the same order.
   Adding zero is exact, so while the intermediate sums stay finite the answers are those of a loop over the observed entries alone, up to rounding: the order of the additions and the compiler's floating-point contraction both affect it.
   A constant series is recognized with the absent rows left out too, so equal values around a gap
   are a constant, not a dispersion.
