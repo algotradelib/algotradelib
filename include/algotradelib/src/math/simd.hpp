@@ -88,6 +88,15 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
 }
 
 /**
+ * @brief Copies the lanes of `x` to `data`.
+ * @param x The batch.
+ * @param data The first of at least `lanes_v` writable values; `Scalar` alignment suffices.
+ */
+inline void store(PortableBatch x, Scalar* data) {
+  std::memcpy(data, x.lane_, sizeof x.lane_);
+}
+
+/**
  * @brief Puts `value` in every lane of a batch.
  * @tparam B The batch type, or `Scalar`.
  * @param value The value.
@@ -187,6 +196,11 @@ inline VectorBatch load<VectorBatch>(const Scalar* data) {
   VectorBatch x;
   std::memcpy(&x, data, sizeof x);
   return x;
+}
+
+/** @copydoc store(PortableBatch, Scalar*) */
+inline void store(VectorBatch x, Scalar* data) {
+  std::memcpy(data, &x, sizeof x);
 }
 
 /** @copydoc broadcast */
@@ -298,6 +312,27 @@ Scalar sum_observed(SeriesView values) {
 }
 
 /**
+ * @brief Writes `op(x)` for each `x` in `values` to `out`, a batch at a time, then the remaining values one by one.
+ * @tparam B The batch type.
+ * @tparam Op A generic callable; `op(x)` returns the result for a batch and for a `Scalar`.
+ * @param values The values.
+ * @param out The first of `values.size()` writable values; `Scalar` alignment suffices.
+ * @param op The function.
+ */
+template <class B = Batch, class Op>
+void transform(SeriesView values, Scalar* out, Op op) {
+  constexpr Index lanes = lanes_v<B>;
+  const Scalar* data = values.data();
+  Index i = 0;
+  for (; values.size() - i >= lanes; i += lanes) {
+    store(op(load<B>(data + i)), out + i);
+  }
+  for (; i < values.size(); ++i) {
+    out[i] = op(data[i]);
+  }
+}
+
+/**
  * @brief Sums `(x - center)^2` over the observed `x` in `values`, in one pass.
  *
  * A center of 0 gives the plain sum of squares; the mean gives the sum of squared deviations.
@@ -318,5 +353,21 @@ Scalar sum_of_squares(SeriesView values, Scalar center = 0) {
 }
 
 } // namespace simd
+
+/**
+ * @brief Subtracts `value` from each entry of `values`.
+ * @param values The values.
+ * @param value The value subtracted.
+ * @return The differences; a NaN entry stays NaN.
+ * @throws std::bad_alloc If the allocation fails.
+ */
+inline Vector operator-(SeriesView values, Scalar value) {
+  Vector result(values.size());
+  simd::transform(values, result.data(), [value](auto x) {
+    return x - value;
+  });
+  return result;
+}
+
 } // namespace math
 } // namespace algotradelib
