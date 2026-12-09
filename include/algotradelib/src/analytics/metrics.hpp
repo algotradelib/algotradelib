@@ -43,11 +43,6 @@ inline Summary summarize(math::SeriesView values) {
     return result;
   }
   result.mean_ = math::simd::sum_observed(values) / static_cast<Scalar>(count);
-  if (!observed(result.mean_)) {
-    // A NaN mean (opposite infinities, an overflowing sum) leaves the deviation sum NaN too.
-    result.squared_ = result.mean_;
-    return result;
-  }
   result.squared_ = math::simd::sum_of_squares(values - result.mean_);
   if (result.count_ >= 2) {
     const Scalar deviation = std::sqrt(result.squared_ / static_cast<Scalar>(result.count_ - 1));
