@@ -2550,7 +2550,8 @@ INCLUDE_FILE_PATTERNS  =
 # recursively expanded use the := operator instead of the = operator.
 # This tag requires that the tag ENABLE_PREPROCESSING is set to YES.
 
-PREDEFINED             = ATL_ASSERT_BROKER(x)= \
+PREDEFINED             = __attribute__(x)= \
+                         ATL_ASSERT_BROKER(x)= \
                          ATL_ASSERT_STRATEGY(x,y)= \
                          ATL_SIMD_VECTOR=1
 
