@@ -49,11 +49,11 @@ static_assert(std::is_trivially_copyable<PortableBatch>::value, "a portable batc
 
 /**
  * @typedef Batch
- * @brief The batch the reductions use by default: `VectorBatch` where `ATL_SIMD_VECTOR` is 1, `PortableBatch` elsewhere.
+ * @brief The batch the reductions use by default: `VectorBatch` where GCC/Clang vector extensions are available, `PortableBatch` elsewhere.
  */
 #if ATL_SIMD_VECTOR
 
-/** @brief Two values in one 16-byte vector (one NEON or SSE2 register, no compiler flag). */
+/** @brief Two values in one 16-byte vector: one NEON or SSE2 register on arm64 and x86-64. */
 typedef Scalar VectorBatch __attribute__((vector_size(16)));
 /** @brief A `VectorBatch` comparison: all ones in a lane where it holds, zeros elsewhere. */
 using VectorMask = decltype(VectorBatch{} == VectorBatch{});
@@ -73,9 +73,9 @@ template <class B>
 inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
 /**
- * @brief Copies `lanes_v<B>` values into a batch: unaligned, and no access through a vector type.
+ * @brief Copies `lanes_v<B>` values into a batch.
  * @tparam B The batch type.
- * @param data The first value.
+ * @param data The first of at least `lanes_v<B>` readable values; `Scalar` alignment suffices.
  * @return The batch.
  */
 template <class B>
@@ -192,7 +192,10 @@ inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-/** @copydoc select(PortableMask, PortableBatch, PortableBatch) */
+/**
+ * @copydoc select(PortableMask, PortableBatch, PortableBatch)
+ * @pre Each lane of `mask` is all ones or all zeros, as a comparison gives.
+ */
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
   // Bit by bit, through equal-width casts, which reinterpret and do not convert.
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
@@ -218,14 +221,11 @@ T keep_present(T x, T value) {
 }
 
 /**
- * @brief Sums the terms `op` adds over `values`, with four batch accumulators in a fixed order.
- *
- * The accumulators combine as `(s0 + s1) + (s2 + s3)`, then the lanes, then the remaining values in order.
- *
+ * @brief Sums the terms `op` adds over `values` in a fixed order: four batch accumulators combined as `(s0 + s1) + (s2 + s3)`, then the lanes, then the remaining values.
  * @tparam B The batch type.
  * @tparam Op A generic callable; `op(acc, x)` returns `acc` plus the term of `x`, for batches and for `Scalar`s.
  * @param values The values.
- * @param op The term.
+ * @param op The term; one that uses only the primitives in this namespace compiles with both batch forms.
  * @return The sum.
  */
 template <class B, class Op>
@@ -257,12 +257,9 @@ inline constexpr Index count_chunk =
 
 /**
  * @brief Counts the observed `values`; the count is exact and integral.
- *
- * Each segment of at most `chunk` values is converted to `Index` before it is added.
- *
  * @tparam B The batch type.
  * @param values The values.
- * @param chunk The longest segment (`0 < chunk <= count_chunk`).
+ * @param chunk The longest segment counted in floating point before it is converted to `Index`.
  * @return How many values are not NaN.
  */
 template <class B = Batch>
@@ -281,7 +278,7 @@ Index count_observed(SeriesView values, Index chunk = count_chunk) {
 /**
  * @brief Sums the observed `values`.
  *
- * A non-NaN sum has the same bits in either batch form and on any compiler whose additions round to binary64 without reassociation.
+ * The additions run in `sum_of`'s fixed order, so a non-NaN sum has the same bits in either batch form and on any compiler that rounds to binary64 under the same rounding and subnormal modes, does not reassociate, and honours NaN comparisons (not `-ffinite-math-only`).
  * A NaN result is only guaranteed to be a NaN.
  *
  * @tparam B The batch type.
@@ -299,7 +296,8 @@ Scalar sum_observed(SeriesView values) {
  * @brief Sums `(x - center)^2` over the observed `x` in `values`, in one pass.
  *
  * A center of 0 gives the plain sum of squares; the mean gives the sum of squared deviations.
- * The last bits can differ where a compiler fuses the multiply and the add.
+ * Where a compiler fuses the multiply and the add, the rounding can differ, and so can whether the sum overflows.
+ * A NaN result is only guaranteed to be a NaN.
  *
  * @tparam B The batch type.
  * @param values The values; NaN entries are skipped, even when `center` is not finite.
