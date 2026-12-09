@@ -257,6 +257,7 @@ inline constexpr Index count_chunk =
 
 /**
  * @brief Counts the observed `values`; the count is exact and integral.
+ * @pre `0 < chunk <= count_chunk`.
  * @tparam B The batch type.
  * @param values The values.
  * @param chunk The longest segment counted in floating point before it is converted to `Index`.
@@ -264,6 +265,7 @@ inline constexpr Index count_chunk =
  */
 template <class B = Batch>
 Index count_observed(SeriesView values, Index chunk = count_chunk) {
+  ATL_ASSERT(0 < chunk && chunk <= count_chunk);
   const auto one = [](auto acc, auto x) {
     return acc + keep_present(x, broadcast<decltype(x)>(1));
   };
