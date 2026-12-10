@@ -903,8 +903,9 @@ struct Scripted {
   }
 };
 
-using ScriptedRunner =
-  runner::Runner<Scripted, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
+template <typename Caps>
+using ScriptedRunnerOf = runner::Runner<Scripted, Caps, FakeBroker, live::SessionExecutor<FakeSession<Caps>>>;
+using ScriptedRunner = ScriptedRunnerOf<WithWorkingOrders>;
 
 strategy::TargetPosition target_of(const char* quantity) {
   strategy::TargetPosition target;
@@ -953,18 +954,18 @@ strategy::Portfolio<FakeBroker> polled(int hour, const char* held, std::vector<W
 }
 
 /** Installs a poll's answer as `SessionSource` does: holdings and listing replaced, wholesale. */
-void install(ScriptedRunner& runner_instance, strategy::Portfolio<FakeBroker> portfolio) {
+template <typename Caps>
+void install(ScriptedRunnerOf<Caps>& runner_instance, strategy::Portfolio<FakeBroker> portfolio) {
   runner_instance.context().set_portfolio(std::move(portfolio));
 }
 
-struct ConfirmRig {
-  FakeSession<WithWorkingOrders> session;
+template <typename Caps = WithWorkingOrders>
+struct ConfirmRigOf {
+  FakeSession<Caps> session;
   std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
-  ScriptedRunner runner_instance{
-    Scripted{&script}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session)
-  };
+  ScriptedRunnerOf<Caps> runner_instance{Scripted{&script}, {}, 512, live::SessionExecutor<FakeSession<Caps>>(session)};
 
-  ConfirmRig() {
+  ConfirmRigOf() {
     // The bars here are an hour apart; the cases that are about the timeout set their own.
     runner_instance.set_confirmation_timeout(std::chrono::hours(24));
     runner_instance.context().set_instrument(samsung_reference());
@@ -976,6 +977,12 @@ struct ConfirmRig {
   Decimal64 working_buys() const {
     return runner_instance.context().portfolio().working_quantity(samsung(), OrderSide::BUY);
   }
+};
+using ConfirmRig = ConfirmRigOf<>;
+
+/** A broker whose order ids never repeat, so the runner sends it good-till-cancelled orders. */
+struct WithUniqueOrderIds : WithWorkingOrders {
+  static constexpr bool has_unique_order_ids = true;
 };
 
 } // namespace
@@ -1213,8 +1220,24 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
   }
 }
 
-TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
+TEST_CASE("the runner sends a good-till-cancelled order only to a broker with unique order ids", "[confirm]") {
   ConfirmRig rig;
+  rig.script.push_back(
+    strategy::OrderIntent::limit(
+      samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
+      *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
+      TimeInForce::GOOD_TILL_CANCELLED
+    )
+  );
+  rig.runner_instance.feed(bar_at(1, "70000"));
+  CHECK(rig.session.placed().empty());
+  REQUIRE(rig.runner_instance.executor().last_error());
+  CHECK(rig.runner_instance.executor().last_error()->broker_code_ == "gtc_needs_unique_ids");
+  CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+}
+
+TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
+  ConfirmRigOf<WithUniqueOrderIds> rig;
   rig.script.push_back(
     strategy::OrderIntent::limit(
       samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),

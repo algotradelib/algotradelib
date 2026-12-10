@@ -100,7 +100,8 @@ public:
    * @brief Places one order.
    *
    * An order with an idempotency key (`client_order_id_`) at a broker that accepts none is refused
-   * (`REFUSED_LOCALLY`), not sent without the key.
+   * (`REFUSED_LOCALLY`), not sent without the key, and so is a good-till-cancelled order at a broker
+   * whose `has_unique_order_ids` is `false` (`gtc_needs_unique_ids`).
    *
    * @param order The order.
    * @return The outcome; on failure `last_error()` says why, and on success `last_ref()` is the
@@ -115,6 +116,18 @@ public:
         last_error_->message_ = "this broker accepts no idempotency key; the intent asked for one";
         // Refused here, not by the broker: nothing was sent, so nothing may be counted against the
         // rate limit. Reporting this as a broker rejection spent budget for a request nobody made.
+        return runner::SendOutcome::REFUSED_LOCALLY;
+      }
+    }
+    if constexpr (!Caps::has_unique_order_ids) {
+      if (order.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED) {
+        last_error_ = BrokerError{};
+        last_error_->category_ = ErrorCategory::INVALID_ARGUMENT;
+        last_error_->reached_broker_ = false;
+        last_error_->broker_code_ = "gtc_needs_unique_ids";
+        last_error_->message_ =
+          "the runner sends a good-till-cancelled order only to a broker whose "
+          "BrokerCaps::has_unique_order_ids is true";
         return runner::SendOutcome::REFUSED_LOCALLY;
       }
     }
