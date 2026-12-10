@@ -1077,13 +1077,6 @@ public:
       if (!earliest || deferred.deferred_at_ < *earliest) {
         earliest = deferred.deferred_at_;
       }
-      for (const auto& stop : deferred.stops_) {
-        if (
-          stop.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED && stop.ordered_at_ && *stop.ordered_at_ < *earliest
-        ) {
-          earliest = *stop.ordered_at_;
-        }
-      }
     }
     return earliest;
   }

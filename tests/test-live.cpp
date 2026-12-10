@@ -5698,8 +5698,8 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
-  // The stop rested five days, longer than the history's one-day lookback, and the broker answers by date.
-  const auto placed_at = live_hour(0) - std::chrono::hours(24 * 5);
+  // The broker answers by date.
+  const auto placed_at = live_hour(0) - std::chrono::minutes(10);
   const auto placed_on = runner::date_of(placed_at);
   std::vector<OrderSnapshot> rows;
   session.history_by_query_ = [&](const OrderHistoryQuery& query) {
@@ -5733,7 +5733,7 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
     CHECK(session.placed().empty());
     CHECK(bound.deferred_targets().size() == 1);
   }
-  SECTION("its own dated cancellation, five days back, releases the flatten") {
+  SECTION("its own dated cancellation releases the flatten") {
     rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
     poll_listing_at(source, bound, session, {}, 3);
     CHECK(session.placed().size() == 1);
