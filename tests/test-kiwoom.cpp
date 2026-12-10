@@ -2564,7 +2564,8 @@ TEST_CASE("the interval guard reads the same table the request does", "[kiwoom][
   // client refuses them before any request.
   for (
     const auto interval :
-    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR}
+    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR,
+      BarInterval::THREE_MINUTES, BarInterval::TEN_MINUTES, BarInterval::FOUR_HOURS}
   ) {
     INFO(bar_interval_name(interval));
     const auto refused = kiwoom::unsupported_bar_interval(interval);

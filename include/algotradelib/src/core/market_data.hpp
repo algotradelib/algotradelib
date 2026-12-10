@@ -32,10 +32,16 @@ enum class BarInterval {
   THIRTY_MINUTES,
   /** @brief Sixty minutes. */
   ONE_HOUR,
+  /** @brief Three minutes. */
+  THREE_MINUTES,
+  /** @brief Ten minutes. */
+  TEN_MINUTES,
+  /** @brief Four hours. */
+  FOUR_HOURS,
 };
 
 /** @brief Every `BarInterval`, in declaration order. */
-inline constexpr std::array<BarInterval, 9> all_bar_intervals{
+inline constexpr std::array<BarInterval, 12> all_bar_intervals{
   BarInterval::ONE_MINUTE,
   BarInterval::ONE_DAY,
   BarInterval::ONE_WEEK,
@@ -45,6 +51,9 @@ inline constexpr std::array<BarInterval, 9> all_bar_intervals{
   BarInterval::FIFTEEN_MINUTES,
   BarInterval::THIRTY_MINUTES,
   BarInterval::ONE_HOUR,
+  BarInterval::THREE_MINUTES,
+  BarInterval::TEN_MINUTES,
+  BarInterval::FOUR_HOURS,
 };
 
 /**
@@ -72,6 +81,12 @@ inline constexpr std::string_view bar_interval_name(BarInterval interval) noexce
       return "30m";
     case BarInterval::ONE_HOUR:
       return "1h";
+    case BarInterval::THREE_MINUTES:
+      return "3m";
+    case BarInterval::TEN_MINUTES:
+      return "10m";
+    case BarInterval::FOUR_HOURS:
+      return "4h";
   }
   return "";
 }
@@ -79,7 +94,7 @@ inline constexpr std::string_view bar_interval_name(BarInterval interval) noexce
 /**
  * @brief Returns an interval's fixed length, for an intraday interval.
  * @param interval The interval.
- * @return 60, 300, 900, 1800 or 3600 seconds; `std::nullopt` for a day or longer, which has no fixed
+ * @return 60, 180, 300, 600, 900, 1800, 3600 or 14400 seconds; `std::nullopt` for a day or longer, which has no fixed
  *   trading length (a trading day is not 24 hours, and a month has no fixed length).
  */
 inline constexpr std::optional<std::chrono::seconds> bar_interval_length(BarInterval interval) noexcept {
@@ -94,6 +109,12 @@ inline constexpr std::optional<std::chrono::seconds> bar_interval_length(BarInte
       return std::chrono::seconds(1800);
     case BarInterval::ONE_HOUR:
       return std::chrono::seconds(3600);
+    case BarInterval::THREE_MINUTES:
+      return std::chrono::seconds(180);
+    case BarInterval::TEN_MINUTES:
+      return std::chrono::seconds(600);
+    case BarInterval::FOUR_HOURS:
+      return std::chrono::seconds(14400);
     case BarInterval::ONE_DAY:
     case BarInterval::ONE_WEEK:
     case BarInterval::ONE_MONTH:

@@ -453,6 +453,12 @@ inline std::chrono::system_clock::time_point bar_period_end(const Bar& bar, BarI
       return bar.timestamp_ + std::chrono::minutes(30);
     case BarInterval::ONE_HOUR:
       return bar.timestamp_ + std::chrono::hours(1);
+    case BarInterval::THREE_MINUTES:
+      return bar.timestamp_ + std::chrono::minutes(3);
+    case BarInterval::TEN_MINUTES:
+      return bar.timestamp_ + std::chrono::minutes(10);
+    case BarInterval::FOUR_HOURS:
+      return bar.timestamp_ + std::chrono::hours(4);
     case BarInterval::ONE_DAY:
       return bar.timestamp_ + std::chrono::hours(24);
     case BarInterval::ONE_WEEK:

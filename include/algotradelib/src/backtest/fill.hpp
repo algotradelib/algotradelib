@@ -718,6 +718,9 @@ private:
       case BarInterval::FIFTEEN_MINUTES:
       case BarInterval::THIRTY_MINUTES:
       case BarInterval::ONE_HOUR:
+      case BarInterval::THREE_MINUTES:
+      case BarInterval::TEN_MINUTES:
+      case BarInterval::FOUR_HOURS:
       case BarInterval::ONE_DAY:
         return false;
     }

@@ -1149,6 +1149,9 @@ private:
       case BarInterval::ONE_WEEK:
       case BarInterval::ONE_MONTH:
       case BarInterval::ONE_YEAR:
+      case BarInterval::THREE_MINUTES:
+      case BarInterval::TEN_MINUTES:
+      case BarInterval::FOUR_HOURS:
         break;
     }
     return "1Day";

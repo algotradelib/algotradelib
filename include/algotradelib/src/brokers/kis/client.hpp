@@ -267,7 +267,7 @@ inline std::optional<BrokerError> unsupported_client_order_id(const OrderRequest
 /**
  * @brief Tests whether KIS publishes a chart at an interval.
  * @param interval The interval.
- * @return `true` for one minute and for a day or longer; `false` for 5, 15, 30 and 60 minutes (its minute
+ * @return `true` for one minute and for a day or longer; `false` for every other intraday interval (its minute
  *   chart is one minute only).
  */
 inline constexpr bool publishes_bar_interval(BarInterval interval) noexcept {
@@ -282,6 +282,9 @@ inline constexpr bool publishes_bar_interval(BarInterval interval) noexcept {
     case BarInterval::FIFTEEN_MINUTES:
     case BarInterval::THIRTY_MINUTES:
     case BarInterval::ONE_HOUR:
+    case BarInterval::THREE_MINUTES:
+    case BarInterval::TEN_MINUTES:
+    case BarInterval::FOUR_HOURS:
       return false;
   }
   return false;
@@ -1090,6 +1093,9 @@ private:
       case BarInterval::FIFTEEN_MINUTES:
       case BarInterval::THIRTY_MINUTES:
       case BarInterval::ONE_HOUR:
+      case BarInterval::THREE_MINUTES:
+      case BarInterval::TEN_MINUTES:
+      case BarInterval::FOUR_HOURS:
         break;
     }
     return "D";
@@ -1124,6 +1130,9 @@ private:
       case BarInterval::FIFTEEN_MINUTES:
       case BarInterval::THIRTY_MINUTES:
       case BarInterval::ONE_HOUR:
+      case BarInterval::THREE_MINUTES:
+      case BarInterval::TEN_MINUTES:
+      case BarInterval::FOUR_HOURS:
         break;
     }
     return 1;

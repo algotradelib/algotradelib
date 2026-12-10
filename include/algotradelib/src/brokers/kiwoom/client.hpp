@@ -735,8 +735,8 @@ inline OrderStatus normalized_order_status(std::string_view text) noexcept {
 /**
  * @brief Returns the `api-id` of the chart endpoint for a bar interval.
  * @param interval The interval.
- * @return The id, or null where this client requests none: 5, 15, 30 and 60 minutes, which Kiwoom
- *   serves through `ka10080`'s `tic_scope` but whose row stamps are not established yet.
+ * @return The id, or null where this client requests none: 3, 5, 10, 15, 30 and 60 minutes, which Kiwoom
+ *   serves through `ka10080`'s `tic_scope` but whose row stamps are not established yet, and 4 hours.
  */
 inline constexpr const char* chart_api_id(BarInterval interval) noexcept {
   switch (interval) {
@@ -754,6 +754,9 @@ inline constexpr const char* chart_api_id(BarInterval interval) noexcept {
     case BarInterval::FIFTEEN_MINUTES:
     case BarInterval::THIRTY_MINUTES:
     case BarInterval::ONE_HOUR:
+    case BarInterval::THREE_MINUTES:
+    case BarInterval::TEN_MINUTES:
+    case BarInterval::FOUR_HOURS:
       return nullptr;
   }
   return nullptr;
@@ -780,6 +783,9 @@ inline constexpr const char* chart_rows_field(BarInterval interval) noexcept {
     case BarInterval::FIFTEEN_MINUTES:
     case BarInterval::THIRTY_MINUTES:
     case BarInterval::ONE_HOUR:
+    case BarInterval::THREE_MINUTES:
+    case BarInterval::TEN_MINUTES:
+    case BarInterval::FOUR_HOURS:
       return nullptr;
   }
   return nullptr;

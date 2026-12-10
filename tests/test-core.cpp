@@ -499,7 +499,8 @@ TEST_CASE("KIS refuses the intraday intervals it publishes no chart for", "[core
   }
   for (
     const auto interval :
-    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR}
+    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR,
+      BarInterval::THREE_MINUTES, BarInterval::TEN_MINUTES, BarInterval::FOUR_HOURS}
   ) {
     INFO(bar_interval_name(interval));
     const auto refused = kis::unsupported_bar_interval(interval);
