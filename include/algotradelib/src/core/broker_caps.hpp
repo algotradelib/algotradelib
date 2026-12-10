@@ -93,9 +93,6 @@ struct BrokerCaps {
   /** @brief Whether the adapter sends a market buy sized by `OrderRequest::notional_`; when `false`, `BrokerSession` refuses one. */
   static constexpr bool has_notional_order = Traits::has_notional_order;
 
-  /** @brief Whether order ids are unique across the account and its whole history; the runner sends a good-till-cancelled order only when `true`. */
-  static constexpr bool has_unique_order_ids = Traits::has_unique_order_ids;
-
   /**
    * @brief Whether the client is a market-data source that takes no orders (built on
    *   `DataOnlyTraits`).
@@ -229,7 +226,6 @@ constexpr bool reads_every_capability() {
     Caps::working_orders_state_terminal,
     Caps::has_trigger_price,
     Caps::has_notional_order,
-    Caps::has_unique_order_ids,
     Caps::data_only,
     Caps::has_order_by_id,
     Caps::has_partial_cancel,

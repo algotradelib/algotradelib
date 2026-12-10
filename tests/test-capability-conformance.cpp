@@ -134,7 +134,6 @@ struct NoCapabilities {
   static constexpr bool has_client_order_id = false;
   static constexpr bool has_trigger_price = false;
   static constexpr bool has_notional_order = false;
-  static constexpr bool has_unique_order_ids = false;
   static constexpr bool has_working_orders = false;
   static constexpr bool has_amendable_quantity = false;
   static constexpr bool has_order_by_id = false;
