@@ -2108,7 +2108,10 @@ enum class TimeInForce {
   IMMEDIATE_OR_CANCEL,
   /** @brief Fills entirely and immediately, or not at all. */
   FILL_OR_KILL,
-  /** @brief Rests until filled or cancelled; no session ends it. */
+  /**
+   * @brief Rests until filled or cancelled; no session ends it; an adapter that accepts it must use order ids
+   *   unique across the account.
+   */
   GOOD_TILL_CANCELLED,
 };
 
