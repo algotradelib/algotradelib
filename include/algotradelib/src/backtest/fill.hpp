@@ -361,6 +361,7 @@ public:
       // Filled or not on the next bar, and not kept after it.
       case TimeInForce::IMMEDIATE_OR_CANCEL:
       case TimeInForce::FILL_OR_KILL:
+      case TimeInForce::GOOD_TILL_CANCELLED:
       case TimeInForce::UNKNOWN:
         return false;
     }

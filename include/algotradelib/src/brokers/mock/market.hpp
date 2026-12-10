@@ -481,6 +481,10 @@ public:
         break;
       case TimeInForce::UNKNOWN:
         return refused<PlacedOrder<Broker>>("unsupported_time_in_force", "the mock market needs a time in force");
+      case TimeInForce::GOOD_TILL_CANCELLED:
+        return refused<PlacedOrder<Broker>>(
+          "unsupported_time_in_force", "the mock market takes DAY, IOC and FOK orders"
+        );
     }
     const auto quantity = decimal_normalized(order.quantity_);
     if (quantity.coefficient() <= 0 || quantity.scale() != 0) {

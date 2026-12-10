@@ -276,7 +276,7 @@ public:
    * one is replayed too.
    *
    * @param condition The condition.
-   * @return `true` for every condition today.
+   * @return `true` for every condition but `GOOD_TILL_CANCELLED`.
    */
   static constexpr bool models_time_in_force(TimeInForce condition) noexcept {
     switch (condition) {
@@ -285,6 +285,8 @@ public:
       case TimeInForce::IMMEDIATE_OR_CANCEL:
       case TimeInForce::FILL_OR_KILL:
         return true;
+      case TimeInForce::GOOD_TILL_CANCELLED:
+        return false;
     }
     return false;
   }

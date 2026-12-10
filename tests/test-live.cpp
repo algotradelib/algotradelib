@@ -1213,6 +1213,36 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
   }
 }
 
+TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
+  ConfirmRig rig;
+  rig.script.push_back(
+    strategy::OrderIntent::limit(
+      samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
+      *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
+      TimeInForce::GOOD_TILL_CANCELLED
+    )
+  );
+  rig.runner_instance.feed(bar_at(1, "70000"));
+  REQUIRE(rig.session.placed().size() == 1);
+  const auto listed = listed_row("0001569139", OrderSide::BUY, "10", "0", OrderType::LIMIT);
+  install(rig.runner_instance, polled(2, "0", {listed}));
+  rig.runner_instance.feed(bar_at(2, "70000"));
+  rig.runner_instance.feed(strategy::MarketPhase::CLOSED);
+  install(rig.runner_instance, polled(3, "0", {}));
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+
+  auto row = ended_row("0001569139", OrderSide::BUY, "10", "0");
+  for (const auto status : {OrderStatus::PENDING, OrderStatus::CANCEL_REJECTED, OrderStatus::REPLACE_REJECTED}) {
+    row.status_ = status;
+    rig.runner_instance.confirm_from_history({row});
+    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
+    CHECK(rig.working_buys() == Decimal64::parse("10"));
+  }
+  row.status_ = OrderStatus::CANCELED;
+  rig.runner_instance.confirm_from_history({row});
+  CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+}
+
 namespace {
 /** A placement whose request was written and whose reply never came. */
 BrokerError reply_lost() {

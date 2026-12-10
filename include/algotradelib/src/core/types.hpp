@@ -2108,22 +2108,25 @@ enum class TimeInForce {
   IMMEDIATE_OR_CANCEL,
   /** @brief Fills entirely and immediately, or not at all. */
   FILL_OR_KILL,
+  /** @brief Rests until filled or cancelled; no session ends it. */
+  GOOD_TILL_CANCELLED,
 };
 
 /** @brief Every `TimeInForce`, in declaration order. */
-inline constexpr std::array<TimeInForce, 4> all_times_in_force{
+inline constexpr std::array<TimeInForce, 5> all_times_in_force{
   TimeInForce::UNKNOWN,
   TimeInForce::DAY,
   TimeInForce::IMMEDIATE_OR_CANCEL,
   TimeInForce::FILL_OR_KILL,
+  TimeInForce::GOOD_TILL_CANCELLED,
 };
 
 /**
  * @brief Tests whether an order with this condition expires at the session's close, so its filled quantity
  *   is final once the session has ended.
  * @param condition The condition.
- * @return `true` for `DAY`; `false` for `IMMEDIATE_OR_CANCEL` and `FILL_OR_KILL` (never resting) and for
- *   `UNKNOWN`.
+ * @return `true` for `DAY`; `false` for `IMMEDIATE_OR_CANCEL` and `FILL_OR_KILL` (never resting), for
+ *   `GOOD_TILL_CANCELLED` and for `UNKNOWN`.
  */
 inline constexpr bool time_in_force_expires_at_close(TimeInForce condition) noexcept {
   switch (condition) {
@@ -2132,6 +2135,7 @@ inline constexpr bool time_in_force_expires_at_close(TimeInForce condition) noex
     case TimeInForce::UNKNOWN:
     case TimeInForce::IMMEDIATE_OR_CANCEL:
     case TimeInForce::FILL_OR_KILL:
+    case TimeInForce::GOOD_TILL_CANCELLED:
       return false;
   }
   return false;

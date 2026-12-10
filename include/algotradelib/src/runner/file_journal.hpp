@@ -265,6 +265,8 @@ inline constexpr std::string_view time_in_force_name(TimeInForce condition) noex
       return "IOC";
     case TimeInForce::FILL_OR_KILL:
       return "FOK";
+    case TimeInForce::GOOD_TILL_CANCELLED:
+      return "GTC";
     case TimeInForce::UNKNOWN:
       return "UNKNOWN";
   }

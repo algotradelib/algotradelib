@@ -1512,7 +1512,13 @@ public:
         evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
         entry.sent_at_ + order_time_tolerance_
       );
-      if (row != nullptr && (entry.session_ended_ || !strategy::order_is_open(row->status_))) {
+      if (row == nullptr) {
+        continue;
+      }
+      const bool ended = entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED ?
+        ends_the_order(row->status_) :
+        !strategy::order_is_open(row->status_);
+      if (entry.session_ended_ || ended) {
         if (decimal_less(row->execution_.filled_quantity_, entry.expected_)) {
           entry.expected_ = row->execution_.filled_quantity_;
         }
