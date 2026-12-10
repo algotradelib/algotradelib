@@ -453,6 +453,9 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
   if (auto refused = unsupported_instrument(order.instrument_)) {
     return refused;
   }
+  if (auto refused = broker_detail::unsupported_notional(order)) {
+    return refused;
+  }
   if (order.venue_ != Venue::UNSPECIFIED) {
     return refusal("venue_unsupported", "Alpaca routes orders itself; leave the venue unspecified");
   }

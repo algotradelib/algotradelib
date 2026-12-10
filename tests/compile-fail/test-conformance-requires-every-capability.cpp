@@ -21,6 +21,7 @@ struct BrokerTraits<probe::OmitsHistoryCursor> : mock_port::Members {
   static constexpr bool has_amendable_quantity = true;
   static constexpr bool working_orders_state_terminal = true;
   static constexpr bool has_trigger_price = false;
+  static constexpr bool has_notional_order = false;
   static constexpr bool data_only = false;
   static constexpr bool has_order_by_id = false;
   static constexpr bool has_partial_cancel = true;

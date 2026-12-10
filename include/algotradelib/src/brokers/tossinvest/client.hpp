@@ -2665,6 +2665,9 @@ private:
 
   // Returns an error when the order cannot be represented as a Toss order.
   static std::optional<BrokerError> validate_order(const OrderRequest& order) {
+    if (auto error = broker_detail::unsupported_notional(order)) {
+      return error;
+    }
     if (!trades_country(order.instrument_.country_)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;

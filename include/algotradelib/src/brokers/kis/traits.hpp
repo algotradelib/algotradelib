@@ -350,6 +350,8 @@ struct Capabilities {
 
   /** @brief `true`: a stop-limit order's trigger is sent as `CNDT_PRIC`, on placement and amendment. */
   static constexpr bool has_trigger_price = true;
+  /** @brief `false`: orders are sized by quantity only. */
+  static constexpr bool has_notional_order = false;
 
   /** @brief `false`: a broker that takes orders; see `BrokerCaps::data_only`. */
   static constexpr bool data_only = false;

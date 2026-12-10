@@ -2961,6 +2961,9 @@ private:
     if (auto error = unsupported_client_order_id(order)) {
       return error;
     }
+    if (auto error = broker_detail::unsupported_notional(order)) {
+      return error;
+    }
     if (order.instrument_.country_ != Country::KR) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;

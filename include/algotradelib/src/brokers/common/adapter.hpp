@@ -185,4 +185,17 @@ inline Decimal64 percent_to_ratio(std::string_view value) {
   return Decimal64(coefficient, scale);
 }
 
+// Refuses an order sized by a notional amount, for an adapter that sends quantities only.
+inline std::optional<BrokerError> unsupported_notional(const OrderRequest& order) {
+  if (!order.notional_) {
+    return std::nullopt;
+  }
+  BrokerError error;
+  error.category_ = ErrorCategory::INVALID_ARGUMENT;
+  error.reached_broker_ = false;
+  error.broker_code_ = "unsupported_notional";
+  error.message_ = "this adapter sends orders sized by quantity only, not by a notional amount";
+  return error;
+}
+
 } // namespace algotradelib::broker_detail

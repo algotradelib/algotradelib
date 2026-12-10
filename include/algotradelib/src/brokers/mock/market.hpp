@@ -464,6 +464,11 @@ public:
     if (listing == nullptr) {
       return refused<PlacedOrder<Broker>>("unknown_instrument", "the mock market has no bars of this instrument");
     }
+    if (order.notional_) {
+      return refused<PlacedOrder<Broker>>(
+        "unsupported_notional", "the mock market takes orders sized by quantity only"
+      );
+    }
     if (order.type_ != OrderType::MARKET && order.type_ != OrderType::LIMIT) {
       return refused<PlacedOrder<Broker>>(
         "unsupported_order_type", "the mock market takes market and limit orders only"

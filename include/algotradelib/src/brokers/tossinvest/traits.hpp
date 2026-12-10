@@ -372,6 +372,8 @@ struct Capabilities {
    *   `BrokerSession` refuses a trigger price before sending.
    */
   static constexpr bool has_trigger_price = false;
+  /** @brief `false`: orders are sized by quantity only. */
+  static constexpr bool has_notional_order = false;
 
   /** @brief `false`: a broker that takes orders; see `BrokerCaps::data_only`. */
   static constexpr bool data_only = false;

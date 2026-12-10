@@ -87,9 +87,38 @@ std::optional<BrokerError> trigger_refusal(const std::optional<Decimal64>& trigg
  * adapter is asked anything, so an adapter that has never read `trigger_price_` cannot pass the order on
  * without it.
  */
+/** Refuses a notional order that is not a market buy of a positive amount alone, or bound for a broker without it. */
+template <typename Client>
+std::optional<BrokerError> notional_refusal(const OrderRequest& order) {
+  if (!order.notional_) {
+    return std::nullopt;
+  }
+  BrokerError error;
+  error.category_ = ErrorCategory::INVALID_ARGUMENT;
+  error.reached_broker_ = false;
+  if (
+    order.type_ != OrderType::MARKET || order.side_ != OrderSide::BUY || order.quantity_.coefficient() != 0 ||
+    order.notional_->coefficient() <= 0
+  ) {
+    error.broker_code_ = "invalid_notional";
+    error.message_ = "a notional order is a market buy of a positive amount, with no quantity";
+    return error;
+  }
+  if constexpr (BrokerCaps<Client>::has_notional_order) {
+    return std::nullopt;
+  } else {
+    error.broker_code_ = "unsupported_notional";
+    error.message_ = "this broker's BrokerCaps::has_notional_order is false, so a notional order is not sent";
+    return error;
+  }
+}
+
 template <typename Client>
 std::optional<BrokerError> prepare_place(const OrderRequest& order) {
   if (auto refused = trigger_refusal<Client>(order.trigger_price_)) {
+    return refused;
+  }
+  if (auto refused = notional_refusal<Client>(order)) {
     return refused;
   }
   return BrokerTraits<Client>::validate_place(order);
