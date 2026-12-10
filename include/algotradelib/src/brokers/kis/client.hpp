@@ -2892,8 +2892,10 @@ private:
       // therefore KRX's -- the one the order will actually meet.
       case Venue::UNSPECIFIED:
         return kKrx;
+      case Venue::UPBIT:
+        return 0;
     }
-    return kKrx;
+    return 0;
   }
 
   // Maps a normalized order shape to KIS's `ORD_DVSN` code for a venue.
@@ -3089,13 +3091,17 @@ private:
   // KRX's code set. A branch describing a state that cannot happen is worse than
   // no branch, because a reader who sees it believes it can.
   static std::optional<BrokerError> validate_venue(const KisConfig& config, Venue venue) {
-    if (!config.is_demo_ || venue == Venue::UNSPECIFIED || venue == Venue::KRX) {
-      return std::nullopt;
-    }
     BrokerError error;
     error.category_ = ErrorCategory::INVALID_ARGUMENT;
     error.reached_broker_ = false;
     error.broker_code_ = "venue_unavailable";
+    if (venue == Venue::UPBIT) {
+      error.message_ = "KIS does not route to UPBIT";
+      return error;
+    }
+    if (!config.is_demo_ || venue == Venue::UNSPECIFIED || venue == Venue::KRX) {
+      return std::nullopt;
+    }
     error.message_ =
       "KIS demo accounts trade on KRX only; the requested venue is unavailable on this "
       "configuration";
@@ -3120,6 +3126,7 @@ private:
       case Venue::COMBINED:
         return "SOR";
       case Venue::UNSPECIFIED:
+      case Venue::UPBIT:
         return "";
     }
     return "";

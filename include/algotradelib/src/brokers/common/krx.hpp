@@ -67,6 +67,7 @@ inline PriceRule price_rule_for(SecurityType type) {
     case SecurityType::FOREIGN_ETF:
       return PriceRule::unknown("no price grid is confirmed for this foreign ETF class");
     case SecurityType::STOCK_WARRANT:
+    case SecurityType::CRYPTO:
     case SecurityType::UNKNOWN:
       break;
   }

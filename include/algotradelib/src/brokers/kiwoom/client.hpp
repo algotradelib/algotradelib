@@ -642,6 +642,7 @@ inline const char* exchange_code(Venue venue) noexcept {
     case Venue::COMBINED:
       return "SOR";
     case Venue::UNSPECIFIED:
+    case Venue::UPBIT:
       return "";
   }
   return "";

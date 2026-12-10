@@ -119,6 +119,7 @@ enum class SecurityType {
   FOREIGN_ETF,
   ETN,
   STOCK_WARRANT,
+  CRYPTO,
 };
 
 /** @brief Whether an instrument is listed, awaiting listing, or delisted. */
