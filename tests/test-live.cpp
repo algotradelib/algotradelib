@@ -5816,6 +5816,22 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
     CHECK(session.placed().size() == 1);
     CHECK(bound.deferred_targets().empty());
   }
+  SECTION("a listing's assumed date does not match another day's order under the number") {
+    WorkingSession other;
+    auto later = live::bind(other, FlattensOnPhase{}, {});
+    live::SessionSource<WorkingSession> later_source(other, {samsung()});
+    OrderPage page;
+    page.orders_ = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
+    other.set_history(std::move(page));
+    auto assumed = stop;
+    assumed.order_.ordered_date_assumed_ = true;
+    later.context().set_now(live_hour(0));
+    leave_behind_a_stop(later, other, assumed);
+    poll_holdings_at(later_source, later, other, "10", 4);
+    poll_listing_at(later_source, later, other, {}, 3);
+    CHECK(other.placed().empty());
+    CHECK(later.deferred_targets().size() == 1);
+  }
 }
 
 TEST_CASE("a row from another day under the same order number is a different order", "[recovery]") {

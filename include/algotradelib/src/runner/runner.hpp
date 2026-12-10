@@ -5405,7 +5405,14 @@ private:
           working.order_.instrument_ == target->instrument_ && strategy::order_is_open(working.order_.status_) &&
           strategy::is_stop_order(working.order_)
         ) {
-          deferred.stops_.push_back({working.ref_, working.order_.ordered_at_, working.order_.time_in_force_});
+          auto ordered_at = working.order_.ordered_at_;
+          // An assumed date may name another day's order under the same number.
+          if (
+            working.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED && working.order_.ordered_date_assumed_
+          ) {
+            ordered_at.reset();
+          }
+          deferred.stops_.push_back({working.ref_, ordered_at, working.order_.time_in_force_});
         }
       }
       for (auto& kept : deferred_targets_) {
