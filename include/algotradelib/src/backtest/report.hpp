@@ -472,7 +472,9 @@ inline Report summarize(
     // The tax, totalled per currency, over the executions in the market it was stated for: another
     // market's fills pay none by construction, and counting them would add a zero row in their
     // currency and cost a single-currency total its scalar.
-    if (fills.sell_tax() && execution.fill_.instrument_.country_ == fills.sell_tax()->country_) {
+    if (
+      fills.sell_tax() && !execution.tax_exempt_ && execution.fill_.instrument_.country_ == fills.sell_tax()->country_
+    ) {
       accumulate(report.tax_by_currency_, Money{execution.tax_, execution.currency_});
     }
     // Slippage is a per-share price difference, so its cost is that times the quantity -- and it

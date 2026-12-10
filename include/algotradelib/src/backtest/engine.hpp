@@ -2323,7 +2323,7 @@ private:
           std::nullopt;
         auto decision = fills_.decide(
           order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
-          entry->decision_price_, entry->decision_price_at_, entry->decided_at_
+          entry->decision_price_, entry->decision_price_at_, entry->decided_at_, type_for(order.instrument_)
         );
         if (decision.released_) {
           // Recorded before anything below can withdraw the order, and whether or not it filled: a stop
@@ -2973,6 +2973,11 @@ private:
     return reference != nullptr ? reference->price_rule_ : unknown_rule_;
   }
 
+  SecurityType type_for(const InstrumentId& instrument) const {
+    const auto* reference = runner_.context().find_instrument(instrument);
+    return reference != nullptr ? reference->type_ : SecurityType::UNKNOWN;
+  }
+
   // Collects what a runner pass reported, so a replay ends with the whole picture.
   template <typename Report>
   void drain_reports(const Report& report) {
@@ -3619,7 +3624,9 @@ private:
     std::optional<Decimal64> low;
     for (const auto& leg : legs) {
       const auto* entry = executor.find(leg.ref_);
-      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date);
+      auto decision = fills_.costs().execute(
+        entry->order_, leg.quantity_, leg.price_, at, charge_date, type_for(entry->order_.instrument_)
+      );
       if (decision.costing_error_) {
         halt(std::move(*decision.costing_error_));
         return;

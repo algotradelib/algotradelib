@@ -203,7 +203,8 @@ public:
    * The library has no tax rate of its own (Korean securities transaction tax changes yearly); one rate applies to the
    * whole replay. The tax is floored to a multiple of `tax.quantum_` (whole currency units by default, `0.01` for
    * cents) and reported apart from commission (`Execution::tax_`, `Report::tax_paid_`). Only sales of instruments in
-   * `tax.country_` pay it; exempt instruments (Korean ETFs and ETNs) need a replay without it.
+   * `tax.country_` pay it, and a `SecurityType::CRYPTO` instrument pays none; exempt instruments (Korean ETFs and
+   * ETNs) need a replay without it.
    *
    * @param tax The rate and market.
    * @return The new model.
@@ -396,6 +397,7 @@ public:
    * @param decision_price The instrument's last price when the order was decided, for a market-price rule.
    * @param decision_price_at When that price was observed, for a market-price rule.
    * @param decided_at When the order was decided, for a market-price rule.
+   * @param type The instrument's security type; a `CRYPTO` sale pays no sell tax.
    * @return The decision. A market-price rule's price that is not positive is a costing error (code
    *   `market_price_not_positive`), so the replay halts. A stop-limit order not yet released without both a trigger and a limit
    *   price neither trades nor rests (a released stop must still have its limit price).
@@ -405,7 +407,8 @@ public:
     const std::optional<Date>& open_date = std::nullopt, bool released = false,
     const std::optional<Decimal64>& decision_price = std::nullopt,
     const std::optional<std::chrono::system_clock::time_point>& decision_price_at = std::nullopt,
-    const std::optional<std::chrono::system_clock::time_point>& decided_at = std::nullopt
+    const std::optional<std::chrono::system_clock::time_point>& decided_at = std::nullopt,
+    SecurityType type = SecurityType::UNKNOWN
   ) const {
     FillDecision decision;
     bool at_open = false;
@@ -551,7 +554,7 @@ public:
       return decision;
     }
     const auto& charged_on = at_open && open_date ? *open_date : date;
-    cost_into(decision, order, order.quantity_, slipped->first, next.period_end_, charged_on, slipped->second);
+    cost_into(decision, order, order.quantity_, slipped->first, next.period_end_, charged_on, slipped->second, type);
     return decision;
   }
 
@@ -566,14 +569,15 @@ public:
    * @param price The execution price.
    * @param at When the execution happened, stamped on it.
    * @param charge_date The market-local date the commission rate is read for.
+   * @param type The instrument's security type; a `CRYPTO` sale pays no sell tax.
    * @return The execution, or a costing error (no rate for the date or venue, or a tax that does not fit).
    */
   FillDecision execute(
     const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
-    std::chrono::system_clock::time_point at, const Date& charge_date
+    std::chrono::system_clock::time_point at, const Date& charge_date, SecurityType type = SecurityType::UNKNOWN
   ) const {
     FillDecision decision;
-    cost_into(decision, order, quantity, price, at, charge_date, Decimal64{});
+    cost_into(decision, order, quantity, price, at, charge_date, Decimal64{}, type);
     return decision;
   }
 
@@ -582,7 +586,7 @@ private:
   // `execute` share it.
   void cost_into(
     FillDecision& decision, const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
-    std::chrono::system_clock::time_point at, const Date& charge_date, const Decimal64& slippage
+    std::chrono::system_clock::time_point at, const Date& charge_date, const Decimal64& slippage, SecurityType type
   ) const {
     auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_);
     if (!charged) {
@@ -593,7 +597,8 @@ private:
 
     // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's quantum.
     std::optional<Decimal64> tax;
-    if (sell_tax_ && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
+    const bool exempt = type == SecurityType::CRYPTO;
+    if (sell_tax_ && !exempt && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
       const auto value = decimal_multiply(quantity, price);
       const auto charged = value ? decimal_multiply(*value, sell_tax_->rate_) : std::nullopt;
       tax = charged ? decimal_floor_to_multiple(*charged, decimal_normalized(sell_tax_->quantum_)) : std::nullopt;
@@ -620,6 +625,7 @@ private:
     execution.institution_fee_ = charged.value().institution_;
     execution.applied_ = std::move(charged.value().applied_);
     execution.slippage_ = slippage;
+    execution.tax_exempt_ = exempt;
     if (tax) {
       execution.tax_ = *tax;
     }

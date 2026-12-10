@@ -1272,13 +1272,33 @@ TEST_CASE("a sale opening a short pays the tax, and the buy covering it does not
 }
 
 TEST_CASE("a tax stated for one market is not charged on another market's sales", "[sell-tax]") {
+  const auto run = [](backtest::Backtester<BuysThenSells>& engine) {
+    for (int day = 10; day < 16; ++day) {
+      engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    }
+    engine.finish();
+    REQUIRE(engine.result().executions_.size() == 2);
+    return engine.result();
+  };
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config(), taxed(Country::US));
-  for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  }
-  engine.finish();
-  REQUIRE(engine.result().executions_.size() == 2);
-  CHECK(engine.result().executions_[1].tax_ == Decimal64::parse("0"));
+  CHECK(run(engine).executions_[1].tax_ == Decimal64::parse("0"));
+
+  auto config = replay_config();
+  config.instruments_.front().type_ = SecurityType::CRYPTO;
+  backtest::Backtester<BuysThenSells> crypto(BuysThenSells{}, config, taxed(Country::KR));
+  const auto exempt = run(crypto).executions_[1];
+  CHECK(exempt.tax_ == Decimal64::parse("0"));
+  CHECK(exempt.tax_exempt_);
+  CHECK(backtest::summarize(crypto.result(), crypto.fills()).tax_by_currency_.empty());
+
+  backtest::Backtester<BuysThenSells> stock(BuysThenSells{}, replay_config(), taxed(Country::KR));
+  auto mixed = run(stock);
+  auto quoted = exempt;
+  quoted.currency_ = Currency{"BTC"};
+  mixed.executions_.push_back(quoted);
+  const auto report = backtest::summarize(mixed, stock.fills());
+  REQUIRE(report.tax_paid_.has_value());
+  CHECK(*report.tax_paid_ == Decimal64::parse("1400"));
 }
 
 TEST_CASE("the tax is truncated to whole units", "[sell-tax]") {
