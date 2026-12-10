@@ -2316,9 +2316,7 @@ private:
           continue;
         }
         const auto order = entry->order_;
-        const auto* reference = runner_.context().find_instrument(order.instrument_);
-        const auto& rule = reference != nullptr ? reference->price_rule_ : unknown_rule_;
-        const auto type = reference != nullptr ? reference->type_ : SecurityType::UNKNOWN;
+        const auto& rule = rule_for(order.instrument_);
         // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
         // end's day is nominal there -- a day late for a daily bar, days into the next month for a
         // monthly one. See `NextBarFillModel::decide`'s `open_date`.
@@ -2327,7 +2325,7 @@ private:
           std::nullopt;
         auto decision = fills_.decide(
           order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
-          entry->decision_price_, entry->decision_price_at_, entry->decided_at_, type
+          entry->decision_price_, entry->decision_price_at_, entry->decided_at_
         );
         if (decision.released_) {
           // Recorded before anything below can withdraw the order, and whether or not it filled: a stop
@@ -2972,9 +2970,9 @@ private:
     return reference != nullptr ? reference->currency_ : config_.currency_;
   }
 
-  SecurityType type_for(const InstrumentId& instrument) const {
+  const PriceRule& rule_for(const InstrumentId& instrument) const {
     const auto* reference = runner_.context().find_instrument(instrument);
-    return reference != nullptr ? reference->type_ : SecurityType::UNKNOWN;
+    return reference != nullptr ? reference->price_rule_ : unknown_rule_;
   }
 
   // Collects what a runner pass reported, so a replay ends with the whole picture.
@@ -3621,10 +3619,9 @@ private:
     std::vector<std::pair<const OrderRef<Tag>*, Decimal64>> filled;
     // The lowest cash any leg left, in the report's currency, published only if the batch commits.
     std::optional<Decimal64> low;
-    const auto type = type_for(instrument);
     for (const auto& leg : legs) {
       const auto* entry = executor.find(leg.ref_);
-      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date, type);
+      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date);
       if (decision.costing_error_) {
         halt(std::move(*decision.costing_error_));
         return;
@@ -3760,7 +3757,7 @@ private:
   // Under `EquityCurve::PER_PERIOD`, the period end of the last bar marked, whose point is recorded when a bar of
   // a different period end arrives or the replay finishes.
   std::optional<std::chrono::system_clock::time_point> period_point_;
-  // The rule for an instrument without reference data, kept so a fill can bind it by reference.
+  // The rule for an instrument without reference data, kept so `rule_for` can return it by reference.
   PriceRule unknown_rule_{PriceRule::unknown("no reference data supplied to the replay")};
   // What `install_portfolio` last saw: whether it installed at all, the context's counts of replacements,
   // runner edits and reference-data changes, and the queue's count of changes.

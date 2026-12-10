@@ -57,8 +57,6 @@ struct Execution {
    * Deducted from cash; like the fees, not part of realized profit, which is price alone.
    */
   Decimal64 tax_;
-  /** @brief Whether the instrument's security type is exempt from the stated sell tax. */
-  bool tax_exempt_{false};
 };
 
 /** @brief Whether a `ReplayLedger` keeps the executions it applies. */
