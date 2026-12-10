@@ -903,9 +903,8 @@ struct Scripted {
   }
 };
 
-template <typename Caps>
-using ScriptedRunnerOf = runner::Runner<Scripted, Caps, FakeBroker, live::SessionExecutor<FakeSession<Caps>>>;
-using ScriptedRunner = ScriptedRunnerOf<WithWorkingOrders>;
+using ScriptedRunner =
+  runner::Runner<Scripted, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
 
 strategy::TargetPosition target_of(const char* quantity) {
   strategy::TargetPosition target;
@@ -954,18 +953,18 @@ strategy::Portfolio<FakeBroker> polled(int hour, const char* held, std::vector<W
 }
 
 /** Installs a poll's answer as `SessionSource` does: holdings and listing replaced, wholesale. */
-template <typename Caps>
-void install(ScriptedRunnerOf<Caps>& runner_instance, strategy::Portfolio<FakeBroker> portfolio) {
+void install(ScriptedRunner& runner_instance, strategy::Portfolio<FakeBroker> portfolio) {
   runner_instance.context().set_portfolio(std::move(portfolio));
 }
 
-template <typename Caps = WithWorkingOrders>
-struct ConfirmRigOf {
-  FakeSession<Caps> session;
+struct ConfirmRig {
+  FakeSession<WithWorkingOrders> session;
   std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
-  ScriptedRunnerOf<Caps> runner_instance{Scripted{&script}, {}, 512, live::SessionExecutor<FakeSession<Caps>>(session)};
+  ScriptedRunner runner_instance{
+    Scripted{&script}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session)
+  };
 
-  ConfirmRigOf() {
+  ConfirmRig() {
     // The bars here are an hour apart; the cases that are about the timeout set their own.
     runner_instance.set_confirmation_timeout(std::chrono::hours(24));
     runner_instance.context().set_instrument(samsung_reference());
@@ -977,12 +976,6 @@ struct ConfirmRigOf {
   Decimal64 working_buys() const {
     return runner_instance.context().portfolio().working_quantity(samsung(), OrderSide::BUY);
   }
-};
-using ConfirmRig = ConfirmRigOf<>;
-
-/** A broker whose order ids never repeat, so the runner sends it good-till-cancelled orders. */
-struct WithUniqueOrderIds : WithWorkingOrders {
-  static constexpr bool has_unique_order_ids = true;
 };
 
 } // namespace
@@ -1220,78 +1213,8 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
   }
 }
 
-/** A caller's own live executor, forwarding a planned order straight to the session. */
-struct ForwardingExecutor {
-  FakeSession<WithWorkingOrders>* session_;
-
-  runner::SendOutcome place(const strategy::PlannedOrder& order) {
-    OrderRequest request;
-    request.instrument_ = order.instrument_;
-    request.side_ = order.side_;
-    request.type_ = order.type_;
-    request.time_in_force_ = order.time_in_force_;
-    request.quantity_ = order.quantity_;
-    request.price_ = order.price_;
-    return session_->place(std::move(request)) ? runner::SendOutcome::ACCEPTED : runner::SendOutcome::REJECTED;
-  }
-
-  runner::SendOutcome cancel(const WorkingOrder<FakeBroker>&) {
-    return runner::SendOutcome::REFUSED_LOCALLY;
-  }
-};
-
-TEST_CASE("the runner sends a good-till-cancelled order only to a broker with unique order ids", "[confirm]") {
-  const auto gtc_buy = strategy::OrderIntent::limit(
-    samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
-    *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
-    TimeInForce::GOOD_TILL_CANCELLED
-  );
-
-  SECTION("through the session executor") {
-    ConfirmRig rig;
-    rig.script.push_back(gtc_buy);
-    rig.runner_instance.feed(bar_at(1, "70000"));
-    CHECK(rig.session.placed().empty());
-    CHECK(rig.runner_instance.orders_binding_refused() == 1);
-    CHECK(rig.runner_instance.unconfirmed_orders() == 0);
-  }
-  SECTION("through an executor of the caller's own that forwards to the session") {
-    FakeSession<WithWorkingOrders> session;
-    std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script{gtc_buy};
-    runner::Runner<Scripted, WithWorkingOrders, FakeBroker, ForwardingExecutor> forwarding{
-      Scripted{&script}, {}, 512, ForwardingExecutor{&session}
-    };
-    forwarding.context().set_instrument(samsung_reference());
-    forwarding.context().set_phase(strategy::MarketPhase::OPEN);
-    forwarding.context().set_last_price(samsung(), Decimal64::parse("70000"));
-    forwarding.context().set_portfolio(polled(0, "0", {}));
-    forwarding.feed(bar_at(1, "70000"));
-    CHECK(session.placed().empty());
-    CHECK(forwarding.orders_binding_refused() == 1);
-  }
-  SECTION("an exit refused while closed is not kept for the session") {
-    ConfirmRig rig;
-    install(rig.runner_instance, polled(0, "10", {}));
-    rig.runner_instance.context().set_phase(strategy::MarketPhase::CLOSED);
-    rig.script.push_back(
-      strategy::OrderIntent::limit(
-        samsung(), OrderSide::SELL, strategy::SizeSpec::quantity(Decimal64::parse("5")),
-        *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
-        TimeInForce::GOOD_TILL_CANCELLED
-      )
-    );
-    rig.runner_instance.feed(bar_at(1, "70000"));
-    CHECK(rig.runner_instance.orders_binding_refused() == 1);
-    CHECK(rig.runner_instance.intents_kept_for_phase() == 0);
-    rig.runner_instance.feed(strategy::MarketPhase::OPEN);
-    rig.runner_instance.retry_retained_targets();
-    CHECK(rig.session.placed().empty());
-    CHECK(rig.runner_instance.orders_binding_refused() == 1);
-  }
-}
-
 TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
-  ConfirmRigOf<WithUniqueOrderIds> rig;
+  ConfirmRig rig;
   rig.script.push_back(
     strategy::OrderIntent::limit(
       samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
@@ -1309,7 +1232,6 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
 
   auto row = ended_row("0001569139", OrderSide::BUY, "10", "0");
-  row.ordered_at_ = bar_at(1, "70000").bar_.timestamp_;
   for (const auto status : {OrderStatus::PENDING, OrderStatus::CANCEL_REJECTED, OrderStatus::REPLACE_REJECTED}) {
     row.status_ = status;
     rig.runner_instance.confirm_from_history({row});
@@ -1324,28 +1246,8 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
     CHECK(rig.working_buys() == Decimal64::parse("10"));
   }
-
-  SECTION("an undated cancellation does not settle it") {
-    auto undated = row;
-    undated.ordered_at_.reset();
-    rig.runner_instance.confirm_from_history({undated});
-    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    refused.ordered_at_.reset();
-    rig.runner_instance.confirm_from_history({row, refused});
-    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    CHECK(rig.working_buys() == Decimal64::parse("10"));
-  }
-  SECTION("a cancellation with an assumed date does not settle it") {
-    auto assumed = row;
-    assumed.ordered_date_assumed_ = true;
-    rig.runner_instance.confirm_from_history({assumed});
-    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    CHECK(rig.working_buys() == Decimal64::parse("10"));
-  }
-  SECTION("its own dated cancellation settles it") {
-    rig.runner_instance.confirm_from_history({row});
-    CHECK(rig.runner_instance.unconfirmed_orders() == 0);
-  }
+  rig.runner_instance.confirm_from_history({row});
+  CHECK(rig.runner_instance.unconfirmed_orders() == 0);
 }
 
 namespace {
@@ -5779,163 +5681,32 @@ TEST_CASE("a deferred flatten waits while the stop's record is not terminal, or 
 }
 
 TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row that ends it", "[trigger]") {
-  using UniqueSession = FakeSession<WithUniqueOrderIds>;
-  UniqueSession session;
+  WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
-  live::SessionSource<UniqueSession> source(session, {samsung()});
-  // The broker answers by date.
-  const auto placed_at = live_hour(0) - std::chrono::minutes(10);
-  const auto placed_on = runner::date_of(placed_at);
-  std::vector<OrderSnapshot> rows;
-  session.history_by_query_ = [&](const OrderHistoryQuery& query) {
-    OrderPage page;
-    if (query.from_ && query.from_->month_ == placed_on.month_ && query.from_->day_ == placed_on.day_) {
-      page.orders_ = rows;
-    }
-    return page;
-  };
+  live::SessionSource<WorkingSession> source(session, {samsung()});
   auto stop = resting_stop();
   stop.order_.time_in_force_ = TimeInForce::GOOD_TILL_CANCELLED;
-  stop.order_.ordered_at_ = placed_at;
-  bound.context().set_now(live_hour(0));
   leave_behind_a_stop(bound, session, stop);
-  poll_holdings_at(source, bound, session, "10", 4);
+  poll_holdings_at(source, bound, session, "10", 3);
 
-  rows = {stop_row(OrderStatus::CANCEL_REJECTED, "0", placed_at)};
+  record_stop(session, OrderStatus::CANCEL_REJECTED, "0");
   poll_listing_at(source, bound, session, {}, 1);
   CHECK(session.placed().empty());
   REQUIRE(bound.deferred_targets().size() == 1);
 
-  rows = {stop_row(OrderStatus::CANCELED, "0", placed_at), stop_row(OrderStatus::CANCEL_REJECTED, "0", placed_at)};
+  OrderPage conflicting;
+  conflicting.orders_ = {
+    stop_row(OrderStatus::CANCELED, "0", live_hour(0)), stop_row(OrderStatus::CANCEL_REJECTED, "0", live_hour(0))
+  };
+  session.set_history(std::move(conflicting));
   poll_listing_at(source, bound, session, {}, 2);
   CHECK(session.placed().empty());
   REQUIRE(bound.deferred_targets().size() == 1);
 
-  SECTION("an undated cancellation releases nothing") {
-    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
-    rows.front().ordered_at_.reset();
-    poll_listing_at(source, bound, session, {}, 3);
-    CHECK(session.placed().empty());
-    CHECK(bound.deferred_targets().size() == 1);
-  }
-  SECTION("its own dated cancellation releases the flatten") {
-    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
-    poll_listing_at(source, bound, session, {}, 3);
-    CHECK(session.placed().size() == 1);
-    CHECK(bound.deferred_targets().empty());
-  }
-  SECTION("another day's cancellation with an assumed date releases nothing") {
-    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
-    rows.front().ordered_date_assumed_ = true;
-    poll_listing_at(source, bound, session, {}, 3);
-    CHECK(session.placed().empty());
-    CHECK(bound.deferred_targets().size() == 1);
-  }
-  // A flatten deferred behind `stops`, then five days later another instrument's DAY buy that leaves the listing
-  // beside an old undated row under its reused number: the buy stays reserved and is sent once.
-  const auto another_buy_stays_reserved =
-    [&](std::vector<WorkingOrder<FakeBroker>> stops, std::vector<OrderSnapshot> stop_rows) {
-      WorkingSession other;
-      std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
-      ScriptedRunner later{Scripted{&script}, {}, 512, live::SessionExecutor<WorkingSession>(other)};
-      live::SessionSource<WorkingSession> later_source(other, {samsung(), hynix()});
-      auto hynix_reference = samsung_reference();
-      hynix_reference.id_ = hynix();
-      later.context().set_instrument(samsung_reference());
-      later.context().set_instrument(hynix_reference);
-      later.context().set_phase(strategy::MarketPhase::OPEN);
-      later.context().set_last_price(samsung(), Decimal64::parse("70000"));
-      later.context().set_last_price(hynix(), Decimal64::parse("70000"));
-      const auto bar_at_hour = [](int hour) {
-        Bar bar;
-        bar.timestamp_ = live_hour(hour);
-        bar.high_ = Decimal64::parse("70000");
-        bar.low_ = Decimal64::parse("70000");
-        bar.close_ = Decimal64::parse("70000");
-        bar.volume_ = Decimal64::parse("1000000");
-        return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
-      };
-      // Five days later, an undated cancellation of an older Hynix buy under the number today's buy reuses.
-      OrderSnapshot older;
-      older.order_id_ = "0001569139";
-      older.instrument_ = hynix();
-      older.side_ = OrderSide::BUY;
-      older.status_ = OrderStatus::CANCELED;
-      older.quantity_ = Decimal64::parse("10");
-      older.execution_.filled_quantity_ = Decimal64::parse("0");
-      const auto deferred_on = runner::date_of(live_hour(0));
-      other.history_by_query_ = [&](const OrderHistoryQuery& query) {
-        OrderPage page;
-        if (query.from_ && query.from_->month_ == deferred_on.month_ && query.from_->day_ == deferred_on.day_) {
-          page.orders_ = stop_rows;
-          page.orders_.push_back(older);
-        }
-        return page;
-      };
-
-      auto portfolio = held_position<WithWorkingOrders>("10", nullptr);
-      portfolio.working_.insert(portfolio.working_.end(), stops.begin(), stops.end());
-      later.context().set_portfolio(portfolio);
-      script.push_back(target_of("0"));
-      later.feed(bar_at_hour(0));
-      REQUIRE(later.deferred_targets().size() == 1);
-      poll_listing_at(later_source, later, other, {}, 1);
-      REQUIRE(later.deferred_targets().size() == 1);
-
-      poll_holdings_at(later_source, later, other, "10", 119);
-      strategy::TargetPosition buy;
-      buy.instrument_ = hynix();
-      buy.target_quantity_ = Decimal64::parse("10");
-      script.push_back(buy);
-      later.feed(bar_at_hour(120));
-      REQUIRE(other.placed().size() == 1);
-      auto listed = update_row("0001569139", "", "0");
-      listed.order_.instrument_ = hynix();
-      listed.order_.side_ = OrderSide::BUY;
-      listed.order_.type_ = other.placed().front().type_;
-      listed.order_.quantity_ = Decimal64::parse("10");
-      listed.order_.price_ = other.placed().front().price_;
-      poll_listing_at(later_source, later, other, {listed}, 121);
-      poll_listing_at(later_source, later, other, {}, 122);
-      CHECK(other.placed().size() == 1);
-      CHECK(later.unconfirmed_orders() == 1);
-      CHECK(later.context().portfolio().working_quantity(hynix(), OrderSide::BUY) == Decimal64::parse("10"));
-      CHECK(later.deferred_targets().size() == 1);
-    };
-  SECTION("a wait history cannot end does not widen the read for another instrument's order") {
-    another_buy_stays_reserved({stop}, {});
-  }
-  SECTION("nor does a wait that also holds a day stop history can decide") {
-    auto gtc = stop;
-    gtc.order_.quantity_ = Decimal64::parse("5");
-    auto day = stop;
-    day.ref_ = OrderRef<FakeBroker>{"STOP-2", ""};
-    day.order_.order_id_ = "STOP-2";
-    day.order_.time_in_force_ = TimeInForce::DAY;
-    day.order_.quantity_ = Decimal64::parse("5");
-    auto gtc_filled = stop_row(OrderStatus::FILLED, "5", placed_at);
-    gtc_filled.quantity_ = Decimal64::parse("5");
-    auto day_canceled = stop_row(OrderStatus::CANCELED, "0", placed_at);
-    day_canceled.order_id_ = "STOP-2";
-    day_canceled.quantity_ = Decimal64::parse("5");
-    another_buy_stays_reserved({gtc, day}, {gtc_filled, day_canceled});
-  }
-  SECTION("where ids repeat, yesterday's 23:59 cancellation does not release today's 00:01 stop") {
-    WorkingSession other;
-    auto later = live::bind(other, FlattensOnPhase{}, {});
-    live::SessionSource<WorkingSession> later_source(other, {samsung()});
-    OrderPage page;
-    page.orders_ = {stop_row(OrderStatus::CANCELED, "0", live_hour(0) - std::chrono::minutes(1))};
-    other.set_history(std::move(page));
-    auto today = stop;
-    today.order_.ordered_at_ = live_hour(0) + std::chrono::minutes(1);
-    later.context().set_now(live_hour(1));
-    leave_behind_a_stop(later, other, today);
-    poll_holdings_at(later_source, later, other, "10", 4);
-    poll_listing_at(later_source, later, other, {}, 3);
-    CHECK(other.placed().empty());
-    CHECK(later.deferred_targets().size() == 1);
-  }
+  record_stop(session, OrderStatus::CANCELED, "0");
+  poll_listing_at(source, bound, session, {}, 3);
+  CHECK(session.placed().size() == 1);
+  CHECK(bound.deferred_targets().empty());
 }
 
 TEST_CASE("a row from another day under the same order number is a different order", "[recovery]") {

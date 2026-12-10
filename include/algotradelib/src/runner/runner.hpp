@@ -1065,21 +1065,13 @@ public:
 
   /**
    * @brief Returns from when the broker's order history must be read to decide waiting targets.
-   * @return The earliest instant a target whose stops are all unlisted began waiting, leaving out a target
-   *   that waits on a good-till-cancelled stop with no placement time (history never releases it), or
+   * @return The earliest instant a target whose stops are all unlisted began waiting, or
    *   `std::nullopt` if none can be decided from history yet.
    */
   std::optional<std::chrono::system_clock::time_point> deferred_awaiting_evidence() const {
     std::optional<std::chrono::system_clock::time_point> earliest;
     for (const auto& deferred : deferred_targets_) {
       if (stop_listed(deferred.target_.instrument_)) {
-        continue;
-      }
-      // A good-till-cancelled stop with no placement time is never released from history, nor its target.
-      const bool decidable = std::none_of(deferred.stops_.begin(), deferred.stops_.end(), [](const DeferredStop& stop) {
-        return stop.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED && !stop.ordered_at_;
-      });
-      if (!decidable) {
         continue;
       }
       if (!earliest || deferred.deferred_at_ < *earliest) {
@@ -1517,16 +1509,15 @@ public:
         continue;
       }
       const bool gtc = entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED;
-      const auto* row = gtc ?
-        ended_row_for(evidence, entry) :
-        history_row_for(
-          evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
-          entry.sent_at_ + order_time_tolerance_
-        );
+      const auto* row = history_row_for(
+        evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
+        entry.sent_at_ + order_time_tolerance_, gtc
+      );
       if (row == nullptr) {
         continue;
       }
-      if (entry.session_ended_ || gtc || !strategy::order_is_open(row->status_)) {
+      const bool ended = gtc ? ends_the_order(row->status_) : !strategy::order_is_open(row->status_);
+      if (entry.session_ended_ || ended) {
         if (decimal_less(row->execution_.filled_quantity_, entry.expected_)) {
           entry.expected_ = row->execution_.filled_quantity_;
         }
@@ -2856,9 +2847,7 @@ private:
           // `last_error()`: a later accepted order in the same pass clears that, so a report can
           // outlive the only record of which refusal this was.
           ++orders_binding_refused_;
-          if (gtc_refused_) {
-            // Never sendable here, so neither kept for the session nor retried.
-          } else if (decision.admitted_outside_phase_) {
+          if (decision.admitted_outside_phase_) {
             if (keep_for_phase_) {
               retain_for_phase(source_instruction);
             }
@@ -2958,13 +2947,6 @@ private:
   SendOutcome place_order(
     const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline
   ) {
-    gtc_refused_ = false;
-    if constexpr (runner_detail::sends_to_a_broker<Executor>::value && !CapsType::has_unique_order_ids) {
-      if (order.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED) {
-        gtc_refused_ = true;
-        return SendOutcome::REFUSED_LOCALLY;
-      }
-    }
     if constexpr (can_serialize) {
       if (serialized()) {
         return executor_.place(order, baseline);
@@ -3377,36 +3359,22 @@ private:
       !(entry.sent_at_ + order_time_tolerance_ < *row.ordered_at_);
   }
 
-  // The history row that settles a serialized or good-till-cancelled order: every row with its number,
-  // instrument and side (and, where dated, inside its window) is dated, ended it, and filled the same, no
-  // more than it was for. Otherwise none: an undated row may be another day's order, and `CANCEL_REJECTED`
-  // beside `CANCELED` means the pages disagree about whether it ended. With `assumed_is_undated` (a
-  // good-till-cancelled order), a row whose date the adapter assumed counts as undated.
+  // The history row that settles a serialized order: every row with its number, instrument and side (and,
+  // where dated, inside its window) is dated, ended it, and filled the same, no more than it was for.
+  // Otherwise none: an undated row may be another day's order, and `CANCEL_REJECTED` beside `CANCELED`
+  // means the pages disagree about whether it ended.
   const OrderSnapshot* ended_row_for(const std::vector<OrderSnapshot>& evidence, const Unconfirmed& entry) const {
-    return ended_row_for(
-      evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
-      entry.sent_at_ + order_time_tolerance_, entry.row_.order_.quantity_,
-      entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED
-    );
-  }
-
-  static const OrderSnapshot* ended_row_for(
-    const std::vector<OrderSnapshot>& evidence, const std::string& order_id, const InstrumentId& instrument,
-    std::optional<OrderSide> side, std::chrono::system_clock::time_point earliest,
-    std::chrono::system_clock::time_point latest, std::optional<Decimal64> quantity, bool assumed_is_undated
-  ) {
     const OrderSnapshot* found = nullptr;
     for (const auto& row : evidence) {
-      if (row.order_id_ != order_id || !(row.instrument_ == instrument) || (side && row.side_ != *side)) {
+      if (row.order_id_ != entry.ref_.primary_ || !(row.instrument_ == entry.instrument_) || row.side_ != entry.side_) {
         continue;
       }
-      const bool dated = row.ordered_at_ && !(assumed_is_undated && row.ordered_date_assumed_);
-      if (dated && (*row.ordered_at_ < earliest || latest < *row.ordered_at_)) {
+      if (row.ordered_at_ && !own_row(row, entry)) {
         continue;
       }
       if (
-        !dated || !ends_the_order(row.status_) ||
-        (quantity && decimal_less(*quantity, row.execution_.filled_quantity_)) ||
+        !row.ordered_at_ || !ends_the_order(row.status_) ||
+        decimal_less(entry.row_.order_.quantity_, row.execution_.filled_quantity_) ||
         (found != nullptr &&
           (decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
             decimal_less(row.execution_.filled_quantity_, found->execution_.filled_quantity_)))
@@ -3847,14 +3815,18 @@ private:
 
   // The history row that answers for an order: a row with its number and instrument (and side, if
   // given) whose order time, where stated, is within `[earliest, latest]`. Null if there is none, or if
-  // two such rows disagree on what filled or on whether the order is still open: a number reused on
-  // another day must not answer for this order, and when the rows cannot tell which is which, neither
-  // does. Rows that agree are one answer (a dated read can return an undated row once per day).
+  // two such rows disagree on what filled or on whether the order is still open (with `ends_only`, on
+  // whether it ended): a number reused on another day must not answer for this order, and when the rows
+  // cannot tell which is which, neither does. Rows that agree are one answer (a dated read can return an
+  // undated row once per day).
   static const OrderSnapshot* history_row_for(
     const std::vector<OrderSnapshot>& evidence, const std::string& order_id, const InstrumentId& instrument,
     std::optional<OrderSide> side, std::optional<std::chrono::system_clock::time_point> earliest,
-    std::optional<std::chrono::system_clock::time_point> latest
+    std::optional<std::chrono::system_clock::time_point> latest, bool ends_only = false
   ) {
+    const auto ended = [ends_only](OrderStatus status) {
+      return ends_only ? ends_the_order(status) : !strategy::order_is_open(status);
+    };
     const OrderSnapshot* found = nullptr;
     for (const auto& row : evidence) {
       if (row.order_id_ != order_id || !(row.instrument_ == instrument) || (side && row.side_ != *side)) {
@@ -3868,7 +3840,7 @@ private:
       } else if (
         decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
         decimal_less(row.execution_.filled_quantity_, found->execution_.filled_quantity_) ||
-        strategy::order_is_open(found->status_) != strategy::order_is_open(row.status_)
+        ended(found->status_) != ended(row.status_)
       ) {
         return nullptr;
       }
@@ -5111,20 +5083,16 @@ private:
             latest = *stop.ordered_at_ + order_time_tolerance_;
           }
           const bool gtc = stop.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED;
-          const auto* row = !gtc ?
-            history_row_for(*evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, earliest, latest) :
-            stop.ordered_at_ ?
-            ended_row_for(
-              *evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, *earliest, *latest, {}, true
-            ) :
-            nullptr;
+          const auto* row = history_row_for(
+            *evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, earliest, latest, gtc
+          );
           if (row == nullptr) {
             decided = false;
             continue;
           }
           if (row->execution_.filled_quantity_.coefficient() != 0) {
             filled = true;
-          } else if (!gtc && strategy::order_is_open(row->status_)) {
+          } else if (gtc ? !ends_the_order(row->status_) : strategy::order_is_open(row->status_)) {
             decided = false;
           }
         }
@@ -5416,16 +5384,7 @@ private:
           working.order_.instrument_ == target->instrument_ && strategy::order_is_open(working.order_.status_) &&
           strategy::is_stop_order(working.order_)
         ) {
-          auto ordered_at = working.order_.ordered_at_;
-          // Where ids repeat, a row under the stop's number may be another day's order, whatever its time.
-          if constexpr (runner_detail::sends_to_a_broker<Executor>::value) {
-            if constexpr (!CapsType::has_unique_order_ids) {
-              if (working.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED) {
-                ordered_at.reset();
-              }
-            }
-          }
-          deferred.stops_.push_back({working.ref_, ordered_at, working.order_.time_in_force_});
+          deferred.stops_.push_back({working.ref_, working.order_.ordered_at_, working.order_.time_in_force_});
         }
       }
       for (auto& kept : deferred_targets_) {
@@ -6135,9 +6094,6 @@ private:
   bool books_stated_{false};
   // Whether `start` has run; see `start`.
   bool started_{false};
-  // Whether `place_order` refused the order just planned as a good-till-cancelled order this broker
-  // cannot be sent; that refusal is final.
-  bool gtc_refused_{false};
   // A stop a deferred target waits on, with the order time its listing showed (if any) to tell it from
   // another day's order under the same number, and its listed time in force.
   struct DeferredStop {
