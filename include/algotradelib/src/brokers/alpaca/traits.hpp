@@ -94,6 +94,8 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
   static constexpr bool has_notional_order = false;
+  /** @brief `false`: not verified unique across the account's history. */
+  static constexpr bool has_unique_order_ids = false;
 
   /** @brief `true`: `/v2/orders/{id}`. */
   static constexpr bool has_order_by_id = true;
