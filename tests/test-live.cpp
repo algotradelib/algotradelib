@@ -5680,6 +5680,35 @@ TEST_CASE("a deferred flatten waits while the stop's record is not terminal, or 
   CHECK(bound.deferred_targets().size() == 1);
 }
 
+TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row that ends it", "[trigger]") {
+  WorkingSession session;
+  auto bound = live::bind(session, FlattensOnPhase{}, {});
+  live::SessionSource<WorkingSession> source(session, {samsung()});
+  auto stop = resting_stop();
+  stop.order_.time_in_force_ = TimeInForce::GOOD_TILL_CANCELLED;
+  leave_behind_a_stop(bound, session, stop);
+  poll_holdings_at(source, bound, session, "10", 3);
+
+  record_stop(session, OrderStatus::CANCEL_REJECTED, "0");
+  poll_listing_at(source, bound, session, {}, 1);
+  CHECK(session.placed().empty());
+  REQUIRE(bound.deferred_targets().size() == 1);
+
+  OrderPage conflicting;
+  conflicting.orders_ = {
+    stop_row(OrderStatus::CANCELED, "0", live_hour(0)), stop_row(OrderStatus::CANCEL_REJECTED, "0", live_hour(0))
+  };
+  session.set_history(std::move(conflicting));
+  poll_listing_at(source, bound, session, {}, 2);
+  CHECK(session.placed().empty());
+  REQUIRE(bound.deferred_targets().size() == 1);
+
+  record_stop(session, OrderStatus::CANCELED, "0");
+  poll_listing_at(source, bound, session, {}, 3);
+  CHECK(session.placed().size() == 1);
+  CHECK(bound.deferred_targets().empty());
+}
+
 TEST_CASE("a row from another day under the same order number is a different order", "[recovery]") {
   // Kiwoom numbers orders per day, and a sweep
   // read one date at a time can see yesterday's order under today's number. Merged by the number alone,

@@ -5082,15 +5082,17 @@ private:
             earliest = *stop.ordered_at_ - order_time_tolerance_;
             latest = *stop.ordered_at_ + order_time_tolerance_;
           }
-          const auto* row =
-            history_row_for(*evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, earliest, latest);
+          const bool gtc = stop.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED;
+          const auto* row = history_row_for(
+            *evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, earliest, latest, gtc
+          );
           if (row == nullptr) {
             decided = false;
             continue;
           }
           if (row->execution_.filled_quantity_.coefficient() != 0) {
             filled = true;
-          } else if (strategy::order_is_open(row->status_)) {
+          } else if (gtc ? !ends_the_order(row->status_) : strategy::order_is_open(row->status_)) {
             decided = false;
           }
         }
@@ -5382,7 +5384,7 @@ private:
           working.order_.instrument_ == target->instrument_ && strategy::order_is_open(working.order_.status_) &&
           strategy::is_stop_order(working.order_)
         ) {
-          deferred.stops_.push_back({working.ref_, working.order_.ordered_at_});
+          deferred.stops_.push_back({working.ref_, working.order_.ordered_at_, working.order_.time_in_force_});
         }
       }
       for (auto& kept : deferred_targets_) {
@@ -6093,10 +6095,11 @@ private:
   // Whether `start` has run; see `start`.
   bool started_{false};
   // A stop a deferred target waits on, with the order time its listing showed (if any) to tell it from
-  // another day's order under the same number.
+  // another day's order under the same number, and its listed time in force.
   struct DeferredStop {
     OrderRef<Tag> ref_;
     std::optional<std::chrono::system_clock::time_point> ordered_at_;
+    TimeInForce time_in_force_{TimeInForce::UNKNOWN};
   };
   // One target waiting for a stop's withdrawal, and when a listing first showed the stop gone.
   struct DeferredTarget {
