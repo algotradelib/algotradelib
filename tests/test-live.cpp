@@ -1232,6 +1232,7 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
 
   auto row = ended_row("0001569139", OrderSide::BUY, "10", "0");
+  row.ordered_at_ = bar_at(1, "70000").bar_.timestamp_;
   for (const auto status : {OrderStatus::PENDING, OrderStatus::CANCEL_REJECTED, OrderStatus::REPLACE_REJECTED}) {
     row.status_ = status;
     rig.runner_instance.confirm_from_history({row});
@@ -1246,8 +1247,21 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
     CHECK(rig.working_buys() == Decimal64::parse("10"));
   }
-  rig.runner_instance.confirm_from_history({row});
-  CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+
+  SECTION("an undated cancellation does not settle it") {
+    auto undated = row;
+    undated.ordered_at_.reset();
+    rig.runner_instance.confirm_from_history({undated});
+    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
+    refused.ordered_at_.reset();
+    rig.runner_instance.confirm_from_history({row, refused});
+    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
+    CHECK(rig.working_buys() == Decimal64::parse("10"));
+  }
+  SECTION("its own dated cancellation settles it") {
+    rig.runner_instance.confirm_from_history({row});
+    CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+  }
 }
 
 namespace {
@@ -5684,29 +5698,47 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
+  // The stop rested five days, longer than the history's one-day lookback, and the broker answers by date.
+  const auto placed_at = live_hour(0) - std::chrono::hours(24 * 5);
+  const auto placed_on = runner::date_of(placed_at);
+  std::vector<OrderSnapshot> rows;
+  session.history_by_query_ = [&](const OrderHistoryQuery& query) {
+    OrderPage page;
+    if (query.from_ && query.from_->month_ == placed_on.month_ && query.from_->day_ == placed_on.day_) {
+      page.orders_ = rows;
+    }
+    return page;
+  };
   auto stop = resting_stop();
   stop.order_.time_in_force_ = TimeInForce::GOOD_TILL_CANCELLED;
+  stop.order_.ordered_at_ = placed_at;
+  bound.context().set_now(live_hour(0));
   leave_behind_a_stop(bound, session, stop);
-  poll_holdings_at(source, bound, session, "10", 3);
+  poll_holdings_at(source, bound, session, "10", 4);
 
-  record_stop(session, OrderStatus::CANCEL_REJECTED, "0");
+  rows = {stop_row(OrderStatus::CANCEL_REJECTED, "0", placed_at)};
   poll_listing_at(source, bound, session, {}, 1);
   CHECK(session.placed().empty());
   REQUIRE(bound.deferred_targets().size() == 1);
 
-  OrderPage conflicting;
-  conflicting.orders_ = {
-    stop_row(OrderStatus::CANCELED, "0", live_hour(0)), stop_row(OrderStatus::CANCEL_REJECTED, "0", live_hour(0))
-  };
-  session.set_history(std::move(conflicting));
+  rows = {stop_row(OrderStatus::CANCELED, "0", placed_at), stop_row(OrderStatus::CANCEL_REJECTED, "0", placed_at)};
   poll_listing_at(source, bound, session, {}, 2);
   CHECK(session.placed().empty());
   REQUIRE(bound.deferred_targets().size() == 1);
 
-  record_stop(session, OrderStatus::CANCELED, "0");
-  poll_listing_at(source, bound, session, {}, 3);
-  CHECK(session.placed().size() == 1);
-  CHECK(bound.deferred_targets().empty());
+  SECTION("an undated cancellation releases nothing") {
+    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
+    rows.front().ordered_at_.reset();
+    poll_listing_at(source, bound, session, {}, 3);
+    CHECK(session.placed().empty());
+    CHECK(bound.deferred_targets().size() == 1);
+  }
+  SECTION("its own dated cancellation, five days back, releases the flatten") {
+    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
+    poll_listing_at(source, bound, session, {}, 3);
+    CHECK(session.placed().size() == 1);
+    CHECK(bound.deferred_targets().empty());
+  }
 }
 
 TEST_CASE("a row from another day under the same order number is a different order", "[recovery]") {
