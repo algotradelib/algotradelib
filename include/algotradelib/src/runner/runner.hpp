@@ -1508,16 +1508,15 @@ public:
       if (entry.ref_.primary_.empty()) {
         continue;
       }
+      const bool gtc = entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED;
       const auto* row = history_row_for(
         evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
-        entry.sent_at_ + order_time_tolerance_
+        entry.sent_at_ + order_time_tolerance_, gtc
       );
       if (row == nullptr) {
         continue;
       }
-      const bool ended = entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED ?
-        ends_the_order(row->status_) :
-        !strategy::order_is_open(row->status_);
+      const bool ended = gtc ? ends_the_order(row->status_) : !strategy::order_is_open(row->status_);
       if (entry.session_ended_ || ended) {
         if (decimal_less(row->execution_.filled_quantity_, entry.expected_)) {
           entry.expected_ = row->execution_.filled_quantity_;
@@ -3816,14 +3815,18 @@ private:
 
   // The history row that answers for an order: a row with its number and instrument (and side, if
   // given) whose order time, where stated, is within `[earliest, latest]`. Null if there is none, or if
-  // two such rows disagree on what filled or on whether the order is still open: a number reused on
-  // another day must not answer for this order, and when the rows cannot tell which is which, neither
-  // does. Rows that agree are one answer (a dated read can return an undated row once per day).
+  // two such rows disagree on what filled or on whether the order is still open (with `ends_only`, on
+  // whether it ended): a number reused on another day must not answer for this order, and when the rows
+  // cannot tell which is which, neither does. Rows that agree are one answer (a dated read can return an
+  // undated row once per day).
   static const OrderSnapshot* history_row_for(
     const std::vector<OrderSnapshot>& evidence, const std::string& order_id, const InstrumentId& instrument,
     std::optional<OrderSide> side, std::optional<std::chrono::system_clock::time_point> earliest,
-    std::optional<std::chrono::system_clock::time_point> latest
+    std::optional<std::chrono::system_clock::time_point> latest, bool ends_only = false
   ) {
+    const auto ended = [ends_only](OrderStatus status) {
+      return ends_only ? ends_the_order(status) : !strategy::order_is_open(status);
+    };
     const OrderSnapshot* found = nullptr;
     for (const auto& row : evidence) {
       if (row.order_id_ != order_id || !(row.instrument_ == instrument) || (side && row.side_ != *side)) {
@@ -3837,7 +3840,7 @@ private:
       } else if (
         decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
         decimal_less(row.execution_.filled_quantity_, found->execution_.filled_quantity_) ||
-        strategy::order_is_open(found->status_) != strategy::order_is_open(row.status_)
+        ended(found->status_) != ended(row.status_)
       ) {
         return nullptr;
       }

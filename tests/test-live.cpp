@@ -1238,7 +1238,14 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
     CHECK(rig.working_buys() == Decimal64::parse("10"));
   }
+  auto refused = row;
+  refused.status_ = OrderStatus::CANCEL_REJECTED;
   row.status_ = OrderStatus::CANCELED;
+  for (const auto& rows : {std::vector<OrderSnapshot>{row, refused}, std::vector<OrderSnapshot>{refused, row}}) {
+    rig.runner_instance.confirm_from_history(rows);
+    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
+    CHECK(rig.working_buys() == Decimal64::parse("10"));
+  }
   rig.runner_instance.confirm_from_history({row});
   CHECK(rig.runner_instance.unconfirmed_orders() == 0);
 }
