@@ -80,13 +80,6 @@ std::optional<BrokerError> trigger_refusal(const std::optional<Decimal64>& trigg
   }
 }
 
-/**
- * A placement's pre-flight, shared by both sessions: the trigger rule, then the adapter's own validation.
- *
- * The order matters and is written here once. A trigger the broker cannot send is refused before the
- * adapter is asked anything, so an adapter that has never read `trigger_price_` cannot pass the order on
- * without it.
- */
 /** Refuses a notional order that is not a market buy of a positive amount alone, or bound for a broker without it. */
 template <typename Client>
 std::optional<BrokerError> notional_refusal(const OrderRequest& order) {
@@ -113,6 +106,10 @@ std::optional<BrokerError> notional_refusal(const OrderRequest& order) {
   }
 }
 
+/**
+ * A placement's pre-flight, shared by both sessions: the trigger and notional rules, then the adapter's own
+ * validation, so an adapter never sees a trigger or an amount it cannot send.
+ */
 template <typename Client>
 std::optional<BrokerError> prepare_place(const OrderRequest& order) {
   if (auto refused = trigger_refusal<Client>(order.trigger_price_)) {

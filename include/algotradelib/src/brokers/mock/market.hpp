@@ -443,8 +443,8 @@ public:
    * @brief Places an order.
    *
    * Checked in this order, each refusal `INVALID_ARGUMENT` with `reached_broker_` set:
-   * `market_halted`; `unknown_instrument`; `unsupported_order_type` (market and limit only);
-   * `unsupported_time_in_force` (`DAY`, immediate-or-cancel, fill-or-kill); `invalid_quantity` (not a
+   * `market_halted`; `unknown_instrument`; `unsupported_notional`; `unsupported_order_type` (market and
+   * limit only); `unsupported_time_in_force` (`DAY`, immediate-or-cancel, fill-or-kill); `invalid_quantity` (not a
    * positive whole number); `invalid_price` (a limit without a positive price, or a market order
    * with one); `no_price` (a market buy before any bar of its instrument ended); `insufficient_cash`
    * (a buy reserving more than the buying power, or in a currency without cash);
