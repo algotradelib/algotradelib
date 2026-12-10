@@ -1065,8 +1065,9 @@ public:
 
   /**
    * @brief Returns from when the broker's order history must be read to decide waiting targets.
-   * @return The earliest instant a target whose stops are all unlisted, and which history can decide,
-   *   began waiting, or `std::nullopt` if none can be decided from history yet.
+   * @return The earliest instant a target whose stops are all unlisted began waiting, leaving out a target
+   *   that waits on a good-till-cancelled stop with no placement time (history never releases it), or
+   *   `std::nullopt` if none can be decided from history yet.
    */
   std::optional<std::chrono::system_clock::time_point> deferred_awaiting_evidence() const {
     std::optional<std::chrono::system_clock::time_point> earliest;
@@ -1074,11 +1075,10 @@ public:
       if (stop_listed(deferred.target_.instrument_)) {
         continue;
       }
-      // A good-till-cancelled stop with no placement time is never released from history.
-      const bool decidable = deferred.stops_.empty() ||
-        std::any_of(deferred.stops_.begin(), deferred.stops_.end(), [](const DeferredStop& stop) {
-          return stop.time_in_force_ != TimeInForce::GOOD_TILL_CANCELLED || stop.ordered_at_;
-        });
+      // A good-till-cancelled stop with no placement time is never released from history, nor its target.
+      const bool decidable = std::none_of(deferred.stops_.begin(), deferred.stops_.end(), [](const DeferredStop& stop) {
+        return stop.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED && !stop.ordered_at_;
+      });
       if (!decidable) {
         continue;
       }
