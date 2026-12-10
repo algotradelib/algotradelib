@@ -173,8 +173,6 @@ inline constexpr std::string_view venue_name(Venue venue) noexcept {
       return "NXT";
     case Venue::COMBINED:
       return "COMBINED";
-    case Venue::UPBIT:
-      return "UPBIT";
   }
   return "";
 }

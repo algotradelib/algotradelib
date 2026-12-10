@@ -2413,14 +2413,9 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division, live));
   }
 
-  SECTION("an UPBIT route and a notional amount are refused on a live account") {
+  SECTION("a notional amount is refused on a live account") {
     auto order = korean_limit_buy();
-    order.venue_ = Venue::UPBIT;
     std::string division;
-    const auto routed = kis::KisClientTestAccess::validate_order(order, division, live);
-    REQUIRE(routed);
-    CHECK(routed->broker_code_ == "venue_unavailable");
-    order.venue_ = Venue::UNSPECIFIED;
     order.notional_ = Decimal64::parse("700000");
     const auto sized = kis::KisClientTestAccess::validate_order(order, division, live);
     REQUIRE(sized);

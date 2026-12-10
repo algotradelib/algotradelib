@@ -47,13 +47,10 @@ enum class Venue {
   KRX,
   NXT,
   COMBINED,
-  UPBIT,
 };
 
 /** @brief Every `Venue`, in declaration order. */
-inline constexpr std::array<Venue, 5> all_venues{
-  Venue::UNSPECIFIED, Venue::KRX, Venue::NXT, Venue::COMBINED, Venue::UPBIT
-};
+inline constexpr std::array<Venue, 4> all_venues{Venue::UNSPECIFIED, Venue::KRX, Venue::NXT, Venue::COMBINED};
 
 /**
  * @brief Returns a display name for a venue, such as `"KRX"`.
@@ -70,8 +67,6 @@ inline constexpr std::string_view venue_name(Venue venue) noexcept {
       return "NXT";
     case Venue::COMBINED:
       return "COMBINED";
-    case Venue::UPBIT:
-      return "UPBIT";
   }
   return "";
 }

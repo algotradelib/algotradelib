@@ -201,7 +201,6 @@ inline TapeCell tape_cell(Venue route, Venue tape) noexcept {
   switch (route) {
     case Venue::KRX:
     case Venue::NXT:
-    case Venue::UPBIT:
       return tape == route ? TapeCell::USED : TapeCell::REFUSED;
     case Venue::COMBINED:
       return TapeCell::COUNTED;
