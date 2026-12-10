@@ -5831,6 +5831,73 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
     CHECK(session.placed().empty());
     CHECK(bound.deferred_targets().size() == 1);
   }
+  SECTION("a wait history cannot end does not widen the read for another instrument's order") {
+    WorkingSession other;
+    std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
+    ScriptedRunner later{Scripted{&script}, {}, 512, live::SessionExecutor<WorkingSession>(other)};
+    live::SessionSource<WorkingSession> later_source(other, {samsung(), hynix()});
+    auto hynix_reference = samsung_reference();
+    hynix_reference.id_ = hynix();
+    later.context().set_instrument(samsung_reference());
+    later.context().set_instrument(hynix_reference);
+    later.context().set_phase(strategy::MarketPhase::OPEN);
+    later.context().set_last_price(samsung(), Decimal64::parse("70000"));
+    later.context().set_last_price(hynix(), Decimal64::parse("70000"));
+    const auto bar_at_hour = [](int hour) {
+      Bar bar;
+      bar.timestamp_ = live_hour(hour);
+      bar.high_ = Decimal64::parse("70000");
+      bar.low_ = Decimal64::parse("70000");
+      bar.close_ = Decimal64::parse("70000");
+      bar.volume_ = Decimal64::parse("1000000");
+      return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+    };
+    // Five days later, an undated cancellation of an older Hynix buy under the number today's buy reuses.
+    OrderSnapshot older;
+    older.order_id_ = "0001569139";
+    older.instrument_ = hynix();
+    older.side_ = OrderSide::BUY;
+    older.status_ = OrderStatus::CANCELED;
+    older.quantity_ = Decimal64::parse("10");
+    older.execution_.filled_quantity_ = Decimal64::parse("0");
+    const auto deferred_on = runner::date_of(live_hour(0));
+    other.history_by_query_ = [&](const OrderHistoryQuery& query) {
+      OrderPage page;
+      if (query.from_ && query.from_->month_ == deferred_on.month_ && query.from_->day_ == deferred_on.day_) {
+        page.orders_ = {older};
+      }
+      return page;
+    };
+
+    auto portfolio = held_position<WithWorkingOrders>("10", nullptr);
+    portfolio.working_.push_back(stop);
+    later.context().set_portfolio(portfolio);
+    script.push_back(target_of("0"));
+    later.feed(bar_at_hour(0));
+    REQUIRE(later.deferred_targets().size() == 1);
+    poll_listing_at(later_source, later, other, {}, 1);
+    REQUIRE(later.deferred_targets().size() == 1);
+
+    poll_holdings_at(later_source, later, other, "10", 119);
+    strategy::TargetPosition buy;
+    buy.instrument_ = hynix();
+    buy.target_quantity_ = Decimal64::parse("10");
+    script.push_back(buy);
+    later.feed(bar_at_hour(120));
+    REQUIRE(other.placed().size() == 1);
+    auto listed = update_row("0001569139", "", "0");
+    listed.order_.instrument_ = hynix();
+    listed.order_.side_ = OrderSide::BUY;
+    listed.order_.type_ = other.placed().front().type_;
+    listed.order_.quantity_ = Decimal64::parse("10");
+    listed.order_.price_ = other.placed().front().price_;
+    poll_listing_at(later_source, later, other, {listed}, 121);
+    poll_listing_at(later_source, later, other, {}, 122);
+    CHECK(other.placed().size() == 1);
+    CHECK(later.unconfirmed_orders() == 1);
+    CHECK(later.context().portfolio().working_quantity(hynix(), OrderSide::BUY) == Decimal64::parse("10"));
+    CHECK(later.deferred_targets().size() == 1);
+  }
   SECTION("where ids repeat, yesterday's 23:59 cancellation does not release today's 00:01 stop") {
     WorkingSession other;
     auto later = live::bind(other, FlattensOnPhase{}, {});
