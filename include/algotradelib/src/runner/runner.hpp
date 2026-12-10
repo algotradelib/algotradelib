@@ -2848,7 +2848,9 @@ private:
           // `last_error()`: a later accepted order in the same pass clears that, so a report can
           // outlive the only record of which refusal this was.
           ++orders_binding_refused_;
-          if (decision.admitted_outside_phase_) {
+          if (gtc_refused_) {
+            // Never sendable here, so neither kept for the session nor retried.
+          } else if (decision.admitted_outside_phase_) {
             if (keep_for_phase_) {
               retain_for_phase(source_instruction);
             }
@@ -2948,16 +2950,10 @@ private:
   SendOutcome place_order(
     const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline
   ) {
-    refused_here_.reset();
+    gtc_refused_ = false;
     if constexpr (runner_detail::sends_to_a_broker<Executor>::value && !CapsType::has_unique_order_ids) {
       if (order.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED) {
-        refused_here_ = BrokerError{};
-        refused_here_->category_ = ErrorCategory::INVALID_ARGUMENT;
-        refused_here_->reached_broker_ = false;
-        refused_here_->broker_code_ = "gtc_needs_unique_ids";
-        refused_here_->message_ =
-          "the runner sends a good-till-cancelled order only to a broker whose "
-          "BrokerCaps::has_unique_order_ids is true";
+        gtc_refused_ = true;
         return SendOutcome::REFUSED_LOCALLY;
       }
     }
@@ -5294,9 +5290,6 @@ private:
   // executor that states no error has said nothing about why, so its refusals stay final.
   template <typename Predicate>
   bool last_error_is(Predicate predicate) const {
-    if (refused_here_) {
-      return predicate(*refused_here_);
-    }
     if constexpr (runner_detail::states_last_error<Executor>::value) {
       const auto& error = executor_.last_error();
       return error && predicate(*error);
@@ -6122,8 +6115,9 @@ private:
   bool books_stated_{false};
   // Whether `start` has run; see `start`.
   bool started_{false};
-  // Why `place_order` refused the order just planned without asking the executor, if it did.
-  std::optional<BrokerError> refused_here_;
+  // Whether `place_order` refused the order just planned as a good-till-cancelled order this broker
+  // cannot be sent; that refusal is final.
+  bool gtc_refused_{false};
   // A stop a deferred target waits on, with the order time its listing showed (if any) to tell it from
   // another day's order under the same number, and its listed time in force.
   struct DeferredStop {

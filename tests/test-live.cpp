@@ -1269,6 +1269,25 @@ TEST_CASE("the runner sends a good-till-cancelled order only to a broker with un
     CHECK(session.placed().empty());
     CHECK(forwarding.orders_binding_refused() == 1);
   }
+  SECTION("an exit refused while closed is not kept for the session") {
+    ConfirmRig rig;
+    install(rig.runner_instance, polled(0, "10", {}));
+    rig.runner_instance.context().set_phase(strategy::MarketPhase::CLOSED);
+    rig.script.push_back(
+      strategy::OrderIntent::limit(
+        samsung(), OrderSide::SELL, strategy::SizeSpec::quantity(Decimal64::parse("5")),
+        *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
+        TimeInForce::GOOD_TILL_CANCELLED
+      )
+    );
+    rig.runner_instance.feed(bar_at(1, "70000"));
+    CHECK(rig.runner_instance.orders_binding_refused() == 1);
+    CHECK(rig.runner_instance.intents_kept_for_phase() == 0);
+    rig.runner_instance.feed(strategy::MarketPhase::OPEN);
+    rig.runner_instance.retry_retained_targets();
+    CHECK(rig.session.placed().empty());
+    CHECK(rig.runner_instance.orders_binding_refused() == 1);
+  }
 }
 
 TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
