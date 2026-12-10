@@ -5409,11 +5409,13 @@ private:
           strategy::is_stop_order(working.order_)
         ) {
           auto ordered_at = working.order_.ordered_at_;
-          // An assumed date may name another day's order under the same number.
-          if (
-            working.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED && working.order_.ordered_date_assumed_
-          ) {
-            ordered_at.reset();
+          // Where ids repeat, a row under the stop's number may be another day's order, whatever its time.
+          if constexpr (runner_detail::sends_to_a_broker<Executor>::value) {
+            if constexpr (!CapsType::has_unique_order_ids) {
+              if (working.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED) {
+                ordered_at.reset();
+              }
+            }
           }
           deferred.stops_.push_back({working.ref_, ordered_at, working.order_.time_in_force_});
         }

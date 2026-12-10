@@ -5779,9 +5779,10 @@ TEST_CASE("a deferred flatten waits while the stop's record is not terminal, or 
 }
 
 TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row that ends it", "[trigger]") {
-  WorkingSession session;
+  using UniqueSession = FakeSession<WithUniqueOrderIds>;
+  UniqueSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
-  live::SessionSource<WorkingSession> source(session, {samsung()});
+  live::SessionSource<UniqueSession> source(session, {samsung()});
   // The broker answers by date.
   const auto placed_at = live_hour(0) - std::chrono::minutes(10);
   const auto placed_on = runner::date_of(placed_at);
@@ -5830,17 +5831,17 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
     CHECK(session.placed().empty());
     CHECK(bound.deferred_targets().size() == 1);
   }
-  SECTION("a listing's assumed date does not match another day's order under the number") {
+  SECTION("where ids repeat, yesterday's 23:59 cancellation does not release today's 00:01 stop") {
     WorkingSession other;
     auto later = live::bind(other, FlattensOnPhase{}, {});
     live::SessionSource<WorkingSession> later_source(other, {samsung()});
     OrderPage page;
-    page.orders_ = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
+    page.orders_ = {stop_row(OrderStatus::CANCELED, "0", live_hour(0) - std::chrono::minutes(1))};
     other.set_history(std::move(page));
-    auto assumed = stop;
-    assumed.order_.ordered_date_assumed_ = true;
-    later.context().set_now(live_hour(0));
-    leave_behind_a_stop(later, other, assumed);
+    auto today = stop;
+    today.order_.ordered_at_ = live_hour(0) + std::chrono::minutes(1);
+    later.context().set_now(live_hour(1));
+    leave_behind_a_stop(later, other, today);
     poll_holdings_at(later_source, later, other, "10", 4);
     poll_listing_at(later_source, later, other, {}, 3);
     CHECK(other.placed().empty());
