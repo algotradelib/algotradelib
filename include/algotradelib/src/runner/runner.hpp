@@ -3372,29 +3372,32 @@ private:
   // The history row that settles a serialized or good-till-cancelled order: every row with its number,
   // instrument and side (and, where dated, inside its window) is dated, ended it, and filled the same, no
   // more than it was for. Otherwise none: an undated row may be another day's order, and `CANCEL_REJECTED`
-  // beside `CANCELED` means the pages disagree about whether it ended.
+  // beside `CANCELED` means the pages disagree about whether it ended. With `assumed_is_undated` (a
+  // good-till-cancelled order), a row whose date the adapter assumed counts as undated.
   const OrderSnapshot* ended_row_for(const std::vector<OrderSnapshot>& evidence, const Unconfirmed& entry) const {
     return ended_row_for(
       evidence, entry.ref_.primary_, entry.instrument_, entry.side_, entry.sent_at_ - order_time_tolerance_,
-      entry.sent_at_ + order_time_tolerance_, entry.row_.order_.quantity_
+      entry.sent_at_ + order_time_tolerance_, entry.row_.order_.quantity_,
+      entry.row_.order_.time_in_force_ == TimeInForce::GOOD_TILL_CANCELLED
     );
   }
 
   static const OrderSnapshot* ended_row_for(
     const std::vector<OrderSnapshot>& evidence, const std::string& order_id, const InstrumentId& instrument,
     std::optional<OrderSide> side, std::chrono::system_clock::time_point earliest,
-    std::chrono::system_clock::time_point latest, std::optional<Decimal64> quantity
+    std::chrono::system_clock::time_point latest, std::optional<Decimal64> quantity, bool assumed_is_undated
   ) {
     const OrderSnapshot* found = nullptr;
     for (const auto& row : evidence) {
       if (row.order_id_ != order_id || !(row.instrument_ == instrument) || (side && row.side_ != *side)) {
         continue;
       }
-      if (row.ordered_at_ && (*row.ordered_at_ < earliest || latest < *row.ordered_at_)) {
+      const bool dated = row.ordered_at_ && !(assumed_is_undated && row.ordered_date_assumed_);
+      if (dated && (*row.ordered_at_ < earliest || latest < *row.ordered_at_)) {
         continue;
       }
       if (
-        !row.ordered_at_ || !ends_the_order(row.status_) ||
+        !dated || !ends_the_order(row.status_) ||
         (quantity && decimal_less(*quantity, row.execution_.filled_quantity_)) ||
         (found != nullptr &&
           (decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
@@ -5104,7 +5107,7 @@ private:
             history_row_for(*evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, earliest, latest) :
             stop.ordered_at_ ?
             ended_row_for(
-              *evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, *earliest, *latest, {}
+              *evidence, stop.ref_.primary_, at->target_.instrument_, std::nullopt, *earliest, *latest, {}, true
             ) :
             nullptr;
           if (row == nullptr) {

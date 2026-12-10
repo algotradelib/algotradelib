@@ -1335,6 +1335,13 @@ TEST_CASE("a good-till-cancelled order is settled only by a history row that end
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
     CHECK(rig.working_buys() == Decimal64::parse("10"));
   }
+  SECTION("a cancellation with an assumed date does not settle it") {
+    auto assumed = row;
+    assumed.ordered_date_assumed_ = true;
+    rig.runner_instance.confirm_from_history({assumed});
+    CHECK(rig.runner_instance.unconfirmed_orders() == 1);
+    CHECK(rig.working_buys() == Decimal64::parse("10"));
+  }
   SECTION("its own dated cancellation settles it") {
     rig.runner_instance.confirm_from_history({row});
     CHECK(rig.runner_instance.unconfirmed_orders() == 0);
@@ -5815,6 +5822,13 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
     poll_listing_at(source, bound, session, {}, 3);
     CHECK(session.placed().size() == 1);
     CHECK(bound.deferred_targets().empty());
+  }
+  SECTION("another day's cancellation with an assumed date releases nothing") {
+    rows = {stop_row(OrderStatus::CANCELED, "0", placed_at)};
+    rows.front().ordered_date_assumed_ = true;
+    poll_listing_at(source, bound, session, {}, 3);
+    CHECK(session.placed().empty());
+    CHECK(bound.deferred_targets().size() == 1);
   }
   SECTION("a listing's assumed date does not match another day's order under the number") {
     WorkingSession other;
