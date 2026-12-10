@@ -1220,20 +1220,55 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
   }
 }
 
+/** A caller's own live executor, forwarding a planned order straight to the session. */
+struct ForwardingExecutor {
+  FakeSession<WithWorkingOrders>* session_;
+
+  runner::SendOutcome place(const strategy::PlannedOrder& order) {
+    OrderRequest request;
+    request.instrument_ = order.instrument_;
+    request.side_ = order.side_;
+    request.type_ = order.type_;
+    request.time_in_force_ = order.time_in_force_;
+    request.quantity_ = order.quantity_;
+    request.price_ = order.price_;
+    return session_->place(std::move(request)) ? runner::SendOutcome::ACCEPTED : runner::SendOutcome::REJECTED;
+  }
+
+  runner::SendOutcome cancel(const WorkingOrder<FakeBroker>&) {
+    return runner::SendOutcome::REFUSED_LOCALLY;
+  }
+};
+
 TEST_CASE("the runner sends a good-till-cancelled order only to a broker with unique order ids", "[confirm]") {
-  ConfirmRig rig;
-  rig.script.push_back(
-    strategy::OrderIntent::limit(
-      samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
-      *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
-      TimeInForce::GOOD_TILL_CANCELLED
-    )
+  const auto gtc_buy = strategy::OrderIntent::limit(
+    samsung(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")),
+    *strategy::Price::checked(Decimal64::parse("70000"), samsung_reference().price_rule_),
+    TimeInForce::GOOD_TILL_CANCELLED
   );
-  rig.runner_instance.feed(bar_at(1, "70000"));
-  CHECK(rig.session.placed().empty());
-  REQUIRE(rig.runner_instance.executor().last_error());
-  CHECK(rig.runner_instance.executor().last_error()->broker_code_ == "gtc_needs_unique_ids");
-  CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+
+  SECTION("through the session executor") {
+    ConfirmRig rig;
+    rig.script.push_back(gtc_buy);
+    rig.runner_instance.feed(bar_at(1, "70000"));
+    CHECK(rig.session.placed().empty());
+    CHECK(rig.runner_instance.orders_binding_refused() == 1);
+    CHECK(rig.runner_instance.unconfirmed_orders() == 0);
+  }
+  SECTION("through an executor of the caller's own that forwards to the session") {
+    FakeSession<WithWorkingOrders> session;
+    std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script{gtc_buy};
+    runner::Runner<Scripted, WithWorkingOrders, FakeBroker, ForwardingExecutor> forwarding{
+      Scripted{&script}, {}, 512, ForwardingExecutor{&session}
+    };
+    forwarding.context().set_instrument(samsung_reference());
+    forwarding.context().set_phase(strategy::MarketPhase::OPEN);
+    forwarding.context().set_last_price(samsung(), Decimal64::parse("70000"));
+    forwarding.context().set_portfolio(polled(0, "0", {}));
+    forwarding.feed(bar_at(1, "70000"));
+    CHECK(session.placed().empty());
+    CHECK(forwarding.orders_binding_refused() == 1);
+  }
 }
 
 TEST_CASE("a good-till-cancelled order is settled only by a history row that ends it", "[confirm]") {
