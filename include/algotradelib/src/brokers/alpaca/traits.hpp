@@ -115,6 +115,7 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
 
   /** @brief `true`: Alpaca filters by `symbols=`. */
   static constexpr bool has_history_symbol_filter = true;
+  /** @brief `false`: an order-history query needs no symbol. */
   static constexpr bool history_requires_symbol = false;
 
   /** @brief `false`: served by Alpaca, not adapted. */

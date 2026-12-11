@@ -558,6 +558,7 @@ struct Capabilities {
 
   /** @brief `kt00007` takes `stk_cd`, so the filter is the broker's rather than applied locally. */
   static constexpr bool has_history_symbol_filter = true;
+  /** @brief `false`: an order-history query needs no symbol. */
   static constexpr bool history_requires_symbol = false;
 };
 

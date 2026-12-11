@@ -391,6 +391,7 @@ struct Capabilities {
 
   /** @brief `false`: an order-history query cannot filter by instrument. */
   static constexpr bool has_history_symbol_filter = false;
+  /** @brief `false`: an order-history query needs no symbol. */
   static constexpr bool history_requires_symbol = false;
 };
 
