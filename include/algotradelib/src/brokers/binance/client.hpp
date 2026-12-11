@@ -625,16 +625,20 @@ inline OrderSnapshot order_of(const json::object& row) {
 /**
  * @brief The error a failed reply carries.
  *
- * -1006 and -1007 leave the outcome unknown (`PROTOCOL`) whatever the status; 418 and 429 are `RATE_LIMIT`, with
- * `Retry-After` when it states a wait; 401, -2014 and -2015 are `AUTHENTICATION`; anything else is `HTTP` with its
- * status, so a 5xx stays an unknown outcome and a 4xx a refusal.
+ * -1006 and -1007 leave the outcome unknown (`PROTOCOL`) whatever the status, and so do -1000 and -1001 on an order
+ * call; 418 and 429 are `RATE_LIMIT`, with `Retry-After` when it states a wait; a 5xx on an order call is `HTTP`
+ * whatever its code; 401, -2014 and -2015 are `AUTHENTICATION`; anything else is `HTTP` with its status, so a 5xx
+ * stays an unknown outcome and a 4xx a refusal.
  *
  * @param status The status.
  * @param body The body.
  * @param retry_after The `Retry-After` header in seconds, if any.
+ * @param order_call Whether the call placed or cancelled an order.
  * @return The error, `reached_broker_` set.
  */
-inline BrokerError reply_error(int status, std::string_view body, std::optional<std::int64_t> retry_after) {
+inline BrokerError reply_error(
+  int status, std::string_view body, std::optional<std::int64_t> retry_after, bool order_call = false
+) {
   BrokerError error;
   error.reached_broker_ = true;
   error.http_status_ = status;
@@ -658,13 +662,16 @@ inline BrokerError reply_error(int status, std::string_view body, std::optional<
   if (code) {
     error.broker_code_ = std::to_string(*code);
   }
-  if (code && (*code == -1006 || *code == -1007)) {
+  const bool unknown = code && (*code == -1006 || *code == -1007 || (order_call && (*code == -1000 || *code == -1001)));
+  if (unknown) {
     error.category_ = ErrorCategory::PROTOCOL;
   } else if (status == 418 || status == 429) {
     error.category_ = ErrorCategory::RATE_LIMIT;
     if (retry_after && *retry_after > 0) {
       error.retry_after_ = std::chrono::seconds(*retry_after);
     }
+  } else if (order_call && status >= 500) {
+    error.category_ = ErrorCategory::HTTP;
   } else if (status == 401 || (code && (*code == -2014 || *code == -2015))) {
     error.category_ = ErrorCategory::AUTHENTICATION;
   } else {
@@ -1083,8 +1090,8 @@ public:
   /**
    * @brief Places an order once (`POST /api/v3/order`), after `detail::validate_order`.
    *
-   * A 4xx refusal is the order not placed; -1006, -1007, a 5xx, a failed transport, and a success reply that does not
-   * describe the order sent leave the outcome unknown, to be read back.
+   * A 4xx refusal is the order not placed; -1000, -1001, -1006, -1007, a 5xx, a failed transport, and a success reply
+   * that does not describe the order sent leave the outcome unknown, to be read back.
    *
    * @param account The account (empty).
    * @param order The order.
@@ -1102,7 +1109,7 @@ public:
     }
     const auto status = static_cast<int>(reply.value().result_int());
     if (status < 200 || status >= 300) {
-      return Result<Ack>(failure(reply.value()));
+      return Result<Ack>(failure(reply.value(), true));
     }
     auto ack = read_send<Ack>(reply.value(), [&](const json::object& row) {
       return detail::check_placed(row, fields.value());
@@ -1134,7 +1141,7 @@ public:
     }
     const auto status = static_cast<int>(reply.value().result_int());
     if (status < 200 || status >= 300) {
-      return Result<Ack>(failure(reply.value()));
+      return Result<Ack>(failure(reply.value(), true));
     }
     return read_send<Ack>(reply.value(), [&](const json::object& row) {
       std::int64_t id = 0;
@@ -1455,11 +1462,22 @@ private:
     return Result<T>(std::move(error));
   }
 
-  // The error a failed reply carries.
-  static BrokerError failure(const network::HttpResponse& response) {
-    return detail::reply_error(
-      static_cast<int>(response.result_int()), response.body(), broker_detail::integer_header(response, "Retry-After")
+  // The error a failed reply carries; a 418 or 429 holds the configured rate limiter for its `Retry-After`, or a second.
+  BrokerError failure(const network::HttpResponse& response, bool order_call = false) {
+    auto error = detail::reply_error(
+      static_cast<int>(response.result_int()), response.body(), broker_detail::integer_header(response, "Retry-After"),
+      order_call
     );
+    if (error_category_is_rate_limit(error.category_)) {
+      if (auto* limiter = http_->rate_limits()) {
+        limiter->hold(
+          error.retry_after_ ?
+            std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
+            std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1))
+        );
+      }
+    }
+    return error;
   }
 
   // The request: the fields in the query, signed with `timestamp` and `signature` when `signed_`.
