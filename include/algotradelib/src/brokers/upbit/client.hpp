@@ -685,6 +685,9 @@ inline std::optional<Decimal64> trade_funds(const json::object& row, const Decim
 
 /**
  * @brief One order from an Upbit order row; a `cancel` row keeps what filled before it ended.
+ *
+ * A plain resting limit reads as `TimeInForce::UNKNOWN`: it was sent either `DAY` or good till cancelled, and the
+ * row does not say which.
  * @param row The row.
  * @return The order.
  * @throws std::runtime_error when a field the order needs is missing or unreadable.
@@ -712,9 +715,7 @@ inline OrderSnapshot order_of(const json::object& row) {
     (type == "market" || type == "price") ?
     OrderType::MARKET :
     OrderType::UNKNOWN;
-  if (type == "limit" && condition.empty()) {
-    order.time_in_force_ = TimeInForce::GOOD_TILL_CANCELLED;
-  } else if (condition == "ioc") {
+  if (condition == "ioc") {
     order.time_in_force_ = TimeInForce::IMMEDIATE_OR_CANCEL;
   } else if (condition == "fok") {
     order.time_in_force_ = TimeInForce::FILL_OR_KILL;
