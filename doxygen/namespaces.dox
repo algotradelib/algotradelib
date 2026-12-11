@@ -69,6 +69,11 @@
  */
 
 /**
+ * @namespace algotradelib::binance
+ * @brief The Binance Spot REST API client: USDT markets on the Spot testnet.
+ */
+
+/**
  * @namespace algotradelib::upbit
  * @brief The Upbit Open API client: KRW crypto markets, with no demo environment.
  */

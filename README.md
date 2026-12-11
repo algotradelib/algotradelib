@@ -103,6 +103,7 @@ Before `--live`, read [Running a strategy live](doxygen/vignettes/running-a-stra
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
 | Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
 | Upbit | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit resting, IOC or FOK; market sells), order history (7-day window); KRW markets only | **none** |
+| Binance | Spot testnet only: market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit GTC or IOC; market by quantity), order history (per symbol and UTC date); USDT markets only, testnet commissions off | always: the testnet |
 | Mock (`<algotradelib/mock>`) | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
 - **KIS, Kiwoom and Alpaca are demo unless you say live** (`"demo": false` in the credential document, or `is_demo_ = false` in code; the examples read `KIS_DEMO=0` and `KIWOOM_DEMO=0`). Demo endpoints refuse live keys, so a forgotten setting fails instead of trading.

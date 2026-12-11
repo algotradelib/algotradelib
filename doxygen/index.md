@@ -274,6 +274,7 @@ the environment, and the KIS and Kiwoom ones also from a credentials directory, 
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
 | Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
 | Upbit | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit resting, IOC or FOK; market sells), order history (7-day window); KRW markets only | **none** |
+| Binance | Spot testnet only: market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit GTC or IOC; market by quantity), order history (per symbol and UTC date); USDT markets only, testnet commissions off | always: the testnet |
 | Mock | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
 **KIS, Kiwoom and Alpaca are demo unless you say live.** Live — the one choice that moves real money — has
@@ -314,6 +315,14 @@ A refusal Upbit documents for the call is `INVALID_ARGUMENT`; any other failure 
 A 429 holds every request to the next second (or its `Retry-After`, if longer) and a 418 for the longer of its `Retry-After` and a wait its message states (60 seconds when neither states one), so a held request sends nothing.
 Its calendar is local: every UTC day is one open session, so a live loop stays open across midnight.
 Closed orders are read over at most 7 UTC dates, and a full page is marked as cut.
+
+**Binance: USDT markets on the Spot testnet only.**
+`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "private_key_path"}` in a credential document: the API key, and the absolute path of its Ed25519 private key file, which the client opens.
+The hosts are the testnet's: `"demo": false` is refused when the document is read, and `is_demo_ = false` when the client is built.
+A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT; the lot and the price tick come from Binance's filters, which also judge each order.
+It sends limits good till cancelled or immediate or cancel, and market buys and sells by quantity; Binance has no day order, so a `DAY` limit is sent good till cancelled.
+-1006, -1007 and a 5xx leave an order call's outcome unknown, to be read back; another 4xx is a refusal.
+Order history is asked per symbol and UTC date, and commissions come from the order's trades; keep the testnet account's commissions off (the default): a commission charged in another asset than USDT leaves the order unsettled.
 
 **The mock broker reaches no broker.**
 `<algotradelib/mock>` (included by no other umbrella) is a broker client like the others, `mock::MockClient` behind a `BlockingSession`, over a `mock::Market`: bars you give, a clock you drive (`mock::MarketClock`, which a polling loop waits on), and one account's cash, holdings and orders.
