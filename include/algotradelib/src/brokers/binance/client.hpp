@@ -1234,14 +1234,14 @@ public:
    *   ended with a fill carrying its commission from `/api/v3/myTrades`.
    *
    * Binance dates its order history by each order's last update, so the read does not ask by date: it walks the
-   * market's orders by order id (`orderId`, from the cursor or 0), which rises with creation, asking 1000 a page. It
-   * skips orders created before the date, keeps those created on it (each with its creation time), and ends at the
-   * first created after it. A page returns at most the query's limit; the cursor is the next order id. Each order is
-   * read once, in the state of the page that carried it. The walk starts at the market's first order, so a market
-   * whose orders up to the date outnumber the caller's page budget (20,000 for a live loop's 20 pages) fails the
-   * read. A commission is the trades' sum: zero
-   * in USDT when every trade charged nothing, otherwise as Binance states it when one asset carries it, and unset
-   * when several do. Trades that do not add up to the order's executed quantity fail the read.
+   * market's orders by order id (`orderId`, from the cursor or 0), 1000 a page, to the last order. It keeps the orders
+   * created on the date (each with its creation time) and skips the rest. A page returns at most the query's limit;
+   * the cursor is the next order id, given while the reply was a full 1000 or rows of it were left at the limit. Each
+   * order is read once, in the state of the page that carried it. A live loop reads 20 pages per date and symbol,
+   * each up to 1000 of Binance's rows and up to its limit of kept rows (100 by default), so a market with more orders
+   * than that fails the read. A commission is the trades' sum: zero in USDT when every trade charged nothing,
+   * otherwise as Binance states it when one asset carries it, and unset when several do. Trades that do not add up
+   * to the order's executed quantity fail the read.
    *
    * @param account The account (empty).
    * @param query The query; see `detail::history_refusal`.
@@ -1270,8 +1270,9 @@ public:
       const auto& rows = reply.as_array();
       OrderPage page;
       std::int64_t last = from - 1;
-      bool done = false;
+      std::size_t consumed = 0;
       for (const auto& value : rows) {
+        ++consumed;
         if (!value.is_object()) {
           throw std::runtime_error("an order is not an object");
         }
@@ -1284,13 +1285,9 @@ public:
           throw std::runtime_error("the orders are out of order");
         }
         last = id;
+        // Binance states no order of creation times by order id, so the walk reads every order to the end.
         const auto created = detail::integer(row, "time");
-        if (created > end) {
-          // Order ids rise with creation: no later order was created on the date.
-          done = true;
-          break;
-        }
-        if (created < start) {
+        if (created < start || created > end) {
           continue;
         }
         auto order = detail::order_of(row);
@@ -1304,7 +1301,9 @@ public:
           break;
         }
       }
-      if (!done && (page.orders_.size() == limit || rows.size() >= static_cast<std::size_t>(detail::history_limit))) {
+      // More follows a full reply, or rows of this one left unread at the caller's limit; a short reply read to its end
+      // ends the walk.
+      if (consumed < rows.size() || rows.size() >= static_cast<std::size_t>(detail::history_limit)) {
         page.next_cursor_ = std::to_string(last + 1);
       }
       page.received_at_ = clock_();
