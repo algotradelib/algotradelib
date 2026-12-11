@@ -79,8 +79,8 @@ struct Ack {
 struct Amendment {
   /** @brief The order's symbol. */
   std::string symbol_;
-  /** @brief Binance's order id, unique within the symbol. */
-  std::int64_t order_id_{0};
+  /** @brief Binance's order id, unique within the symbol, from 0; -1 (the default) names no order. */
+  std::int64_t order_id_{-1};
 };
 
 /** @brief The REST transport, the only one shipped. */
@@ -189,11 +189,11 @@ inline std::string reference_of(const std::string& symbol, std::int64_t order_id
 }
 
 /**
- * @brief Reads a positive decimal integer.
+ * @brief Reads a non-negative decimal integer.
  * @param text The text.
- * @return The value, or none when it is not 1 to 18 digits with a positive value.
+ * @return The value, or none when it is not 1 to 18 digits.
  */
-inline std::optional<std::int64_t> positive_integer(std::string_view text) {
+inline std::optional<std::int64_t> non_negative_integer(std::string_view text) {
   if (text.empty() || text.size() > 18 || !broker_detail::decimal_digits(text, text.size())) {
     return std::nullopt;
   }
@@ -201,20 +201,30 @@ inline std::optional<std::int64_t> positive_integer(std::string_view text) {
   for (const char ch : text) {
     value = value * 10 + (ch - '0');
   }
-  return value > 0 ? std::optional<std::int64_t>(value) : std::nullopt;
+  return value;
+}
+
+/**
+ * @brief Reads a positive decimal integer.
+ * @param text The text.
+ * @return The value, or none when it is not 1 to 18 digits with a positive value.
+ */
+inline std::optional<std::int64_t> positive_integer(std::string_view text) {
+  const auto value = non_negative_integer(text);
+  return value && *value > 0 ? value : std::nullopt;
 }
 
 /**
  * @brief Reads an order's reference.
  * @param reference The text, `SYMBOL:orderId`.
- * @return The cancellation it names, or none when it is not a USDT market and a positive order id.
+ * @return The cancellation it names, or none when it is not a USDT market and an order id from 0.
  */
 inline std::optional<Amendment> parse_reference(std::string_view reference) {
   const auto colon = reference.find(':');
   if (colon == std::string_view::npos || !usdt_market(reference.substr(0, colon))) {
     return std::nullopt;
   }
-  const auto id = positive_integer(reference.substr(colon + 1));
+  const auto id = non_negative_integer(reference.substr(colon + 1));
   if (!id) {
     return std::nullopt;
   }
@@ -681,7 +691,7 @@ inline BrokerError reply_error(
 }
 
 /**
- * @brief Checks a new order's success reply against the order sent: a positive order id, the same symbol, side, type,
+ * @brief Checks a new order's success reply against the order sent: an order id from 0, the same symbol, side, type,
  *   time in force (a limit), quantity, price (a limit) and client order id (one sent).
  * @param row The reply.
  * @param fields The fields sent.
@@ -706,7 +716,7 @@ inline Result<Ack> check_placed(const json::object& row, const Fields& fields) {
       return false;
     }
   };
-  std::int64_t id = 0;
+  std::optional<std::int64_t> id;
   try {
     id = integer(row, "orderId");
   } catch (const std::exception&) {
@@ -714,7 +724,7 @@ inline Result<Ack> check_placed(const json::object& row, const Fields& fields) {
   const auto symbol = field("symbol").value_or("");
   const auto condition = field("timeInForce");
   const auto client_id = field("newClientOrderId");
-  const bool matches = id > 0 && text(row, "symbol") == symbol && text(row, "side") == field("side") &&
+  const bool matches = id && *id >= 0 && text(row, "symbol") == symbol && text(row, "side") == field("side") &&
     text(row, "type") == field("type") && (!condition || text(row, "timeInForce") == *condition) &&
     same_number("origQty", field("quantity")) && same_number("price", field("price")) &&
     (!client_id || text(row, "clientOrderId") == *client_id);
@@ -727,7 +737,7 @@ inline Result<Ack> check_placed(const json::object& row, const Fields& fields) {
     return Result<Ack>(std::move(error));
   }
   Ack ack;
-  ack.order_id_ = reference_of(symbol, id);
+  ack.order_id_ = reference_of(symbol, *id);
   ack.client_order_id_ = client_id;
   return Result<Ack>(std::move(ack));
 }
@@ -1128,7 +1138,7 @@ public:
    */
   Result<Ack> cancel_order(Account account, Amendment amendment) {
     static_cast<void>(account);
-    if (!detail::usdt_market(amendment.symbol_) || amendment.order_id_ <= 0) {
+    if (!detail::usdt_market(amendment.symbol_) || amendment.order_id_ < 0) {
       return Result<Ack>(detail::invalid_reference());
     }
     auto reply = send(
@@ -1144,12 +1154,12 @@ public:
       return Result<Ack>(failure(reply.value(), true));
     }
     return read_send<Ack>(reply.value(), [&](const json::object& row) {
-      std::int64_t id = 0;
+      std::optional<std::int64_t> id;
       try {
         id = detail::integer(row, "orderId");
       } catch (const std::exception&) {
       }
-      if (id != amendment.order_id_ || detail::text(row, "symbol") != amendment.symbol_) {
+      if (id != std::optional<std::int64_t>(amendment.order_id_) || detail::text(row, "symbol") != amendment.symbol_) {
         BrokerError error;
         error.category_ = ErrorCategory::PROTOCOL;
         error.reached_broker_ = true;
