@@ -277,7 +277,7 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
   }
   if (order.type_ == OrderType::MARKET) {
     if (order.time_in_force_ != TimeInForce::DAY) {
-      return refusal("time_in_force_unsupported", "a market order is sent as DAY only");
+      return refusal("time_in_force_unsupported", "a market order takes DAY only; it carries no time in force");
     }
     if (order.price_) {
       return refusal("invalid_price", "a market order carries no price");

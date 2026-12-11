@@ -321,8 +321,8 @@ Closed orders are read over at most 7 UTC dates, and a full page is marked as cu
 The hosts are the testnet's: `"demo": false` is refused when the document is read, and `is_demo_ = false` when the client is built.
 A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT; the lot and the price tick come from Binance's filters, which also judge each order.
 It sends limits good till cancelled or immediate or cancel, and market buys and sells by quantity; Binance has no day order, so a `DAY` limit is sent good till cancelled.
--1006, -1007 and a 5xx leave an order call's outcome unknown, to be read back; another 4xx is a refusal.
-Order history is asked per symbol and UTC date, and commissions come from the order's trades; keep the testnet account's commissions off (the default): a commission charged in another asset than USDT leaves the order unsettled.
+-1000, -1001, -1006, -1007 and a 5xx leave an order call's outcome unknown, to be read back; another 4xx is a refusal, and a 418 or 429 holds a configured rate limiter for its `Retry-After`.
+Order history is asked per symbol and UTC date, and commissions come from the order's trades; keep the testnet account's commissions off (the default); commissions in another asset than USDT are not handled.
 
 **The mock broker reaches no broker.**
 `<algotradelib/mock>` (included by no other umbrella) is a broker client like the others, `mock::MockClient` behind a `BlockingSession`, over a `mock::Market`: bars you give, a clock you drive (`mock::MarketClock`, which a polling loop waits on), and one account's cash, holdings and orders.
