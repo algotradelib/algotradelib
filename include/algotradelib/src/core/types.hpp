@@ -370,7 +370,7 @@ private:
   std::uint8_t size_{0};
 };
 
-/** @brief A three-letter currency code, such as `KRW` or `USD` (ISO 4217 style). */
+/** @brief A currency or asset code of 1 to 8 characters, such as `KRW`, `USD` or `USDT`. */
 class Currency {
 public:
   /** @brief Constructs Korean won. */
@@ -379,17 +379,17 @@ public:
   /**
    * @brief Constructs a currency from its code.
    *
-   * @param code Three uppercase ASCII letters.
-   * @throws std::invalid_argument if `code` is not three uppercase ASCII letters.
+   * @param code 1 to 8 uppercase ASCII letters or digits.
+   * @throws std::invalid_argument if `code` is empty, longer than 8 characters, or has any other character.
    */
   explicit Currency(std::string_view code) {
-    if (code.size() != code_.size()) {
-      throw std::invalid_argument("currency code must contain three characters");
+    if (code.empty() || code.size() > code_.size()) {
+      throw std::invalid_argument("currency code must contain 1 to 8 characters");
     }
-    for (std::size_t i = 0; i < code_.size(); ++i) {
+    for (std::size_t i = 0; i < code.size(); ++i) {
       const char ch = code[i];
-      if (ch < 'A' || ch > 'Z') {
-        throw std::invalid_argument("currency code must use uppercase ASCII characters");
+      if ((ch < 'A' || ch > 'Z') && (ch < '0' || ch > '9')) {
+        throw std::invalid_argument("currency code must use uppercase ASCII letters or digits");
       }
       code_[i] = ch;
     }
@@ -413,10 +413,14 @@ public:
 
   /**
    * @brief Returns the code.
-   * @return The three letters.
+   * @return Its characters.
    */
   std::string str() const {
-    return std::string(code_.begin(), code_.end());
+    std::size_t size = 0;
+    while (size < code_.size() && code_[size] != '\0') {
+      ++size;
+    }
+    return std::string(code_.data(), size);
   }
 
   /**
@@ -430,7 +434,8 @@ public:
   }
 
 private:
-  std::array<char, 3> code_{};
+  // Zero-padded: the code is the characters before the first '\0'.
+  std::array<char, 8> code_{};
 };
 
 /**

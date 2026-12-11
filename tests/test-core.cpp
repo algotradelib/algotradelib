@@ -401,6 +401,16 @@ TEST_CASE("Decimal64 preserves exact broker prices", "[core][decimal]") {
   REQUIRE_THROWS_AS(Decimal64::parse("9223372036854775808"), std::out_of_range);
 }
 
+TEST_CASE("a currency code holds 1 to 8 uppercase letters or digits", "[core][currency]") {
+  CHECK(Currency("USDT").str() == "USDT");
+  CHECK(Currency("1000SATS").str() == "1000SATS");
+  CHECK(Currency::krw().str() == "KRW");
+  CHECK_FALSE(Currency("USD") == Currency("USDT"));
+  CHECK_THROWS_AS(Currency("ABCDEFGHI"), std::invalid_argument);
+  CHECK_THROWS_AS(Currency("usdt"), std::invalid_argument);
+  CHECK_THROWS_AS(Currency(""), std::invalid_argument);
+}
+
 TEST_CASE("ISO 8601 timestamps normalize offsets", "[core][time]") {
   const auto timestamp = parse_iso8601_timestamp("2026-03-25T09:30:00.123+09:00");
   const auto utc = parse_iso8601_timestamp("2026-03-25T00:30:00.123Z");
