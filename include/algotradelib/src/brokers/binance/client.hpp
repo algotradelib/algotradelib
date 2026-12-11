@@ -1230,11 +1230,12 @@ public:
   }
 
   /**
-   * @brief Returns one USDT market's orders created on one UTC date (`/api/v3/allOrders`), oldest first, each that
+   * @brief Returns one USDT market's orders last updated on one UTC date (`/api/v3/allOrders`), by order id, each that
    *   ended with a fill carrying its commission from `/api/v3/myTrades`.
    *
-   * The first page asks the day's 24 hours; a full page carries the next order id as its cursor, and a page asked from
-   * a cursor names the order id alone and stops at the first order past the day. A commission is the trades' sum: zero
+   * The first page asks the day's 24 hours, which Binance matches against each order's last update; a full page
+   * carries the next order id as its cursor. A page asked from a cursor names the order id alone, skips orders last
+   * updated before the day, and stops at the first order created after it. A commission is the trades' sum: zero
    * in USDT when every trade charged nothing, otherwise as Binance states it when one asset carries it, and unset when
    * several do. Trades that do not add up to the order's executed quantity fail the read.
    *
@@ -1279,13 +1280,20 @@ public:
         }
         const auto id = detail::integer(row, "orderId");
         const auto created = detail::integer(row, "time");
-        if (id <= last || created < start) {
-          throw std::runtime_error("the orders are out of order or before the date asked");
+        const auto updated = detail::integer(row, "updateTime");
+        if (id <= last) {
+          throw std::runtime_error("the orders are out of order");
         }
         last = id;
-        if (created > end) {
-          past_day = true;
-          continue;
+        if (cursor) {
+          // An order created after the day was updated after it too; one last updated before the day is not the day's.
+          if (created > end) {
+            past_day = true;
+            continue;
+          }
+          if (updated < start) {
+            continue;
+          }
         }
         auto order = detail::order_of(row);
         const bool ended = order.status_ == OrderStatus::FILLED || order.status_ == OrderStatus::CANCELED ||
