@@ -73,7 +73,7 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   static constexpr bool has_partial_cancel = false;
   /** @brief `false`: asked one UTC date at a time. */
   static constexpr bool history_requires_range = false;
-  /** @brief `true`: a page carries the next update window or order id. */
+  /** @brief `true`: a full page carries the next order id. */
   static constexpr bool has_history_cursor = true;
   /** @brief `true`: up to `history_limit` rows a page. */
   static constexpr bool has_history_limit = true;
