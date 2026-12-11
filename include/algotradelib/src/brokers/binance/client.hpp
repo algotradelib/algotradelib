@@ -579,7 +579,7 @@ inline OrderSnapshot order_of(const json::object& row) {
     throw std::runtime_error("an order is not in a USDT market");
   }
   const auto id = integer(row, "orderId");
-  if (id <= 0) {
+  if (id < 0) {
     throw std::runtime_error("an order has no order id");
   }
   order.order_id_ = reference_of(symbol, id);
@@ -1268,7 +1268,7 @@ public:
         throw std::runtime_error("the orders are not a list");
       }
       OrderPage page;
-      std::int64_t last = cursor ? *cursor - 1 : 0;
+      std::int64_t last = cursor ? *cursor - 1 : -1;
       bool past_day = false;
       for (const auto& value : reply.as_array()) {
         if (!value.is_object()) {
@@ -1338,26 +1338,26 @@ private:
     return error;
   }
 
-  // One order's commission from its trades (`/api/v3/myTrades`), continued by `fromId` while a page is full; throws
+  // One order's commission from its trades (`/api/v3/myTrades`), from `fromId=0` (the oldest) and continued by `fromId`
+  // while a page is full; throws
   // when the trades do not add up to `filled`.
   std::optional<Money> commission(const std::string& symbol, std::int64_t order_id, const Decimal64& filled) {
     Decimal64 quantity;
     std::map<std::string, Decimal64> charged;
-    std::optional<std::int64_t> from;
+    std::int64_t from = 0;
     for (int page = 1;; ++page) {
       if (page > detail::trade_page_budget) {
         throw Failure{incomplete("Binance listed more trades of an order than the page budget")};
       }
-      detail::Fields fields{{"symbol", symbol}, {"orderId", std::to_string(order_id)}};
-      if (from) {
-        fields.emplace_back("fromId", std::to_string(*from));
-      }
+      detail::Fields fields{
+        {"symbol", symbol}, {"orderId", std::to_string(order_id)}, {"fromId", std::to_string(from)}
+      };
       fields.emplace_back("limit", std::to_string(detail::history_limit));
       const auto reply = get("/api/v3/myTrades", fields, network::RateLimitGroup::ACCOUNT, true);
       if (!reply.is_array()) {
         throw std::runtime_error("the trades are not a list");
       }
-      std::int64_t last = from ? *from - 1 : 0;
+      std::int64_t last = from - 1;
       for (const auto& value : reply.as_array()) {
         if (!value.is_object()) {
           throw std::runtime_error("a trade is not an object");
