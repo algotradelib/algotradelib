@@ -6799,7 +6799,7 @@ struct HistoryBySymbol : strategy::NoCaps {
 };
 } // namespace
 
-TEST_CASE("a sweep asks the history once per symbol, one UTC day at a time", "[history]") {
+TEST_CASE("a sweep asks the history once per symbol for each UTC day", "[history]") {
   FakeSession<HistoryBySymbol> session;
   runner::MemoryJournal journal;
   journal.append(journaled_placement("run-1"));
