@@ -326,6 +326,7 @@ struct Capabilities {
 
   /** Does not filter by instrument. */
   static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
 
   /** Answers nothing about spending power. */
   static constexpr bool has_buying_power = false;

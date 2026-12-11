@@ -78,6 +78,7 @@ struct BrokerTraits<mock::MockClient> {
   static constexpr bool has_history_limit = false;
   /** @brief No symbol filter. */
   static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
   /** @brief No order book. */
   static constexpr bool has_depth = false;
   /** @brief No price band. */

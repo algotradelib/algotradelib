@@ -81,6 +81,7 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   static constexpr int history_limit = upbit::detail::history_limit;
   /** @brief `true`: Upbit filters by `market=`. */
   static constexpr bool has_history_symbol_filter = true;
+  static constexpr bool history_requires_symbol = false;
   /** @brief `false`: served by Upbit, not adapted. */
   static constexpr bool has_depth = false;
   /** @brief `false`: Upbit publishes no daily price band. */

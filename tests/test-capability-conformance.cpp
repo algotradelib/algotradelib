@@ -3,6 +3,7 @@
 #include <algotradelib/kiwoom>
 #include <algotradelib/mock>
 #include <algotradelib/tossinvest>
+#include <algotradelib/upbit>
 
 #include "mock_broker.hpp"
 
@@ -142,6 +143,7 @@ struct NoCapabilities {
   static constexpr bool has_history_cursor = false;
   static constexpr bool has_history_limit = false;
   static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
   static constexpr bool has_depth = false;
   static constexpr bool has_price_limits = false;
   static constexpr bool has_trade_prints = false;
@@ -202,6 +204,17 @@ struct BrokerTraits<conformance_fakes::AccountsOverLvalueCursor> : conformance_f
 };
 
 } // namespace algotradelib
+
+TEST_CASE("no built-in broker needs a symbol to read its order history", "[port][conformance]") {
+  STATIC_REQUIRE_FALSE(
+    BrokerCaps<kis::KisClient>::history_requires_symbol ||
+    BrokerCaps<tossinvest::TossClient>::history_requires_symbol ||
+    BrokerCaps<kiwoom::KiwoomClient>::history_requires_symbol ||
+    BrokerCaps<alpaca::AlpacaBlockingClient>::history_requires_symbol ||
+    BrokerCaps<upbit::UpbitBlockingClient>::history_requires_symbol ||
+    BrokerCaps<mock::MockClient>::history_requires_symbol || strategy::NoCaps::history_requires_symbol
+  );
+}
 
 TEST_CASE("account rows a range-for can walk are listed", "[port][conformance]") {
   using namespace conformance_fakes;

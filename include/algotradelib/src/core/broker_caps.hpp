@@ -128,6 +128,13 @@ struct BrokerCaps {
   /** @brief Whether an order-history inquiry can filter by symbol. */
   static constexpr bool has_history_symbol_filter = Traits::has_history_symbol_filter;
 
+  /**
+   * @brief Whether an order-history inquiry needs a symbol (`OrderHistoryQuery::symbol_`).
+   *
+   * When `true`, `live::SessionSource` asks the history once per instrument it must settle.
+   */
+  static constexpr bool history_requires_symbol = Traits::history_requires_symbol;
+
   /** @brief Whether the broker publishes the order book (`depth`). */
   static constexpr bool has_depth = Traits::has_depth;
 
@@ -233,6 +240,7 @@ constexpr bool reads_every_capability() {
     Caps::has_history_cursor,
     Caps::has_history_limit,
     Caps::has_history_symbol_filter,
+    Caps::history_requires_symbol,
     Caps::has_depth,
     Caps::has_price_limits,
     Caps::has_trade_prints,

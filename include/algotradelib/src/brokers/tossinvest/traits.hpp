@@ -410,6 +410,7 @@ struct Capabilities {
 
   /** @brief `true`: an order-history query can filter by instrument. */
   static constexpr bool has_history_symbol_filter = true;
+  static constexpr bool history_requires_symbol = false;
 };
 
 } // namespace traits_detail

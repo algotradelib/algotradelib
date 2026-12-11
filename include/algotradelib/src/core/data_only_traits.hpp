@@ -180,6 +180,7 @@ struct DataOnlyTraits {
   static constexpr bool has_history_cursor = false;
   static constexpr bool has_history_limit = false;
   static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
   static constexpr bool has_depth = false;
   static constexpr bool has_price_limits = false;
   static constexpr bool has_trade_prints = false;

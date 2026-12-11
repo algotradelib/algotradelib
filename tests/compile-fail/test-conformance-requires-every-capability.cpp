@@ -29,6 +29,7 @@ struct BrokerTraits<probe::OmitsHistoryCursor> : mock_port::Members {
   // has_history_cursor: not answered.
   static constexpr bool has_history_limit = false;
   static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
   static constexpr bool has_buying_power = false;
   static constexpr bool has_buying_power_quantity = false;
   static constexpr SellableSource sellable_source = SellableSource::NONE;

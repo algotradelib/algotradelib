@@ -567,6 +567,8 @@ struct NoCaps {
   static constexpr bool has_history_limit = false;
   /** @copydoc BrokerCaps::has_history_symbol_filter */
   static constexpr bool has_history_symbol_filter = false;
+  /** @copydoc BrokerCaps::history_requires_symbol */
+  static constexpr bool history_requires_symbol = false;
   /** @copydoc BrokerCaps::has_depth */
   static constexpr bool has_depth = false;
   /** @copydoc BrokerCaps::has_price_limits */
@@ -634,6 +636,8 @@ struct AllCaps {
   static constexpr bool has_history_limit = true;
   /** @copydoc BrokerCaps::has_history_symbol_filter */
   static constexpr bool has_history_symbol_filter = true;
+  /** @copydoc BrokerCaps::history_requires_symbol */
+  static constexpr bool history_requires_symbol = false;
   /** @copydoc BrokerCaps::has_depth */
   static constexpr bool has_depth = true;
   /** @copydoc BrokerCaps::has_price_limits */
