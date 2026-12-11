@@ -2,6 +2,7 @@
 #include <algotradelib/kis>
 #include <algotradelib/kiwoom>
 #include <algotradelib/mock>
+#include <algotradelib/strategy>
 #include <algotradelib/tossinvest>
 #include <algotradelib/upbit>
 
