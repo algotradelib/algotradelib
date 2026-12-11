@@ -69,6 +69,11 @@
  */
 
 /**
+ * @namespace algotradelib::upbit
+ * @brief The Upbit Open API client: KRW crypto markets, with no demo environment.
+ */
+
+/**
  * @namespace algotradelib::us
  * @brief The US equity price grid that the Alpaca adapter attaches to instruments, in `<algotradelib/us>`.
  */

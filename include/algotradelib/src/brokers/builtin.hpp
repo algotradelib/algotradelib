@@ -5,6 +5,7 @@
 #include "./kis/traits.hpp"
 #include "./kiwoom/traits.hpp"
 #include "./tossinvest/traits.hpp"
+#include "./upbit/traits.hpp"
 
 namespace algotradelib {
 
@@ -13,7 +14,8 @@ namespace algotradelib {
  *   broker added later joins it: a consumer that keeps each broker in its own translation unit then adds one.
  */
 using builtin_brokers = type_list<
-  kis::KisBlockingClient, kiwoom::KiwoomBlockingClient, tossinvest::TossBlockingClient, alpaca::AlpacaBlockingClient
+  kis::KisBlockingClient, kiwoom::KiwoomBlockingClient, tossinvest::TossBlockingClient, alpaca::AlpacaBlockingClient,
+  upbit::UpbitBlockingClient
 >;
 
 } // namespace algotradelib

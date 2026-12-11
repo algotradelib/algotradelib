@@ -206,7 +206,7 @@ Kiwoom declares none, since its key is its account, and such a line does not com
 
 A broker named at run time (a command-line word, a configuration field) becomes a type once; everything after is a template.
 `with_broker<List>(name, visit)` calls `visit(type_tag<Client>{})` for the client in `List` whose `BrokerTraits<Client>::name` is `name`, and returns its result in a `std::optional`, empty when no client has that name.
-`builtin_brokers`, from `<algotradelib/builtin_brokers>`, lists the library's blocking clients (`kis`, `kiwoom`, `tossinvest`, `alpaca`); a list of your own is a `type_list` of any clients with distinct names.
+`builtin_brokers`, from `<algotradelib/builtin_brokers>`, lists the library's blocking clients (`kis`, `kiwoom`, `tossinvest`, `alpaca`, `upbit`); a list of your own is a `type_list` of any clients with distinct names.
 
 ```cpp
 #include <algotradelib/builtin_brokers>

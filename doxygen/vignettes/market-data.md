@@ -94,13 +94,13 @@ A default-constructed rule is `UNKNOWN` too, so a rule that was never set cannot
 Per the intersection principle, each of these can be tested at compile time, and none
 is emulated for a broker that lacks it.
 
-| Capability | KIS | Toss | Kiwoom | Alpaca |
-| --- | --- | --- | --- | --- |
-| `supports_interval(ONE_WEEK/MONTH/YEAR)` | yes | no | yes | no |
-| `has_batch_prices` | no | yes, 200 symbols | no | no |
-| `has_batch_reference_data` | no | yes, 200 symbols | no | no |
-| `has_calendar_range` | yes, from a base date | no, three days | no calendar at all (`has_calendar` is `false`) | yes, 41 days |
-| `has_calendar_sessions` (the adapter fills each day's session hours) | no | no | no | yes |
+| Capability | KIS | Toss | Kiwoom | Alpaca | Upbit |
+| --- | --- | --- | --- | --- | --- |
+| `supports_interval(ONE_WEEK/MONTH/YEAR)` | yes | no | yes | no | no |
+| `has_batch_prices` | no | yes, 200 symbols | no | no | yes |
+| `has_batch_reference_data` | no | yes, 200 symbols | no | no | no |
+| `has_calendar_range` | yes, from a base date | no, three days | no calendar at all (`has_calendar` is `false`) | yes, 41 days | yes, three UTC days, built locally |
+| `has_calendar_sessions` (the adapter fills each day's session hours) | no | no | no | yes | yes, the whole UTC day |
 
 An interval a broker does not publish is **refused**, never produced by aggregating
 a shorter one. A batch verb a broker lacks does not compile rather than looping
@@ -109,7 +109,7 @@ several times the request cost.
 
 KIS's per-bar corporate-action columns and its after-hours depth totals are not normalized — only one broker publishes each — and the library does not expose them yet.
 Toss publishes each day's session hours, but its adapter does not fill them in `TradingDay` yet.
-An adapter that does (`TradingDay::regular_` and `extended_`) declares `has_calendar_sessions`, and a live loop over it takes the market phase from those hours; Alpaca's does.
+An adapter that does (`TradingDay::regular_` and `extended_`) declares `has_calendar_sessions`, and a live loop over it takes the market phase from those hours; Alpaca's and Upbit's do.
 
 Alpaca's bars come from the IEX feed, the one its free plan serves up to the present.
 IEX carries a small part of the consolidated volume (2,674,961 shares of SPY on 2026-11-19, against 76,779,335 consolidated), and its minute and hour bars include pre- and post-market trades: keep that in mind when a backtest reads them.

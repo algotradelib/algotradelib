@@ -7,7 +7,7 @@
 <!-- badges: end -->
 
 A C++ library for algorithmic trading through broker APIs
-— currently Korea Investment & Securities (KIS), Kiwoom Securities and Toss Securities in Korea, and Alpaca for US equities.
+— currently Korea Investment & Securities (KIS), Kiwoom Securities and Toss Securities in Korea, Alpaca for US equities, and Upbit for KRW crypto markets.
 
 Header-only, consumed through CMake.
 A strategy is a plain struct that performs no I/O and names no broker, so one source is replayed against history, dry-run with no credentials, and then run live without being rewritten.
@@ -102,15 +102,18 @@ Before `--live`, read [Running a strategy live](doxygen/vignettes/running-a-stra
 | Kiwoom | market data, reference data, buying power, orders (including stop-limit), order history; **no calendar**; holdings and strategy orders need settings first | default (`"demo": false` for live) |
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
 | Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
+| Upbit | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit resting, IOC or FOK; market sells), order history (7-day window); KRW markets only | **none** |
 | Mock (`<algotradelib/mock>`) | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
 - **KIS, Kiwoom and Alpaca are demo unless you say live** (`"demo": false` in the credential document, or `is_demo_ = false` in code; the examples read `KIS_DEMO=0` and `KIWOOM_DEMO=0`). Demo endpoints refuse live keys, so a forgotten setting fails instead of trading.
-- **Toss has no paper-trading environment.** A Toss program with credentials trades real money.
+- **Toss and Upbit have no paper-trading environment.** A program with their credentials trades real money.
 - **The mock broker sends nothing.** It fills orders against bars you give, by the backtest's rule, as a clock you drive passes them, and can fail calls on purpose for tests. It is not a broker's demo account.
 - **Kiwoom places nothing as shipped.** Its holdings inquiry and its strategy orders refuse until you state what the inquiry covers and which venue orders go to, and with no calendar the default limits open no position.
 - **Alpaca sends an order only while its clock says the regular session is on**, and refuses OTC and other assets not listed on a US national exchange before any order request.
   It declares no buying power, so a buy above the cash borrows on the account's margin; a live loop over it holds every placement unless `RiskLimits::run_budget_`, the run's starting cash kept in the order journal, is set.
   Live trading is the same code path as paper, but has been checked on paper only.
+- **Upbit's limit orders rest until cancelled**: Upbit has no day order, so a runner's `DAY` target limit is sent as its resting limit, and a market buy (Upbit sizes it in won) is refused, so a buy target needs a limit.
+  Every order carries `smp_type=cancel_taker`, and the client never cancels in bulk.
 - **SOR (`Venue::COMBINED`) is opt-in**, and KRX or NXT is the safer choice until SOR has been seen on an account.
 
 The [main page](doxygen/index.md#brokers-and-accounts) has the details of each.

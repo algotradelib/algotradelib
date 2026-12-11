@@ -1,6 +1,6 @@
 # Talking to a broker directly {#broker-clients}
 
-`KisClient`, `KiwoomClient`, `TossClient` and `alpaca::AlpacaBlockingClient` are the layer underneath the
+`KisClient`, `KiwoomClient`, `TossClient`, `alpaca::AlpacaBlockingClient` and `upbit::UpbitBlockingClient` are the layer underneath the
 [broker port](the-broker-port.md). Strategy
 code should not name them — that is what the port is for — but a program that needs one broker's
 particular verb, or that is not running a strategy at all, talks to them.
@@ -9,7 +9,7 @@ For KIS, Kiwoom and Toss every verb exists twice: an asynchronous form taking a 
 (`KisBlockingClient`, `KiwoomBlockingClient`, `TossBlockingClient`) that drives the same implementation on the caller's thread
 and keeps the HTTPS connection between sequential calls. Both apply the same normalizers, so they
 cannot disagree about what a broker response means.
-Alpaca has the blocking client only (see "The Alpaca client" below).
+Alpaca and Upbit have the blocking client only (see their sections below).
 
 The brokers expose the same broker-neutral results while retaining concrete client types; this page
 covers KIS and Toss in detail, and Kiwoom's own examples are `example-kiwoom-*`. The first
@@ -416,6 +416,36 @@ void run(ssl::context& tls) {
     session, {InstrumentId{Country::US, Venue::UNSPECIFIED, "SPY"}}
   );
   source.set_calendar_country(Country::US); // before the first poll: the default market is KR
+  // ... bind a runner and a PollingLoop as on the other brokers' pages
+}
+```
+
+## The Upbit client
+
+`<algotradelib/upbit>` holds `upbit::UpbitBlockingClient`, for Upbit's KRW crypto markets on `api.upbit.com`.
+Upbit has no demo environment: every order is real.
+
+- **Keys, a token per request.** `UpbitConfig` reads `{"access_key", "secret_key"}`; each request carries a fresh HS512 token whose `query_hash` covers its parameters. The token store `make_client` passes is ignored.
+- **Pacing.** With `HttpClientOptions::rate_limit_` empty, the one connection is paced at `RateLimitBudget{6, 6, 2}`, under every limit Upbit states. A 429 holds every request to the next second, or for its `Retry-After` if longer; a 418 for the longer of its `Retry-After` and a wait its message states, or 60 seconds when neither states one, at most a day.
+- **Refusals before sending.** `upbit::detail::validate_order`, which the session's `validate_place` returns and the client's own `place_order` calls first, sends a limit that is `DAY` (sent as Upbit's resting limit), good till cancelled, immediate or cancel, or fill or kill, on Upbit's KRW grid with a total from 5,000 to 1,000,000,000 won, and a `DAY` market sell; everything else is refused, a notional order first.
+- **Every order carries `smp_type=cancel_taker`**, and the client cancels one order by its UUID; it has no bulk cancellation.
+- **Outcomes.** A refusal Upbit documents for the call (such as 400 `insufficient_funds_bid`, 403 `market_offline`, or 404 `order_not_found` on a cancellation) is `INVALID_ARGUMENT`; any other failure of an order call, and a success reply that does not describe the order sent, leave its outcome unknown, to be read back. Orders are sent once.
+- **Replacements are refused** (`replace_unsupported`), as on Alpaca.
+
+```cpp
+#include <algotradelib/live>
+#include <algotradelib/upbit>
+
+using namespace algotradelib;
+
+void run(ssl::context& tls) {
+  upbit::UpbitConfig config;
+  config.from_json("upbit.json"); // real money: Upbit has no demo
+  auto client = std::make_shared<upbit::UpbitBlockingClient>(tls, std::move(config));
+  BlockingSession<upbit::UpbitBlockingClient> session(std::move(client), upbit::UpbitAccount{});
+  live::SessionSource<BlockingSession<upbit::UpbitBlockingClient>> source(
+    session, {InstrumentId{Country::KR, Venue::UNSPECIFIED, "KRW-ETH"}}
+  );
   // ... bind a runner and a PollingLoop as on the other brokers' pages
 }
 ```

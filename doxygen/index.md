@@ -5,11 +5,11 @@
 ## Overview
 
 A C++ library for algorithmic trading through broker APIs — currently Korea Investment &
-Securities (KIS), Kiwoom Securities and Toss Securities in Korea, and Alpaca for US equities.
+Securities (KIS), Kiwoom Securities and Toss Securities in Korea, Alpaca for US equities, and Upbit for KRW crypto markets.
 
 Header-only, consumed through CMake. A strategy is a plain struct that performs no I/O and names no
 broker, so one source is replayed against history, dry-run with no credentials, and then run live
-without being rewritten — against KIS, Toss, Kiwoom or Alpaca, where a runner needs a few statements from you
+without being rewritten — against KIS, Toss, Kiwoom, Alpaca or Upbit, where a runner needs a few statements from you
 first (see "Brokers and accounts"). Selecting a broker is choosing a type parameter.
 
 > **This library sends real orders to real accounts.** It has placed orders on KIS and Kiwoom demo
@@ -273,6 +273,7 @@ the environment, and the KIS and Kiwoom ones also from a credentials directory, 
 | Kiwoom | market data, reference data, buying power, orders (including stop-limit) and order history through the session; **no calendar**; **holdings refuse** until you state what its `kt00018` inquiry covers (below); **a strategy runner needs a stated route** (below) | default (`"demo": false` for live) |
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
 | Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
+| Upbit | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit resting, IOC or FOK; market sells), order history (7-day window); KRW markets only | **none** |
 | Mock | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
 **KIS, Kiwoom and Alpaca are demo unless you say live.** Live — the one choice that moves real money — has
@@ -302,6 +303,17 @@ So a live loop over it holds every placement unless `RiskLimits::run_budget_`, t
 The sellable figure is each position's `qty_available`, stated as KIS states its own (`WHOLE_HOLDING`, `DEDUCT`, not verified), and a symbol listed twice fails the holdings read; a short US equity position anywhere in the account stops the read, crypto and option rows are skipped, and the fraction of a fractional position bought elsewhere cannot be sold through the library.
 Alpaca refuses a sell limit at or below the limit of a buy resting on the same symbol (its wash-trade protection, HTTP 403; a market sell, or a sell placed after the buy is cancelled, was accepted on the paper account), and a runner does not offer a refused exit again, so a strategy that states its target once loses that exit.
 An opening order refused by the clock inside `OPEN` (an unscheduled closure) is kept the same way as a flatten and offered again after each newer holdings read, costing the reads before each try.
+
+**Upbit: KRW crypto markets, no paper trading.**
+`<algotradelib/upbit>` holds `upbit::UpbitBlockingClient` (a blocking client only), with keys from `{"access_key", "secret_key"}` in a credential document; every request is signed with a fresh HS512 token.
+Upbit has no demo environment: a program with Upbit keys trades real money.
+A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "KRW-ETH"}`, quantities are decimal (lot 0.00000001), and prices follow Upbit's KRW grid with a total from 5,000 to 1,000,000,000 won.
+It sends limits good till cancelled, immediate or cancel, or fill or kill, and `DAY` market sells; Upbit has no day order, so a `DAY` limit is sent as its resting limit, which stays until filled or cancelled; a market buy (Upbit sizes it in won) is refused before any request.
+Every order carries `smp_type=cancel_taker`; the client cancels one order at a time and never in bulk.
+A refusal Upbit documents for the call is `INVALID_ARGUMENT`; any other failure of an order call, a 418 or 429 included, leaves its outcome unknown, to be read back.
+A 429 holds every request to the next second (or its `Retry-After`, if longer) and a 418 for the longer of its `Retry-After` and a wait its message states (60 seconds when neither states one), so a held request sends nothing.
+Its calendar is local: every UTC day is one open session, so a live loop stays open across midnight.
+Closed orders are read over at most 7 UTC dates, and a full page is marked as cut.
 
 **The mock broker reaches no broker.**
 `<algotradelib/mock>` (included by no other umbrella) is a broker client like the others, `mock::MockClient` behind a `BlockingSession`, over a `mock::Market`: bars you give, a clock you drive (`mock::MarketClock`, which a polling loop waits on), and one account's cash, holdings and orders.
@@ -362,7 +374,7 @@ The [user guide](vignettes/guide.md) is eleven pages in the order they are worth
 | 7 | [Running a strategy live](vignettes/running-a-strategy-live.md) | the three stops, the gates, the supervisor grace period |
 | 8 | [Recovering after a crash](vignettes/recovering-after-a-crash.md) | the journal, the five verdicts, reading them under pressure |
 | 9 | [The broker port](vignettes/the-broker-port.md) | `BrokerTraits`, `BrokerCaps`, order identity — read this to add a broker |
-| 10 | [Talking to a broker directly](vignettes/broker-clients.md) | the KIS, Kiwoom, Toss and Alpaca clients, and the order-safety rules |
+| 10 | [Talking to a broker directly](vignettes/broker-clients.md) | the KIS, Kiwoom, Toss, Alpaca and Upbit clients, and the order-safety rules |
 | 11 | [Transport and request pacing](vignettes/transport-and-pacing.md) | the pacer, the traffic classes, how each broker reports a refusal |
 
 The same pages, with the API reference, build into HTML with Doxygen, in a build directory configured
