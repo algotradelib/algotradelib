@@ -25,7 +25,7 @@ namespace algotradelib {
  *
  * A USDT market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT. Every placement is checked by
  * `binance::detail::validate_order` (this traits' `validate_place` and the client's own `place_order` alike). A target's
- * `DAY` limit is sent good till cancelled: Binance has no day order. Order history is asked per symbol and UTC date.
+ * `DAY` limit is sent good till cancelled: Binance has no day order. Order history is asked per symbol and UTC date, and returns the orders created on it.
  * Replacements are refused: cancel and place instead, as a runner does.
  */
 template <>
@@ -73,7 +73,7 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   static constexpr bool has_partial_cancel = false;
   /** @brief `false`: asked one UTC date at a time. */
   static constexpr bool history_requires_range = false;
-  /** @brief `true`: a full page carries the next order id. */
+  /** @brief `true`: a page carries the next update window or order id. */
   static constexpr bool has_history_cursor = true;
   /** @brief `true`: up to `history_limit` rows a page. */
   static constexpr bool has_history_limit = true;

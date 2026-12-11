@@ -401,8 +401,53 @@ inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
 }
 
 /**
+ * @brief Days from 1970-01-01 to a date.
+ * @param date The date.
+ * @return The count.
+ */
+inline std::int64_t days_from_civil(const Date& date) {
+  const std::int64_t y = static_cast<std::int64_t>(date.year_) - (date.month_ <= 2 ? 1 : 0);
+  const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const std::int64_t yoe = y - era * 400;
+  const std::int64_t m = date.month_;
+  const std::int64_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + date.day_ - 1;
+  const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/** @brief A position in an order-history walk: an update window (a UTC day) and, past its first page, an order id. */
+struct HistoryCursor {
+  /** @brief The window's UTC day, in days since 1970-01-01. */
+  std::int64_t window_{0};
+  /** @brief The order id the window's next page starts from; none for the window's first, dated page. */
+  std::optional<std::int64_t> order_id_;
+};
+
+/**
+ * @brief Reads a history cursor: `<window day>` or `<window day>:<order id>`.
+ * @param text The cursor.
+ * @return The position, or none when it is neither.
+ */
+inline std::optional<HistoryCursor> parse_history_cursor(std::string_view text) {
+  const auto colon = text.find(':');
+  const auto window = non_negative_integer(text.substr(0, colon));
+  if (!window) {
+    return std::nullopt;
+  }
+  HistoryCursor cursor;
+  cursor.window_ = *window;
+  if (colon != std::string_view::npos) {
+    cursor.order_id_ = non_negative_integer(text.substr(colon + 1));
+    if (!cursor.order_id_) {
+      return std::nullopt;
+    }
+  }
+  return cursor;
+}
+
+/**
  * @brief Checks a history query: a USDT market, one valid UTC date (`from_`, `to_`, or both the same), a limit of 1
- *   to 1000, and a cursor that is a positive order id.
+ *   to 1000, and a cursor naming an update window on or after the date.
  * @param query The query.
  * @return The refusal, or none.
  */
@@ -426,25 +471,13 @@ inline std::optional<BrokerError> history_refusal(const OrderHistoryQuery& query
   if (query.limit_ && (*query.limit_ < 1 || *query.limit_ > history_limit)) {
     return refusal("invalid_limit", "Binance's order history takes 1 to 1000 rows");
   }
-  if (query.cursor_ && !positive_integer(*query.cursor_)) {
-    return refusal("invalid_cursor", "a history cursor is an order id");
+  if (query.cursor_) {
+    const auto cursor = parse_history_cursor(*query.cursor_);
+    if (!cursor || cursor->window_ < days_from_civil(query.from_ ? *query.from_ : *query.to_)) {
+      return refusal("invalid_cursor", "a history cursor names an update window on or after the date asked");
+    }
   }
   return std::nullopt;
-}
-
-/**
- * @brief Days from 1970-01-01 to a date.
- * @param date The date.
- * @return The count.
- */
-inline std::int64_t days_from_civil(const Date& date) {
-  const std::int64_t y = static_cast<std::int64_t>(date.year_) - (date.month_ <= 2 ? 1 : 0);
-  const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-  const std::int64_t yoe = y - era * 400;
-  const std::int64_t m = date.month_;
-  const std::int64_t doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + date.day_ - 1;
-  const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  return era * 146097 + doe - 719468;
 }
 
 /**
@@ -1240,14 +1273,18 @@ public:
   }
 
   /**
-   * @brief Returns one USDT market's orders last updated on one UTC date (`/api/v3/allOrders`), by order id, each that
-   *   ended with a fill carrying its commission from `/api/v3/myTrades`.
+   * @brief Returns one USDT market's orders created on one UTC date (`/api/v3/allOrders`), each that ended with a fill
+   *   carrying its commission from `/api/v3/myTrades`.
    *
-   * The first page asks the day's 24 hours, which Binance matches against each order's last update; a full page
-   * carries the next order id as its cursor. A page asked from a cursor names the order id alone, skips orders last
-   * updated outside the day, and stops at the first order created after it. A commission is the trades' sum: zero
-   * in USDT when every trade charged nothing, otherwise as Binance states it when one asset carries it, and unset when
-   * several do. Trades that do not add up to the order's executed quantity fail the read.
+   * Binance dates its order history by each order's last update, so an order created on the date may be listed on
+   * any later one. The read walks Binance's update windows, one UTC day each, from the date to today on the client's
+   * clock (the date itself when it is later), and keeps the orders created on the date; each keeps its creation time.
+   * A window's first page asks the day's 24 hours; a full page continues by order id, skipping orders last updated
+   * outside the window and ending the window at the first order created after the date. The cursor names the window
+   * and the next order id (`<window day>:<orderId>`), or the next window alone. A read of an old date takes a page per
+   * window at least. A commission is the trades' sum: zero in USDT when every trade charged nothing, otherwise as
+   * Binance states it when one asset carries it, and unset when several do. Trades that do not add up to the order's
+   * executed quantity fail the read.
    *
    * @param account The account (empty).
    * @param query The query; see `detail::history_refusal`.
@@ -1258,19 +1295,31 @@ public:
     if (auto refused = detail::history_refusal(query)) {
       return Result<OrderPage>(std::move(*refused));
     }
+    const auto& symbol = *query.symbol_;
+    const auto date = detail::days_from_civil(query.from_ ? *query.from_ : *query.to_);
+    const auto today = std::chrono::floor<std::chrono::hours>(clock_()).time_since_epoch().count() / 24;
+    const auto last_window = std::max(date, static_cast<std::int64_t>(today));
+    detail::HistoryCursor cursor{date, std::nullopt};
+    if (query.cursor_) {
+      cursor = *detail::parse_history_cursor(*query.cursor_);
+      if (cursor.window_ > last_window) {
+        return Result<OrderPage>(
+          detail::refusal("invalid_cursor", "a history cursor names an update window after today")
+        );
+      }
+    }
     return attempt<OrderPage>([&] {
-      const auto& symbol = *query.symbol_;
-      const auto day = query.from_ ? *query.from_ : *query.to_;
-      const std::int64_t start = detail::days_from_civil(day) * 86400000;
+      const std::int64_t start = date * 86400000;
       const std::int64_t end = start + 86400000 - 1;
+      const std::int64_t window_start = cursor.window_ * 86400000;
+      const std::int64_t window_end = window_start + 86400000 - 1;
       const int limit = query.limit_.value_or(detail::history_limit);
-      const auto cursor = query.cursor_ ? detail::positive_integer(*query.cursor_) : std::nullopt;
       detail::Fields fields{{"symbol", symbol}};
-      if (cursor) {
-        fields.emplace_back("orderId", std::to_string(*cursor));
+      if (cursor.order_id_) {
+        fields.emplace_back("orderId", std::to_string(*cursor.order_id_));
       } else {
-        fields.emplace_back("startTime", std::to_string(start));
-        fields.emplace_back("endTime", std::to_string(end));
+        fields.emplace_back("startTime", std::to_string(window_start));
+        fields.emplace_back("endTime", std::to_string(window_end));
       }
       fields.emplace_back("limit", std::to_string(limit));
       const auto reply = get("/api/v3/allOrders", fields, network::RateLimitGroup::ACCOUNT, true);
@@ -1278,8 +1327,8 @@ public:
         throw std::runtime_error("the orders are not a list");
       }
       OrderPage page;
-      std::int64_t last = cursor ? *cursor - 1 : -1;
-      bool past_day = false;
+      std::int64_t last = cursor.order_id_ ? *cursor.order_id_ - 1 : -1;
+      bool window_done = false;
       for (const auto& value : reply.as_array()) {
         if (!value.is_object()) {
           throw std::runtime_error("an order is not an object");
@@ -1295,15 +1344,19 @@ public:
           throw std::runtime_error("the orders are out of order");
         }
         last = id;
-        if (cursor) {
-          // An order created after the day was updated after it too; one last updated outside the day is not the day's.
+        if (cursor.order_id_) {
+          // Order ids follow creation, so no later order was created on the date; one last updated outside the window
+          // is another window's.
           if (created > end) {
-            past_day = true;
+            window_done = true;
             continue;
           }
-          if (updated < start || updated > end) {
+          if (updated < window_start || updated > window_end) {
             continue;
           }
+        }
+        if (created < start || created > end) {
+          continue;
         }
         auto order = detail::order_of(row);
         const bool ended = order.status_ == OrderStatus::FILLED || order.status_ == OrderStatus::CANCELED ||
@@ -1313,8 +1366,10 @@ public:
         }
         page.orders_.push_back(std::move(order));
       }
-      if (!past_day && static_cast<int>(reply.as_array().size()) >= limit) {
-        page.next_cursor_ = std::to_string(last + 1);
+      if (!window_done && static_cast<int>(reply.as_array().size()) >= limit) {
+        page.next_cursor_ = std::to_string(cursor.window_) + ":" + std::to_string(last + 1);
+      } else if (cursor.window_ < last_window) {
+        page.next_cursor_ = std::to_string(cursor.window_ + 1);
       }
       page.received_at_ = clock_();
       return page;
