@@ -1488,7 +1488,7 @@ private:
       order_call
     );
     if (error_category_is_rate_limit(error.category_)) {
-      held_until_ = clock_() + error.retry_after_.value_or(std::chrono::seconds(1));
+      held_until_ = steady_() + error.retry_after_.value_or(std::chrono::seconds(1));
     }
     return error;
   }
@@ -1519,7 +1519,7 @@ private:
     bool signed_ = true
   ) {
     if (held_until_) {
-      const auto now = clock_();
+      const auto now = steady_();
       if (now < *held_until_) {
         BrokerError error;
         error.category_ = ErrorCategory::RATE_LIMIT;
@@ -1565,7 +1565,11 @@ private:
   std::function<std::chrono::system_clock::time_point()> clock_{[] {
     return std::chrono::system_clock::now();
   }};
-  std::optional<std::chrono::system_clock::time_point> held_until_;
+  // The hold is measured on a monotonic clock, so a wall-clock step neither ends nor stretches it.
+  std::function<std::chrono::steady_clock::time_point()> steady_{[] {
+    return std::chrono::steady_clock::now();
+  }};
+  std::optional<std::chrono::steady_clock::time_point> held_until_;
 };
 
 } // namespace algotradelib::binance
