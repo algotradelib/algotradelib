@@ -1696,7 +1696,13 @@ private:
         // is the last session's end -- after a weekend that ended the range before the day the order
         // was sent, and the order could never be found.
         const auto until = std::max({runner_instance.context().now(), runner_instance.observed_at(), since});
-        if (!read_evidence(since, until, evidence)) {
+        std::vector<std::string> symbols;
+        if constexpr (Caps::history_requires_symbol) {
+          for (const auto& instrument : runner_instance.instruments_awaiting_evidence()) {
+            add_symbol(symbols, instrument);
+          }
+        }
+        if (!read_evidence(since, until, evidence, symbols)) {
           return poll_outcome_of(*last_error_);
         }
         if (unconfirmed_since) {
@@ -1963,8 +1969,14 @@ private:
     if (open.empty()) {
       return true;
     }
+    std::vector<std::string> symbols;
+    if constexpr (Caps::history_requires_symbol) {
+      for (const auto& instruction : open) {
+        add_symbol(symbols, instruction.entry_.instrument_);
+      }
+    }
     if constexpr (Caps::history_requires_range) {
-      return read_history_in(runner::history_range_for(open, window_), into);
+      return read_history_in(runner::history_range_for(open, window_), into, true, symbols);
     } else {
       // **One stated date at a time** for a broker whose history takes a single date -- Kiwoom's
       // `kt00007` requires it and refuses a range, so an undated sweep failed every time and a journalled
@@ -1981,7 +1993,14 @@ private:
           latest = sent_by;
         }
       }
-      return read_history_days(earliest, latest, into);
+      return read_history_days(earliest, latest, into, symbols);
+    }
+  }
+
+  // Adds `instrument`'s symbol to `symbols` unless it is there; see `BrokerCaps::history_requires_symbol`.
+  static void add_symbol(std::vector<std::string>& symbols, const InstrumentId& instrument) {
+    if (std::find(symbols.begin(), symbols.end(), instrument.symbol_) == symbols.end()) {
+      symbols.push_back(instrument.symbol_);
     }
   }
 
@@ -1989,7 +2008,7 @@ private:
   // day after `to`: a broker's order date is its own market's, and that span contains it.
   bool read_history_days(
     std::chrono::system_clock::time_point from, std::chrono::system_clock::time_point to,
-    std::vector<OrderSnapshot>& into
+    std::vector<OrderSnapshot>& into, const std::vector<std::string>& symbols = {}
   ) {
     std::vector<Date> days;
     const auto add = [&days](const Date& day) {
@@ -2011,7 +2030,7 @@ private:
     // `runner::merge_dated_history`.
     for (const auto& day : days) {
       std::vector<OrderSnapshot> page;
-      if (!read_history_in({day, day}, page, true)) {
+      if (!read_history_in({day, day}, page, true, symbols)) {
         return false;
       }
       for (const auto& row : page) {
@@ -2042,26 +2061,48 @@ private:
   // date it may ignore rather than omitting one it may need.
   bool read_evidence(
     std::chrono::system_clock::time_point since, std::chrono::system_clock::time_point now,
-    std::vector<OrderSnapshot>& into
+    std::vector<OrderSnapshot>& into, const std::vector<std::string>& symbols
   ) {
     if constexpr (Caps::history_requires_range) {
       return read_history_in(
-        {runner::date_of(since - std::chrono::hours(24)), runner::date_of(now + std::chrono::hours(24))}, into
+        {runner::date_of(since - std::chrono::hours(24)), runner::date_of(now + std::chrono::hours(24))}, into, true,
+        symbols
       );
     } else {
       // **Through the day after `now` in UTC**, the same upper bound as the ranged query. `date_of` is a
       // UTC date and a broker's order date is its own market's: at 08:45 KST it is still the previous
       // day in UTC, and stopping at `date_of(now)` never asked for the Korean day the stop was on.
-      return read_history_days(since, now, into);
+      return read_history_days(since, now, into, symbols);
     }
   }
 
   // Fills `into` with the order history over `range` where the broker takes one, or wherever `dated`
-  // asks for the dates to be stated regardless; see `read_history`.
+  // asks for the dates to be stated regardless; see `read_history`. Where the broker requires a symbol
+  // (`history_requires_symbol`), asks once per one of `symbols`, and nothing without one.
   bool read_history_in(
-    const std::pair<Date, Date>& range, std::vector<OrderSnapshot>& into, bool dated = Caps::history_requires_range
+    const std::pair<Date, Date>& range, std::vector<OrderSnapshot>& into, bool dated = Caps::history_requires_range,
+    const std::vector<std::string>& symbols = {}
+  ) {
+    if constexpr (Caps::history_requires_symbol) {
+      for (const auto& symbol : symbols) {
+        if (!read_history_pages(range, into, dated, symbol)) {
+          return false;
+        }
+      }
+      return true;
+    } else {
+      (void)symbols;
+      return read_history_pages(range, into, dated, std::nullopt);
+    }
+  }
+
+  // One inquiry of `read_history_in`, page after page, for `symbol` where it names one.
+  bool read_history_pages(
+    const std::pair<Date, Date>& range, std::vector<OrderSnapshot>& into, bool dated,
+    const std::optional<std::string>& symbol
   ) {
     OrderHistoryQuery query;
+    query.symbol_ = symbol;
     if constexpr (Caps::has_history_limit) {
       // Gated, because KIS does not ignore a limit it cannot honour -- it refuses the whole inquiry
       // with `limit_unsupported`. An ungated assignment here made every KIS placement sweep take the

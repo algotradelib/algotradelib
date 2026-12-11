@@ -1480,6 +1480,32 @@ public:
   }
 
   /**
+   * @brief Returns the instruments `deferred_awaiting_evidence` and `unconfirmed_awaiting_evidence` need
+   *   the order history of; call it after the latter.
+   * @return Each instrument once.
+   */
+  std::vector<InstrumentId> instruments_awaiting_evidence() const {
+    std::vector<InstrumentId> instruments;
+    const auto add = [&instruments](const InstrumentId& instrument) {
+      if (std::find(instruments.begin(), instruments.end(), instrument) == instruments.end()) {
+        instruments.push_back(instrument);
+      }
+    };
+    for (const auto& deferred : deferred_targets_) {
+      if (!stop_listed(deferred.target_.instrument_)) {
+        add(deferred.target_.instrument_);
+      }
+    }
+    const auto now = freshness_instant();
+    for (const auto& entry : unconfirmed_) {
+      if (awaits_evidence(entry, now)) {
+        add(entry.instrument_);
+      }
+    }
+    return instruments;
+  }
+
+  /**
    * @brief Settles reserved orders against the broker's order history; sends nothing.
    *
    * A terminal row for an order caps the quantity holdings must still show at its filled quantity;

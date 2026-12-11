@@ -14,8 +14,10 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -6787,6 +6789,47 @@ TEST_CASE("an operator-only instruction sets no bound on the history a sweep rea
     CHECK(dated > 0);
     CHECK(dated < 10);
   }
+}
+
+namespace {
+/** A broker whose history inquiry needs a symbol and takes no range, as Binance's does. */
+struct HistoryBySymbol : strategy::NoCaps {
+  static constexpr bool has_working_orders = true;
+  static constexpr bool history_requires_symbol = true;
+};
+} // namespace
+
+TEST_CASE("a sweep asks the history once per symbol, one UTC day at a time", "[history]") {
+  FakeSession<HistoryBySymbol> session;
+  runner::MemoryJournal journal;
+  journal.append(journaled_placement("run-1"));
+  auto second = journaled_placement("run-2");
+  second.instrument_ = hynix();
+  journal.append(second);
+  auto live_runner = live::bind_observer(session, CountEvents{});
+  live_runner.context().set_now(swept_at());
+  live_runner.ledger().mark(samsung(), "an order request failed in transit");
+  live_runner.ledger().mark(hynix(), "an order request failed in transit");
+  live::SessionSource<FakeSession<HistoryBySymbol>, runner::MemoryJournal> source(session, {samsung(), hynix()});
+  source.set_journal(journal);
+  source.read_order_list(live_runner);
+
+  std::set<std::tuple<std::string, int, unsigned, unsigned>> asked;
+  std::map<std::string, std::size_t> per_symbol;
+  for (const auto& query : session.history_queries()) {
+    REQUIRE(query.symbol_);
+    REQUIRE(query.from_);
+    REQUIRE(query.to_);
+    CHECK(
+      std::tie(query.from_->year_, query.from_->month_, query.from_->day_) ==
+      std::tie(query.to_->year_, query.to_->month_, query.to_->day_)
+    );
+    CHECK(asked.emplace(*query.symbol_, query.from_->year_, query.from_->month_, query.from_->day_).second);
+    ++per_symbol[*query.symbol_];
+  }
+  REQUIRE(per_symbol.size() == 2);
+  CHECK(per_symbol[samsung().symbol_] > 0);
+  CHECK(per_symbol[samsung().symbol_] == per_symbol[hynix().symbol_]);
 }
 
 TEST_CASE("the startup read follows a declared cursor", "[history]") {
