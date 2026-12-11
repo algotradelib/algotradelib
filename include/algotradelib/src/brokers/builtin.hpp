@@ -2,6 +2,7 @@
 
 #include "../core/broker_list.hpp"
 #include "./alpaca/traits.hpp"
+#include "./binance/traits.hpp"
 #include "./kis/traits.hpp"
 #include "./kiwoom/traits.hpp"
 #include "./tossinvest/traits.hpp"
@@ -15,7 +16,7 @@ namespace algotradelib {
  */
 using builtin_brokers = type_list<
   kis::KisBlockingClient, kiwoom::KiwoomBlockingClient, tossinvest::TossBlockingClient, alpaca::AlpacaBlockingClient,
-  upbit::UpbitBlockingClient
+  upbit::UpbitBlockingClient, binance::Client<>
 >;
 
 } // namespace algotradelib

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alpaca"
+#include "binance"
 #include "kis"
 #include "kiwoom"
 #include "tossinvest"
