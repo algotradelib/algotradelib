@@ -1480,20 +1480,15 @@ private:
     return Result<T>(std::move(error));
   }
 
-  // The error a failed reply carries; a 418 or 429 holds the configured rate limiter for its `Retry-After`, or a second.
+  // The error a failed reply carries; a 418 or 429 holds every later request until its `Retry-After`, or a second, has
+  // passed.
   BrokerError failure(const network::HttpResponse& response, bool order_call = false) {
     auto error = detail::reply_error(
       static_cast<int>(response.result_int()), response.body(), broker_detail::integer_header(response, "Retry-After"),
       order_call
     );
     if (error_category_is_rate_limit(error.category_)) {
-      if (auto* limiter = http_->rate_limits()) {
-        limiter->hold(
-          error.retry_after_ ?
-            std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
-            std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1))
-        );
-      }
+      held_until_ = clock_() + error.retry_after_.value_or(std::chrono::seconds(1));
     }
     return error;
   }
@@ -1517,11 +1512,25 @@ private:
     return request;
   }
 
-  // Sends one request and runs the private loop until it completes; a signing failure sends nothing.
+  // Sends one request and runs the private loop until it completes; during a 418 or 429 hold, or when signing fails,
+  // nothing is signed or sent.
   Result<network::HttpResponse> send(
     http::verb method, const std::string& path, const detail::Fields& fields, network::RateLimitGroup group,
     bool signed_ = true
   ) {
+    if (held_until_) {
+      const auto now = clock_();
+      if (now < *held_until_) {
+        BrokerError error;
+        error.category_ = ErrorCategory::RATE_LIMIT;
+        error.reached_broker_ = false;
+        error.broker_code_ = "retry_after";
+        error.retry_after_ = std::chrono::ceil<std::chrono::seconds>(*held_until_ - now);
+        error.message_ = "Binance asked for a pause after a 418 or 429; nothing was sent";
+        return Result<network::HttpResponse>(std::move(error));
+      }
+      held_until_.reset();
+    }
     network::HttpRequest request;
     try {
       request = make_request(method, path, fields, group, signed_);
@@ -1556,6 +1565,7 @@ private:
   std::function<std::chrono::system_clock::time_point()> clock_{[] {
     return std::chrono::system_clock::now();
   }};
+  std::optional<std::chrono::system_clock::time_point> held_until_;
 };
 
 } // namespace algotradelib::binance
