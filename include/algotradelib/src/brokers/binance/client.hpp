@@ -1245,7 +1245,7 @@ public:
    *
    * The first page asks the day's 24 hours, which Binance matches against each order's last update; a full page
    * carries the next order id as its cursor. A page asked from a cursor names the order id alone, skips orders last
-   * updated before the day, and stops at the first order created after it. A commission is the trades' sum: zero
+   * updated outside the day, and stops at the first order created after it. A commission is the trades' sum: zero
    * in USDT when every trade charged nothing, otherwise as Binance states it when one asset carries it, and unset when
    * several do. Trades that do not add up to the order's executed quantity fail the read.
    *
@@ -1296,12 +1296,12 @@ public:
         }
         last = id;
         if (cursor) {
-          // An order created after the day was updated after it too; one last updated before the day is not the day's.
+          // An order created after the day was updated after it too; one last updated outside the day is not the day's.
           if (created > end) {
             past_day = true;
             continue;
           }
-          if (updated < start) {
+          if (updated < start || updated > end) {
             continue;
           }
         }
