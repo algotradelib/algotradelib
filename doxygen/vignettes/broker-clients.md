@@ -98,6 +98,7 @@ A KIS demo host refuses reference data (`CTPF1002R`) and the holiday calendar (`
 `EGW02006`, "모의투자 TR 이 아닙니다". Both are market data, the same from any account. So
 `live::SessionSource` takes a second session for its four market reads (bars, quotes, price limits,
 the calendar), and `live_program::trade` and `observe` take one for those and for reference data.
+`BrokerSetup<Traits>::demo_needs_real_market_data` states this at compile time.
 `example-live-program kis` on demo builds one when `DIR/kis/real.json` exists, with an empty
 `KisAccount`: the KIS client refuses every account request and order through it before any I/O
 (`invalid_account`). `--market-data toss` reads them from Toss instead (`DIR/tossinvest/real.json`,
@@ -142,6 +143,7 @@ The KIS and Kiwoom clients drop a refused token the same way (KIS `EGW00121` and
 ### Sharing a token between programs
 
 KIS issues one token per key per minute (`EGW00133`), a new Toss token revokes the one before it, and a Kiwoom token works only from the address that requested it.
+KIS's code is `BrokerSetup<Traits>::token_minute_code`, empty for a broker that states none.
 So programs on one key, on one machine, should share one token.
 Give their blocking clients one token store, `network::TokenStore`, as the constructor's last argument:
 
@@ -261,6 +263,8 @@ Read these before using the order clients.
   a SOR order with `sor_yn`, which the adapter reads; whether a Kiwoom demo
   account accepts SOR has not been observed. Toss offers
   no venue choice at all, and an order naming one is refused.
+- **KIS and Kiwoom prices are KRX's and NXT's combined by default.**
+  `krx::use_krx_tape(config)` reads KRX's alone; orders go where they went.
 - **A demo account trades on KRX.** Both KIS order sheets say so, and a route it
   cannot reach is refused before any request rather than after the POST.
 - **A code the library does not recognize is reported rather than discarded.**

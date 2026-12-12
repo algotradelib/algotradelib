@@ -233,6 +233,18 @@ TEST_CASE("the KRX grid an instrument gets depends on its security type") {
   REQUIRE(krx::price_rule_for(SecurityType::UNKNOWN).kind_ == PriceRule::Kind::UNKNOWN);
 }
 
+TEST_CASE("a config reads KRX alone where it has a tape to choose") {
+  enum class Tape { CONSOLIDATED, KRX };
+  struct Choosing {
+    Tape market_tape_ = Tape::CONSOLIDATED;
+  } choosing;
+  struct Fixed {
+  } fixed;
+  krx::use_krx_tape(choosing);
+  krx::use_krx_tape(fixed);
+  CHECK(choosing.market_tape_ == Tape::KRX);
+}
+
 TEST_CASE("a market segment normalizes what it knows and preserves what it does not") {
   REQUIRE(market_segment("KOSPI").known_ == MarketSegment::Known::KOSPI);
   REQUIRE(market_segment("NASDAQ").known_ == MarketSegment::Known::NASDAQ);

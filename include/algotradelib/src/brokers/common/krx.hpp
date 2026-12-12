@@ -5,9 +5,33 @@
 #include <chrono>
 #include <cstdint>
 #include <ratio>
+#include <type_traits>
+#include <utility>
 
 namespace algotradelib {
 namespace krx {
+
+namespace krx_detail {
+
+template <typename Config, typename = void>
+struct HasTape : std::false_type {};
+template <typename Config>
+struct HasTape<Config, std::void_t<decltype(std::declval<Config&>().market_tape_)>> : std::true_type {};
+
+} // namespace krx_detail
+
+/**
+ * @brief Sets a broker's config to read prices from KRX alone, where it has the choice (`market_tape_`).
+ * @param config The config; one without the choice is left as it is.
+ */
+template <typename Config>
+void use_krx_tape(Config& config) {
+  if constexpr (krx_detail::HasTape<Config>::value) {
+    config.market_tape_ = decltype(config.market_tape_)::KRX;
+  } else {
+    static_cast<void>(config);
+  }
+}
 
 /**
  * @brief Returns the KRX stock tick table (January 2023 revision).

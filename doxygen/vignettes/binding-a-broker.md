@@ -238,6 +238,7 @@ so every order it plans asks for `UNSPECIFIED`, which takes the broker's own def
 at Toss — and a refusal at Kiwoom, which documents no default. Pass the route as the executor's second
 argument, `Executor(session, Venue::KRX)`, or as the last argument of `live::bind` and
 `live::bind_journaled` (after `live::default_series_capacity`). An order that names a venue keeps it.
+`BrokerSetup<Traits>::requires_order_venue` says at compile time whether the broker needs one named.
 The runner writes the route into the order before sending it, so the journal line, the working row it
 reserves and its report all name the venue the broker was asked for. At KIS, `Venue::COMBINED` is how
 a runner opts into SOR, which a demo account refuses. At KIS and Kiwoom alike, prefer KRX or NXT

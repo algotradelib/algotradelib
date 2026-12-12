@@ -680,6 +680,8 @@ The loop derives the phase each iteration from two things:
   uncovered date is `MarketPhase::UNKNOWN`, and `UNKNOWN` is not in the default
   `permitted_phases_` — so every order opening a position would be refused. KIS's client caches and
   answers a covered date without a request, so four polls a day cost one request a day.
+  For a broker without a calendar (Kiwoom), `live::TradedToday` over its market-data session states today open once one of the first three instruments has a daily bar dated today with volume.
+  Poll it every minute (`PollSchedule::calendar_`) and permit only `OPEN`.
 
 `on_phase` fires on a change, once, with this iteration's prices and portfolio already installed. A
 strategy written on it — a flatten at the close, as in `example-strategy-dryrun` — behaves the same live as in a
