@@ -3,7 +3,7 @@
 /**
  * @file
  * @brief Running a strategy against a real broker: `SessionExecutor`, `SessionSource`, the `bind`
- *   factories, and a whole run (`LiveRun`, `trade`).
+ *   factories, a whole run (`LiveRun`, `trade`), and `TradedToday` for a broker without a calendar.
  *
  * Separate from `<algotradelib/runner>` because it binds a broker session, which a real broker
  * provides through an adapter, HTTP and TLS; a program that includes only `<algotradelib/runner>`
@@ -14,5 +14,6 @@
 #include "src/live/session_executor.hpp"
 #include "src/live/session_source.hpp"
 #include "src/live/trade.hpp"
+#include "src/live/traded_today.hpp"
 
 #include <algotradelib/runner>

@@ -256,3 +256,28 @@ TEST_CASE("a live run takes no step out of order and sends nothing without recov
   CHECK(run.market_.now() == first_close());
   CHECK(steps.take_result().end_ == live::RunEnd::NOT_FINISHED);
 }
+
+TEST_CASE("a day without a calendar is open only from its own trade and is proven once") {
+  Run run;
+  live::TradedToday<Session> traded(run.session_, Country::KR, strategy::SessionWindow::krx(), {samsung()}, [&run] {
+    return run.market_.now();
+  });
+  const auto days = [&traded] {
+    return traded.calendar(Country::KR).value().days_.size();
+  };
+  CHECK(days() == 1);
+  run.fail(mock::Call::BARS, 1);
+  CHECK(days() == 1);
+  // 08:30 the next morning, then 10:00 with yesterday's bar the newest, then that day's close.
+  run.market_.advance_to(first_close() + std::chrono::hours(17));
+  CHECK(days() == 0);
+  // The scripted failure is still unused: neither the proven day nor the hours before the open read a bar.
+  BarQuery query;
+  query.instrument_ = samsung();
+  query.count_ = 1;
+  CHECK_FALSE(run.session_.bars(query));
+  run.market_.advance_to(first_close() + std::chrono::minutes(18 * 60 + 30));
+  CHECK(days() == 0);
+  run.market_.advance_to(first_close() + std::chrono::hours(24));
+  CHECK(days() == 1);
+}
