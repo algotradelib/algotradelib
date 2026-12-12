@@ -22,7 +22,7 @@ graph TD
     ST["<b>&lt;strategy&gt;</b><br/>events, intents, portfolio,<br/>risk limits, reconciliation"]
     RU["<b>&lt;runner&gt;</b><br/>Runner, context, dispatch,<br/>PollingLoop, journal, stops"]
     BT["<b>&lt;backtest&gt;</b><br/>ReplayClock, fill and cost<br/>models, ledger, report"]
-    LV["<b>&lt;live&gt;</b><br/>SessionExecutor,<br/>SessionSource, bind"]
+    LV["<b>&lt;live&gt;</b><br/>SessionExecutor,<br/>SessionSource, bind, trade"]
     AN["<b>&lt;analytics&gt;</b><br/>frames, conversions, metrics"]
     MA["<b>&lt;math&gt;</b><br/>Scalar, matrices"]
     BR["<b>&lt;broker&gt;</b><br/>BrokerTraits, BrokerCaps,<br/>BrokerSession"]
