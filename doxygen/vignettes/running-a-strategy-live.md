@@ -49,9 +49,7 @@ runner::SignalStop::install(stop);
 const auto report = loop.run(stop);
 ```
 
-`live::trade` takes these steps in order, and the ones around them: it reads each instrument's reference data before the loop, and after it reads the broker until every order is accounted for, then returns how the run ended (`live::RunEnd`).
-It prints nothing and opens no journal.
-`live::LiveRun` is the same steps one at a time, for a program with code of its own between them.
+`live::trade` takes these steps for you, with the reference data before them and the final reads after, and returns how the run ended; `live::LiveRun` is the same steps one at a time.
 
 `tick_` is not a poll. It is how often the loop wakes to check whether anything is due and whether a
 stop has been requested, so it is also the floor on how quickly an operator gets a response. A loop
