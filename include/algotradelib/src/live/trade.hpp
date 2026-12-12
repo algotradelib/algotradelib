@@ -29,41 +29,40 @@ namespace live {
 
 /**
  * @file
- * @brief One live run from its journal to its last read: the steps (`LiveRun`), and `trade`, which takes them in
- *   order.
+ * @brief One live run: its steps (`LiveRun`), and `trade`, which takes them in order.
  */
 
-/** @brief The settings of a live run (`LiveRun`, `trade`). */
+/** @brief The settings of a live run. */
 struct RunSettings {
-  /** @brief The instruments traded; each needs its reference data before the loop runs. */
+  /** @brief The instruments traded. */
   std::vector<InstrumentId> universe_;
   /** @brief The limits the guard enforces. */
   strategy::RiskLimits limits_;
   /** @brief How often each kind is polled. */
   runner::PollSchedule schedule_;
-  /** @brief The bars' interval; an intraday one turns the runner's intraday policy on (`Runner::set_intraday_live`). */
+  /** @brief The bars' interval; an intraday one sets `Runner::set_intraday_live`. */
   BarInterval interval_{BarInterval::ONE_DAY};
-  /** @brief How many bars each bar read asks for: the first read is the history. */
+  /** @brief How many bars each read asks for; the first read is the history. */
   int bar_count_{1};
-  /** @brief How old holdings and the order listing may be when a decision is made. */
+  /** @brief How old holdings and the order list may be at a decision. */
   std::chrono::nanoseconds maximum_portfolio_age_{std::chrono::seconds(30)};
-  /** @brief How old a price band may be and still be applied; none: no band is applied. */
+  /** @brief How old a price band may be; none: no band is applied. */
   std::optional<std::chrono::nanoseconds> maximum_price_limits_age_;
-  /** @brief How long a closing stop may wait before its pass (`PollingLoop::set_closing_wait`). */
+  /** @brief `PollingLoop::set_closing_wait`. */
   std::chrono::nanoseconds closing_wait_{std::chrono::seconds(60)};
-  /** @brief How long an order may stay owed unaccounted for (`PollingLoop::set_owed_order_limit`). */
+  /** @brief `PollingLoop::set_owed_order_limit`. */
   std::chrono::nanoseconds owed_order_limit_{std::chrono::minutes(10)};
-  /** @brief The market's session window (`PollingLoop::set_session_window`). */
+  /** @brief `PollingLoop::set_session_window`. */
   strategy::SessionWindow window_{strategy::SessionWindow::krx()};
   /** @brief The calendar's country. */
   Country country_{Country::KR};
-  /** @brief The account's currency: the one buying power is read in and every instrument must trade in. */
+  /** @brief The account's currency, which every instrument must trade in. */
   Currency currency_{Currency::krw()};
-  /** @brief With `RiskLimits::run_budget_`, how the run is opened from the journal; none: a new run. */
+  /** @brief How a budgeted run is opened from the journal; none: a new run. */
   std::optional<runner::RunOpening> opening_;
-  /** @brief The venue an order is sent to (`SessionExecutor::default_route`). */
+  /** @brief The venue an order is sent to. */
   Venue default_route_{Venue::UNSPECIFIED};
-  /** @brief How many times `LiveRun::confirm` reads the broker before it gives up. */
+  /** @brief How many times `LiveRun::confirm` reads the broker at most. */
   int final_rounds_{10};
   /** @brief The wait before each of those reads. */
   std::chrono::nanoseconds final_step_{std::chrono::minutes(1)};
@@ -71,54 +70,49 @@ struct RunSettings {
 
 /** @brief How a live run ended. */
 enum class RunEnd {
-  /** @brief The loop ended, every closing instruction was taken, nothing is owed and nothing rests. */
+  /** @brief The run has not reached an ending: a step is missing, or one threw. */
+  NOT_FINISHED,
+  /** @brief Nothing is owed and nothing rests. */
   CLEAN,
   /** @brief The strategy defines `on_fill`, which a live runner never calls; nothing was started. */
   ON_FILL_UNSUPPORTED,
-  /**
-   * @brief The budget's run was not opened for a reason an operator settles (`RunRefusal::NO_RUN`, `CURRENCY` or
-   *   `TRANSFER`); nothing was started.
-   */
+  /** @brief The budgeted run was not opened (`RunResult::run_refusal_`); nothing was started. */
   RUN_REFUSED,
   /** @brief Recovery halted the runner; nothing was started. */
   RECOVERY_HALTED,
-  /** @brief An instrument's reference data could not be read, or is in another currency; nothing was started. */
+  /** @brief Reference data was unread or in another currency; nothing was started. */
   REFERENCE_UNREADABLE,
-  /**
-   * @brief Local machinery failed during the run (usually a journal write) and the runner halted itself: what it was
-   *   sending then is unknown.
-   */
+  /** @brief A local failure, such as a journal write, halted the runner; what it was sending is unknown. */
   LOCAL_FAILURE,
   /** @brief The loop gave up after repeated poll failures. */
   LOOP_ABANDONED,
-  /** @brief A stop that closes did not get every closing instruction out (`closing_complete_beside`). */
+  /** @brief A closing stop did not get every instruction out. */
   CLOSING_INCOMPLETE,
-  /** @brief The loop stopped placing by itself: an order stayed owed too long (`LoopReport::owed_stop_`). */
+  /** @brief The loop stopped because an order stayed owed too long. */
   OWED_ORDER,
   /** @brief The final reads could not show that nothing is owed and nothing rests. */
   OWED_AT_END,
 };
 
-/** @brief How a live run ended, and what it left to report. */
+/** @brief How a live run ended, and its report. */
 struct RunResult {
   /** @brief The ending. */
-  RunEnd end_{RunEnd::CLEAN};
+  RunEnd end_{RunEnd::NOT_FINISHED};
   /** @brief The loop's report, when the loop ran. */
   std::optional<runner::LoopReport> report_;
-  /** @brief What went wrong, for the operator; empty when `report_` says it all. */
+  /** @brief What went wrong, for the operator; may be empty. */
   std::string detail_;
-  /** @brief How many times `LiveRun::confirm` waited and read the broker. */
+  /** @brief How many rounds `LiveRun::confirm` took. */
   int final_rounds_{0};
   /** @brief With `RunEnd::RUN_REFUSED`, why. */
   runner::RunRefusal run_refusal_{runner::RunRefusal::NONE};
 };
 
 /**
- * @brief Tests whether a closing pass got everything out but the cancellations of another owner's orders.
+ * @brief `LoopReport::closing_complete()` without the rejected cancellations of another owner's orders.
  * @param report The loop's report.
- * @param others How many of the orders whose cancellation was rejected are another owner's; taken off
- *   `LoopReport::closing_rejected_`, and ignored when there are more of them than rejections.
- * @return `LoopReport::closing_complete()` without those rejections.
+ * @param others How many there are; ignored when more than `LoopReport::closing_rejected_`.
+ * @return Whether the closing pass is complete.
  */
 inline bool closing_complete_beside(const runner::LoopReport& report, std::size_t others) {
   if (others == 0 || others > report.closing_rejected_) {
@@ -130,42 +124,10 @@ inline bool closing_complete_beside(const runner::LoopReport& report, std::size_
 }
 
 /**
- * @brief The steps of one live run, for a program that does something of its own between them; `trade` takes them in
- *   order for one that does not.
+ * @brief The steps of one live run, for a program with its own code between them; `trade` shows their order.
  *
- * ```cpp
- * live::LiveRun run(session, market_data, journal, MyStrategy{}, settings, clock);
- * if (!run.recover()) {
- *   return run.take_result();
- * }
- * // run.set_reference(instrument, data) for every instrument of the universe
- * auto source = run.source();
- * auto loop = run.loop(source);
- * run.run(loop, stop);
- * if (!run.ending()) {
- *   return run.take_result();
- * }
- * run.close();
- * run.confirm(source, nothing_rests);
- * run.final_ending(nothing_rests);
- * return run.take_result();
- * ```
- *
- * A step returning `false` has ended the run: take the result. A step taken out of its order, or after the run ended,
- * throws `std::logic_error` when it is entered; `run` does so before anything is sent. The source and the loop are the
- * caller's, declared after this object and in that order, and it configures them further before `run` as it needs.
- *
- * Everything given to the constructor but the strategy is borrowed and must outlive this object. It is neither copied
- * nor moved: the source and the loop point into it.
- *
- * Exceptions from the session, the clock, the source and the strategy propagate, after which no step can be taken. After
- * one from `run` or later, what the run left at the broker is unknown.
- *
- * @tparam Strategy The strategy type.
- * @tparam Session The trading session type.
- * @tparam MarketData The market-data session type.
- * @tparam Journal The journal type.
- * @tparam Clock The clock type: `now()`, `monotonic_now()` and `wait_for(duration)`.
+ * A step returning `false` ended the run. One out of order throws `std::logic_error`, but `source` and `loop` may be
+ * early. All but the strategy and the settings are borrowed. A throw from `run` on leaves the broker's state unknown.
  */
 template <typename Strategy, typename Session, typename MarketData, typename Journal, typename Clock>
 class LiveRun {
@@ -176,34 +138,32 @@ public:
   using Runner = JournaledRunner<Strategy, Session, Journal, SharedClock>;
 
   /**
-   * @brief Binds the strategy through the journal, applies the run's opening and turns the intraday policy on for
-   *   intraday bars; sends nothing.
+   * @brief Binds the strategy through the journal; sends nothing.
    * @param session The session orders go through.
-   * @param market_data The session market data is read from; `session` itself, or one that cannot trade.
+   * @param market_data The session market data is read from; may be `session`.
    * @param journal The run's journal, open.
    * @param strategy The strategy.
    * @param settings The settings.
    * @param clock The clock.
-   * @throws std::invalid_argument As the runner's constructor and `Runner::set_run_opening`.
    */
   LiveRun(
-    Session& session, MarketData& market_data, Journal& journal, Strategy strategy, const RunSettings& settings,
-    Clock& clock
+    Session& session, MarketData& market_data, Journal& journal, Strategy strategy, RunSettings settings, Clock& clock
   )
   : session_(&session),
     market_data_(&market_data),
     journal_(&journal),
-    settings_(&settings),
+    settings_(std::move(settings)),
     clock_(clock),
     runner_(bind_journaled(
-      session, journal, std::move(strategy), settings.limits_, default_series_capacity, settings.default_route_, clock_
+      session, journal, std::move(strategy), settings_.limits_, default_series_capacity, settings_.default_route_,
+      clock_
     )) {
-    // A strategy with `on_fill` is refused by `recover`, so its runner stays as bound.
+    // `recover` refuses a strategy with `on_fill`.
     if constexpr (!Runner::on_fill_never_fires) {
-      if (settings.limits_.run_budget_ && settings.opening_) {
-        runner_.set_run_opening(*settings.opening_);
+      if (settings_.limits_.run_budget_ && settings_.opening_) {
+        runner_.set_run_opening(*settings_.opening_);
       }
-      if (bar_interval_length(settings.interval_)) {
+      if (bar_interval_length(settings_.interval_)) {
         runner_.set_intraday_live(true);
       }
     }
@@ -212,17 +172,14 @@ public:
   LiveRun(const LiveRun&) = delete;
   LiveRun& operator=(const LiveRun&) = delete;
 
-  /**
-   * @brief Returns the bound runner, for its figures and its strategy.
-   * @return The runner.
-   */
+  /** @brief The bound runner, for its figures and its strategy. @return The runner. */
   Runner& bound_runner() noexcept {
     return runner_;
   }
 
   /**
-   * @brief Refuses a strategy with `on_fill`, then recovers the journal into the runner (`runner::recover_runner`).
-   * @return `false` if the run cannot start: `RunEnd::ON_FILL_UNSUPPORTED`, `RUN_REFUSED` or `RECOVERY_HALTED`.
+   * @brief Recovers the journal into the runner.
+   * @return `false` with `ON_FILL_UNSUPPORTED`, `RUN_REFUSED` or `RECOVERY_HALTED`.
    */
   bool recover() {
     enter(Stage::BOUND, "recover is the first step, taken once");
@@ -230,8 +187,7 @@ public:
       return end(RunEnd::ON_FILL_UNSUPPORTED, "the strategy defines on_fill, which a live runner never calls");
     }
     runner::recover_runner(runner_, *journal_);
-    // A refusal an operator settles is told apart from a halt, which the same recovery also leaves.
-    if (settings_->limits_.run_budget_) {
+    if (settings_.limits_.run_budget_) {
       using Kind = runner::RunRefusal;
       const auto& run = runner_.run_recovery();
       if (
@@ -250,18 +206,18 @@ public:
   }
 
   /**
-   * @brief Gives the runner an instrument's reference data, without which no order can be priced.
-   * @param instrument The instrument, as `RunSettings::universe_` names it.
-   * @param data What the broker answered for it.
-   * @return `false` with `RunEnd::REFERENCE_UNREADABLE` if it trades in another currency than the account's.
+   * @brief Gives the runner an instrument's reference data; `run` needs every instrument's.
+   * @param instrument The instrument.
+   * @param data The broker's answer for it.
+   * @return `false` with `REFERENCE_UNREADABLE` if it trades in another currency than the account's.
    */
   bool set_reference(const InstrumentId& instrument, Instrument data) {
     enter(Stage::RECOVERED, "set_reference follows recover and comes before run");
-    if (!(data.currency_ == settings_->currency_)) {
+    if (!(data.currency_ == settings_.currency_)) {
       return end(
         RunEnd::REFERENCE_UNREADABLE,
         "reference data for " + instrument.symbol_ + ": in " + data.currency_.str() + ", not the account's " +
-          settings_->currency_.str()
+          settings_.currency_.str()
       );
     }
     runner_.context().set_instrument(std::move(data));
@@ -270,59 +226,52 @@ public:
     return true;
   }
 
-  /**
-   * @brief Builds the source: both sessions, the universe, the journal, the bar query, the calendar's country and the
-   *   buying-power currency.
-   * @return The source.
-   */
+  /** @brief Builds the source. @return The source, which must not outlive this run. */
   SessionSource<Session, Journal, MarketData> source() {
-    SessionSource<Session, Journal, MarketData> built(*session_, *market_data_, settings_->universe_);
+    SessionSource<Session, Journal, MarketData> built(*session_, *market_data_, settings_.universe_);
     configure(built);
     return built;
   }
 
   /**
    * @brief Builds the source with the broker's order stream.
-   * @tparam Stream The stream type.
-   * @param stream The stream; borrowed, and must outlive the source. Its owner stops it.
-   * @return The source.
+   * @param stream The stream; borrowed, and stopped by its owner.
+   * @return The source, which must not outlive this run.
    */
   template <typename Stream>
   SessionSource<Session, Journal, MarketData, Stream> source(Stream& stream) {
-    SessionSource<Session, Journal, MarketData, Stream> built(*session_, *market_data_, stream, settings_->universe_);
+    SessionSource<Session, Journal, MarketData, Stream> built(*session_, *market_data_, stream, settings_.universe_);
     configure(built);
     return built;
   }
 
   /**
-   * @brief Builds the loop over a source, with every age, wait and limit of the settings and the session window.
-   * @tparam Source The source type.
-   * @param source The source; borrowed, and must outlive the loop.
-   * @return The loop.
+   * @brief Builds the loop.
+   * @param source The source; borrowed.
+   * @return The loop, which must not outlive this run.
    */
   template <typename Source>
   runner::PollingLoop<Runner, Source, SharedClock> loop(Source& source) {
-    runner::PollingLoop<Runner, Source, SharedClock> built(runner_, source, settings_->schedule_, clock_);
-    built.set_maximum_portfolio_age(settings_->maximum_portfolio_age_);
-    built.set_maximum_price_limits_age(settings_->maximum_price_limits_age_);
-    built.set_closing_wait(settings_->closing_wait_);
-    built.set_owed_order_limit(settings_->owed_order_limit_);
-    built.set_session_window(settings_->window_);
+    runner::PollingLoop<Runner, Source, SharedClock> built(runner_, source, settings_.schedule_, clock_);
+    built.set_maximum_portfolio_age(settings_.maximum_portfolio_age_);
+    built.set_maximum_price_limits_age(settings_.maximum_price_limits_age_);
+    built.set_closing_wait(settings_.closing_wait_);
+    built.set_owed_order_limit(settings_.owed_order_limit_);
+    built.set_session_window(settings_.window_);
     return built;
   }
 
   /**
    * @brief Runs the loop until a stop or until it gives up. **This places orders.**
-   * @tparam Loop The loop type.
-   * @param loop The loop, from `loop`.
+   * @param loop The loop.
    * @param stop The stop source the loop reads.
    * @return The loop's report, valid until `take_result`.
-   * @throws std::logic_error before anything is sent, without `recover` or the reference data of every instrument.
+   * @throws std::logic_error Before anything is sent, if a step before it is missing.
    */
   template <typename Loop>
   const runner::LoopReport& run(Loop& loop, runner::StopSource& stop) {
     enter(Stage::RECOVERED, "run follows recover, once");
-    for (const auto& instrument : settings_->universe_) {
+    for (const auto& instrument : settings_.universe_) {
       if (std::find(referenced_.begin(), referenced_.end(), instrument) == referenced_.end()) {
         throw std::logic_error("a live run's loop needs set_reference for " + instrument.symbol_ + " first");
       }
@@ -333,16 +282,14 @@ public:
   }
 
   /**
-   * @brief Reads how the loop ended: a local failure, then an abandoned loop, an incomplete closing pass and an order
-   *   owed too long.
-   * @param others How many of the orders whose closing cancellation was rejected are another owner's, not this run's
-   *   (`closing_complete_beside`).
-   * @return `false` with `RunEnd::LOCAL_FAILURE`, `LOOP_ABANDONED`, `CLOSING_INCOMPLETE` or `OWED_ORDER`.
+   * @brief Reads how the loop ended.
+   * @param others Counts the rejected cancellations of another owner's orders; called only after a closing stop.
+   * @return `false` with `LOCAL_FAILURE`, `LOOP_ABANDONED`, `CLOSING_INCOMPLETE` or `OWED_ORDER`.
    */
-  bool ending(std::size_t others = 0) {
+  template <typename Others>
+  bool ending(Others&& others) {
     enter(Stage::RAN, "ending follows run");
-    const auto& report = *result_.report_;
-    // A failed journal write is the most urgent: what the runner was sending is unknown.
+    const auto& report = result_.report_.value();
     if (const auto failure = runner_.local_failure()) {
       return end(RunEnd::LOCAL_FAILURE, *failure);
     }
@@ -350,7 +297,7 @@ public:
       return end(RunEnd::LOOP_ABANDONED);
     }
     const bool closing = report.stopped_by_ && runner::stop_intent_closes(*report.stopped_by_);
-    if (closing && !closing_complete_beside(report, others)) {
+    if (closing && !closing_complete_beside(report, others())) {
       return end(RunEnd::CLOSING_INCOMPLETE);
     }
     if (report.owed_stop_) {
@@ -360,10 +307,14 @@ public:
     return true;
   }
 
-  /**
-   * @brief Calls the session's `close()`, if it has one: it must refuse every later placement and keep answering reads,
-   *   which `confirm` makes.
-   */
+  /** @brief `ending` with no order of another owner. @return As there. */
+  bool ending() {
+    return ending([] {
+      return std::size_t{0};
+    });
+  }
+
+  /** @brief Calls the session's `close()`, if it has one: it refuses later placements and still answers reads. */
   void close() {
     enter(Stage::ENDED, "close follows ending");
     if constexpr (has_close<Session>::value) {
@@ -373,19 +324,9 @@ public:
   }
 
   /**
-   * @brief Reads the broker until the runner owes nothing and nothing rests, since a closing pass sends its
-   *   cancellations and confirms nothing.
-   *
-   * It checks first, then at most `RunSettings::final_rounds_` times waits, reads holdings and the order list, and
-   * checks again. It ends early on a local failure.
-   *
-   * After a `QUIESCE`, which leaves orders resting, the rounds wait for each of them to end.
-   *
-   * @tparam Source The source type.
-   * @tparam Rests A callable returning `bool`.
-   * @param source The source the loop ran on.
-   * @param nothing_rests Whether no order of the run rests at the broker, by a read of its own made at the call: `false`
-   *   when that read fails. Called once a check, only while the runner owes nothing.
+   * @brief Reads holdings and the order list until nothing is owed or rests: after a `QUIESCE`, until every order ends.
+   * @param source The loop's source.
+   * @param nothing_rests Whether no order of the run rests, from a fresh read; `false` when that read fails.
    * @return How many rounds it took.
    */
   template <typename Source, typename Rests>
@@ -400,9 +341,9 @@ public:
       return *rests_clear_;
     };
     settled_ = settled_now();
-    while (!settled_ && result_.final_rounds_ < settings_->final_rounds_ && !runner_.local_failure()) {
+    while (!settled_ && result_.final_rounds_ < settings_.final_rounds_ && !runner_.local_failure()) {
       ++result_.final_rounds_;
-      clock_.wait_for(settings_->final_step_);
+      clock_.wait_for(settings_.final_step_);
       (void)source.poll(runner::PollKind::HOLDINGS, runner_);
       (void)source.poll(runner::PollKind::WORKING_ORDERS, runner_);
       settled_ = settled_now();
@@ -412,10 +353,9 @@ public:
   }
 
   /**
-   * @brief Reads how the run ended after `confirm`: a local failure, then what is still owed or resting.
-   * @tparam Rests A callable returning `bool`.
-   * @param nothing_rests As for `confirm`; called once, only when its last check did not.
-   * @return `true` with `RunEnd::CLEAN`; `false` with `RunEnd::LOCAL_FAILURE` or `OWED_AT_END`.
+   * @brief Reads how the run ended.
+   * @param nothing_rests As for `confirm`.
+   * @return `true` with `CLEAN`; `false` with `LOCAL_FAILURE` or `OWED_AT_END`.
    */
   template <typename Rests>
   bool final_ending(Rests&& nothing_rests) {
@@ -432,19 +372,17 @@ public:
           std::to_string(result_.final_rounds_) + " finalization round(s)"
       );
     }
+    result_.end_ = RunEnd::CLEAN;
     return true;
   }
 
-  /**
-   * @brief Moves out how the run ended: after a step returned `false`, or after `final_ending`.
-   * @return The result.
-   */
+  /** @brief Takes the result, and leaves a `NOT_FINISHED` one. @return The result. */
   RunResult take_result() {
-    return std::move(result_);
+    return std::exchange(result_, RunResult{});
   }
 
 private:
-  // The last step completed; `OVER` while a step runs, and for good once one ended the run or threw.
+  // The last step completed; `OVER` while a step runs, and after one that ended the run or threw.
   enum class Stage { BOUND, RECOVERED, RAN, ENDED, CLOSED, CONFIRMED, OVER };
 
   template <typename S, typename = void>
@@ -465,19 +403,18 @@ private:
     return false;
   }
 
-  // The journal resolves recovered instruments; the currency lets the guard read buying power.
   template <typename Source>
   void configure(Source& source) {
     source.set_journal(*journal_);
-    source.set_bar_query(settings_->interval_, settings_->bar_count_);
-    source.set_calendar_country(settings_->country_);
-    source.set_buying_power_currencies({settings_->currency_});
+    source.set_bar_query(settings_.interval_, settings_.bar_count_);
+    source.set_calendar_country(settings_.country_);
+    source.set_buying_power_currencies({settings_.currency_});
   }
 
   Session* session_;
   MarketData* market_data_;
   Journal* journal_;
-  const RunSettings* settings_;
+  RunSettings settings_;
   SharedClock clock_;
   Runner runner_;
   RunResult result_;
@@ -488,28 +425,17 @@ private:
 };
 
 /**
- * @brief Trades a strategy through a session from its journal until a stop, then reads the broker until every order it
- *   sent is accounted for. **This places orders.**
+ * @brief Trades a strategy from its journal until a stop, then confirms every order it sent. **This places orders.**
  *
- * It recovers the journal, reads each instrument's reference data once, runs the loop without an iteration limit, closes
- * the session if it has `close()`, and makes the final reads; see `LiveRun` for each step and for what propagates.
- * After a `QUIESCE`, which leaves orders resting, the final reads wait for every order to end.
- * It installs no data poll, so a strategy's `on_data` is never called (`PollingLoop::set_data_poll`).
- *
- * @tparam Strategy The strategy type.
- * @tparam Session The trading session type.
- * @tparam MarketData The market-data session type.
- * @tparam Journal The journal type.
- * @tparam Clock The clock type.
- * @tparam Rests A callable returning `bool`.
+ * After a `QUIESCE` it returns only once every order ended or the rounds ran out. `on_data` is never called.
  * @param session The session orders go through.
- * @param market_data The session market data is read from; `session` itself, or one that cannot trade.
+ * @param market_data The session market data is read from; may be `session`.
  * @param journal The run's journal, open.
  * @param strategy The strategy.
  * @param settings The settings.
  * @param stop The stop source the loop reads.
- * @param clock The clock, shared by the journal and the loop.
- * @param nothing_rests Whether no order of the run rests at the broker (`LiveRun::confirm`).
+ * @param clock The clock.
+ * @param nothing_rests As for `LiveRun::confirm`.
  * @return How it ended.
  */
 template <typename Strategy, typename Session, typename MarketData, typename Journal, typename Clock, typename Rests>

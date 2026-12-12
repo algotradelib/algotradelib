@@ -254,4 +254,5 @@ TEST_CASE("a live run takes no step out of order and sends nothing without recov
   CHECK(run.journal_.records().empty());
   CHECK(run.market_.order_history({}).orders_.empty());
   CHECK(run.market_.now() == first_close());
+  CHECK(steps.take_result().end_ == live::RunEnd::NOT_FINISHED);
 }
