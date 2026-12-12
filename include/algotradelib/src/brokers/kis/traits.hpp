@@ -393,6 +393,11 @@ struct Capabilities {
   static constexpr bool has_history_symbol_filter = false;
   /** @brief `false`: an order-history query needs no symbol. */
   static constexpr bool history_requires_symbol = false;
+
+  /** @brief `true`: a demo host refuses reference data and the holiday calendar (`EGW02006`). */
+  static constexpr bool demo_needs_real_market_data = true;
+  /** @brief KIS's refusal of a second access token within a minute. */
+  static constexpr std::string_view token_minute_code = "EGW00133";
 };
 
 } // namespace traits_detail

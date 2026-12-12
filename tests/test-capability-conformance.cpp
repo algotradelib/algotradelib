@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -51,6 +52,21 @@ static_assert(
   std::is_same_v<depth_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, tossinvest::TossDepthStream>
 );
 static_assert(std::is_same_v<order_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, NoStream>);
+
+// The optional set-up members: a misspelled one would read as its default.
+template <typename Client>
+constexpr bool setup_is(bool real_market_data, bool order_venue, std::string_view token_code) {
+  using Setup = BrokerSetup<BrokerTraits<Client>>;
+  return Setup::demo_needs_real_market_data == real_market_data && Setup::requires_order_venue == order_venue &&
+    Setup::token_minute_code == token_code;
+}
+static_assert(setup_is<kis::KisClient>(true, false, "EGW00133"));
+static_assert(setup_is<kis::KisBlockingClient>(true, false, "EGW00133"));
+static_assert(setup_is<kiwoom::KiwoomClient>(false, true, ""));
+static_assert(setup_is<kiwoom::KiwoomBlockingClient>(false, true, ""));
+static_assert(setup_is<tossinvest::TossClient>(false, false, ""));
+static_assert(setup_is<tossinvest::TossBlockingClient>(false, false, ""));
+static_assert(setup_is<vendor::MockBlockingClient>(false, false, ""));
 
 // An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
 // check derives from the traits, so it conforms like any other.

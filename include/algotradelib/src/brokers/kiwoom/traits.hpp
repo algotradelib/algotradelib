@@ -560,6 +560,9 @@ struct Capabilities {
   static constexpr bool has_history_symbol_filter = true;
   /** @brief `false`: an order-history query needs no symbol. */
   static constexpr bool history_requires_symbol = false;
+
+  /** @brief `true`: an order that names no venue is refused before sending. */
+  static constexpr bool requires_order_venue = true;
 };
 
 } // namespace traits_detail
