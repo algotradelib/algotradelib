@@ -812,6 +812,10 @@ public:
         position.instrument_ = detail::instrument_of(asset + std::string(detail::quote_asset));
         position.quantity_ = *held;
         position.sellable_quantity_ = free;
+        // Binance reports no cost or value: zero, in the market's currency rather than the default won.
+        position.purchase_value_ = Money{Decimal64(), detail::usdt()};
+        position.market_value_ = Money{Decimal64(), detail::usdt()};
+        position.unrealized_profit_loss_ = Money{Decimal64(), detail::usdt()};
         snapshot.positions_.push_back(std::move(position));
       }
       // `free` already excludes what resting sells lock, so deducting them again over-refuses: the safe side.
