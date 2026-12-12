@@ -446,7 +446,8 @@ private:
  * The runner compares the target with the current position **and the orders still working**,
  * and places only what is needed to reach it. Prefer it to `OrderIntent`: emitting "buy 100" again
  * after 40 filled and 60 are working would buy 100 more, while a target of 100 buys nothing more.
- * Submit it with `ctx.submit(target)`.
+ * Submit it with `ctx.submit(target)`, once per instrument in a handler call: each target is planned on its own, so the
+ * orders of two can add up.
  */
 struct TargetPosition {
   /** @brief The instrument. */
