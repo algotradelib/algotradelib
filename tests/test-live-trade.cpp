@@ -359,6 +359,8 @@ TEST_CASE("a read before the start waits as each refusal asks, within its bounds
   other.broker_code_ = "EGW00123";
   CHECK(read({Result<int>(refusal(ErrorCategory::PROTOCOL, "")), Result<int>(7)}).refused_ == StartRead::NONE);
   CHECK(read({Result<int>(other), Result<int>(7)}).refused_ == StartRead::NONE);
+  budget.token_minute_code_ = {}; // none named: an authentication error without a code is no token refusal
+  CHECK(read({Result<int>(refusal(ErrorCategory::AUTHENTICATION, "")), Result<int>(7)}).refused_ == StartRead::NONE);
   CHECK(reads == 1);
   CHECK(clock.now() == t0 + std::chrono::seconds(65));
   // A stop after a wait ends the reads.

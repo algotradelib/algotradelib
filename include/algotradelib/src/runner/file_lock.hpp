@@ -205,6 +205,7 @@ private:
       ::close(fd_);
     }
     fd_ = -1;
+    identity_ = LockIdentity{};
   }
 
   std::string path_;

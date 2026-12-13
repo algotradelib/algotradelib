@@ -268,5 +268,26 @@ private:
   std::shared_ptr<State> state_;
 };
 
+/**
+ * @brief A `SlicedClock` slice: calls `Signalled` after every slice, and ends the first wait in which it says so.
+ * @tparam Signalled A callable returning whether a stop signal arrived; it may do more, such as a heartbeat.
+ */
+template <typename Signalled>
+struct WakeOnce {
+  /** @brief Called after every slice. */
+  Signalled signalled_;
+  /** @brief Whether a wait has returned early; later waits run their length. */
+  bool woke_{false};
+
+  /** @brief One slice ended. @return Whether the wait returns now. */
+  bool operator()() {
+    if (!signalled_() || woke_) {
+      return false;
+    }
+    woke_ = true;
+    return true;
+  }
+};
+
 } // namespace runner
 } // namespace algotradelib

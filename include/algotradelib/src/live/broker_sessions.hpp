@@ -1,6 +1,5 @@
 #pragma once
 
-#include "./trade.hpp"
 #include "./traded_today.hpp"
 
 #include "../core/instrument.hpp"
@@ -11,7 +10,6 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
-#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -31,28 +29,6 @@ inline strategy::SessionWindow session_window(const BrokerMarket& market) {
   window.utc_offset_ = market.utc_offset_;
   window.source_ = "the broker's regular session (library default)";
   return window;
-}
-
-/**
- * @brief A broker run's settings from its traits' market: the universe, calendar country, currency, window and route.
- * @tparam Client The broker's blocking client; its `BrokerSetup::market` must be stated.
- * @param symbols The symbols traded.
- * @return The settings; the rest are `RunSettings`'s defaults.
- */
-template <typename Client>
-RunSettings broker_settings(const std::vector<std::string>& symbols) {
-  using Setup = BrokerSetup<BrokerTraits<Client>>;
-  static_assert(Setup::market.has_value(), "broker_settings needs the traits' `market`");
-  constexpr auto market = *Setup::market;
-  RunSettings settings;
-  for (const auto& symbol : symbols) {
-    settings.universe_.push_back(InstrumentId{market.country_, market.venue_, symbol});
-  }
-  settings.country_ = market.country_;
-  settings.currency_ = Currency(std::string(market.currency_));
-  settings.window_ = session_window(market);
-  settings.default_route_ = Setup::requires_order_venue ? market.order_venue_ : Venue::UNSPECIFIED;
-  return settings;
 }
 
 /**

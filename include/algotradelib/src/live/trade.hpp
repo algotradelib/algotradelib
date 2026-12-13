@@ -427,7 +427,7 @@ private:
 };
 
 /**
- * @brief What `trade` calls between its steps, all doing nothing; a caller's hooks derive from it and must add `ready`.
+ * @brief What `trade` calls between its steps, all doing nothing; a caller's hooks derive from it.
  *
  * `bound` and `built` return objects kept until `trade` returns, which can detach what they attached.
  */
@@ -448,10 +448,12 @@ struct RunHooks {
    * @brief Reads an instrument's reference data.
    * @param market_data The market-data session.
    * @param instrument The instrument.
+   * @param clock The run's clock, for a wait before a read again.
    * @return Its `instrument(...)` answer.
    */
-  template <typename MarketData>
-  auto reference(MarketData& market_data, const InstrumentId& instrument) {
+  template <typename MarketData, typename Clock>
+  auto reference(MarketData& market_data, const InstrumentId& instrument, Clock& clock) {
+    static_cast<void>(clock);
     return market_data.instrument(instrument);
   }
 
@@ -465,6 +467,11 @@ struct RunHooks {
   template <typename Source, typename Loop, typename Runner>
   int built(Source&, Loop&, Runner&) {
     return 0;
+  }
+
+  /** @brief The veto before the loop. @return Whether the loop starts. */
+  bool ready() {
+    return true;
   }
 
   /** @brief Called after the loop, with its report. */
@@ -496,8 +503,8 @@ struct RunHooks {
 /**
  * @brief Trades a strategy from its journal until a stop, then confirms every order it sent. **This places orders.**
  *
- * After a `QUIESCE` it returns only once every order ended or the rounds ran out. `on_data` is never called.
- * @tparam Hooks `RunHooks` with `bool ready()`, the veto before the loop.
+ * After a `QUIESCE` it returns only once every order ended or the rounds ran out.
+ * @tparam Hooks `RunHooks`, or hooks derived from it.
  * @param session The session orders go through.
  * @param market_data The session market data is read from; may be `session`.
  * @param journal The run's journal, open.
@@ -535,7 +542,7 @@ RunResult trade(
     return ended(run.take_result());
   }
   for (const auto& instrument : settings.universe_) {
-    auto reference = hooks.reference(market_data, instrument);
+    auto reference = hooks.reference(market_data, instrument, clock);
     if (!reference) {
       RunResult unread;
       unread.end_ = RunEnd::REFERENCE_UNREADABLE;
@@ -569,18 +576,8 @@ RunResult trade(
   return ended(run.take_result());
 }
 
-namespace trade_detail {
-
-struct NoHooks : RunHooks {
-  bool ready() {
-    return true;
-  }
-};
-
-} // namespace trade_detail
-
 /**
- * @brief `trade` with no hooks.
+ * @brief `trade` with no hooks; `on_data` is never called.
  * @param session The session orders go through.
  * @param market_data The session market data is read from; may be `session`.
  * @param journal The run's journal, open.
@@ -596,7 +593,7 @@ RunResult trade(
   Session& session, MarketData& market_data, Journal& journal, Strategy strategy, const RunSettings& settings,
   runner::StopSource& stop, Clock clock, Rests&& nothing_rests
 ) {
-  trade_detail::NoHooks hooks;
+  RunHooks hooks;
   return trade(
     session, market_data, journal, std::move(strategy), settings, stop, std::move(clock),
     std::forward<Rests>(nothing_rests), hooks
