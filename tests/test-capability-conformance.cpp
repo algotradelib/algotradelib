@@ -96,6 +96,7 @@ struct UnrelatedMembers {
 };
 static_assert(BrokerSetup<UnrelatedMembers>::requires_order_venue);
 static_assert(BrokerSetup<UnrelatedMembers>::login_fields.empty() && !BrokerSetup<UnrelatedMembers>::market);
+static_assert(!BrokerSetup<UnrelatedMembers>::has_demo);
 
 // An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
 // check derives from the traits, so it conforms like any other.

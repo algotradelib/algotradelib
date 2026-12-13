@@ -166,6 +166,11 @@ struct HasDemo : std::false_type {};
 template <typename Config>
 struct HasDemo<Config, std::void_t<decltype(std::declval<const Config&>().is_demo_)>> : std::true_type {};
 
+template <typename Traits, typename = void>
+struct StatedDemo : std::false_type {};
+template <typename Traits>
+struct StatedDemo<Traits, std::void_t<typename Traits::Config>> : HasDemo<typename Traits::Config> {};
+
 } // namespace port_detail
 
 /**
@@ -201,8 +206,8 @@ struct BrokerSetup {
   static constexpr auto login_fields = port_detail::LoginFields<Traits>::value;
   /** @brief The market an account trades; empty if not stated. */
   static constexpr std::optional<BrokerMarket> market = port_detail::StatedMarket<Traits>::value;
-  /** @brief Whether the broker's config has a demo environment. */
-  static constexpr bool has_demo = port_detail::HasDemo<typename Traits::Config>::value;
+  /** @brief Whether the broker's config has a demo environment; `false` if not stated. */
+  static constexpr bool has_demo = port_detail::StatedDemo<Traits>::value;
 };
 
 } // namespace algotradelib
