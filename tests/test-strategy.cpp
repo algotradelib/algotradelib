@@ -60,6 +60,32 @@ TEST_CASE("an unknown grid refuses every price rather than passing them all") {
   REQUIRE_FALSE(Price::rounded(Decimal64::parse("70000"), rule, OrderSide::BUY));
 }
 
+TEST_CASE("an offset limit is priced on the grid on the order's side, or refused with its reason") {
+  using strategy::OffsetPricing;
+  using strategy::PricingRefusal;
+  CHECK(!OffsetPricing::of(Decimal64::parse("0.3")));
+  CHECK(!OffsetPricing::of(Decimal64::parse("-0.01")));
+  CHECK(OffsetPricing::side_of(Decimal64(5, 0), Decimal64(10, 0)) == OrderSide::BUY);
+  CHECK(OffsetPricing::side_of(Decimal64(10, 0), Decimal64(5, 0)) == OrderSide::SELL);
+  CHECK(!OffsetPricing::side_of(Decimal64(5, 0), Decimal64::parse("5.0")));
+  const auto pricing = OffsetPricing::of(Decimal64::parse("0.01"));
+  REQUIRE(pricing);
+  PricingRefusal why{};
+  const auto buy = pricing->limit(OrderSide::BUY, Decimal64::parse("70050"), &krx_grid(), why);
+  REQUIRE(buy);
+  CHECK(buy->value() == Decimal64::parse("70700"));
+  CHECK(why == PricingRefusal::NONE);
+  const auto sell = pricing->limit(OrderSide::SELL, Decimal64::parse("70050"), &krx_grid(), why);
+  REQUIRE(sell);
+  CHECK(sell->value() == Decimal64::parse("69400"));
+  CHECK(!pricing->limit(OrderSide::BUY, Decimal64(0, 0), &krx_grid(), why));
+  CHECK(why == PricingRefusal::NO_BASIS_PRICE);
+  CHECK(!pricing->limit(OrderSide::BUY, Decimal64(100, 0), nullptr, why));
+  CHECK(why == PricingRefusal::NO_PRICE_GRID);
+  CHECK(!pricing->limit(OrderSide::BUY, Decimal64::parse("0.5"), &krx_grid(), why));
+  CHECK(why == PricingRefusal::NOT_POSITIVE);
+}
+
 // ---------------------------------------------------------------------------
 // SizeSpec
 // ---------------------------------------------------------------------------

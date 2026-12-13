@@ -14,6 +14,7 @@
 #include "src/strategy/concept.hpp"
 #include "src/strategy/event.hpp"
 #include "src/strategy/intent.hpp"
+#include "src/strategy/offset_pricing.hpp"
 #include "src/strategy/portfolio.hpp"
 #include "src/strategy/reconcile.hpp"
 #include "src/strategy/risk.hpp"
