@@ -109,6 +109,22 @@ struct RunRecoverySummary {
   std::string refused_;
 };
 
+/**
+ * @brief Finds a journal's latest run opening, read under its lock: whether a run can be resumed.
+ * @param replay The journal's lines.
+ * @return The opening's index in `replay.entries_`, or none.
+ */
+inline std::optional<std::size_t> latest_run_opening(const JournalReplay& replay) {
+  std::optional<std::size_t> opened;
+  for (std::size_t at = 0; at < replay.entries_.size(); ++at) {
+    const auto& entry = replay.entries_[at];
+    if (entry.action_ == JournalAction::LEDGER && entry.run_ && entry.run_->kind_ == RunRecordKind::OPEN) {
+      opened = at;
+    }
+  }
+  return opened;
+}
+
 template <typename Strategy, typename CapsType, typename BrokerTag, typename Executor>
 class Runner;
 
@@ -453,13 +469,7 @@ struct Fold {
 
 inline run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
   run_detail::Fold folded;
-  std::optional<std::size_t> opened;
-  for (std::size_t at = 0; at < replay.entries_.size(); ++at) {
-    const auto& entry = replay.entries_[at];
-    if (entry.action_ == JournalAction::LEDGER && entry.run_ && entry.run_->kind_ == RunRecordKind::OPEN) {
-      opened = at;
-    }
-  }
+  const auto opened = latest_run_opening(replay);
   if (!opened) {
     return folded;
   }
