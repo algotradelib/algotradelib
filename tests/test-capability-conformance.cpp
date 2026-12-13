@@ -84,6 +84,15 @@ static_assert(all_state_a_login(builtin_brokers{}));
 static_assert(BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::login_fields.empty());
 static_assert(!BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::market);
 
+// An adapter's own members of those names are not taken for the library's.
+struct UnrelatedMembers {
+  static constexpr bool requires_order_venue = true;
+  inline static const std::string login_fields = "mine";
+  static constexpr std::string_view market = "mine";
+};
+static_assert(BrokerSetup<UnrelatedMembers>::requires_order_venue);
+static_assert(BrokerSetup<UnrelatedMembers>::login_fields.empty() && !BrokerSetup<UnrelatedMembers>::market);
+
 // An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
 // check derives from the traits, so it conforms like any other.
 namespace conformance_fakes {
@@ -296,20 +305,27 @@ TEST_CASE("Kiwoom's holdings refusal completes later, once, for a plain callback
 
 TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]") {
   const auto tls = network::verified_tls();
-  const auto kis = [&] {
-    return network::make_client<kis::KisBlockingClient>(*tls, kis::KisConfig{}, {}, {});
+  const auto kis = [&](bool demo) {
+    kis::KisConfig config;
+    config.is_demo_ = demo;
+    return network::make_client<kis::KisBlockingClient>(*tls, config, {}, {});
   };
+  using Kis = live::BrokerSessions<kis::KisBlockingClient>;
   kis::KisAccount account;
   account.account_number_ = "12345678";
-  live::BrokerSessions<kis::KisBlockingClient> demo(kis(), kis());
+  Kis demo(kis(true), kis(false));
   CHECK_THROWS_AS(demo.trading(), std::logic_error);
   CHECK_THROWS_AS(demo.market(), std::logic_error);
   demo.bind(account, {});
   CHECK(demo.trading().account().account_number_ == "12345678");
   CHECK(demo.market().account().account_number_.empty());
-  live::BrokerSessions<kis::KisBlockingClient> real(kis());
+  Kis real(kis(false));
   real.bind(account, {});
   CHECK(&real.market() == &real.trading());
+  CHECK_THROWS_AS(Kis(nullptr), std::invalid_argument);
+  CHECK_THROWS_AS(Kis(kis(true)), std::invalid_argument);
+  CHECK_THROWS_AS(Kis(kis(false), kis(true)), std::invalid_argument);
+  CHECK_THROWS_AS(Kis(kis(false), kis(false)), std::invalid_argument);
 
   const auto kiwoom = [&] {
     kiwoom::KiwoomConfig config;

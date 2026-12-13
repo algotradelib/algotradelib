@@ -42,7 +42,7 @@ namespace algotradelib {
  * | `no_account()`, an `Account` for a session that reads market data only | optional: only where every account path refuses that value before I/O |
  * | `effective_route(Venue)`, the venue an order naming the given one reaches | optional: without it, the venue asked for is taken as the route |
  * | `demo_needs_real_market_data`, `requires_order_venue`, `token_minute_code` | optional: read them through `BrokerSetup`, which gives each a default |
- * | `login_fields`, `market`: what a login asks for, and the market an account trades | optional: read them through `BrokerSetup` |
+ * | `login_fields`, `market`: what a login asks for, and the market an account trades | optional, as `std::array<LoginField, N>` and `BrokerMarket`: read them through `BrokerSetup` |
  * | `OrderStream`, the broker's order-notice stream (`core/order_stream.hpp`) | optional: without it, `order_stream_t` is `NoStream` |
  * | `TradeStream`, the broker's stream that carries trades (`core/order_stream.hpp`) | optional: without it, `trade_stream_t` is `NoStream` |
  * | `DepthStream`, the broker's stream that carries books (`core/order_stream.hpp`) | optional: without it, `depth_stream_t` is `NoStream` |
@@ -140,7 +140,9 @@ struct LoginFields {
   static constexpr std::array<LoginField, 0> value{};
 };
 template <typename Traits>
-struct LoginFields<Traits, std::void_t<decltype(Traits::login_fields)>> {
+struct LoginFields<
+  Traits, std::enable_if_t<std::is_same_v<typename decltype(Traits::login_fields)::value_type, LoginField>>
+> {
   static constexpr auto value = Traits::login_fields;
 };
 
@@ -149,7 +151,7 @@ struct StatedMarket {
   static constexpr std::optional<BrokerMarket> value{};
 };
 template <typename Traits>
-struct StatedMarket<Traits, std::void_t<decltype(Traits::market)>> {
+struct StatedMarket<Traits, std::enable_if_t<std::is_same_v<decltype(Traits::market), const BrokerMarket>>> {
   static constexpr std::optional<BrokerMarket> value{Traits::market};
 };
 

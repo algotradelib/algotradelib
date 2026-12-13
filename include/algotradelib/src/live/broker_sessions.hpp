@@ -56,16 +56,22 @@ public:
    * @param trading The account's client.
    * @param market The real login's client, where `BrokerSetup::demo_needs_real_market_data` and the account is a demo;
    *   else null.
-   * @throws std::invalid_argument for a second client at a broker that needs none.
+   * @throws std::invalid_argument without a trading client, or where `market` is missing, not needed, or a demo's.
    */
   explicit BrokerSessions(std::shared_ptr<Client> trading, std::shared_ptr<Client> market = nullptr)
   : client_(std::move(trading)) {
-    if (market) {
-      if constexpr (BrokerSetup<Traits>::demo_needs_real_market_data) {
-        market_.emplace(std::move(market), Traits::no_account());
-      } else {
-        throw std::invalid_argument("this broker's market data is read with the account's own login");
+    if (!client_) {
+      throw std::invalid_argument("a broker's sessions need the account's client");
+    }
+    if constexpr (BrokerSetup<Traits>::demo_needs_real_market_data) {
+      if (is_demo_login(client_->config()) != (market != nullptr) || (market && is_demo_login(market->config()))) {
+        throw std::invalid_argument("a demo account needs a real login's client for market data, and a real one none");
       }
+      if (market) {
+        market_.emplace(std::move(market), Traits::no_account());
+      }
+    } else if (market) {
+      throw std::invalid_argument("this broker's market data is read with the account's own login");
     }
   }
 

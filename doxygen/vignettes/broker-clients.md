@@ -146,21 +146,33 @@ The KIS and Kiwoom clients drop a refused token the same way (KIS `EGW00121` and
 `live::BrokerSessions<Client>` then holds the session that trades and the one that reads market data:
 
 ```cpp
+namespace atl = algotradelib;
+
+// `real_login` is read only where a demo account needs it for market data.
 template <typename Client>
-void run(const std::string& login) {
-  using Traits = algotradelib::BrokerTraits<Client>;
+void run(
+  const std::string& login, const std::string& real_login, typename atl::BrokerTraits<Client>::Account account,
+  const std::vector<atl::InstrumentId>& instruments, const atl::network::HttpClientOptions& options,
+  const atl::network::ClientStores& stores
+) {
+  using Traits = atl::BrokerTraits<Client>;
+  const auto tls = atl::network::verified_tls();
   typename Traits::Config config;
   config.from_json_text(login, "my login");
-  const auto tls = algotradelib::network::verified_tls();
-  algotradelib::live::BrokerSessions<Client> sessions(
-    algotradelib::network::make_client<Client>(*tls, config, options, stores)
+  std::shared_ptr<Client> reader;
+  if (atl::BrokerSetup<Traits>::demo_needs_real_market_data && atl::is_demo_login(config)) {
+    typename Traits::Config real;
+    real.from_json_text(real_login, "my real login");
+    reader = atl::network::make_client<Client>(*tls, real, options, stores);
+  }
+  atl::live::BrokerSessions<Client> sessions(
+    atl::network::make_client<Client>(*tls, config, options, stores), reader
   );
   sessions.bind(account, instruments);
 }
 ```
 
 Where `BrokerCaps<Client>::has_account_discovery`, `account` is the `selector_` that `resolve_account(*sessions.client(), std::nullopt, number)` returns; elsewhere read it from the login with `Traits::Account::from_json_text`.
-Where `demo_needs_real_market_data`, pass the real login's client as the second argument on a demo account.
 Check `is_demo_login(config)` against the environment you meant: a broker without a demo ignores `"demo"`.
 Kiwoom refuses orders until you state what its holdings request covers; `krx::assume_whole_holdings(config)` states what the library observed.
 
