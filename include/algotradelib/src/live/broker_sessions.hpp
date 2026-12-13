@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./trade.hpp"
 #include "./traded_today.hpp"
 
 #include "../core/instrument.hpp"
@@ -10,6 +11,8 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -29,6 +32,28 @@ inline strategy::SessionWindow session_window(const BrokerMarket& market) {
   window.utc_offset_ = market.utc_offset_;
   window.source_ = "the broker's regular session (library default)";
   return window;
+}
+
+/**
+ * @brief A broker run's settings from its traits' market: the universe, calendar country, currency, window and route.
+ * @tparam Client The broker's blocking client; its `BrokerSetup::market` must be stated.
+ * @param symbols The symbols traded.
+ * @return The settings; the rest are `RunSettings`'s defaults.
+ */
+template <typename Client>
+RunSettings broker_settings(const std::vector<std::string>& symbols) {
+  using Setup = BrokerSetup<BrokerTraits<Client>>;
+  static_assert(Setup::market.has_value(), "broker_settings needs the traits' `market`");
+  constexpr auto market = *Setup::market;
+  RunSettings settings;
+  for (const auto& symbol : symbols) {
+    settings.universe_.push_back(InstrumentId{market.country_, market.venue_, symbol});
+  }
+  settings.country_ = market.country_;
+  settings.currency_ = Currency(std::string(market.currency_));
+  settings.window_ = session_window(market);
+  settings.default_route_ = Setup::requires_order_venue ? market.order_venue_ : Venue::UNSPECIFIED;
+  return settings;
 }
 
 /**
@@ -101,6 +126,23 @@ public:
     } else {
       static_cast<void>(instruments);
     }
+  }
+
+  /**
+   * @brief Binds the trading session to the account `resolve_account` names; a broker that lists its accounts is asked.
+   * @param configured The login's account; none where the broker lists its accounts.
+   * @param number The account number to require; empty for the only one.
+   * @param instruments As for `bind`.
+   * @return The account, or the refusal; bound only with an account.
+   */
+  Result<AccountInfo<Client>> bind_resolved(
+    std::optional<Account> configured, std::string_view number, std::vector<InstrumentId> instruments
+  ) {
+    auto resolved = resolve_account(*client_, std::move(configured), number);
+    if (resolved) {
+      bind(resolved.value().selector_, std::move(instruments));
+    }
+    return resolved;
   }
 
   /**

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <ratio>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -65,6 +66,26 @@ void assume_whole_holdings(Config& config) {
   } else {
     static_cast<void>(config);
   }
+}
+
+/**
+ * @brief Reads a login's config: KRX's tape where it chooses one, and on a trading login whole holdings.
+ * @tparam Config The broker's config.
+ * @param document The login.
+ * @param origin Names it in messages.
+ * @param trading Whether the login trades, rather than only reads market data.
+ * @return The config.
+ * @throws What `Config::from_json_text` throws.
+ */
+template <typename Config>
+Config login_config(const std::string& document, const std::string& origin, bool trading) {
+  Config config;
+  config.from_json_text(document, origin);
+  use_krx_tape(config);
+  if (trading) {
+    assume_whole_holdings(config);
+  }
+  return config;
 }
 
 /** @brief Korean shares in won: KRX and NXT as one instrument, orders to KRX, 09:00-15:30 KST. */

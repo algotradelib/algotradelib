@@ -317,6 +317,7 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
   using Kis = live::BrokerSessions<kis::KisBlockingClient>;
   kis::KisAccount account;
   account.account_number_ = "12345678";
+  account.product_code_ = "01";
   Kis demo(kis(true), kis(false));
   CHECK_THROWS_AS(demo.trading(), std::logic_error);
   CHECK_THROWS_AS(demo.market(), std::logic_error);
@@ -326,14 +327,23 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
   Kis real(kis(false));
   real.bind(account, {});
   CHECK(&real.market() == &real.trading());
+  const auto resolved = real.bind_resolved(account, "", {});
+  REQUIRE(resolved);
+  CHECK(resolved.value().display_number_ == "12345678-01");
+  CHECK(!real.bind_resolved(std::nullopt, "", {}));
   CHECK_THROWS_AS(Kis(nullptr), std::invalid_argument);
   CHECK_THROWS_AS(Kis(kis(true)), std::invalid_argument);
   CHECK_THROWS_AS(Kis(kis(false), kis(true)), std::invalid_argument);
   CHECK_THROWS_AS(Kis(kis(false), kis(false)), std::invalid_argument);
 
+  const auto settings = live::broker_settings<kis::KisBlockingClient>({"005930"});
+  CHECK(settings.universe_ == std::vector<InstrumentId>{{Country::KR, Venue::COMBINED, "005930"}});
+  CHECK(settings.default_route_ == Venue::KRX);
+  CHECK(settings.currency_ == Currency::krw());
+  const std::string login = R"({"appkey":"k","secretkey":"s"})";
+  CHECK(krx::login_config<kiwoom::KiwoomConfig>(login, "test", false).holdings_venue_ != Venue::KRX);
   const auto kiwoom = [&] {
-    kiwoom::KiwoomConfig config;
-    krx::assume_whole_holdings(config);
+    const auto config = krx::login_config<kiwoom::KiwoomConfig>(login, "test", true);
     CHECK(config.holdings_venue_ == Venue::KRX);
     return network::make_client<kiwoom::KiwoomBlockingClient>(*tls, config, {}, {});
   };
