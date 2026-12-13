@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./folders.hpp"
 #include "./token_store.hpp"
 
 #if !defined(_WIN32)
@@ -220,13 +221,6 @@ private:
       }
     }
     return true;
-  }
-
-  // Tests what the store requires of everything it opens: the type, the user's own, nothing for group or others.
-  static bool owned_privately(int descriptor, mode_t type) noexcept {
-    struct stat status{};
-    return ::fstat(descriptor, &status) == 0 && (status.st_mode & S_IFMT) == type && status.st_uid == ::geteuid() &&
-      (status.st_mode & 077) == 0;
   }
 
   // Creates the folder if it does not exist and opens it, checked.
