@@ -952,8 +952,6 @@ TEST_CASE("two threads on one identity sharing one store request one token", "[n
   }
 }
 
-#endif
-
 TEST_CASE("the cache's folders are found from the environment and made private", "[network]") {
   TempFolder folder;
   const auto restore = [](const char* name, const char* was) {
@@ -989,3 +987,4 @@ TEST_CASE("the cache's folders are found from the environment and made private",
   std::ofstream(folder.path() + "/file") << "x";
   CHECK(network::make_private_folders(folder.path() + "/file") == ENOTDIR);
 }
+#endif

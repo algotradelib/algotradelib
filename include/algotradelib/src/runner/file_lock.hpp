@@ -88,8 +88,7 @@ public:
   }
 
   /**
-   * @brief Takes the lock: the file opened without following a link, `flock` tried every `step`, and the locked file
-   *   checked to be the one at the path; a file replaced meanwhile is opened again.
+   * @brief Takes the lock, trying `flock` every `step`; a file replaced at the path meanwhile is opened again.
    * @param timeout How long to wait for another holder.
    * @param step How long between tries.
    * @param interrupted Returns whether to give up; called on every pass.
