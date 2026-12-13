@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../core/broker_traits.hpp"
 #include "../../core/instrument.hpp"
 
 #include <chrono>
@@ -18,6 +19,17 @@ struct HasTape : std::false_type {};
 template <typename Config>
 struct HasTape<Config, std::void_t<decltype(std::declval<Config&>().market_tape_)>> : std::true_type {};
 
+template <typename Config, typename = void>
+struct HasHoldingsScope : std::false_type {};
+template <typename Config>
+struct HasHoldingsScope<
+  Config,
+  std::void_t<
+    decltype(std::declval<Config&>().holdings_venue_), decltype(std::declval<Config&>().holdings_position_scope_),
+    decltype(std::declval<Config&>().holdings_sellable_scope_)
+  >
+> : std::true_type {};
+
 } // namespace krx_detail
 
 /**
@@ -32,6 +44,34 @@ void use_krx_tape(Config& config) {
     static_cast<void>(config);
   }
 }
+
+/** @brief Whether a config asks for the holdings settings `assume_whole_holdings` makes (Kiwoom). */
+template <typename Config>
+inline constexpr bool needs_holdings_scope = krx_detail::HasHoldingsScope<Config>::value;
+
+/**
+ * @brief Asserts, for a config that asks, what Kiwoom does not document: a KRX holdings request lists every position,
+ *   and a row's tradable quantity covers the whole holding.
+ *
+ * Seen on one demo share (2026-10-06). If it is wrong the account is undercounted: check it on your account first.
+ * @param config The config; one without these settings is left as it is.
+ */
+template <typename Config>
+void assume_whole_holdings(Config& config) {
+  if constexpr (needs_holdings_scope<Config>) {
+    config.holdings_venue_ = Venue::KRX;
+    config.holdings_position_scope_ = decltype(config.holdings_position_scope_)::VALUATION_ONLY;
+    config.holdings_sellable_scope_ = decltype(config.holdings_sellable_scope_)::WHOLE_HOLDING;
+  } else {
+    static_cast<void>(config);
+  }
+}
+
+/** @brief Korean shares in won: KRX and NXT as one instrument, orders to KRX, 09:00-15:30 KST. */
+inline constexpr BrokerMarket MARKET{
+  Country::KR, Venue::COMBINED, Venue::KRX, "KRW", std::chrono::hours(9),
+  std::chrono::hours(15) + std::chrono::minutes(30), std::chrono::hours(9)
+};
 
 /**
  * @brief Returns the KRX stock tick table (January 2023 revision).

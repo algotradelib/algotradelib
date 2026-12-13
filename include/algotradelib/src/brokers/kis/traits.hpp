@@ -13,6 +13,7 @@
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -398,6 +399,16 @@ struct Capabilities {
   static constexpr bool demo_needs_real_market_data = true;
   /** @brief KIS's refusal of a second access token within a minute. */
   static constexpr std::string_view token_minute_code = "EGW00133";
+  /** @brief The login's fields. */
+  static constexpr std::array<LoginField, 5> login_fields{{
+    {"app_key"},
+    {"app_secret", true},
+    {"account_number", false, false, {}, true},
+    {"account_product_code", false, true, "01", true},
+    {"hts_id", true, true, {}, true},
+  }};
+  /** @brief KRX shares in won. */
+  static constexpr BrokerMarket market{krx::MARKET};
 };
 
 } // namespace traits_detail

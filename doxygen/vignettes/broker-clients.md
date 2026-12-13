@@ -140,6 +140,30 @@ programs running with the same key therefore revoke each other's token. When Tos
 request is not sent again.
 The KIS and Kiwoom clients drop a refused token the same way (KIS `EGW00121` and `EGW00123`, Kiwoom `8005` and `8010`).
 
+### Any built-in broker in one program
+
+`BrokerSetup<Traits>` states what a program needs to set up a broker without naming it: the login's fields (`login_fields`), the market its accounts trade (`market`), and whether it has a demo (`has_demo`).
+`live::BrokerSessions<Client>` then holds the session that trades and the one that reads market data:
+
+```cpp
+template <typename Client>
+void run(const std::string& login) {
+  using Traits = algotradelib::BrokerTraits<Client>;
+  typename Traits::Config config;
+  config.from_json_text(login, "my login");
+  const auto tls = algotradelib::network::verified_tls();
+  algotradelib::live::BrokerSessions<Client> sessions(
+    algotradelib::network::make_client<Client>(*tls, config, options, stores)
+  );
+  sessions.bind(account, instruments);
+}
+```
+
+Where `BrokerCaps<Client>::has_account_discovery`, `account` is the `selector_` that `resolve_account(*sessions.client(), std::nullopt, number)` returns; elsewhere read it from the login with `Traits::Account::from_json_text`.
+Where `demo_needs_real_market_data`, pass the real login's client as the second argument on a demo account.
+Check `is_demo_login(config)` against the environment you meant: a broker without a demo ignores `"demo"`.
+Kiwoom refuses orders until you state what its holdings request covers; `krx::assume_whole_holdings(config)` states what the library observed.
+
 ### Sharing a token between programs
 
 KIS issues one token per key per minute (`EGW00133`), a new Toss token revokes the one before it, and a Kiwoom token works only from the address that requested it.

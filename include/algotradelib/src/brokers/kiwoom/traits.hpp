@@ -19,6 +19,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/prefer.hpp>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -563,6 +564,10 @@ struct Capabilities {
 
   /** @brief `true`: an order that names no venue is refused before sending. */
   static constexpr bool requires_order_venue = true;
+  /** @brief The login's fields. */
+  static constexpr std::array<LoginField, 2> login_fields{{{"appkey"}, {"secretkey", true}}};
+  /** @brief KRX shares in won. */
+  static constexpr BrokerMarket market{krx::MARKET};
 };
 
 } // namespace traits_detail

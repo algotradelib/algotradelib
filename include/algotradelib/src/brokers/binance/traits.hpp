@@ -12,6 +12,7 @@
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -53,6 +54,10 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   static constexpr bool blocking = true;
   /** @brief A broker that takes orders, not a market-data source. */
   static constexpr bool data_only = false;
+  /** @brief The login's fields. */
+  static constexpr std::array<LoginField, 2> login_fields{{{"api_key"}, {"private_key_path"}}};
+  /** @brief Crypto in USDT, day and night. */
+  static constexpr BrokerMarket market{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "USDT"};
   /** @brief `false`: the key is the account, and Binance lists none. */
   static constexpr bool has_account_discovery = false;
   /** @brief `true`: `newClientOrderId`, 1 to 36 characters. */

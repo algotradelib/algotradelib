@@ -12,6 +12,7 @@
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,6 +75,10 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
 
   /** @brief A broker that takes orders, not a market-data source. */
   static constexpr bool data_only = false;
+  /** @brief The login's fields. */
+  static constexpr std::array<LoginField, 2> login_fields{{{"key_id"}, {"secret_key", true}}};
+  /** @brief US shares in dollars. */
+  static constexpr BrokerMarket market{us::MARKET};
 
   /** @brief `true`: `/v2/account` reports the one account the keys drive. */
   static constexpr bool has_account_discovery = true;

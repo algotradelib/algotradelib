@@ -1,8 +1,14 @@
 #pragma once
 
+#include "./instrument.hpp"
+
+#include <array>
+#include <chrono>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace algotradelib {
 
@@ -36,6 +42,7 @@ namespace algotradelib {
  * | `no_account()`, an `Account` for a session that reads market data only | optional: only where every account path refuses that value before I/O |
  * | `effective_route(Venue)`, the venue an order naming the given one reaches | optional: without it, the venue asked for is taken as the route |
  * | `demo_needs_real_market_data`, `requires_order_venue`, `token_minute_code` | optional: read them through `BrokerSetup`, which gives each a default |
+ * | `login_fields`, `market`: what a login asks for, and the market an account trades | optional: read them through `BrokerSetup` |
  * | `OrderStream`, the broker's order-notice stream (`core/order_stream.hpp`) | optional: without it, `order_stream_t` is `NoStream` |
  * | `TradeStream`, the broker's stream that carries trades (`core/order_stream.hpp`) | optional: without it, `trade_stream_t` is `NoStream` |
  * | `DepthStream`, the broker's stream that carries books (`core/order_stream.hpp`) | optional: without it, `depth_stream_t` is `NoStream` |
@@ -69,6 +76,38 @@ struct AccountInfo {
   typename BrokerTraits<Client>::Account selector_;
 };
 
+/** @brief One field of the JSON document a broker's config and account are read from (`from_json_text`). */
+struct LoginField {
+  /** @brief Its name in the document. */
+  std::string_view name_;
+  /** @brief Whether it must not be shown. */
+  bool secret_{false};
+  /** @brief Whether the document may leave it out. */
+  bool optional_{false};
+  /** @brief The value a document without it gets, or empty. */
+  std::string_view default_{};
+  /** @brief Whether only an account that trades needs it, not a login that reads market data. */
+  bool trading_only_{false};
+};
+
+/** @brief The market a broker's account trades; without hours, the whole UTC day. */
+struct BrokerMarket {
+  /** @brief The instruments' and the calendar's country. */
+  Country country_;
+  /** @brief The instruments' venue. */
+  Venue venue_;
+  /** @brief The venue to name on an order where `BrokerSetup::requires_order_venue`. */
+  Venue order_venue_;
+  /** @brief The currency's code. */
+  std::string_view currency_;
+  /** @brief The regular session's open, from local midnight. */
+  std::chrono::minutes open_{0};
+  /** @brief Its close, from local midnight. */
+  std::chrono::minutes close_{std::chrono::hours(24)};
+  /** @brief The fixed offset from UTC that dates the account's day. */
+  std::chrono::minutes utc_offset_{0};
+};
+
 namespace port_detail {
 
 /** Always false, but dependent, so a `static_assert` fires only on instantiation. */
@@ -96,7 +135,45 @@ struct TokenMinuteCode<Traits, std::void_t<decltype(Traits::token_minute_code)>>
   static constexpr std::string_view value = Traits::token_minute_code;
 };
 
+template <typename Traits, typename = void>
+struct LoginFields {
+  static constexpr std::array<LoginField, 0> value{};
+};
+template <typename Traits>
+struct LoginFields<Traits, std::void_t<decltype(Traits::login_fields)>> {
+  static constexpr auto value = Traits::login_fields;
+};
+
+template <typename Traits, typename = void>
+struct StatedMarket {
+  static constexpr std::optional<BrokerMarket> value{};
+};
+template <typename Traits>
+struct StatedMarket<Traits, std::void_t<decltype(Traits::market)>> {
+  static constexpr std::optional<BrokerMarket> value{Traits::market};
+};
+
+template <typename Config, typename = void>
+struct HasDemo : std::false_type {};
+template <typename Config>
+struct HasDemo<Config, std::void_t<decltype(std::declval<const Config&>().is_demo_)>> : std::true_type {};
+
 } // namespace port_detail
+
+/**
+ * @brief Whether a config is a demo login's.
+ * @param config The config, after `from_json_text`.
+ * @return Its `is_demo_`; `false` for a broker whose config has none.
+ */
+template <typename Config>
+bool is_demo_login(const Config& config) {
+  if constexpr (port_detail::HasDemo<Config>::value) {
+    return config.is_demo_;
+  } else {
+    static_cast<void>(config);
+    return false;
+  }
+}
 
 /**
  * @brief What a program must know to set up a broker, from the optional members of its traits.
@@ -110,6 +187,12 @@ struct BrokerSetup {
   static constexpr bool requires_order_venue = port_detail::RequiresOrderVenue<Traits>::value;
   /** @brief The broker's code for a second access token asked within a minute; empty if not stated. */
   static constexpr std::string_view token_minute_code = port_detail::TokenMinuteCode<Traits>::value;
+  /** @brief The login's fields, an array of `LoginField`; empty if not stated. */
+  static constexpr auto login_fields = port_detail::LoginFields<Traits>::value;
+  /** @brief The market an account trades; empty if not stated. */
+  static constexpr std::optional<BrokerMarket> market = port_detail::StatedMarket<Traits>::value;
+  /** @brief Whether the broker's config has a demo environment. */
+  static constexpr bool has_demo = port_detail::HasDemo<typename Traits::Config>::value;
 };
 
 } // namespace algotradelib

@@ -1,9 +1,18 @@
 #pragma once
 
+#include "../../core/broker_traits.hpp"
 #include "../../core/instrument.hpp"
+
+#include <chrono>
 
 namespace algotradelib {
 namespace us {
+
+/** @brief US shares in dollars: 09:30-16:00 at a fixed UTC-5, without daylight saving; the broker picks the venue. */
+inline constexpr BrokerMarket MARKET{
+  Country::US, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "USD", std::chrono::hours(9) + std::chrono::minutes(30),
+  std::chrono::hours(16), -std::chrono::hours(5)
+};
 
 /**
  * @brief Returns the US equity price grid: $0.01 at or above $1, $0.0001 below (Regulation NMS Rule 612).

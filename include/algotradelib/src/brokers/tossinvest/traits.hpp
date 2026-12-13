@@ -13,6 +13,7 @@
 #include "../../core/broker_traits.hpp"
 #include "../../core/order_stream.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -377,6 +378,10 @@ struct Capabilities {
 
   /** @brief `false`: a broker that takes orders; see `BrokerCaps::data_only`. */
   static constexpr bool data_only = false;
+  /** @brief The login's fields. */
+  static constexpr std::array<LoginField, 2> login_fields{{{"client_id"}, {"client_secret", true}}};
+  /** @brief KRX shares in won. */
+  static constexpr BrokerMarket market{krx::MARKET};
 
   /**
    * @brief `true`: the `OPEN` listing returns open orders (only those placed as limit, market or

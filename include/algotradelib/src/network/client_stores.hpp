@@ -20,6 +20,17 @@ struct ClientStores {
 };
 
 /**
+ * @brief Returns a TLS context for brokers' clients that verifies certificates with the system's roots.
+ * @return The context; clients borrow it, so it outlives them.
+ */
+inline std::unique_ptr<ssl::context> verified_tls() {
+  auto tls = std::make_unique<ssl::context>(ssl::context::tls_client);
+  tls->set_default_verify_paths();
+  tls->set_verify_mode(ssl::verify_peer);
+  return tls;
+}
+
+/**
  * @brief Constructs a blocking client with the run's stores; sends nothing.
  *
  * The client gets the token store always, and the calendar cache when its constructor takes one as a fifth

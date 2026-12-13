@@ -1,8 +1,11 @@
 #include <algotradelib/alpaca>
 #include <algotradelib/binance>
+#include <algotradelib/builtin_brokers>
 #include <algotradelib/kis>
 #include <algotradelib/kiwoom>
+#include <algotradelib/live>
 #include <algotradelib/mock>
+#include <algotradelib/network>
 #include <algotradelib/strategy>
 #include <algotradelib/tossinvest>
 #include <algotradelib/upbit>
@@ -67,6 +70,19 @@ static_assert(setup_is<kiwoom::KiwoomBlockingClient>(false, true, ""));
 static_assert(setup_is<tossinvest::TossClient>(false, false, ""));
 static_assert(setup_is<tossinvest::TossBlockingClient>(false, false, ""));
 static_assert(setup_is<vendor::MockBlockingClient>(false, false, ""));
+
+// Every built-in states its login and its market; an adapter that states neither still conforms.
+template <typename... Clients>
+constexpr bool all_state_a_login(type_list<Clients...>) {
+  return (
+    (BrokerSetup<BrokerTraits<Clients>>::login_fields.size() >= 2 &&
+      BrokerSetup<BrokerTraits<Clients>>::market.has_value()) &&
+    ...
+  );
+}
+static_assert(all_state_a_login(builtin_brokers{}));
+static_assert(BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::login_fields.empty());
+static_assert(!BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::market);
 
 // An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
 // check derives from the traits, so it conforms like any other.
@@ -276,4 +292,32 @@ TEST_CASE("Kiwoom's holdings refusal completes later, once, for a plain callback
   REQUIRE_FALSE(*answer);
   CHECK(answer->error().broker_code_ == "holdings_scope_unestablished");
   CHECK_FALSE(answer->error().reached_broker_);
+}
+
+TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]") {
+  const auto tls = network::verified_tls();
+  const auto kis = [&] {
+    return network::make_client<kis::KisBlockingClient>(*tls, kis::KisConfig{}, {}, {});
+  };
+  kis::KisAccount account;
+  account.account_number_ = "12345678";
+  live::BrokerSessions<kis::KisBlockingClient> demo(kis(), kis());
+  CHECK_THROWS_AS(demo.trading(), std::logic_error);
+  CHECK_THROWS_AS(demo.market(), std::logic_error);
+  demo.bind(account, {});
+  CHECK(demo.trading().account().account_number_ == "12345678");
+  CHECK(demo.market().account().account_number_.empty());
+  live::BrokerSessions<kis::KisBlockingClient> real(kis());
+  real.bind(account, {});
+  CHECK(&real.market() == &real.trading());
+
+  const auto kiwoom = [&] {
+    kiwoom::KiwoomConfig config;
+    krx::assume_whole_holdings(config);
+    CHECK(config.holdings_venue_ == Venue::KRX);
+    return network::make_client<kiwoom::KiwoomBlockingClient>(*tls, config, {}, {});
+  };
+  using Kiwoom = live::BrokerSessions<kiwoom::KiwoomBlockingClient>;
+  CHECK_THROWS_AS(Kiwoom(kiwoom(), kiwoom()), std::invalid_argument);
+  static_assert(Kiwoom::MarketSession::Caps::has_calendar);
 }
