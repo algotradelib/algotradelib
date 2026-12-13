@@ -1,7 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
+#include <functional>
+#include <memory>
 #include <thread>
+#include <utility>
 
 namespace algotradelib {
 namespace runner {
@@ -176,6 +180,92 @@ private:
   std::chrono::steady_clock::time_point monotonic_{};
   std::size_t waits_{0};
   std::chrono::nanoseconds waited_{std::chrono::nanoseconds::zero()};
+};
+
+/**
+ * @brief The real clock, waiting in slices: after each, `Slice` says whether the wait ends early.
+ *
+ * Copies share their state, as the loop and the journal each hold the clock.
+ * @tparam Slice A callable returning `bool`: whether the wait returns now.
+ */
+template <typename Slice>
+class SlicedClock {
+public:
+  /**
+   * @brief Builds the clock on the system's clocks.
+   * @param slice Called after every slice, and once for a wait of zero.
+   * @param length How long one slice sleeps at most.
+   */
+  SlicedClock(Slice slice, std::chrono::nanoseconds length)
+  : SlicedClock(
+      std::move(slice), length,
+      [] {
+        return std::chrono::system_clock::now();
+      },
+      [] {
+        return std::chrono::steady_clock::now();
+      },
+      [](std::chrono::nanoseconds duration) {
+        std::this_thread::sleep_for(duration);
+      }
+    ) {}
+
+  /**
+   * @brief Builds the clock on given clocks, for tests.
+   * @param slice As above.
+   * @param length As above.
+   * @param now The wall clock.
+   * @param monotonic The steady clock.
+   * @param sleep Sleeps for a duration.
+   */
+  SlicedClock(
+    Slice slice, std::chrono::nanoseconds length, std::function<std::chrono::system_clock::time_point()> now,
+    std::function<std::chrono::steady_clock::time_point()> monotonic,
+    std::function<void(std::chrono::nanoseconds)> sleep
+  )
+  : state_(
+      std::make_shared<State>(State{std::move(slice), length, std::move(now), std::move(monotonic), std::move(sleep)})
+    ) {}
+
+  /** @brief The wall clock. @return It. */
+  std::chrono::system_clock::time_point now() const {
+    return state_->now_();
+  }
+
+  /** @brief The steady clock. @return It. */
+  std::chrono::steady_clock::time_point monotonic_now() const {
+    return state_->monotonic_();
+  }
+
+  /**
+   * @brief Sleeps for `duration` in slices, calling `Slice` after each; returns when it says so.
+   * @param duration How long to wait.
+   */
+  void wait_for(std::chrono::nanoseconds duration) {
+    auto& st = *state_;
+    const auto until = st.monotonic_() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(duration);
+    do {
+      const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(until - st.monotonic_());
+      const auto slice =
+        std::min<std::chrono::nanoseconds>(std::max(left, std::chrono::nanoseconds::zero()), st.length_);
+      if (slice > std::chrono::nanoseconds::zero()) {
+        st.sleep_(slice);
+      }
+      if (st.slice_()) {
+        return;
+      }
+    } while (st.monotonic_() < until);
+  }
+
+private:
+  struct State {
+    Slice slice_;
+    std::chrono::nanoseconds length_;
+    std::function<std::chrono::system_clock::time_point()> now_;
+    std::function<std::chrono::steady_clock::time_point()> monotonic_;
+    std::function<void(std::chrono::nanoseconds)> sleep_;
+  };
+  std::shared_ptr<State> state_;
 };
 
 } // namespace runner

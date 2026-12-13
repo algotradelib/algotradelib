@@ -16,6 +16,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace algotradelib;
@@ -1678,4 +1679,36 @@ TEST_CASE("timed liquidation completes after a resting stop is withdrawn, with n
   // keeps it instead.
   runner::DryRunner<fixture::FlattensOnPhase> dry(fixture::FlattensOnPhase{});
   flattens_after_the_stop_is_gone(dry);
+}
+
+TEST_CASE("a sliced clock waits in slices, and returns when its slice says so") {
+  std::chrono::steady_clock::time_point t{};
+  int slices = 0;
+  bool wake = false;
+  runner::SlicedClock clock(
+    std::function<bool()>([&] {
+      ++slices;
+      return std::exchange(wake, false);
+    }),
+    std::chrono::seconds(1),
+    [] {
+      return std::chrono::system_clock::time_point{};
+    },
+    [&t] {
+      return t;
+    },
+    [&t](std::chrono::nanoseconds d) {
+      t += std::chrono::duration_cast<std::chrono::steady_clock::duration>(d);
+    }
+  );
+  clock.wait_for(std::chrono::seconds(10));
+  CHECK(slices == 10);
+  CHECK(t == std::chrono::steady_clock::time_point{} + std::chrono::seconds(10));
+  wake = true;
+  clock.wait_for(std::chrono::seconds(10));
+  CHECK(slices == 11);
+  auto copy = clock;
+  copy.wait_for(std::chrono::seconds(0));
+  CHECK(slices == 12);
+  CHECK(t == std::chrono::steady_clock::time_point{} + std::chrono::seconds(11));
 }
