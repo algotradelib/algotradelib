@@ -11,8 +11,10 @@
 
 #include "local_https_server.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -951,3 +953,39 @@ TEST_CASE("two threads on one identity sharing one store request one token", "[n
 }
 
 #endif
+
+TEST_CASE("the cache's folders are found from the environment and made private", "[network]") {
+  TempFolder folder;
+  const auto restore = [](const char* name, const char* was) {
+    if (was != nullptr) {
+      ::setenv(name, was, 1);
+    } else {
+      ::unsetenv(name);
+    }
+  };
+  const std::optional<std::string> xdg =
+    std::getenv("XDG_CACHE_HOME") ? std::optional<std::string>(std::getenv("XDG_CACHE_HOME")) : std::nullopt;
+  const std::optional<std::string> home =
+    std::getenv("HOME") ? std::optional<std::string>(std::getenv("HOME")) : std::nullopt;
+  ::setenv("XDG_CACHE_HOME", folder.path().c_str(), 1);
+  CHECK(network::cache_folder("tool/tokens") == folder.path() + "/tool/tokens");
+  ::setenv("XDG_CACHE_HOME", "relative", 1);
+  ::setenv("HOME", folder.path().c_str(), 1);
+  CHECK(network::cache_folder("tool/tokens") == folder.path() + "/.cache/tool/tokens");
+  ::unsetenv("XDG_CACHE_HOME");
+  ::unsetenv("HOME");
+  CHECK(!network::cache_folder("tool/tokens"));
+  restore("XDG_CACHE_HOME", xdg ? xdg->c_str() : nullptr);
+  restore("HOME", home ? home->c_str() : nullptr);
+  const auto stores = network::file_stores(folder.path() + "/a/tokens", folder.path() + "/a/calendars");
+  REQUIRE(stores.tokens_);
+  REQUIRE(stores.calendars_);
+  for (const auto* made : {"/a", "/a/tokens", "/a/calendars"}) {
+    CHECK(
+      (std::filesystem::status(folder.path() + made).permissions() & std::filesystem::perms::all) ==
+      std::filesystem::perms::owner_all
+    );
+  }
+  std::ofstream(folder.path() + "/file") << "x";
+  CHECK(network::make_private_folders(folder.path() + "/file") == ENOTDIR);
+}

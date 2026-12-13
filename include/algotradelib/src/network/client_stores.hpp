@@ -69,5 +69,21 @@ std::shared_ptr<Client> make_client(
   }
 }
 
+/**
+ * @brief `make_client` paced at one request a second, the rate a KIS demo key is refused above; sends nothing.
+ * @tparam Client The broker's blocking client.
+ * @tparam Config Its config.
+ * @param context The TLS context; borrowed, and must outlive the client.
+ * @param config The config.
+ * @param stores The stores.
+ * @return The client.
+ */
+template <typename Client, typename Config>
+std::shared_ptr<Client> paced_client(ssl::context& context, Config config, const ClientStores& stores) {
+  HttpClientOptions paced;
+  paced.rate_limit_ = RateLimitBudget{1, 1, 0};
+  return make_client<Client>(context, std::move(config), std::move(paced), stores);
+}
+
 } // namespace network
 } // namespace algotradelib

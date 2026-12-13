@@ -2,7 +2,9 @@
 
 #include "src/network/calendar_cache.hpp"
 #include "src/network/client_stores.hpp"
+#include "src/network/file_stores.hpp"
 #include "src/network/file_token_store.hpp"
+#include "src/network/folders.hpp"
 #include "src/network/http_client.hpp"
 #include "src/network/oauth.hpp"
 #include "src/network/order_stream_base.hpp"
