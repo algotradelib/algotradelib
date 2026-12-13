@@ -92,6 +92,8 @@ enum class RunEnd {
   OWED_ORDER,
   /** @brief The final reads could not show that nothing is owed and nothing rests. */
   OWED_AT_END,
+  /** @brief `RunHooks`' `ready` refused the start; nothing was started. */
+  NOT_STARTED,
 };
 
 /** @brief How a live run ended, and its report. */
@@ -425,9 +427,160 @@ private:
 };
 
 /**
+ * @brief What `trade` calls between its steps, all doing nothing; a caller's hooks derive from it and must add `ready`.
+ *
+ * `bound` and `built` return objects kept until `trade` returns, which can detach what they attached.
+ */
+struct RunHooks {
+  /** @brief Called once the runner is bound, before recovery. @return An object kept until `trade` returns. */
+  template <typename Runner>
+  int bound(Runner&) {
+    return 0;
+  }
+
+  /** @brief Called after recovery. @param ok Whether it succeeded. */
+  template <typename Runner>
+  void recovered(Runner&, bool ok) {
+    static_cast<void>(ok);
+  }
+
+  /**
+   * @brief Reads an instrument's reference data.
+   * @param market_data The market-data session.
+   * @param instrument The instrument.
+   * @return Its `instrument(...)` answer.
+   */
+  template <typename MarketData>
+  auto reference(MarketData& market_data, const InstrumentId& instrument) {
+    return market_data.instrument(instrument);
+  }
+
+  /** @brief Builds the source. @param run The run. @return `run.source()`. */
+  template <typename Run>
+  auto source(Run& run) {
+    return run.source();
+  }
+
+  /** @brief Called once the source and the loop are built. @return An object kept until `trade` returns. */
+  template <typename Source, typename Loop, typename Runner>
+  int built(Source&, Loop&, Runner&) {
+    return 0;
+  }
+
+  /** @brief Called after the loop, with its report. */
+  template <typename Runner>
+  void ran(Runner&, const runner::LoopReport&) {}
+
+  /** @brief Counts the rejected cancellations of another owner's orders (`LiveRun::ending`). @return The count. */
+  template <typename Runner>
+  std::size_t others(Runner&) {
+    return 0;
+  }
+
+  /** @brief Called once the session is closed to placements. */
+  void closed() {}
+
+  /** @brief Called after `LiveRun::confirm`. @param rounds Its rounds. */
+  template <typename Runner>
+  void confirmed(Runner&, int rounds) {
+    static_cast<void>(rounds);
+  }
+
+  /** @brief Called with the result before `trade` returns it, once the runner is bound. @param result The result. */
+  template <typename Runner>
+  void ended(Runner&, const RunResult& result) {
+    static_cast<void>(result);
+  }
+};
+
+/**
  * @brief Trades a strategy from its journal until a stop, then confirms every order it sent. **This places orders.**
  *
  * After a `QUIESCE` it returns only once every order ended or the rounds ran out. `on_data` is never called.
+ * @tparam Hooks `RunHooks` with `bool ready()`, the veto before the loop.
+ * @param session The session orders go through.
+ * @param market_data The session market data is read from; may be `session`.
+ * @param journal The run's journal, open.
+ * @param strategy The strategy.
+ * @param settings The settings.
+ * @param stop The stop source the loop reads.
+ * @param clock The clock.
+ * @param nothing_rests As for `LiveRun::confirm`.
+ * @param hooks Called between the steps; a strategy with `on_fill` calls none.
+ * @return How it ended.
+ */
+template <
+  typename Strategy, typename Session, typename MarketData, typename Journal, typename Clock, typename Rests,
+  typename Hooks
+>
+RunResult trade(
+  Session& session, MarketData& market_data, Journal& journal, Strategy strategy, const RunSettings& settings,
+  runner::StopSource& stop, Clock clock, Rests&& nothing_rests, Hooks& hooks
+) {
+  using Run = LiveRun<Strategy, Session, MarketData, Journal, Clock>;
+  Run run(session, market_data, journal, std::move(strategy), settings, clock);
+  if constexpr (Run::Runner::on_fill_never_fires) {
+    run.recover();
+    return run.take_result();
+  }
+  auto& runner = run.bound_runner();
+  const auto ended = [&hooks, &runner](RunResult result) {
+    hooks.ended(runner, result);
+    return result;
+  };
+  [[maybe_unused]] const auto bound = hooks.bound(runner);
+  const bool recovered = run.recover();
+  hooks.recovered(runner, recovered);
+  if (!recovered) {
+    return ended(run.take_result());
+  }
+  for (const auto& instrument : settings.universe_) {
+    auto reference = hooks.reference(market_data, instrument);
+    if (!reference) {
+      RunResult unread;
+      unread.end_ = RunEnd::REFERENCE_UNREADABLE;
+      unread.detail_ = "reference data for " + instrument.symbol_ + ": " + reference.error().message_;
+      return ended(std::move(unread));
+    }
+    if (!run.set_reference(instrument, std::move(reference.value()))) {
+      return ended(run.take_result());
+    }
+  }
+  auto source = hooks.source(run);
+  auto loop = run.loop(source);
+  [[maybe_unused]] const auto built = hooks.built(source, loop, runner);
+  if (!hooks.ready()) {
+    RunResult refused;
+    refused.end_ = RunEnd::NOT_STARTED;
+    refused.detail_ = "the run did not start";
+    return ended(std::move(refused));
+  }
+  hooks.ran(runner, run.run(loop, stop));
+  const auto others = [&hooks, &runner] {
+    return hooks.others(runner);
+  };
+  if (!run.ending(others)) {
+    return ended(run.take_result());
+  }
+  run.close();
+  hooks.closed();
+  hooks.confirmed(runner, run.confirm(source, nothing_rests));
+  run.final_ending(nothing_rests);
+  return ended(run.take_result());
+}
+
+namespace trade_detail {
+
+struct NoHooks : RunHooks {
+  bool ready() {
+    return true;
+  }
+};
+
+} // namespace trade_detail
+
+/**
+ * @brief `trade` with no hooks.
  * @param session The session orders go through.
  * @param market_data The session market data is read from; may be `session`.
  * @param journal The run's journal, open.
@@ -443,34 +596,11 @@ RunResult trade(
   Session& session, MarketData& market_data, Journal& journal, Strategy strategy, const RunSettings& settings,
   runner::StopSource& stop, Clock clock, Rests&& nothing_rests
 ) {
-  LiveRun<Strategy, Session, MarketData, Journal, Clock> run(
-    session, market_data, journal, std::move(strategy), settings, clock
+  trade_detail::NoHooks hooks;
+  return trade(
+    session, market_data, journal, std::move(strategy), settings, stop, std::move(clock),
+    std::forward<Rests>(nothing_rests), hooks
   );
-  if (!run.recover()) {
-    return run.take_result();
-  }
-  for (const auto& instrument : settings.universe_) {
-    auto reference = market_data.instrument(instrument);
-    if (!reference) {
-      RunResult unread;
-      unread.end_ = RunEnd::REFERENCE_UNREADABLE;
-      unread.detail_ = "reference data for " + instrument.symbol_ + ": " + reference.error().message_;
-      return unread;
-    }
-    if (!run.set_reference(instrument, std::move(reference.value()))) {
-      return run.take_result();
-    }
-  }
-  auto source = run.source();
-  auto loop = run.loop(source);
-  run.run(loop, stop);
-  if (!run.ending()) {
-    return run.take_result();
-  }
-  run.close();
-  run.confirm(source, nothing_rests);
-  run.final_ending(nothing_rests);
-  return run.take_result();
 }
 
 } // namespace live

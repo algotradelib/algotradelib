@@ -155,6 +155,42 @@ struct Run {
   }
 };
 
+/** Hooks that record each call. */
+struct Recording : live::RunHooks {
+  std::vector<std::string>* calls_;
+  bool ready_{true};
+
+  template <typename Runner>
+  int bound(Runner&) {
+    calls_->push_back("bound");
+    return 0;
+  }
+  template <typename Runner>
+  void recovered(Runner&, bool ok) {
+    calls_->push_back(ok ? "recovered" : "unrecovered");
+  }
+  template <typename Source, typename Loop, typename Runner>
+  int built(Source&, Loop&, Runner&) {
+    calls_->push_back("built");
+    return 0;
+  }
+  bool ready() {
+    calls_->push_back("ready");
+    return ready_;
+  }
+  template <typename Runner>
+  void ran(Runner&, const runner::LoopReport&) {
+    calls_->push_back("ran");
+  }
+  void closed() {
+    calls_->push_back("closed");
+  }
+  template <typename Runner>
+  void ended(Runner&, const live::RunResult&) {
+    calls_->push_back("ended");
+  }
+};
+
 } // namespace
 
 TEST_CASE("a live run on the mock maps each ending") {
@@ -239,6 +275,106 @@ TEST_CASE("a live run on the mock maps each ending") {
   }
   Run run;
   CHECK(run.trade(RestsBelowAndWaitsForFills{}).end_ == End::ON_FILL_UNSUPPORTED);
+}
+
+TEST_CASE("a live run's hooks run between its steps, and a refused start sends nothing") {
+  for (const bool ready : {true, false}) {
+    Run run;
+    std::vector<std::string> calls;
+    Recording hooks;
+    hooks.calls_ = &calls;
+    hooks.ready_ = ready;
+    const auto result = live::trade(
+      run.session_, run.session_, run.journal_, RestsBelow{}, run.settings_, run.stop_, run.clock_,
+      [] {
+        return true;
+      },
+      hooks
+    );
+    if (ready) {
+      CHECK(result.end_ == live::RunEnd::CLEAN);
+      CHECK(calls == std::vector<std::string>{"bound", "recovered", "built", "ready", "ran", "closed", "ended"});
+    } else {
+      CHECK(result.end_ == live::RunEnd::NOT_STARTED);
+      CHECK(calls == std::vector<std::string>{"bound", "recovered", "built", "ready", "ended"});
+      CHECK(run.market_.order_history({}).orders_.empty());
+    }
+  }
+}
+
+TEST_CASE("a read before the start waits as each refusal asks, within its bounds") {
+  using live::StartRead;
+  const auto refusal = [](ErrorCategory category, const char* code) {
+    BrokerError error;
+    error.category_ = category;
+    error.broker_code_ = code;
+    return error;
+  };
+  const auto rate = refusal(ErrorCategory::RATE_LIMIT, "");
+  const auto token = refusal(ErrorCategory::AUTHENTICATION, "EGW00133");
+  const auto t0 = std::chrono::system_clock::time_point(std::chrono::hours(1000));
+  runner::ManualClock clock(t0);
+  std::size_t reads = 0;
+  std::vector<live::StartWait> waits;
+  live::StartBudget budget;
+  budget.token_minute_code_ = "EGW00133";
+  const auto read = [&](std::vector<Result<int>> answers) {
+    reads = 0;
+    waits.clear();
+    return live::read_at_start(
+      [&answers, &reads] {
+        return answers.at(reads++);
+      },
+      clock,
+      [&waits](const live::StartWait& wait) {
+        waits.push_back(wait);
+      },
+      budget, live::StartRetries{},
+      [] {
+        return false;
+      }
+    );
+  };
+  // Rate, token, rate, rate: the fourth refusal is returned, after 2 + 61 + 2 s.
+  auto answer = read({Result<int>(rate), Result<int>(token), Result<int>(rate), Result<int>(rate), Result<int>(7)});
+  CHECK(answer.refused_ == StartRead::RATE);
+  CHECK(reads == 4);
+  REQUIRE(waits.size() == 3);
+  CHECK(waits[0].attempt_ == 2);
+  CHECK(waits[0].attempts_ == 3);
+  CHECK(waits[1].kind_ == StartRead::TOKEN);
+  CHECK(clock.now() == t0 + std::chrono::seconds(65));
+  // The session's token wait is spent.
+  CHECK(read({Result<int>(token)}).refused_ == StartRead::TOKEN);
+  CHECK(reads == 1);
+  // A wait above the limit, or none representable, is not waited.
+  for (const auto asked : {std::chrono::seconds(62), std::chrono::seconds::max()}) {
+    auto long_wait = rate;
+    long_wait.retry_after_ = asked;
+    CHECK(read({Result<int>(long_wait), Result<int>(7)}).refused_ == StartRead::LONG_WAIT);
+    CHECK(waits.empty());
+  }
+  // Another error is read once.
+  auto other = token;
+  other.broker_code_ = "EGW00123";
+  CHECK(read({Result<int>(refusal(ErrorCategory::PROTOCOL, "")), Result<int>(7)}).refused_ == StartRead::NONE);
+  CHECK(read({Result<int>(other), Result<int>(7)}).refused_ == StartRead::NONE);
+  CHECK(reads == 1);
+  CHECK(clock.now() == t0 + std::chrono::seconds(65));
+  // A stop after a wait ends the reads.
+  const std::vector<Result<int>> answers{Result<int>(rate), Result<int>(7)};
+  reads = 0;
+  const auto stopped = live::read_at_start(
+    [&answers, &reads] {
+      return answers.at(reads++);
+    },
+    clock, [](const live::StartWait&) {}, budget, live::StartRetries{},
+    [] {
+      return true;
+    }
+  );
+  CHECK(stopped.refused_ == StartRead::INTERRUPTED);
+  CHECK(reads == 1);
 }
 
 TEST_CASE("a live run takes no step out of order and sends nothing without recovery or reference data") {
