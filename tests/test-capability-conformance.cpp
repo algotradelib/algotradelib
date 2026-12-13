@@ -338,7 +338,8 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
 
   const auto settings = live::broker_settings<kis::KisBlockingClient>({"005930"});
   CHECK(settings.universe_ == std::vector<InstrumentId>{{Country::KR, Venue::COMBINED, "005930"}});
-  CHECK(settings.default_route_ == Venue::KRX);
+  CHECK(settings.default_route_ == Venue::UNSPECIFIED);
+  CHECK(live::broker_settings<kiwoom::KiwoomBlockingClient>({}).default_route_ == Venue::KRX);
   CHECK(settings.currency_ == Currency::krw());
   const std::string login = R"({"appkey":"k","secretkey":"s"})";
   CHECK(krx::login_config<kiwoom::KiwoomConfig>(login, "test", false).holdings_venue_ != Venue::KRX);
