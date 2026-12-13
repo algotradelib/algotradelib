@@ -19,6 +19,7 @@
 #include "src/runner/dispatch.hpp"
 #include "src/runner/execution.hpp"
 #include "src/runner/file_journal.hpp"
+#include "src/runner/file_lock.hpp"
 #include "src/runner/journal.hpp"
 #include "src/runner/loop.hpp"
 #include "src/runner/reconcile_orders.hpp"
