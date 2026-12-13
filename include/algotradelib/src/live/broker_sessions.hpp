@@ -12,7 +12,6 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -126,23 +125,6 @@ public:
     } else {
       static_cast<void>(instruments);
     }
-  }
-
-  /**
-   * @brief Binds the trading session to the account `resolve_account` names; a broker that lists its accounts is asked.
-   * @param configured The login's account; none where the broker lists its accounts.
-   * @param number The account number to require; empty for the only one.
-   * @param instruments As for `bind`.
-   * @return The account, or the refusal; bound only with an account.
-   */
-  Result<AccountInfo<Client>> bind_resolved(
-    std::optional<Account> configured, std::string_view number, std::vector<InstrumentId> instruments
-  ) {
-    auto resolved = resolve_account(*client_, std::move(configured), number);
-    if (resolved) {
-      bind(resolved.value().selector_, std::move(instruments));
-    }
-    return resolved;
   }
 
   /**

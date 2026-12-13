@@ -317,7 +317,6 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
   using Kis = live::BrokerSessions<kis::KisBlockingClient>;
   kis::KisAccount account;
   account.account_number_ = "12345678";
-  account.product_code_ = "01";
   Kis demo(kis(true), kis(false));
   CHECK_THROWS_AS(demo.trading(), std::logic_error);
   CHECK_THROWS_AS(demo.market(), std::logic_error);
@@ -327,10 +326,6 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
   Kis real(kis(false));
   real.bind(account, {});
   CHECK(&real.market() == &real.trading());
-  const auto resolved = real.bind_resolved(account, "", {});
-  REQUIRE(resolved);
-  CHECK(resolved.value().display_number_ == "12345678-01");
-  CHECK(!real.bind_resolved(std::nullopt, "", {}));
   CHECK_THROWS_AS(Kis(nullptr), std::invalid_argument);
   CHECK_THROWS_AS(Kis(kis(true)), std::invalid_argument);
   CHECK_THROWS_AS(Kis(kis(false), kis(true)), std::invalid_argument);
