@@ -70,6 +70,10 @@ static_assert(setup_is<kiwoom::KiwoomBlockingClient>(false, true, ""));
 static_assert(setup_is<tossinvest::TossClient>(false, false, ""));
 static_assert(setup_is<tossinvest::TossBlockingClient>(false, false, ""));
 static_assert(setup_is<vendor::MockBlockingClient>(false, false, ""));
+static_assert(BrokerSetup<BrokerTraits<alpaca::AlpacaBlockingClient>>::unique_order_references);
+static_assert(BrokerSetup<BrokerTraits<upbit::UpbitBlockingClient>>::unique_order_references);
+static_assert(!BrokerSetup<BrokerTraits<kis::KisClient>>::unique_order_references);
+static_assert(!BrokerSetup<BrokerTraits<binance::Client<binance::Rest>>>::unique_order_references);
 
 // Every built-in states its login and its market; an adapter that states neither still conforms.
 template <typename... Clients>

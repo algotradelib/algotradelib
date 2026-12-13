@@ -58,6 +58,8 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   static constexpr std::array<LoginField, 2> login_fields{{{"access_key"}, {"secret_key", true}}};
   /** @brief Crypto in won, day and night. */
   static constexpr BrokerMarket market{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "KRW"};
+  /** @brief `true`: each order's `uuid` is unique. */
+  static constexpr bool unique_order_references = true;
   /** @brief `false`: the keys are the account, and Upbit lists none. */
   static constexpr bool has_account_discovery = false;
   /** @brief `true`: `identifier`, 1 to 64 characters, unique for the account forever. */

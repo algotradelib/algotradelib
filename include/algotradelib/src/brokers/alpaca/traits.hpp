@@ -79,6 +79,8 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
   static constexpr std::array<LoginField, 2> login_fields{{{"key_id"}, {"secret_key", true}}};
   /** @brief US shares in dollars. */
   static constexpr BrokerMarket market{us::MARKET};
+  /** @brief `true`: each order's id is unique. */
+  static constexpr bool unique_order_references = true;
 
   /** @brief `true`: `/v2/account` reports the one account the keys drive. */
   static constexpr bool has_account_discovery = true;

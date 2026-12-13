@@ -41,7 +41,7 @@ namespace algotradelib {
  * | `display_of(const Account&)`, the account's number | where `has_account_discovery` is not claimed and `resolve_account` is used |
  * | `no_account()`, an `Account` for a session that reads market data only | optional: only where every account path refuses that value before I/O |
  * | `effective_route(Venue)`, the venue an order naming the given one reaches | optional: without it, the venue asked for is taken as the route |
- * | `demo_needs_real_market_data`, `requires_order_venue`, `token_minute_code` | optional: read them through `BrokerSetup`, which gives each a default |
+ * | `demo_needs_real_market_data`, `requires_order_venue`, `token_minute_code`, `unique_order_references` | optional: read them through `BrokerSetup`, which gives each a default |
  * | `login_fields`, `market`: what a login asks for, and the market an account trades | optional, as `std::array<LoginField, N>` and `BrokerMarket`: read them through `BrokerSetup` |
  * | `OrderStream`, the broker's order-notice stream (`core/order_stream.hpp`) | optional: without it, `order_stream_t` is `NoStream` |
  * | `TradeStream`, the broker's stream that carries trades (`core/order_stream.hpp`) | optional: without it, `trade_stream_t` is `NoStream` |
@@ -127,6 +127,12 @@ struct RequiresOrderVenue<Traits, std::void_t<decltype(Traits::requires_order_ve
 : std::bool_constant<Traits::requires_order_venue> {};
 
 template <typename Traits, typename = void>
+struct UniqueOrderReferences : std::false_type {};
+template <typename Traits>
+struct UniqueOrderReferences<Traits, std::void_t<decltype(Traits::unique_order_references)>>
+: std::bool_constant<Traits::unique_order_references> {};
+
+template <typename Traits, typename = void>
 struct TokenMinuteCode {
   static constexpr std::string_view value{};
 };
@@ -187,6 +193,8 @@ struct BrokerSetup {
   static constexpr bool demo_needs_real_market_data = port_detail::DemoNeedsRealMarketData<Traits>::value;
   /** @brief Whether the broker refuses an order that names no venue; `false` if not stated. */
   static constexpr bool requires_order_venue = port_detail::RequiresOrderVenue<Traits>::value;
+  /** @brief Whether the broker never gives an order's reference to another order; `false` if not stated. */
+  static constexpr bool unique_order_references = port_detail::UniqueOrderReferences<Traits>::value;
   /** @brief The broker's code for a second access token asked within a minute; empty if not stated. */
   static constexpr std::string_view token_minute_code = port_detail::TokenMinuteCode<Traits>::value;
   /** @brief The login's fields, an array of `LoginField`; empty if not stated. */
