@@ -2,6 +2,7 @@
 
 #include "../core/broker_traits.hpp"
 #include "../core/order_stream.hpp"
+#include "./wss_session.hpp"
 
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
@@ -9,8 +10,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <thread>
 
 namespace algotradelib {
@@ -220,6 +224,174 @@ private:
   bool started_{false};
   // Last, so it is joined before anything above is destroyed.
   std::thread thread_;
+};
+
+/**
+ * @brief The transport options of an order stream: path `target`, 8 reconnects with backoff 1-30 s, 15 s to the
+ *   subscription's confirmation, 64 KiB frames, and no write carried across a reconnect.
+ * @param target The path.
+ * @return The options.
+ */
+inline WssSessionOptions order_stream_options(std::string target) {
+  WssSessionOptions options;
+  options.target_ = std::move(target);
+  options.automatic_reconnect_ = true;
+  options.reconnect_initial_ = std::chrono::seconds(1);
+  options.reconnect_max_ = std::chrono::seconds(30);
+  options.max_reconnect_attempts_ = 8;
+  options.subscribe_deadline_ = std::chrono::seconds(15);
+  options.max_message_size_ = 64 * 1024;
+  options.max_queued_writes_ = 4;
+  options.clear_writes_on_disconnect_ = true;
+  return options;
+}
+
+/**
+ * @brief The connection of an order stream that carries notices only: it keeps the connection alive, says when the
+ *   subscription is confirmed or lost, and gives up for the run at the reconnect cap.
+ *
+ * Runs on the stream's thread and never touches the client; it logs nothing.
+ */
+class OrderStreamSession : public WssSession {
+public:
+  /**
+   * @brief Constructs the session; nothing connects until `connect()`.
+   * @param ioc The stream thread's context.
+   * @param tls The TLS context; borrowed.
+   * @param host The host.
+   * @param port The port.
+   * @param options The transport options (`order_stream_options`).
+   * @param inbox The stream's inbox; must outlive the session's handlers.
+   * @param thread The stream's thread host, told when the session has closed.
+   * @param cap_reason The give-up reason at the reconnect cap.
+   */
+  OrderStreamSession(
+    net::io_context& ioc, ssl::context& tls, std::string host, std::string port, WssSessionOptions options,
+    OrderNoticeInbox& inbox, StreamThread& thread, std::string cap_reason
+  )
+  : WssSession(ioc, tls, std::move(host), std::move(port), std::move(options)),
+    inbox_(&inbox),
+    thread_(&thread),
+    cap_reason_(std::move(cap_reason)) {}
+
+protected:
+  /** @brief Pings after 30 s of silence and fails the read after 60 s, then `subscribe()`. */
+  void on_open() override {
+    auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
+    timeout.idle_timeout = std::chrono::seconds(60);
+    timeout.keep_alive_pings = true;
+    conn_->ws_.set_option(timeout);
+    subscribe();
+  }
+
+  /** @brief Sends what asks for the order messages. */
+  virtual void subscribe() = 0;
+
+  /** @brief The subscription is confirmed: the connection is open and ready, a resync from the second time on. */
+  void subscribed() {
+    confirm_open();
+    inbox_->ready(true);
+    if (subscribed_) {
+      inbox_->resync();
+    }
+    subscribed_ = true;
+  }
+
+  /** @brief Marks the subscription lost (the arguments are not used). */
+  void on_error(std::string_view, beast::error_code) override {
+    inbox_->ready(false);
+  }
+
+  /** @brief Marks the subscription lost and tells the thread host. */
+  void on_closed() override {
+    inbox_->ready(false);
+    thread_->closed();
+  }
+
+  /** @brief Gives up for the run after the reconnect cap. */
+  void on_gave_up() override {
+    inbox_->gave_up(cap_reason_);
+  }
+
+  /** @brief The stream's inbox. */
+  OrderNoticeInbox* inbox_;
+
+private:
+  StreamThread* thread_;
+  std::string cap_reason_;
+  bool subscribed_{false};
+};
+
+/**
+ * @brief An order stream that carries notices only: the inbox, the session and the thread it runs on.
+ *
+ * `Derived` gives `settle` and a `session(net::io_context&, ssl::context&, const Client&, OrderNoticeInbox&,
+ * StreamThread&)` returning a `std::shared_ptr<WssSession>`, called in `start()` on the loop's thread.
+ *
+ * @tparam Derived The broker's stream.
+ * @tparam Client The broker's client.
+ * @tparam Account The broker's account.
+ */
+template <typename Derived, typename Client, typename Account>
+class SessionOrderStream {
+public:
+  /**
+   * @brief Constructs a stream that connects nothing until `start()`.
+   * @param context The TLS context; borrowed, must outlive the stream and not change after `start()`.
+   * @param client The trading client the stream is bound to.
+   * @param account The bound account (not used: the keys are the account).
+   */
+  SessionOrderStream(ssl::context& context, std::shared_ptr<Client> client, const Account& account)
+  : context_(context), client_(std::move(client)) {
+    static_cast<void>(account);
+  }
+
+  SessionOrderStream(const SessionOrderStream&) = delete;
+  SessionOrderStream& operator=(const SessionOrderStream&) = delete;
+
+  /** @brief Stops the stream. */
+  ~SessionOrderStream() {
+    stop();
+  }
+
+  /** @brief Connects on the stream's thread, once; refuses (gives up) without a client or a paced one. */
+  void start() {
+    if (!client_) {
+      inbox_.gave_up("the order stream has no client");
+      return;
+    }
+    thread_.start(*client_, inbox_, [this] {
+      session_ = Derived::session(thread_.context(), context_, *client_, inbox_, thread_);
+      session_->connect();
+    });
+  }
+
+  /** @brief Closes (waiting at most 2 s), joins the thread and drops the session; also when never started. */
+  void stop() {
+    thread_.stop([this] {
+      session_->close();
+    });
+    session_.reset();
+  }
+
+  /**
+   * @brief Returns the inbox the loop takes notices from.
+   * @return The inbox.
+   */
+  OrderNoticeInbox& inbox() noexcept {
+    return inbox_;
+  }
+
+  /** @brief Nothing to hand over: the keys do not change during a run. */
+  void prepare() {}
+
+private:
+  ssl::context& context_;
+  std::shared_ptr<Client> client_;
+  OrderNoticeInbox inbox_;
+  std::shared_ptr<WssSession> session_;
+  // Last, so its thread is joined before anything above is destroyed.
+  StreamThread thread_;
 };
 
 } // namespace network

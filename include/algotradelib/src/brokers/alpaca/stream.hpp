@@ -80,10 +80,8 @@ inline StreamFrame classify_stream_frame(std::string_view frame) {
 
 /**
  * @brief The connection behind `AlpacaOrderStream`: auth, then listen to `trade_updates`, raising a notice per update.
- *
- * Runs on the stream's thread and never touches the client; it logs nothing.
  */
-class OrderStreamSession : public network::WssSession {
+class OrderStreamSession : public network::OrderStreamSession {
 public:
   /**
    * @brief Constructs the session; nothing connects until `connect()`.
@@ -99,43 +97,21 @@ public:
     net::io_context& ioc, ssl::context& tls, std::string host, std::string port, std::string auth,
     OrderNoticeInbox& inbox, network::StreamThread& thread
   )
-  : WssSession(ioc, tls, std::move(host), std::move(port), options()),
-    auth_(std::move(auth)),
-    inbox_(&inbox),
-    thread_(&thread) {}
-
-  /**
-   * @brief The transport options: path `/stream`, 8 reconnects with backoff 1-30 s, 15 s to the listen
-   *   acknowledgement, 64 KiB frames, and no write carried across a reconnect.
-   * @return The options.
-   */
-  static network::WssSessionOptions options() {
-    network::WssSessionOptions options;
-    options.target_ = "/stream";
-    options.automatic_reconnect_ = true;
-    options.reconnect_initial_ = std::chrono::seconds(1);
-    options.reconnect_max_ = std::chrono::seconds(30);
-    options.max_reconnect_attempts_ = 8;
-    options.subscribe_deadline_ = std::chrono::seconds(15);
-    options.max_message_size_ = 64 * 1024;
-    options.max_queued_writes_ = 4;
-    options.clear_writes_on_disconnect_ = true;
-    return options;
-  }
+  : network::OrderStreamSession(
+      ioc, tls, std::move(host), std::move(port), network::order_stream_options("/stream"), inbox, thread,
+      "the Alpaca order stream reached its reconnect cap"
+    ),
+    auth_(std::move(auth)) {}
 
 protected:
-  /** @brief Pings after 30 s of silence and fails the read after 60 s, then sends the auth message. */
-  void on_open() override {
-    auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
-    timeout.idle_timeout = std::chrono::seconds(60);
-    timeout.keep_alive_pings = true;
-    conn_->ws_.set_option(timeout);
+  /** @brief Sends the auth message. */
+  void subscribe() override {
     send(auth_);
   }
 
   /**
-   * @brief Listens once authorized; confirms on the acknowledgement (a resync from the second subscription on);
-   *   raises a notice per update; gives up for the run on a refusal.
+   * @brief Listens once authorized; confirms on the acknowledgement; raises a notice per update; gives up for the run
+   *   on a refusal.
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
@@ -144,12 +120,7 @@ protected:
         send(R"({"action":"listen","data":{"streams":["trade_updates"]}})");
         break;
       case StreamFrame::LISTENING:
-        confirm_open();
-        inbox_->ready(true);
-        if (subscribed_) {
-          inbox_->resync();
-        }
-        subscribed_ = true;
+        subscribed();
         break;
       case StreamFrame::NOTICE:
         inbox_->notice();
@@ -163,29 +134,8 @@ protected:
     }
   }
 
-  /**
-   * @brief Marks the subscription lost (the arguments are not used).
-   */
-  void on_error(std::string_view, beast::error_code) override {
-    inbox_->ready(false);
-  }
-
-  /** @brief Marks the subscription lost and tells the thread host. */
-  void on_closed() override {
-    inbox_->ready(false);
-    thread_->closed();
-  }
-
-  /** @brief Gives up for the run after the reconnect cap. */
-  void on_gave_up() override {
-    inbox_->gave_up("the Alpaca order stream reached its reconnect cap");
-  }
-
 private:
   std::string auth_;
-  OrderNoticeInbox* inbox_;
-  network::StreamThread* thread_;
-  bool subscribed_{false};
 };
 
 } // namespace detail
@@ -194,75 +144,28 @@ private:
  * @brief Alpaca's order stream (`trade_updates` on the trading host's `/stream`): an order event tells the live loop
  *   to read the account now. It carries nothing else; see `order_stream_t`.
  *
- * Paper or live follows the client's config. The keys are read from the client in `start()`, on the loop's thread;
- * `prepare()` has nothing to hand over. Paper's REST reads showed a fill within 1 s of its notice.
+ * Paper or live follows the client's config. Paper's REST reads showed a fill within 1 s of its notice.
  */
-class AlpacaOrderStream {
+class AlpacaOrderStream : public network::SessionOrderStream<AlpacaOrderStream, AlpacaBlockingClient, AlpacaAccount> {
 public:
+  using SessionOrderStream::SessionOrderStream;
+
   /** @brief How long after a notice Alpaca's REST reads show it. */
   static constexpr std::chrono::seconds settle{1};
 
-  /**
-   * @brief Constructs a stream that connects nothing until `start()`.
-   * @param context The TLS context; borrowed, must outlive the stream and not change after `start()`.
-   * @param client The trading client the stream is bound to.
-   * @param account The bound account (not used: the keys are the account).
-   */
-  AlpacaOrderStream(ssl::context& context, std::shared_ptr<AlpacaBlockingClient> client, const AlpacaAccount& account)
-  : context_(context), client_(std::move(client)) {
-    static_cast<void>(account);
-  }
-
-  AlpacaOrderStream(const AlpacaOrderStream&) = delete;
-  AlpacaOrderStream& operator=(const AlpacaOrderStream&) = delete;
-
-  /** @brief Stops the stream. */
-  ~AlpacaOrderStream() {
-    stop();
-  }
-
-  /** @brief Connects on the stream's thread, once; refuses (gives up) without a client or a paced one. */
-  void start() {
-    if (!client_) {
-      inbox_.gave_up("the order stream has no client");
-      return;
-    }
-    thread_.start(*client_, inbox_, [this] {
-      const auto& config = client_->config();
-      auto auth = json::serialize(json::object{{"action", "auth"}, {"key", config.key()}, {"secret", config.secret()}});
-      session_ = std::make_shared<detail::OrderStreamSession>(
-        thread_.context(), context_, config.trading_host(), config.port(), std::move(auth), inbox_, thread_
-      );
-      session_->connect();
-    });
-  }
-
-  /** @brief Closes (waiting at most 2 s), joins the thread and drops the session; also when never started. */
-  void stop() {
-    thread_.stop([this] {
-      session_->close();
-    });
-    session_.reset();
-  }
-
-  /**
-   * @brief Returns the inbox the loop takes notices from.
-   * @return The inbox.
-   */
-  OrderNoticeInbox& inbox() noexcept {
-    return inbox_;
-  }
-
-  /** @brief Nothing to hand over: the keys do not change during a run. */
-  void prepare() {}
-
 private:
-  ssl::context& context_;
-  std::shared_ptr<AlpacaBlockingClient> client_;
-  OrderNoticeInbox inbox_;
-  std::shared_ptr<detail::OrderStreamSession> session_;
-  // Last, so its thread is joined before anything above is destroyed.
-  network::StreamThread thread_;
+  friend SessionOrderStream;
+
+  static std::shared_ptr<network::WssSession> session(
+    net::io_context& ioc, ssl::context& tls, const AlpacaBlockingClient& client, OrderNoticeInbox& inbox,
+    network::StreamThread& thread
+  ) {
+    const auto& config = client.config();
+    auto auth = json::serialize(json::object{{"action", "auth"}, {"key", config.key()}, {"secret", config.secret()}});
+    return std::make_shared<detail::OrderStreamSession>(
+      ioc, tls, config.trading_host(), config.port(), std::move(auth), inbox, thread
+    );
+  }
 };
 
 } // namespace alpaca
