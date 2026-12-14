@@ -23,13 +23,10 @@ namespace algotradelib {
 
 namespace tossinvest {
 
+class TossOrderStream;
 class TossDepthStream;
 
 } // namespace tossinvest
-
-/** @brief Toss's stream carries books and no order notices (`tossinvest/stream.hpp`). */
-template <>
-struct stream_order_notices<tossinvest::TossDepthStream> : std::false_type {};
 
 namespace tossinvest {
 
@@ -777,7 +774,10 @@ struct BrokerTraits<tossinvest::TossBlockingClient>
   /** @brief The working-order result type. */
   using WorkingOrdersResult = OrderPage;
 
-  /** @brief The book stream, `orderbook:kr`, with no order notices (`tossinvest/stream.hpp`). */
+  /** @brief The order-notice stream, `personal:order` (`tossinvest/stream.hpp`). */
+  using OrderStream = tossinvest::TossOrderStream;
+
+  /** @brief The order-notice stream with `orderbook:kr` books on the same connection (`tossinvest/stream.hpp`). */
   using DepthStream = tossinvest::TossDepthStream;
 
   /** @brief The account-listing item type. */

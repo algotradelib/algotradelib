@@ -44,8 +44,7 @@ ATL_ASSERT_BROKER(mock::MockClient);
 ATL_ASSERT_BROKER(vendor::MockClient);
 ATL_ASSERT_BROKER(vendor::MockBlockingClient);
 
-// Every shipped stream with order notices claims them; Toss's book stream claims none, and its session names it as
-// the depth stream only.
+// Every shipped stream with order notices claims them, and each session names its own.
 static_assert(is_notice_stream<alpaca::AlpacaOrderStream>);
 static_assert(is_notice_stream<order_stream_t<BlockingSession<kis::KisBlockingClient>>>);
 static_assert(std::is_same_v<order_stream_t<BlockingSession<upbit::UpbitBlockingClient>>, upbit::UpbitOrderStream>);
@@ -56,11 +55,14 @@ static_assert(
 );
 static_assert(is_notice_stream<kiwoom::KiwoomOrderStream> && is_notice_stream<kiwoom::KiwoomTradeStream>);
 static_assert(is_notice_stream<kiwoom::KiwoomDepthStream>);
-static_assert(!is_notice_stream<tossinvest::TossDepthStream> && is_depth_stream<tossinvest::TossDepthStream>);
+static_assert(is_notice_stream<tossinvest::TossDepthStream> && is_depth_stream<tossinvest::TossDepthStream>);
 static_assert(
   std::is_same_v<depth_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, tossinvest::TossDepthStream>
 );
-static_assert(std::is_same_v<order_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, NoStream>);
+static_assert(
+  std::is_same_v<order_stream_t<BlockingSession<tossinvest::TossBlockingClient>>, tossinvest::TossOrderStream> &&
+  is_notice_stream<tossinvest::TossOrderStream> && !is_depth_stream<tossinvest::TossOrderStream>
+);
 
 // The optional set-up members: a misspelled one would read as its default.
 template <typename Client>

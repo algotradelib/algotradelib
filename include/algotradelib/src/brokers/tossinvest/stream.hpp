@@ -56,15 +56,37 @@ inline void mark_auction(DepthSnapshot& book) {
 }
 
 /**
- * @brief The session behind `TossDepthStream`: one WSS connection with the REST token as its bearer, one
- *   `orderbook:kr` declaration, each book frame put on its code's lanes, and `PING` every `ping_interval_`.
+ * @brief Returns whether a frame is an order notice of an account: a `message` on `personal:order:{account}`.
+ * @param frame The frame.
+ * @param account The account sequence, as declared.
+ * @return `true` for such a notice; its `data` is not read.
+ */
+inline bool order_notice(const boost::json::object& frame, std::string_view account) {
+  const auto* type = frame.if_contains("type");
+  const auto* topic = frame.if_contains("topic");
+  if (
+    account.empty() || type == nullptr || !type->is_string() || type->get_string() != "message" || topic == nullptr ||
+    !topic->is_string()
+  ) {
+    return false;
+  }
+  const std::string_view name = topic->get_string();
+  constexpr std::string_view prefix = "personal:order:";
+  return name.size() == prefix.size() + account.size() && name.substr(0, prefix.size()) == prefix &&
+    name.substr(prefix.size()) == account;
+}
+
+/**
+ * @brief The session behind `TossOrderStream` and `TossDepthStream`: one WSS connection with the REST token as its
+ *   bearer, one declaration of `personal:order` and `orderbook:kr` (the parts still live), notices into the inbox, each
+ *   book frame put on its code's lanes, and `PING` every `ping_interval_`.
  *
  * It connects once it holds a token. A token handed over while a connection exists or is being made waits until
  * that connection ends. `auth-revoked` closes the connection until a token other than the refused one arrives. A
- * refused or missing code, or a declaration error of ours, gives up the books and ends the session; the reconnect cap
- * gives them up too. It never touches the client and logs nothing.
+ * refused part gives up alone; a declaration error of ours or the reconnect cap gives up both, and the session ends
+ * once nothing it carries is live. It never touches the client and logs nothing.
  */
-class BookSession : public network::WssSession {
+class TossSession : public network::WssSession {
 public:
   /**
    * @brief Constructs a session that connects nothing until `use_token`.
@@ -72,32 +94,31 @@ public:
    * @param tls The TLS context; borrowed.
    * @param host The host.
    * @param port The port.
-   * @param books The books; must outlive the session.
+   * @param inbox The notices; must outlive the session.
+   * @param books The books, or null for none; must outlive the session.
    * @param thread The thread host, told when the session has ended; must outlive the session.
-   * @param lanes Each lane's code and number, sorted by code; not empty.
+   * @param lanes Each lane's code and number, sorted by code; empty without books.
+   * @param account The account sequence whose notices are declared, or empty for none.
    * @param options The transport options.
    */
-  BookSession(
-    net::io_context& ioc, ssl::context& tls, std::string host, std::string port, BookSlots& books,
-    network::StreamThread& thread, std::vector<std::pair<std::string, std::size_t>> lanes,
-    network::WssSessionOptions options = BookSession::options()
+  TossSession(
+    net::io_context& ioc, ssl::context& tls, std::string host, std::string port, OrderNoticeInbox& inbox,
+    BookSlots* books, network::StreamThread& thread, std::vector<std::pair<std::string, std::size_t>> lanes,
+    std::string account, network::WssSessionOptions options = TossSession::options()
   )
   : WssSession(ioc, tls, std::move(host), std::move(port), std::move(options)),
+    inbox_(inbox),
     books_(books),
     thread_(thread),
     lanes_(std::move(lanes)),
+    account_(std::move(account)),
     retry_(strand_),
     ping_(strand_) {
-    boost::json::array codes;
     for (std::size_t index = 0; index < lanes_.size(); ++index) {
       if (index == 0 || lanes_[index].first != lanes_[index - 1].first) {
         codes_.push_back(lanes_[index].first);
-        codes.emplace_back(lanes_[index].first);
       }
     }
-    declaration_ = boost::json::serialize(
-      boost::json::array{boost::json::object{{"type", "orderbook:kr"}, {"codes", std::move(codes)}}}
-    );
   }
 
   /**
@@ -155,25 +176,26 @@ protected:
   /** @brief Records the bearer sent, sets the idle timeout (no keep-alive pings), declares and starts `PING`. */
   void on_open() override {
     sent_ = held_;
+    acknowledged_here_ = false;
     auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
     timeout.idle_timeout = idle_timeout_;
     timeout.keep_alive_pings = false;
     conn_->ws_.set_option(timeout);
-    send(declaration_);
+    send(declaration());
     arm_ping();
   }
 
   /**
-   * @brief Answers a frame by its top-level `type`: an acknowledgement, a book, an error; `pong` and any other type
-   *   are ignored. Nothing it does throws out of it.
+   * @brief Answers a frame by its top-level `type`: an acknowledgement, a notice or a book, an error; `pong` and any
+   *   other type are ignored. Nothing it does throws out of it.
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
     try {
       take(frame);
     } catch (...) {
-      // Only an allocation or a lock can throw here; a throw would end the thread and give up the books, so the frame,
-      // which may have carried any lane, empties every lane instead.
+      // Only an allocation or a lock can throw here; a throw would end the thread and give up both parts, so the
+      // frame, which may have carried any lane, empties every lane instead.
       try {
         dropped();
       } catch (...) {
@@ -210,14 +232,41 @@ protected:
     connect_if_waiting();
   }
 
-  /** @brief Gives up the books after the reconnect cap. */
+  /** @brief Gives up both parts after the reconnect cap. */
   void on_gave_up() override {
-    books_.give_up("the Toss book stream reached its reconnect cap");
+    inbox_.gave_up("the Toss order stream reached its reconnect cap");
+    if (books_ != nullptr) {
+      books_->give_up("the Toss book stream reached its reconnect cap");
+    }
   }
 
 private:
-  std::shared_ptr<BookSession> shared_this() {
-    return std::static_pointer_cast<BookSession>(shared_from_this());
+  std::shared_ptr<TossSession> shared_this() {
+    return std::static_pointer_cast<TossSession>(shared_from_this());
+  }
+
+  bool notices_live() const {
+    return !account_.empty() && !inbox_.given_up();
+  }
+
+  bool books_live() const {
+    return books_ != nullptr && !codes_.empty() && !books_->given_up();
+  }
+
+  // The parts still live, as one full-replace declaration.
+  std::string declaration() const {
+    boost::json::array items;
+    if (notices_live()) {
+      items.push_back(boost::json::object{{"type", "personal:order"}, {"codes", boost::json::array{account_}}});
+    }
+    if (books_live()) {
+      boost::json::array codes;
+      for (const auto& code : codes_) {
+        codes.emplace_back(code);
+      }
+      items.push_back(boost::json::object{{"type", "orderbook:kr"}, {"codes", std::move(codes)}});
+    }
+    return boost::json::serialize(items);
   }
 
   void take(std::string_view frame) {
@@ -234,47 +283,89 @@ private:
     if (kind == "subscriptions") {
       acknowledge(*object);
     } else if (kind == "message") {
-      put_book(*object);
+      if (order_notice(*object, account_)) {
+        if (notices_live()) {
+          inbox_.notice();
+        }
+      } else if (!personal(*object)) {
+        put_book(*object);
+      }
     } else if (kind == "error") {
       answer_error(*object);
     }
   }
 
-  // All or nothing: every code subscribed acknowledges every lane and confirms the connection; a rejected or
-  // missing code gives up the books and ends the session.
+  static bool personal(const boost::json::object& frame) {
+    const auto* topic = frame.if_contains("topic");
+    return topic != nullptr && topic->is_string() && std::string_view(topic->get_string()).substr(0, 9) == "personal:";
+  }
+
+  // Each live part is kept when every key it declared is subscribed and none rejected, and gives up alone
+  // otherwise; a part kept confirms the connection, and with none kept the session ends.
   void acknowledge(const boost::json::object& frame) {
     const auto* subscribed = frame.if_contains("subscribed");
     const auto* rejected = frame.if_contains("rejected");
-    bool refused = subscribed == nullptr || !subscribed->is_array() ||
-      (rejected != nullptr && (!rejected->is_array() || !rejected->get_array().empty()));
-    if (!refused) {
-      std::vector<std::string_view> keys;
+    const bool readable =
+      subscribed != nullptr && subscribed->is_array() && (rejected == nullptr || rejected->is_array());
+    std::vector<std::string_view> keys;
+    std::vector<std::string_view> refused;
+    if (readable) {
       for (const auto& key : subscribed->get_array()) {
         if (key.is_string()) {
           keys.emplace_back(key.get_string());
         }
       }
-      std::sort(keys.begin(), keys.end());
-      for (const auto& code : codes_) {
-        const auto key = std::string(topic_prefix) + code;
-        if (!std::binary_search(keys.begin(), keys.end(), std::string_view(key))) {
-          refused = true;
-          break;
+      if (rejected != nullptr) {
+        for (const auto& item : rejected->get_array()) {
+          const auto* target = item.is_object() ? item.get_object().if_contains("target") : nullptr;
+          if (target != nullptr && target->is_string()) {
+            refused.emplace_back(target->get_string());
+          }
         }
       }
     }
-    if (refused) {
-      books_.give_up("Toss refused a book subscription");
+    std::sort(keys.begin(), keys.end());
+    std::sort(refused.begin(), refused.end());
+    const auto kept = [&](const std::string& key) {
+      return std::binary_search(keys.begin(), keys.end(), std::string_view(key)) &&
+        !std::binary_search(refused.begin(), refused.end(), std::string_view(key));
+    };
+    const bool notices = notices_live() && readable && kept("personal:order:" + account_);
+    bool books = books_live() && readable;
+    for (std::size_t index = 0; books && index < codes_.size(); ++index) {
+      books = kept(std::string(topic_prefix) + codes_[index]);
+    }
+    if (notices_live() && !notices) {
+      inbox_.gave_up("Toss refused the order-notice subscription");
+    }
+    if (books_live() && !books) {
+      books_->give_up("Toss refused a book subscription");
+    }
+    if (!notices && !books) {
       end_now();
       return;
     }
-    for (const auto& lane : lanes_) {
-      books_.acknowledged(lane.second);
+    if (books) {
+      for (const auto& lane : lanes_) {
+        books_->acknowledged(lane.second);
+      }
+    }
+    if (notices) {
+      inbox_.ready(true);
+      if (!acknowledged_here_ && acknowledged_before_) {
+        // Notices are lossless only within one connection.
+        inbox_.resync();
+      }
+      acknowledged_here_ = true;
+      acknowledged_before_ = true;
     }
     confirm_open();
   }
 
   void put_book(const boost::json::object& frame) {
+    if (!books_live()) {
+      return;
+    }
     const auto* topic = frame.if_contains("topic");
     const std::string_view name = topic != nullptr && topic->is_string() ? topic->get_string() : std::string_view();
     if (name.substr(0, topic_prefix.size()) != topic_prefix || !domestic_code(name.substr(topic_prefix.size()))) {
@@ -308,7 +399,7 @@ private:
     try {
       for (auto lane = first; lane != last; ++lane) {
         if (book) {
-          books_.put(lane->second, *book);
+          books_->put(lane->second, *book);
         } else {
           dropped(lane->second);
         }
@@ -341,16 +432,20 @@ private:
     } else if (name == "internal-error") {
       fail("internal-error", boost::system::errc::make_error_code(boost::system::errc::protocol_error));
     } else {
-      books_.give_up("Toss refused the subscription declaration");
+      inbox_.gave_up("Toss refused the subscription declaration");
+      if (books_ != nullptr) {
+        books_->give_up("Toss refused the subscription declaration");
+      }
       end_now();
     }
   }
 
-  // A connection ended (the teardown hooks, before any reconnect): its timers stop, its lanes are lost, and a
-  // waiting token becomes the next bearer.
+  // A connection ended (the teardown hooks, before any reconnect): its timers stop, its lanes are lost, the notices
+  // wait for the next acknowledgement, and a waiting token becomes the next bearer.
   void connection_ended() {
     retry_.cancel();
     ping_.cancel();
+    inbox_.ready(false);
     lost();
     promote();
   }
@@ -364,11 +459,11 @@ private:
     options_.headers_["Authorization"] = "Bearer " + held_;
   }
 
-  // Connects once nothing is open, the books are live, and a token other than the refused one is held.
+  // Connects once nothing is open, a part is live, and a token other than the refused one is held.
   void connect_if_waiting() {
     if (
-      waiting_ && !ended_ && !books_.given_up() && !held_.empty() && held_ != refused_ && !connected_ && !connecting_ &&
-      !closing_
+      waiting_ && !ended_ && (notices_live() || books_live()) && !held_.empty() && held_ != refused_ && !connected_ &&
+      !connecting_ && !closing_
     ) {
       waiting_ = false;
       connect();
@@ -388,7 +483,7 @@ private:
     retry_.expires_after(retry_delay_);
     retry_.async_wait([self = shared_this(), conn = conn_](beast::error_code error) {
       if (!error && conn != nullptr && conn == self->conn_ && !self->ended_) {
-        self->send(self->declaration_);
+        self->send(self->declaration());
       }
     });
   }
@@ -406,26 +501,31 @@ private:
 
   // Each at the store's clock, read under its lock. Every lane, until its next acknowledgement and book.
   void lost() {
-    books_.lost();
+    if (books_ != nullptr) {
+      books_->lost();
+    }
   }
 
   // A frame that names no recoverable lane: every lane, until its next book.
   void dropped() {
-    books_.dropped();
+    if (books_live()) {
+      books_->dropped();
+    }
   }
 
   // A lane's frame whose book does not parse: that lane, until its next book.
   void dropped(std::size_t lane) {
-    books_.dropped(lane);
+    books_->dropped(lane);
   }
 
   static constexpr std::string_view topic_prefix = "orderbook:kr:";
 
-  BookSlots& books_;
+  OrderNoticeInbox& inbox_;
+  BookSlots* books_;
   network::StreamThread& thread_;
   std::vector<std::pair<std::string, std::size_t>> lanes_;
   std::vector<std::string> codes_;
-  std::string declaration_;
+  std::string account_;
   net::steady_timer retry_;
   net::steady_timer ping_;
   // The token waiting for the connection to end, the bearer for the next upgrade, the one the last upgrade sent, and
@@ -436,128 +536,72 @@ private:
   std::string refused_;
   bool waiting_{true};
   bool ended_{false};
+  bool acknowledged_here_{false};
+  bool acknowledged_before_{false};
 };
 
 } // namespace detail
 
 /**
- * @brief Toss's book stream (`BrokerTraits<TossBlockingClient>::DepthStream`): each subscribed Korean instrument's
- *   whole book from `orderbook:kr` on `wss://openapi-ws.tossinvest.com/ws/v1`, one `DepthSnapshot` per frame, into
- *   `books()`. It carries no order notices (`stream_order_notices` is `false`), so a live source over it reads the
- *   account on its schedule, as without a stream.
+ * @brief Toss's order stream (`BrokerTraits<TossBlockingClient>::OrderStream`): each `personal:order` notice of the
+ *   account on `wss://openapi-ws.tossinvest.com/ws/v1` tells the live loop to read now.
  *
  * - The TLS context must verify the peer against trusted roots (`set_default_verify_paths`, `verify_peer`).
  * - Its bearer is the REST token the client already holds, read by `prepare()`; it never requests one. Toss allows two
  *   connections per account and a third closes the oldest, so a run, a recorder and a check on one account evict each
- *   other; a new token revokes the old, which costs one reconnect.
- * - A book is KRX and NXT merged by price (`Venue::COMBINED`) and may look crossed or locked (`spread()` zero or
- *   negative); it is kept as sent. `exchange_time_` is when the book last changed, not when the frame was sent.
- * - Toss sends no book on subscribing: a lane has no book until its book next changes, which may take minutes.
- * - A book received or stamped inside KRX's auction windows is marked `indicative_` (`detail::mark_auction`).
- * - A book serves no bar ending at or after the opening of the next KRX auction window after the earlier of its stamp
- *   and its receipt (`valid_until_`); a closed connection leaves every lane without a top until its next
- *   acknowledgement and book, and a malformed frame its lanes, or every lane when it names none, until their next book.
- * - Refusal is all or nothing: one refused code gives up every lane for the run.
+ *   other; a new token revokes the old, which costs one reconnect and one read.
  *
- * See `order_stream_t` and `is_depth_stream` for the contract.
+ * See `order_stream_t` for the contract.
  */
-class TossDepthStream {
+class TossOrderStream {
 public:
-  /** @brief The most distinct codes one connection subscribes ("연결당 구독 수 100건"). */
-  static constexpr std::size_t max_symbols = 100;
+  /** @brief Until Toss's REST lag after a notice is measured. */
+  static constexpr std::chrono::seconds settle{1};
 
   /**
    * @brief Constructs a stream that does nothing until `start()`.
    * @param tls The TLS context; borrowed, must outlive the stream and must not change after `start()`.
    * @param client The trading client; its token is read by `prepare()` only.
-   * @param account The account sequence; unused.
+   * @param account The account sequence whose notices are declared.
    */
-  TossDepthStream(ssl::context& tls, std::shared_ptr<TossBlockingClient> client, const std::int64_t& account)
-  : client_(std::move(client)), tls_(tls) {
-    static_cast<void>(account);
-    inbox_.gave_up("Toss's book stream carries no order notices");
+  TossOrderStream(ssl::context& tls, std::shared_ptr<TossBlockingClient> client, const std::int64_t& account)
+  : client_(std::move(client)), tls_(tls), account_(account > 0 ? std::to_string(account) : std::string()) {
+    if (account_.empty()) {
+      inbox_.gave_up("the Toss order stream has no account");
+    }
   }
 
-  TossDepthStream(const TossDepthStream&) = delete;
-  TossDepthStream& operator=(const TossDepthStream&) = delete;
+  TossOrderStream(const TossOrderStream&) = delete;
+  TossOrderStream& operator=(const TossOrderStream&) = delete;
 
   /** @brief Stops the stream. */
-  ~TossDepthStream() {
+  ~TossOrderStream() {
     stop();
   }
 
-  /**
-   * @brief Returns whether a lane is one Toss streams: a Korean instrument with Toss's six-character domestic code
-   *   (digits and uppercase letters). The venue is not checked.
-   * @param instrument The instrument.
-   * @return `true` for such a lane.
-   */
-  static bool accepts(const InstrumentId& instrument) {
-    return instrument.country_ == Country::KR && detail::domestic_code(instrument.symbol_);
-  }
-
-  /**
-   * @brief Takes the lanes (lane `i` is `universe[i]`; lanes sharing a code share its books); call once, before
-   *   `start()`. The books give up instead, and nothing is declared, with no symbols, a lane `accepts` refuses, or
-   *   more than `max_symbols` distinct codes.
-   * @param universe The instruments.
-   */
-  void set_books(const std::vector<InstrumentId>& universe) {
-    const char* refusal = universe.empty() ? "the Toss book stream has no symbols" : nullptr;
-    std::vector<std::pair<std::string, std::size_t>> lanes;
-    for (std::size_t lane = 0; lane < universe.size() && refusal == nullptr; ++lane) {
-      if (!accepts(universe[lane])) {
-        refusal = "a book lane is not a Toss domestic code (KR, six digits or uppercase letters)";
-      }
-      lanes.emplace_back(universe[lane].symbol_, lane);
-    }
-    std::sort(lanes.begin(), lanes.end());
-    std::size_t codes = 0;
-    for (std::size_t index = 0; index < lanes.size(); ++index) {
-      codes += index == 0 || lanes[index].first != lanes[index - 1].first ? 1 : 0;
-    }
-    if (refusal == nullptr && codes > max_symbols) {
-      refusal = "more codes than Toss streams on one connection (100)";
-    }
-    books_.set_lanes(universe.size());
-    if (refusal != nullptr) {
-      lanes.clear();
-      books_.give_up(refusal);
-    }
-    lanes_ = std::move(lanes);
-  }
-
-  /**
-   * @brief Returns the books.
-   * @return The books.
-   */
-  BookSlots& books() noexcept {
-    return books_;
-  }
-
-  /**
-   * @brief Starts the thread, once; with no client, no lanes, or a client without a rate-limit budget, the books give up
-   *   instead.
-   */
+  /** @brief Starts the thread, once; with no client, or a client without a rate-limit budget, it gives up instead. */
   void start() {
     if (!client_) {
-      books_.give_up("the Toss book stream has no client");
+      inbox_.gave_up("the Toss order stream has no client");
+      if (books_ != nullptr) {
+        books_->give_up("the Toss book stream has no client");
+      }
       return;
     }
-    if (lanes_.empty()) {
-      books_.give_up("the Toss book stream has no symbols");
-      return;
+    if (books_ != nullptr && lanes_.empty()) {
+      books_->give_up("the Toss book stream has no symbols");
     }
-    host_.start(*client_, inbox_, nullptr, &books_, [this] {
-      session_ = std::make_shared<detail::BookSession>(
-        host_.context(), tls_, "openapi-ws.tossinvest.com", "443", books_, host_, lanes_
+    host_.start(*client_, inbox_, nullptr, books_, [this] {
+      session_ = std::make_shared<detail::TossSession>(
+        host_.context(), tls_, "openapi-ws.tossinvest.com", "443", inbox_, books_, host_, lanes_, account_
       );
     });
   }
 
   /** @brief Hands the client's token to the stream when it has changed; on the loop's thread, between REST calls. */
   void prepare() {
-    if (!session_ || !host_.running() || books_.given_up()) {
+    const bool live = !inbox_.given_up() || (books_ != nullptr && !books_->given_up());
+    if (!session_ || !host_.running() || !live) {
       return;
     }
     auto token = client_->token().access_token_;
@@ -578,17 +622,127 @@ public:
     session_.reset();
   }
 
+  /**
+   * @brief Returns the inbox the loop reads.
+   * @return The inbox.
+   */
+  OrderNoticeInbox& inbox() noexcept {
+    return inbox_;
+  }
+
+protected:
+  /** @brief The books the session declares beside the notices; null without books. */
+  BookSlots* books_{nullptr};
+  /** @brief Each book lane's code and number, sorted by code. */
+  std::vector<std::pair<std::string, std::size_t>> lanes_;
+
 private:
   std::shared_ptr<TossBlockingClient> client_;
   ssl::context& tls_;
+  std::string account_;
   std::string delivered_;
-  std::vector<std::pair<std::string, std::size_t>> lanes_;
-  // Given up at construction: the thread host takes one, and it never reaches the source.
   OrderNoticeInbox inbox_;
-  BookSlots books_;
-  std::shared_ptr<detail::BookSession> session_;
+  std::shared_ptr<detail::TossSession> session_;
   // Last, so it is stopped and destroyed first.
   network::StreamThread host_;
+};
+
+/**
+ * @brief Toss's order stream with books (`BrokerTraits<TossBlockingClient>::DepthStream`): beside the notices, each
+ *   subscribed Korean instrument's whole book from `orderbook:kr` on the same connection, one `DepthSnapshot` per
+ *   frame, into `books()`.
+ *
+ * - A book is KRX and NXT merged by price (`Venue::COMBINED`) and may look crossed or locked (`spread()` zero or
+ *   negative); it is kept as sent. `exchange_time_` is when the book last changed, not when the frame was sent.
+ * - Toss sends no book on subscribing: a lane has no book until its book next changes, which may take minutes.
+ * - A book received or stamped inside KRX's auction windows is marked `indicative_` (`detail::mark_auction`).
+ * - A book serves no bar ending at or after the opening of the next KRX auction window after the earlier of its stamp
+ *   and its receipt (`valid_until_`); a closed connection leaves every lane without a top until its next
+ *   acknowledgement and book, and a malformed frame its lanes, or every lane when it names none, until their next book.
+ * - One refused code gives up every lane for the run, and never the notices; a refused account gives up the notices
+ *   and never the books.
+ *
+ * See `order_stream_t` and `is_depth_stream` for the contract. It is not a `TossOrderStream` to its users (the
+ * inheritance is private), so it is never destroyed as one.
+ */
+class TossDepthStream : private TossOrderStream {
+public:
+  using TossOrderStream::inbox;
+  using TossOrderStream::prepare;
+  using TossOrderStream::settle;
+  using TossOrderStream::start;
+  using TossOrderStream::stop;
+
+  /** @brief The most distinct codes one connection subscribes: 100 a connection, the notices' account among them. */
+  static constexpr std::size_t max_symbols = 99;
+
+  /**
+   * @brief Constructs a stream that does nothing until `start()`.
+   * @param tls The TLS context; borrowed, must outlive the stream and must not change after `start()`.
+   * @param client The trading client; its token is read by `prepare()` only.
+   * @param account The account sequence whose notices are declared.
+   */
+  TossDepthStream(ssl::context& tls, std::shared_ptr<TossBlockingClient> client, const std::int64_t& account)
+  : TossOrderStream(tls, std::move(client), account) {
+    this->books_ = &slots_;
+  }
+
+  /** @brief Stops the stream before the books are destroyed. */
+  ~TossDepthStream() {
+    this->stop();
+  }
+
+  /**
+   * @brief Returns whether a lane is one Toss streams: a Korean instrument with Toss's six-character domestic code
+   *   (digits and uppercase letters). The venue is not checked.
+   * @param instrument The instrument.
+   * @return `true` for such a lane.
+   */
+  static bool accepts(const InstrumentId& instrument) {
+    return instrument.country_ == Country::KR && detail::domestic_code(instrument.symbol_);
+  }
+
+  /**
+   * @brief Takes the lanes (lane `i` is `universe[i]`; lanes sharing a code share its books); call once, before
+   *   `start()`. The books give up instead, and only the notices are declared, with no symbols, a lane `accepts`
+   *   refuses, or more than `max_symbols` distinct codes.
+   * @param universe The instruments.
+   */
+  void set_books(const std::vector<InstrumentId>& universe) {
+    const char* refusal = universe.empty() ? "the Toss book stream has no symbols" : nullptr;
+    std::vector<std::pair<std::string, std::size_t>> lanes;
+    for (std::size_t lane = 0; lane < universe.size() && refusal == nullptr; ++lane) {
+      if (!accepts(universe[lane])) {
+        refusal = "a book lane is not a Toss domestic code (KR, six digits or uppercase letters)";
+      }
+      lanes.emplace_back(universe[lane].symbol_, lane);
+    }
+    std::sort(lanes.begin(), lanes.end());
+    std::size_t codes = 0;
+    for (std::size_t index = 0; index < lanes.size(); ++index) {
+      codes += index == 0 || lanes[index].first != lanes[index - 1].first ? 1 : 0;
+    }
+    if (refusal == nullptr && codes > max_symbols) {
+      refusal = "more codes than Toss streams on one connection beside the notices (99)";
+    }
+    slots_.set_lanes(universe.size());
+    if (refusal != nullptr) {
+      lanes.clear();
+      slots_.give_up(refusal);
+    }
+    this->lanes_ = std::move(lanes);
+  }
+
+  /**
+   * @brief Returns the books.
+   * @return The books.
+   */
+  BookSlots& books() noexcept {
+    return slots_;
+  }
+
+private:
+  BookSlots slots_;
 };
 
 } // namespace tossinvest

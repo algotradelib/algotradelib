@@ -772,6 +772,26 @@ TEST_CASE(
   CHECK(stream.inbox().given_up());
 }
 
+TEST_CASE("A Toss order notice is a message on its own account's topic", "[broker][tossinvest][stream]") {
+  // Constructed from the AsyncAPI's orderMessage example (`personal:order:3`); no frame was recorded.
+  const auto value =
+    boost::json::parse(R"({"type":"message","topic":"personal:order:3","data":{"event":"FILL","accountSeq":"3"}})");
+  const auto& notice = value.as_object();
+  CHECK(tossinvest::detail::order_notice(notice, "3"));
+  CHECK_FALSE(tossinvest::detail::order_notice(notice, "31"));
+  CHECK_FALSE(tossinvest::detail::order_notice(notice, ""));
+  for (
+    const char* frame :
+    {R"({"type":"message","topic":"personal:order:31"})", R"({"type":"message","topic":"orderbook:kr:005930"})",
+      R"({"type":"message","topic":"personal:conditional-order:3"})",
+      R"({"type":"subscriptions","topic":"personal:order:3"})", R"({"type":"message","topic":3})",
+      R"({"type":"message"})"}
+  ) {
+    INFO(frame);
+    CHECK_FALSE(tossinvest::detail::order_notice(boost::json::parse(frame).as_object(), "3"));
+  }
+}
+
 TEST_CASE("A KIS credential file also selects the account", "[broker][kis][config][json]") {
   const TempCredentialFile full(
     "kis-account", R"({"app_key":"k","app_secret":"s","account_number":"12345678","account_product_code":"22"})"
