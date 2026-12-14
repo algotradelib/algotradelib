@@ -20,6 +20,11 @@
 #include <vector>
 
 namespace algotradelib {
+namespace binance {
+
+class OrderStream;
+
+} // namespace binance
 
 /**
  * @brief The `BrokerSession` adapter for `binance::Client<binance::Rest>`, on the Spot testnet.
@@ -47,6 +52,8 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   using HistoryQuery = OrderHistoryQuery;
   /** @brief The open orders, already normalized by the client. */
   using WorkingOrdersResult = WorkingOrders<binance::Broker>;
+  /** @brief The order stream, the user data stream's `executionReport` (`stream.hpp`). */
+  using OrderStream = binance::OrderStream;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = binance::Broker::name;
@@ -387,3 +394,6 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
 };
 
 } // namespace algotradelib
+
+// After the specialization, which the stream's start() instantiates.
+#include "./stream.hpp"

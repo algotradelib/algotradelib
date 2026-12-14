@@ -119,6 +119,14 @@ struct Config {
   }
 
   /**
+   * @brief The Spot testnet's WebSocket API host, which carries the user data stream; the library has no other.
+   * @return `"ws-api.testnet.binance.vision"`.
+   */
+  const char* ws_api_host() const noexcept {
+    return "ws-api.testnet.binance.vision";
+  }
+
+  /**
    * @brief The HTTPS port.
    * @return `"443"`.
    */
