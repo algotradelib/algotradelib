@@ -555,7 +555,7 @@ private:
  */
 class TossOrderStream {
 public:
-  /** @brief Until Toss's REST lag after a notice is measured. */
+  /** @brief How long after a notice the loop waits before reading Toss's REST state. */
   static constexpr std::chrono::seconds settle{1};
 
   /**
@@ -662,8 +662,7 @@ private:
  * - One refused code gives up every lane for the run, and never the notices; a refused account gives up the notices
  *   and never the books.
  *
- * See `order_stream_t` and `is_depth_stream` for the contract. It is not a `TossOrderStream` to its users (the
- * inheritance is private), so it is never destroyed as one.
+ * See `order_stream_t` and `is_depth_stream` for the contract.
  */
 class TossDepthStream : private TossOrderStream {
 public:
