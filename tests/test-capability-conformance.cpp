@@ -50,6 +50,10 @@ static_assert(is_notice_stream<alpaca::AlpacaOrderStream>);
 static_assert(is_notice_stream<order_stream_t<BlockingSession<kis::KisBlockingClient>>>);
 static_assert(std::is_same_v<order_stream_t<BlockingSession<upbit::UpbitBlockingClient>>, upbit::UpbitOrderStream>);
 static_assert(is_notice_stream<upbit::UpbitOrderStream>);
+static_assert(
+  std::is_same_v<order_stream_t<BlockingSession<binance::Client<>>>, binance::OrderStream> &&
+  is_notice_stream<binance::OrderStream>
+);
 static_assert(is_notice_stream<kiwoom::KiwoomOrderStream> && is_notice_stream<kiwoom::KiwoomTradeStream>);
 static_assert(is_notice_stream<kiwoom::KiwoomDepthStream>);
 static_assert(!is_notice_stream<tossinvest::TossDepthStream> && is_depth_stream<tossinvest::TossDepthStream>);
@@ -265,6 +269,29 @@ TEST_CASE("no built-in broker needs a symbol to read its order history", "[port]
     BrokerCaps<upbit::UpbitBlockingClient>::history_requires_symbol ||
     BrokerCaps<mock::MockClient>::history_requires_symbol || strategy::NoCaps::history_requires_symbol
   );
+}
+
+TEST_CASE("Binance's user data stream frames: an order notice, the subscription's answers, a shutdown", "[binance]") {
+  using binance::detail::classify_stream_frame;
+  using binance::detail::StreamFrame;
+  // Constructed from docs/api/binance/testnet/web-socket-api.md and user-data-stream.md.
+  CHECK(
+    classify_stream_frame(
+      R"({"subscriptionId":0,"event":{"e":"executionReport","s":"BTCUSDT","x":"CANCELED","X":"CANCELED","i":4293153}})"
+    ) == StreamFrame::NOTICE
+  );
+  CHECK(
+    classify_stream_frame(R"({"id":"atl-user-stream","status":200,"result":{"subscriptionId":0}})") ==
+    StreamFrame::SUBSCRIBED
+  );
+  CHECK(
+    classify_stream_frame(R"({"id":"atl-user-stream","status":400,"error":{"code":-1022,"msg":"bad"}})") ==
+    StreamFrame::REFUSED
+  );
+  CHECK(classify_stream_frame(R"({"id":"atl-user-stream","status":503})") == StreamFrame::RETRY);
+  CHECK(classify_stream_frame(R"({"event":{"e":"serverShutdown","E":1,"T":2}})") == StreamFrame::LOST);
+  CHECK(classify_stream_frame(R"({"subscriptionId":0,"event":{"e":"balanceUpdate"}})") == StreamFrame::OTHER);
+  CHECK(classify_stream_frame(R"({"id":"other","status":400})") == StreamFrame::OTHER);
 }
 
 TEST_CASE("account rows a range-for can walk are listed", "[port][conformance]") {
