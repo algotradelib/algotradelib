@@ -109,10 +109,8 @@ inline std::string subscribe_request(const std::string& api_key, std::int64_t ti
 /**
  * @brief The connection behind `binance::OrderStream`: a signed subscription per connection, raising a notice per
  *   `executionReport`.
- *
- * Runs on the stream's thread and never touches the client; it logs nothing.
  */
-class OrderStreamSession : public network::WssSession {
+class OrderStreamSession : public network::OrderStreamSession {
 public:
   /**
    * @brief Constructs the session; nothing connects until `connect()`.
@@ -129,55 +127,28 @@ public:
     net::io_context& ioc, ssl::context& tls, std::string host, std::string port, std::string api_key, Signer signer,
     OrderNoticeInbox& inbox, network::StreamThread& thread
   )
-  : WssSession(ioc, tls, std::move(host), std::move(port), options()),
+  : network::OrderStreamSession(
+      ioc, tls, std::move(host), std::move(port), network::order_stream_options("/ws-api/v3"), inbox, thread,
+      "the Binance order stream reached its reconnect cap"
+    ),
     api_key_(std::move(api_key)),
-    signer_(std::move(signer)),
-    inbox_(&inbox),
-    thread_(&thread) {}
-
-  /**
-   * @brief The transport options: path `/ws-api/v3`, 8 reconnects with backoff 1-30 s, 15 s to the subscribe
-   *   response, 64 KiB frames, and no write carried across a reconnect.
-   * @return The options.
-   */
-  static network::WssSessionOptions options() {
-    network::WssSessionOptions options;
-    options.target_ = "/ws-api/v3";
-    options.automatic_reconnect_ = true;
-    options.reconnect_initial_ = std::chrono::seconds(1);
-    options.reconnect_max_ = std::chrono::seconds(30);
-    options.max_reconnect_attempts_ = 8;
-    options.subscribe_deadline_ = std::chrono::seconds(15);
-    options.max_message_size_ = 64 * 1024;
-    options.max_queued_writes_ = 4;
-    options.clear_writes_on_disconnect_ = true;
-    return options;
-  }
+    signer_(std::move(signer)) {}
 
 protected:
-  /** @brief Pings after 30 s of silence and fails the read after 60 s, then subscribes with a fresh signature. */
-  void on_open() override {
-    auto timeout = websocket::stream_base::timeout::suggested(beast::role_type::client);
-    timeout.idle_timeout = std::chrono::seconds(60);
-    timeout.keep_alive_pings = true;
-    conn_->ws_.set_option(timeout);
+  /** @brief Subscribes with a fresh signature. */
+  void subscribe() override {
     send(subscribe_request(api_key_, millis(std::chrono::system_clock::now()), signer_));
   }
 
   /**
-   * @brief Confirms on the subscribe response (a resync from the second subscription on); raises a notice per
-   *   `executionReport`; reconnects on a 5xx or a shutdown; gives up for the run on a refusal.
+   * @brief Confirms on the subscribe response; raises a notice per `executionReport`; reconnects on a 5xx or a
+   *   shutdown; gives up for the run on a refusal.
    * @param frame The frame.
    */
   void on_message(std::string_view frame) override {
     switch (classify_stream_frame(frame)) {
       case StreamFrame::SUBSCRIBED:
-        confirm_open();
-        inbox_->ready(true);
-        if (subscribed_) {
-          inbox_->resync();
-        }
-        subscribed_ = true;
+        subscribed();
         break;
       case StreamFrame::NOTICE:
         inbox_->notice();
@@ -195,30 +166,9 @@ protected:
     }
   }
 
-  /**
-   * @brief Marks the subscription lost (the arguments are not used).
-   */
-  void on_error(std::string_view, beast::error_code) override {
-    inbox_->ready(false);
-  }
-
-  /** @brief Marks the subscription lost and tells the thread host. */
-  void on_closed() override {
-    inbox_->ready(false);
-    thread_->closed();
-  }
-
-  /** @brief Gives up for the run after the reconnect cap. */
-  void on_gave_up() override {
-    inbox_->gave_up("the Binance order stream reached its reconnect cap");
-  }
-
 private:
   std::string api_key_;
   Signer signer_;
-  OrderNoticeInbox* inbox_;
-  network::StreamThread* thread_;
-  bool subscribed_{false};
 };
 
 } // namespace detail
@@ -227,75 +177,28 @@ private:
  * @brief Binance's order stream (the user data stream on the Spot testnet's WebSocket API): an `executionReport`
  *   tells the live loop to read the account now. It carries nothing else; see `order_stream_t`.
  *
- * `start()`, on the loop's thread, loads its own copy of the client's Ed25519 key; `prepare()` has nothing to hand
- * over.
+ * `start()`, on the loop's thread, loads its own copy of the client's Ed25519 key.
  */
-class OrderStream {
+class OrderStream : public network::SessionOrderStream<OrderStream, Client<Rest>, Account> {
 public:
+  using SessionOrderStream::SessionOrderStream;
+
   /** @brief How long after a notice Binance's REST reads show it. */
   static constexpr std::chrono::seconds settle{1};
 
-  /**
-   * @brief Constructs a stream that connects nothing until `start()`.
-   * @param context The TLS context; borrowed, must outlive the stream and not change after `start()`.
-   * @param client The trading client the stream is bound to.
-   * @param account The bound account (not used: the key is the account).
-   */
-  OrderStream(ssl::context& context, std::shared_ptr<Client<Rest>> client, const Account& account)
-  : context_(context), client_(std::move(client)) {
-    static_cast<void>(account);
-  }
-
-  OrderStream(const OrderStream&) = delete;
-  OrderStream& operator=(const OrderStream&) = delete;
-
-  /** @brief Stops the stream. */
-  ~OrderStream() {
-    stop();
-  }
-
-  /** @brief Connects on the stream's thread, once; gives up without a client, a paced one or a readable key. */
-  void start() {
-    if (!client_) {
-      inbox_.gave_up("the order stream has no client");
-      return;
-    }
-    thread_.start(*client_, inbox_, [this] {
-      const auto& config = client_->config();
-      session_ = std::make_shared<detail::OrderStreamSession>(
-        thread_.context(), context_, config.ws_api_host(), config.port(), config.api_key(),
-        detail::Signer::from_file(config.private_key_path()), inbox_, thread_
-      );
-      session_->connect();
-    });
-  }
-
-  /** @brief Closes (waiting at most 2 s), joins the thread and drops the session; also when never started. */
-  void stop() {
-    thread_.stop([this] {
-      session_->close();
-    });
-    session_.reset();
-  }
-
-  /**
-   * @brief Returns the inbox the loop takes notices from.
-   * @return The inbox.
-   */
-  OrderNoticeInbox& inbox() noexcept {
-    return inbox_;
-  }
-
-  /** @brief Nothing to hand over: the key does not change during a run. */
-  void prepare() {}
-
 private:
-  ssl::context& context_;
-  std::shared_ptr<Client<Rest>> client_;
-  OrderNoticeInbox inbox_;
-  std::shared_ptr<detail::OrderStreamSession> session_;
-  // Last, so its thread is joined before anything above is destroyed.
-  network::StreamThread thread_;
+  friend SessionOrderStream;
+
+  static std::shared_ptr<network::WssSession> session(
+    net::io_context& ioc, ssl::context& tls, const Client<Rest>& client, OrderNoticeInbox& inbox,
+    network::StreamThread& thread
+  ) {
+    const auto& config = client.config();
+    return std::make_shared<detail::OrderStreamSession>(
+      ioc, tls, config.ws_api_host(), config.port(), config.api_key(),
+      detail::Signer::from_file(config.private_key_path()), inbox, thread
+    );
+  }
 };
 
 } // namespace binance
