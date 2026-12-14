@@ -20,6 +20,11 @@
 #include <vector>
 
 namespace algotradelib {
+namespace upbit {
+
+class UpbitOrderStream;
+
+} // namespace upbit
 
 /**
  * @brief The `BrokerSession` adapter for `upbit::UpbitBlockingClient`.
@@ -47,6 +52,8 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   using HistoryQuery = OrderHistoryQuery;
   /** @brief The open orders, already normalized by the client. */
   using WorkingOrdersResult = WorkingOrders<upbit::Broker>;
+  /** @brief The order stream, MyOrder (`stream.hpp`). */
+  using OrderStream = upbit::UpbitOrderStream;
 
   /** @brief The broker's name. */
   static constexpr std::string_view name = upbit::Broker::name;
