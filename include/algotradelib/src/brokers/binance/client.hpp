@@ -752,7 +752,7 @@ public:
    * @brief Constructs a client and loads the private key; it connects on the first request.
    * @param context The TLS context; borrowed, and must outlive the client.
    * @param config The credentials.
-   * @param options HTTP options.
+   * @param options HTTP options; an empty `rate_limit_` gets the default pacing.
    * @param store Ignored: Binance has no token to keep. Accepted so `network::make_client` can build the client.
    * @throws std::invalid_argument if `config.is_demo_` is `false`; std::runtime_error if the key file cannot be
    *   loaded as an Ed25519 key.
@@ -763,8 +763,19 @@ public:
   )
   : config_(std::move(config)), signer_(load(config_)) {
     static_cast<void>(store);
+    if (!options.rate_limit_) {
+      options.rate_limit_ = default_rate_limit();
+    }
     http_ =
       std::make_shared<network::AsyncHttpClient>(ioc_.get_executor(), context, config_.host(), config_.port(), options);
+  }
+
+  /**
+   * @brief The pacing the connection gets when the caller sets none.
+   * @return `RateLimitBudget{10, 1, 2}`.
+   */
+  static network::RateLimitBudget default_rate_limit() noexcept {
+    return network::RateLimitBudget{10, 1, 2};
   }
 
   /**
