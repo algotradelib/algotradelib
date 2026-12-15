@@ -1306,8 +1306,9 @@ public:
    * than that fails the read. A commission is the trades' sum: zero in USDT when every trade charged nothing,
    * otherwise as Binance states it when one asset carries it, and unset when several do.
    * The trades are read for the whole market, from the earliest creation among the orders needing one to the end of
-   * the date, 1000 a page and up to 20 pages; an order whose trades there do not add up to its executed quantity is
-   * read by its own id, and its trades that still do not add up fail the read.
+   * the date, 1000 a page and up to 20 pages; an order whose trades there do not add up to its executed quantity, or
+   * every such order when that read fails short of a rate limit, is read by its own id, and its trades that still do not
+   * add up fail the read.
    *
    * @param account The account (empty).
    * @param query The query; see `detail::history_refusal`.
@@ -1375,7 +1376,16 @@ public:
         for (const auto& entry : owed) {
           wanted.insert(entry.second);
         }
-        const auto traded = day_trades(symbol, earliest, start, end, wanted);
+        // A failed bulk read leaves every order to its own read; a rate limit fails the page.
+        std::map<std::int64_t, detail::TradeSum> traded;
+        try {
+          traded = day_trades(symbol, earliest, start, end, wanted);
+        } catch (const Failure& failure) {
+          if (error_category_is_rate_limit(failure.error_.category_)) {
+            throw;
+          }
+        } catch (const std::exception&) {
+        }
         for (const auto& [at, id] : owed) {
           auto& execution = page.orders_[at].execution_;
           const auto found = traded.find(id);
