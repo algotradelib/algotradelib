@@ -100,7 +100,7 @@ inline constexpr std::size_t client_id_limit = 36;
 /** @brief The most rows of one `allOrders` or `myTrades` page. */
 inline constexpr int history_limit = 1000;
 
-/** @brief The most `myTrades` pages one order's trades are read over. */
+/** @brief The most `myTrades` pages one read of trades takes. */
 inline constexpr int trade_page_budget = 20;
 
 /** @brief Klines per request. */
@@ -732,6 +732,55 @@ inline Result<Ack> check_placed(const json::object& row, const Fields& fields) {
   return Result<Ack>(std::move(ack));
 }
 
+/** @brief An order's trades added up: the quantity, and the commission per asset. */
+struct TradeSum {
+  /** @brief The quantity traded. */
+  Decimal64 quantity_;
+  /** @brief The commission charged, per asset. */
+  std::map<std::string, Decimal64> charged_;
+};
+
+/**
+ * @brief Adds one `myTrades` row to a sum.
+ * @param sum The sum.
+ * @param trade The row.
+ * @throws std::runtime_error if a field is missing or a total does not fit.
+ */
+inline void add_trade(TradeSum& sum, const json::object& trade) {
+  const auto quantity = decimal_add(sum.quantity_, required(trade, "qty"));
+  auto& total = sum.charged_[text(trade, "commissionAsset")];
+  const auto fee = decimal_add(total, required(trade, "commission"));
+  if (!quantity || !fee) {
+    throw std::runtime_error("the trades do not fit");
+  }
+  sum.quantity_ = *quantity;
+  total = *fee;
+}
+
+/**
+ * @brief Returns the commission of an order's trades.
+ * @param sum The trades.
+ * @return Zero in USDT when nothing was charged, the one asset charged, or unset for several or an invalid asset.
+ */
+inline std::optional<Money> commission_of(const TradeSum& sum) {
+  const std::pair<const std::string, Decimal64>* charged = nullptr;
+  for (const auto& entry : sum.charged_) {
+    if (entry.second.coefficient() != 0) {
+      if (charged) {
+        return std::nullopt;
+      }
+      charged = &entry;
+    }
+  }
+  if (!charged) {
+    return Money{Decimal64(), usdt()};
+  }
+  if (!valid_asset(charged->first)) {
+    return std::nullopt;
+  }
+  return Money{decimal_normalized(charged->second), Currency(charged->first)};
+}
+
 } // namespace detail
 
 /**
@@ -1246,7 +1295,7 @@ public:
 
   /**
    * @brief Returns one USDT market's orders created on one UTC date (`/api/v3/allOrders`), by order id, each that
-   *   ended with a fill carrying its commission from `/api/v3/myTrades`.
+   *   ended with a fill carrying its commission from its trades (`/api/v3/myTrades`).
    *
    * Binance dates its order history by each order's last update, so the read does not ask by date: it walks the
    * market's orders by order id (`orderId`, from the cursor or 0), 1000 a page, to the last order. It keeps the orders
@@ -1255,8 +1304,10 @@ public:
    * order is read once, in the state of the page that carried it. A live loop reads 20 pages per date and symbol,
    * each up to 1000 of Binance's rows and up to its limit of kept rows (100 by default), so a market with more orders
    * than that fails the read. A commission is the trades' sum: zero in USDT when every trade charged nothing,
-   * otherwise as Binance states it when one asset carries it, and unset when several do. Trades that do not add up
-   * to the order's executed quantity fail the read.
+   * otherwise as Binance states it when one asset carries it, and unset when several do.
+   * The trades are read for the whole market, from the earliest creation among the orders needing one to the end of
+   * the date, 1000 a page and up to 20 pages; an order whose trades there do not add up to its executed quantity is
+   * read by its own id, and its trades that still do not add up fail the read.
    *
    * @param account The account (empty).
    * @param query The query; see `detail::history_refusal`.
@@ -1284,6 +1335,8 @@ public:
       }
       const auto& rows = reply.as_array();
       OrderPage page;
+      std::vector<std::pair<std::size_t, std::int64_t>> owed;
+      std::int64_t earliest = end;
       std::int64_t last = from - 1;
       std::size_t consumed = 0;
       for (const auto& value : rows) {
@@ -1309,11 +1362,31 @@ public:
         const bool ended = order.status_ == OrderStatus::FILLED || order.status_ == OrderStatus::CANCELED ||
           order.status_ == OrderStatus::REJECTED;
         if (ended && order.execution_.filled_quantity_.coefficient() > 0) {
-          order.execution_.commission_ = commission(symbol, id, order.execution_.filled_quantity_);
+          owed.emplace_back(page.orders_.size(), id);
+          earliest = std::min(earliest, created);
         }
         page.orders_.push_back(std::move(order));
         if (page.orders_.size() == limit) {
           break;
+        }
+      }
+      if (!owed.empty()) {
+        std::set<std::int64_t> wanted;
+        for (const auto& entry : owed) {
+          wanted.insert(entry.second);
+        }
+        const auto traded = day_trades(symbol, earliest, start, end, wanted);
+        for (const auto& [at, id] : owed) {
+          auto& execution = page.orders_[at].execution_;
+          const auto found = traded.find(id);
+          if (
+            found != traded.end() &&
+            decimal_normalized(found->second.quantity_) == decimal_normalized(execution.filled_quantity_)
+          ) {
+            execution.commission_ = detail::commission_of(found->second);
+          } else {
+            execution.commission_ = commission(symbol, id, execution.filled_quantity_);
+          }
         }
       }
       // More follows a full reply, or rows of this one left unread at the caller's limit; a short reply read to its end
@@ -1353,12 +1426,59 @@ private:
     return error;
   }
 
+  // The trades of the orders `wanted` in `symbol` from `from` to `end`, within the UTC date from `start`, read for the
+  // whole market and continued by `fromId`; stops at the page budget, a full page with nothing new or a trade after the
+  // date, so a sum may be short.
+  std::map<std::int64_t, detail::TradeSum> day_trades(
+    const std::string& symbol, std::int64_t from, std::int64_t start, std::int64_t end,
+    const std::set<std::int64_t>& wanted
+  ) {
+    std::map<std::int64_t, detail::TradeSum> sums;
+    std::set<std::pair<std::int64_t, std::int64_t>> seen;
+    detail::Fields fields{{"symbol", symbol}, {"startTime", std::to_string(from)}, {"endTime", std::to_string(end)}};
+    for (int page = 1; page <= detail::trade_page_budget; ++page) {
+      fields.emplace_back("limit", std::to_string(detail::history_limit));
+      const auto reply = get("/api/v3/myTrades", fields, network::RateLimitGroup::ACCOUNT, true);
+      if (!reply.is_array()) {
+        throw std::runtime_error("the trades are not a list");
+      }
+      bool fresh = false;
+      std::int64_t last = 0;
+      for (const auto& value : reply.as_array()) {
+        if (!value.is_object()) {
+          throw std::runtime_error("a trade is not an object");
+        }
+        const auto& trade = value.as_object();
+        if (detail::text(trade, "symbol") != symbol) {
+          throw std::runtime_error("a trade is for another market");
+        }
+        const auto time = detail::integer(trade, "time");
+        if (time < start || time > end) {
+          return sums;
+        }
+        const auto id = detail::integer(trade, "id");
+        const auto order = detail::integer(trade, "orderId");
+        last = std::max(last, id);
+        if (!seen.emplace(order, id).second) {
+          continue;
+        }
+        fresh = true;
+        if (wanted.count(order) != 0) {
+          detail::add_trade(sums[order], trade);
+        }
+      }
+      if (!fresh || static_cast<int>(reply.as_array().size()) < detail::history_limit) {
+        break;
+      }
+      fields = {{"symbol", symbol}, {"fromId", std::to_string(last)}};
+    }
+    return sums;
+  }
+
   // One order's commission from its trades (`/api/v3/myTrades`), from `fromId=0` (the oldest) and continued by `fromId`
-  // while a page is full; throws
-  // when the trades do not add up to `filled`.
+  // while a page is full; throws when the trades do not add up to `filled`.
   std::optional<Money> commission(const std::string& symbol, std::int64_t order_id, const Decimal64& filled) {
-    Decimal64 quantity;
-    std::map<std::string, Decimal64> charged;
+    detail::TradeSum sum;
     std::int64_t from = 0;
     for (int page = 1;; ++page) {
       if (page > detail::trade_page_budget) {
@@ -1383,39 +1503,17 @@ private:
           throw std::runtime_error("a trade is for another order or out of order");
         }
         last = id;
-        const auto summed = decimal_add(quantity, detail::required(trade, "qty"));
-        auto& total = charged[detail::text(trade, "commissionAsset")];
-        const auto fee = decimal_add(total, detail::required(trade, "commission"));
-        if (!summed || !fee) {
-          throw std::runtime_error("the trades do not fit");
-        }
-        quantity = *summed;
-        total = *fee;
+        detail::add_trade(sum, trade);
       }
       if (static_cast<int>(reply.as_array().size()) < detail::history_limit) {
         break;
       }
       from = last + 1;
     }
-    if (!(decimal_normalized(quantity) == decimal_normalized(filled))) {
+    if (!(decimal_normalized(sum.quantity_) == decimal_normalized(filled))) {
       throw Failure{incomplete("Binance's trades of an order do not add up to its executed quantity")};
     }
-    std::optional<std::string> asset;
-    for (const auto& [name, total] : charged) {
-      if (total.coefficient() != 0) {
-        if (asset) {
-          return std::nullopt;
-        }
-        asset = name;
-      }
-    }
-    if (!asset) {
-      return Money{Decimal64(), detail::usdt()};
-    }
-    if (!detail::valid_asset(*asset)) {
-      return std::nullopt;
-    }
-    return Money{decimal_normalized(charged[*asset]), Currency(*asset)};
+    return detail::commission_of(sum);
   }
 
   // Runs a reader; any failure is the library's error.
