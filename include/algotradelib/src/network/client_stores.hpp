@@ -44,7 +44,7 @@ inline std::unique_ptr<ssl::context> verified_tls() {
  * @param context The TLS context; borrowed, and must outlive the client.
  * @param config The credentials and environment.
  * @param options HTTP options, pacing included; nothing is added here, and a client may choose its own pacing when
- *   none is set (the Alpaca client does).
+ *   none is set (Alpaca, Upbit and Binance do).
  * @param stores The run's stores.
  * @return The client.
  */
@@ -83,6 +83,40 @@ std::shared_ptr<Client> paced_client(ssl::context& context, Config config, const
   HttpClientOptions paced;
   paced.rate_limit_ = RateLimitBudget{1, 1, 0};
   return make_client<Client>(context, std::move(config), std::move(paced), stores);
+}
+
+namespace client_stores_detail {
+
+/** @brief Whether `Client::default_rate_limit()` gives a `RateLimitBudget`. */
+template <typename Client, typename = void>
+struct has_default_rate_limit : std::false_type {};
+
+/** @brief Whether `Client::default_rate_limit()` gives a `RateLimitBudget`. */
+template <typename Client>
+struct has_default_rate_limit<Client, std::void_t<decltype(Client::default_rate_limit())>>
+: std::is_convertible<decltype(Client::default_rate_limit()), RateLimitBudget> {};
+
+} // namespace client_stores_detail
+
+/**
+ * @brief `make_client` paced for a long-lived run: the client's own `default_rate_limit()` when it has one, else as
+ *   `paced_client`; sends nothing.
+ * @tparam Client The broker's blocking client.
+ * @tparam Config Its config.
+ * @param context The TLS context; borrowed, and must outlive the client.
+ * @param config The config.
+ * @param stores The stores.
+ * @return The client.
+ */
+template <typename Client, typename Config>
+std::shared_ptr<Client> run_paced_client(ssl::context& context, Config config, const ClientStores& stores) {
+  if constexpr (client_stores_detail::has_default_rate_limit<Client>::value) {
+    HttpClientOptions paced;
+    paced.rate_limit_ = Client::default_rate_limit();
+    return make_client<Client>(context, std::move(config), std::move(paced), stores);
+  } else {
+    return paced_client<Client>(context, std::move(config), stores);
+  }
 }
 
 } // namespace network
