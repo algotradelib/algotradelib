@@ -35,7 +35,7 @@ it, and an opt-in pacer that decides what goes out and in what order.
 ## Request pacing
 
 Requests are paced per connection, and the pacing is opt-in: with no budget
-configured the transport behaves exactly as an unpaced one (the Alpaca and Upbit clients are the exceptions, below).
+configured the transport behaves exactly as an unpaced one (the Alpaca, Upbit and Binance clients are the exceptions, below).
 
 ```cpp
 network::HttpClientOptions options;
@@ -83,7 +83,14 @@ A 429 on a read carries `X-RateLimit-Reset`, read into `BrokerError::retry_after
 `upbit::UpbitBlockingClient` sets `RateLimitBudget{6, 6, 2}` on its one connection when `rate_limit_` is empty, under every one of them, with two requests of the burst reserved for orders.
 A 429 holds the connection to the next second, or for its `Retry-After` if longer, and a 418 (a temporary ban) for the longer of its `Retry-After` and a wait its message states (`1분 30초` is 90 seconds), or 60 seconds when neither states one, at most a day, through `RateLimitController::hold`; a request that would wait longer than the timeout fails without being sent.
 
-**Leaving `rate_limit_` unset issues requests unpaced**, which is the default for every client but Alpaca's and Upbit's. Not
+**Binance, from its documents and the testnet's `exchangeInfo`:** 6,000 request weight a minute per IP, and 50 orders in 10 seconds per account.
+`binance::Client` sets `RateLimitBudget{10, 1, 2}` on its connection when `rate_limit_` is empty: eight reads back to back from idle, then one request a second.
+One bucket admits at most 70 requests in any 60 seconds, 5,600 weight at the heaviest read the client makes (`openOrders` without a symbol, 80), and at most 20 orders in any 10 seconds.
+The order stream's connection and other programs on the same IP are outside the bucket.
+
+`network::paced_client` builds any client at `RateLimitBudget{1, 1, 0}`, for a short program that may be started again at once; `network::run_paced_client` gives a long-lived run the client's own `default_rate_limit()` (Alpaca, Upbit, Binance), and one request a second otherwise.
+
+**Leaving `rate_limit_` unset issues requests unpaced**, which is the default for every client but Alpaca's, Upbit's and Binance's. Not
 every endpoint is metered, and one that is not should not be slowed down; an
 unpaced client sends without waiting, but still in priority order (`AUTH`, then
 `TRADING`, `ACCOUNT`, `MARKET_DATA`, `REFERENCE`); arrival order holds within a class.
