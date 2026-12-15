@@ -19,8 +19,11 @@
 #include <boost/asio/use_future.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -373,4 +376,38 @@ TEST_CASE("a broker's two sessions: one trades, one reads market data", "[live]"
   using Kiwoom = live::BrokerSessions<kiwoom::KiwoomBlockingClient>;
   CHECK_THROWS_AS(Kiwoom(kiwoom(), kiwoom()), std::invalid_argument);
   static_assert(Kiwoom::MarketSession::Caps::has_calendar);
+}
+
+TEST_CASE("a run takes a client's own pace, and a command one request a second", "[network]") {
+  STATIC_REQUIRE(network::client_stores_detail::has_default_rate_limit<binance::Client<>>::value);
+  STATIC_REQUIRE_FALSE(network::client_stores_detail::has_default_rate_limit<kis::KisBlockingClient>::value);
+  using network::paced_client;
+  using network::run_paced_client;
+  using Pace = std::pair<int, int>;
+  const auto pace = [](const auto& client) {
+    const auto* stats = client->rate_limit_stats();
+    REQUIRE(stats);
+    return Pace{stats->burst_, stats->per_second_};
+  };
+  const auto tls = network::verified_tls();
+  const network::ClientStores stores;
+  // The example key Binance's documents publish (fix-api.md, "How to sign Logon").
+  const std::string example =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MC4CAQAwBQYDK2VwBCIEIIJEYWtGBrhACmb9Dvy+qa8WEf0lQOl1s4CLIAB9m89u\n"
+    "-----END PRIVATE KEY-----\n";
+  const auto key = std::filesystem::temp_directory_path() / ("atl-pace-" + std::to_string(std::random_device()()));
+  std::ofstream(key) << example;
+  binance::Config binance;
+  binance.from_json_text(R"({"api_key":"k","private_key_path":")" + key.generic_string() + R"("})", "test");
+  CHECK(pace(run_paced_client<binance::Client<>>(*tls, binance, stores)) == Pace{10, 1});
+  CHECK(pace(paced_client<binance::Client<>>(*tls, binance, stores)) == Pace{1, 1});
+  std::filesystem::remove(key);
+  const upbit::UpbitConfig upbit;
+  CHECK(pace(run_paced_client<upbit::UpbitBlockingClient>(*tls, upbit, stores)) == Pace{6, 6});
+  CHECK(pace(paced_client<upbit::UpbitBlockingClient>(*tls, upbit, stores)) == Pace{1, 1});
+  const alpaca::AlpacaConfig alpaca;
+  CHECK(pace(run_paced_client<alpaca::AlpacaBlockingClient>(*tls, alpaca, stores)) == Pace{2, 1});
+  CHECK(pace(paced_client<alpaca::AlpacaBlockingClient>(*tls, alpaca, stores)) == Pace{1, 1});
+  CHECK(pace(run_paced_client<kis::KisBlockingClient>(*tls, kis::KisConfig{}, stores)) == Pace{1, 1});
 }
