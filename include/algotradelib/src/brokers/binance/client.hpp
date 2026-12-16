@@ -124,12 +124,7 @@ inline Currency usdt() {
  * @return An `INVALID_ARGUMENT` error, not sent.
  */
 inline BrokerError refusal(std::string code, std::string message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = std::move(code);
-  error.message_ = "Binance: " + std::move(message);
-  return error;
+  return broker_detail::refusal(std::move(code), "Binance: " + std::move(message));
 }
 
 /**
@@ -1428,12 +1423,7 @@ private:
 
   // A listing that would not end.
   static BrokerError incomplete(std::string message) {
-    BrokerError error;
-    error.category_ = ErrorCategory::PROTOCOL;
-    error.reached_broker_ = true;
-    error.broker_code_ = "incomplete_listing";
-    error.message_ = std::move(message);
-    return error;
+    return broker_detail::incomplete_listing(std::move(message));
   }
 
   // The trades of the orders `wanted` in `symbol` from `from` to `end`, within the UTC date from `start`, read for the

@@ -185,6 +185,35 @@ inline Decimal64 percent_to_ratio(std::string_view value) {
   return Decimal64(coefficient, scale);
 }
 
+/**
+ * @brief A refusal before any request.
+ * @param code The code.
+ * @param message The message.
+ * @return An `INVALID_ARGUMENT` error, not sent.
+ */
+inline BrokerError refusal(std::string code, std::string message) {
+  BrokerError error;
+  error.category_ = ErrorCategory::INVALID_ARGUMENT;
+  error.reached_broker_ = false;
+  error.broker_code_ = std::move(code);
+  error.message_ = std::move(message);
+  return error;
+}
+
+/**
+ * @brief A listing that would not end.
+ * @param message The message.
+ * @return A `PROTOCOL` error, `incomplete_listing`, reached.
+ */
+inline BrokerError incomplete_listing(std::string message) {
+  BrokerError error;
+  error.category_ = ErrorCategory::PROTOCOL;
+  error.reached_broker_ = true;
+  error.broker_code_ = "incomplete_listing";
+  error.message_ = std::move(message);
+  return error;
+}
+
 // Refuses an order sized by a notional amount, for an adapter that sends quantities only.
 inline std::optional<BrokerError> unsupported_notional(const OrderRequest& order) {
   if (!order.notional_) {

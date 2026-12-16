@@ -336,20 +336,7 @@ inline OrderStatus order_status(std::string_view status) {
   return OrderStatus::UNKNOWN;
 }
 
-/**
- * @brief Makes a refusal of something this adapter does not send (`INVALID_ARGUMENT`, not sent).
- * @param code The code.
- * @param message The message.
- * @return The error.
- */
-inline BrokerError refusal(std::string code, std::string message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = std::move(code);
-  error.message_ = std::move(message);
-  return error;
-}
+using broker_detail::refusal;
 
 /**
  * @brief The identity this adapter gives a US listing: `Country::US` and `Venue::UNSPECIFIED`, as Toss's adapter.
@@ -1383,13 +1370,10 @@ private:
   // The failure of a paged bar read that cannot finish: Alpaca sent back the token just used, or offered more after
   // the budget.
   static BrokerError incomplete_bars(int pages, bool repeated) {
-    BrokerError error;
-    error.category_ = ErrorCategory::PROTOCOL;
-    error.reached_broker_ = true;
-    error.broker_code_ = "incomplete_listing";
-    error.message_ = std::string(repeated ? "Alpaca sent back the page token just used" : "Alpaca offered more bars") +
-      " after " + std::to_string(pages) + " pages; the read stopped instead of returning part of the history";
-    return error;
+    return broker_detail::incomplete_listing(
+      std::string(repeated ? "Alpaca sent back the page token just used" : "Alpaca offered more bars") + " after " +
+      std::to_string(pages) + " pages; the read stopped instead of returning part of the history"
+    );
   }
 
   // Runs a reader; any failure is the library's error.

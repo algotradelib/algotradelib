@@ -122,12 +122,7 @@ inline constexpr std::chrono::seconds longest_hold{86400};
  * @return An `INVALID_ARGUMENT` error, not sent.
  */
 inline BrokerError refusal(std::string code, std::string message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = std::move(code);
-  error.message_ = "Upbit: " + std::move(message);
-  return error;
+  return broker_detail::refusal(std::move(code), "Upbit: " + std::move(message));
 }
 
 /**
@@ -1603,12 +1598,7 @@ private:
 
   // A listing that would not end.
   static BrokerError incomplete(std::string message) {
-    BrokerError error;
-    error.category_ = ErrorCategory::PROTOCOL;
-    error.reached_broker_ = true;
-    error.broker_code_ = "incomplete_listing";
-    error.message_ = std::move(message);
-    return error;
+    return broker_detail::incomplete_listing(std::move(message));
   }
 
   // Runs a reader; any failure is the library's error.

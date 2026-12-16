@@ -91,18 +91,11 @@ struct Normalizers {
    * @return An error if refused (nothing is sent), otherwise `std::nullopt`.
    */
   static std::optional<BrokerError> validate_calendar(Country country, std::optional<Date> from) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
     if (country != Country::KR) {
-      error.broker_code_ = "unsupported_market";
-      error.message_ = "KIS publishes the domestic trading calendar only";
-      return error;
+      return broker_detail::refusal("unsupported_market", "KIS publishes the domestic trading calendar only");
     }
     if (from && !is_valid_date(*from)) {
-      error.broker_code_ = "invalid_date";
-      error.message_ = "calendar request requires a valid Gregorian date";
-      return error;
+      return broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
     }
     return std::nullopt;
   }
@@ -216,14 +209,11 @@ struct Normalizers {
    */
   static Result<KisAmendment> to_amendment(const Ref& ref, const AmendInstruction& instruction) {
     if (!instruction.quantity_) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "quantity_required";
-      error.message_ =
+      return Result<KisAmendment>(broker_detail::refusal(
+        "quantity_required",
         "KIS requires an explicit quantity on a modification or cancellation, including a full "
-        "cancellation; read the amendable quantity from working orders first";
-      return Result<KisAmendment>(std::move(error));
+        "cancellation; read the amendable quantity from working orders first"
+      ));
     }
 
     KisAmendment amendment;
@@ -240,15 +230,12 @@ struct Normalizers {
       instruction.shape_.session_ :
       (instruction.resting_ ? instruction.resting_->session_ : std::nullopt);
     if (!condition || !session) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "incomplete_shape";
-      error.message_ =
+      return Result<KisAmendment>(broker_detail::refusal(
+        "incomplete_shape",
         "KIS re-sends the order code on an amendment and cannot compose one without the order's "
         "validity condition and session; state them on the shape or build the instruction with "
-        "reprice() or replace_with(), which take them from the resting order";
-      return Result<KisAmendment>(std::move(error));
+        "reprice() or replace_with(), which take them from the resting order"
+      ));
     }
     amendment.type_ = instruction.shape_.type_;
     amendment.time_in_force_ = *condition;
@@ -291,30 +278,27 @@ struct Normalizers {
    * @return The range, or an `INVALID_ARGUMENT` error.
    */
   static Result<KisHistoryRange> to_history_query(const KisAccount&, const OrderHistoryQuery& query) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
     if (!query.from_ || !query.to_) {
-      error.broker_code_ = "range_required";
-      error.message_ = "KIS order history requires an inclusive from and to calendar date";
-      return Result<KisHistoryRange>(std::move(error));
+      return Result<KisHistoryRange>(
+        broker_detail::refusal("range_required", "KIS order history requires an inclusive from and to calendar date")
+      );
     }
     if (query.symbol_) {
-      error.broker_code_ = "symbol_filter_unsupported";
-      error.message_ =
+      return Result<KisHistoryRange>(broker_detail::refusal(
+        "symbol_filter_unsupported",
         "KIS order history is not filtered by instrument by this adapter; filter the returned "
-        "orders instead";
-      return Result<KisHistoryRange>(std::move(error));
+        "orders instead"
+      ));
     }
     if (query.cursor_) {
-      error.broker_code_ = "cursor_unsupported";
-      error.message_ = "KIS order history pages internally and exposes no cursor";
-      return Result<KisHistoryRange>(std::move(error));
+      return Result<KisHistoryRange>(
+        broker_detail::refusal("cursor_unsupported", "KIS order history pages internally and exposes no cursor")
+      );
     }
     if (query.limit_) {
-      error.broker_code_ = "limit_unsupported";
-      error.message_ = "KIS order history returns every page and cannot honor a row limit";
-      return Result<KisHistoryRange>(std::move(error));
+      return Result<KisHistoryRange>(
+        broker_detail::refusal("limit_unsupported", "KIS order history returns every page and cannot honor a row limit")
+      );
     }
     return Result<KisHistoryRange>(KisHistoryRange{*query.from_, *query.to_});
   }

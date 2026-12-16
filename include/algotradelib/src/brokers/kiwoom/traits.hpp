@@ -115,12 +115,7 @@ struct Normalizers {
   static std::optional<BrokerError> validate_calendar(Country country, std::optional<Date> from) {
     static_cast<void>(country);
     static_cast<void>(from);
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "calendar_unsupported";
-    error.message_ = "Kiwoom publishes no trading calendar";
-    return error;
+    return broker_detail::refusal("calendar_unsupported", "Kiwoom publishes no trading calendar");
   }
 
   /**
@@ -154,11 +149,8 @@ struct Normalizers {
    * @return An `INVALID_ARGUMENT` error (`holdings_scope_unestablished`, not sent).
    */
   static Result<HoldingsSnapshot> refuse_holdings() {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "holdings_scope_unestablished";
-    error.message_ =
+    return Result<HoldingsSnapshot>(broker_detail::refusal(
+      "holdings_scope_unestablished",
       "Kiwoom's balance inquiry names one venue (kt00018 dmst_stex_tp: KRX or NXT) and publishes no "
       "all-venue value, and whether that filters the positions or only values them is not stated. "
       "This library will not present one venue's answer as the account's holdings unless you say "
@@ -166,8 +158,8 @@ struct Normalizers {
       "KiwoomPositionScope::VALUATION_ONLY to assert it, and "
       "KiwoomConfig::holdings_sellable_scope_ separately for trde_able_qty. Until then read the rows "
       "through session.client().holdings(). Both assertions are unverified; see KiwoomConfig's "
-      "documentation";
-    return Result<HoldingsSnapshot>(std::move(error));
+      "documentation"
+    ));
   }
 
   /**
@@ -269,16 +261,12 @@ struct Normalizers {
    * @return Kiwoom's amendment, or an `INVALID_ARGUMENT` error.
    */
   static Result<KiwoomAmendment> to_amendment(const Ref& ref, const AmendInstruction& instruction, bool cancel) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-
     if (!instruction.all_remaining_ && !instruction.quantity_) {
-      error.broker_code_ = "quantity_required";
-      error.message_ =
+      return Result<KiwoomAmendment>(broker_detail::refusal(
+        "quantity_required",
         "a Kiwoom modification or cancellation affects a stated quantity; set all_remaining_ to "
-        "act on everything still resting, or build the instruction with cancel_all()";
-      return Result<KiwoomAmendment>(std::move(error));
+        "act on everything still resting, or build the instruction with cancel_all()"
+      ));
     }
     if (auto refusal = refuse_shape_change(instruction, cancel)) {
       return Result<KiwoomAmendment>(std::move(*refusal));
@@ -319,24 +307,21 @@ struct Normalizers {
    * @return An `INVALID_ARGUMENT` error, or `std::nullopt`.
    */
   static std::optional<BrokerError> refuse_shape_change(const AmendInstruction& instruction, bool cancel) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "shape_change_unsupported";
-
-    const auto refuse = [&error, cancel](const char* what) {
-      error.message_ = cancel ?
-        std::string(
-          "Kiwoom's cancellation carries a quantity and nothing else, so it cannot "
-          "change an order's "
-        ) +
-          what + " on the way out" :
-        std::string(
-          "Kiwoom's amendment endpoints carry a quantity and a price only, so they "
-          "cannot change an order's "
-        ) +
-          what + "; cancel the order and place a new one instead";
-      return error;
+    const auto refuse = [cancel](const char* what) {
+      return broker_detail::refusal(
+        "shape_change_unsupported",
+        cancel ?
+          std::string(
+            "Kiwoom's cancellation carries a quantity and nothing else, so it cannot "
+            "change an order's "
+          ) +
+            what + " on the way out" :
+          std::string(
+            "Kiwoom's amendment endpoints carry a quantity and a price only, so they "
+            "cannot change an order's "
+          ) +
+            what + "; cancel the order and place a new one instead"
+      );
     };
 
     // An unset field means "leave it as it is", so it is never a change. A set field is a change
@@ -359,22 +344,22 @@ struct Normalizers {
       // withdrawal path is unaffected.
       const bool restates_price = instruction.resting_ && instruction.resting_->price_ == instruction.shape_.price_;
       if (instruction.shape_.price_ && !restates_price) {
-        error.broker_code_ = "price_on_cancellation";
-        error.message_ =
+        return broker_detail::refusal(
+          "price_on_cancellation",
           "Kiwoom's cancellation carries a quantity and no price, so it cannot reprice an order on "
-          "the way out; cancel it and place a new one instead";
-        return error;
+          "the way out; cancel it and place a new one instead"
+        );
       }
       // The same rule as the price: a restatement of the resting trigger -- which is what
       // `cancel_all` writes -- is the ordinary withdrawal, and only a stated *change* is refused.
       const bool restates_trigger =
         instruction.resting_ && instruction.resting_->trigger_price_ == instruction.shape_.trigger_price_;
       if (instruction.shape_.trigger_price_ && !restates_trigger) {
-        error.broker_code_ = "trigger_on_cancellation";
-        error.message_ =
+        return broker_detail::refusal(
+          "trigger_on_cancellation",
           "Kiwoom's cancellation carries a quantity and no trigger price, so it cannot move an "
-          "order's stop on the way out; cancel it and place a new one instead";
-        return error;
+          "order's stop on the way out; cancel it and place a new one instead"
+        );
       }
     } else if (!instruction.resting_) {
       // **A modification with no resting shape is refused, and that is the conservative
@@ -383,13 +368,13 @@ struct Normalizers {
       // order is a best-limit order, accepting the instruction would send a price and leave the
       // basis where it was, reporting success for a change that did not happen. KIS refuses the
       // same case for the same reason, as `incomplete_shape`.
-      error.broker_code_ = "incomplete_shape";
-      error.message_ =
+      return broker_detail::refusal(
+        "incomplete_shape",
         "Kiwoom's modification cannot change an order's price basis, validity condition or session, "
         "and without the order's current shape this adapter cannot tell a restatement from a "
         "change; build the instruction with reprice() or replace_with(), which take it from the "
-        "resting order";
-      return error;
+        "resting order"
+      );
     }
 
     const auto resting_condition =
@@ -449,34 +434,31 @@ struct Normalizers {
    * @return The inquiry, or an `INVALID_ARGUMENT` error.
    */
   static Result<KiwoomHistoryQuery> to_history_query(const KiwoomAccount&, const OrderHistoryQuery& query) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
     if (!query.from_) {
-      error.broker_code_ = "date_required";
-      error.message_ = "Kiwoom's order-history inquiry lists one calendar date, which must be given";
-      return Result<KiwoomHistoryQuery>(std::move(error));
+      return Result<KiwoomHistoryQuery>(broker_detail::refusal(
+        "date_required", "Kiwoom's order-history inquiry lists one calendar date, which must be given"
+      ));
     }
     if (
       query.to_ &&
       !(query.to_->year_ == query.from_->year_ && query.to_->month_ == query.from_->month_ &&
         query.to_->day_ == query.from_->day_)
     ) {
-      error.broker_code_ = "single_date_only";
-      error.message_ =
+      return Result<KiwoomHistoryQuery>(broker_detail::refusal(
+        "single_date_only",
         "Kiwoom's order-history inquiry lists one calendar date; ask for each date separately "
-        "rather than for a range";
-      return Result<KiwoomHistoryQuery>(std::move(error));
+        "rather than for a range"
+      ));
     }
     if (query.cursor_) {
-      error.broker_code_ = "cursor_unsupported";
-      error.message_ = "Kiwoom order history pages internally and exposes no cursor";
-      return Result<KiwoomHistoryQuery>(std::move(error));
+      return Result<KiwoomHistoryQuery>(
+        broker_detail::refusal("cursor_unsupported", "Kiwoom order history pages internally and exposes no cursor")
+      );
     }
     if (query.limit_) {
-      error.broker_code_ = "limit_unsupported";
-      error.message_ = "Kiwoom order history documents no row limit and cannot honor one";
-      return Result<KiwoomHistoryQuery>(std::move(error));
+      return Result<KiwoomHistoryQuery>(
+        broker_detail::refusal("limit_unsupported", "Kiwoom order history documents no row limit and cannot honor one")
+      );
     }
     KiwoomHistoryQuery converted;
     converted.date_ = *query.from_;

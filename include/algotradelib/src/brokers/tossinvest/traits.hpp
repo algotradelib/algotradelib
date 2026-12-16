@@ -111,12 +111,7 @@ struct Normalizers {
     if (!from || is_valid_date(*from)) {
       return std::nullopt;
     }
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "invalid_date";
-    error.message_ = "calendar request requires a valid Gregorian date";
-    return error;
+    return broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
   }
 
   /**
@@ -223,38 +218,29 @@ struct Normalizers {
     // against a resting CLS order compared equal to a defaulted original and was
     // sent, and the order stayed CLS while the caller was told it had moved.
     if (!instruction.resting_) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "unknown_resting_shape";
-      error.message_ =
+      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+        "unknown_resting_shape",
         "Toss cannot change an order's validity condition or session by amending it, and this "
         "instruction does not say what the order's are, so neither can be verified; build the "
-        "instruction with reprice() or replace_with() from the working order";
-      return Result<tossinvest::TossAmendment>(std::move(error));
+        "instruction with reprice() or replace_with() from the working order"
+      ));
     }
     // An unset field on the shape asks for no change, which is always safe here.
     if (
       instruction.shape_.time_in_force_ && *instruction.shape_.time_in_force_ != instruction.resting_->time_in_force_
     ) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "unsupported_time_in_force";
-      error.message_ =
+      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+        "unsupported_time_in_force",
         "Toss cannot change an order's validity condition by amending it; cancel the order and "
-        "place a new one instead";
-      return Result<tossinvest::TossAmendment>(std::move(error));
+        "place a new one instead"
+      ));
     }
     if (instruction.shape_.session_ && *instruction.shape_.session_ != instruction.resting_->session_) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "unsupported_session";
-      error.message_ =
+      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+        "unsupported_session",
         "Toss cannot move an order to another trading session by amending it; cancel the order "
-        "and place a new one instead";
-      return Result<tossinvest::TossAmendment>(std::move(error));
+        "and place a new one instead"
+      ));
     }
 
     tossinvest::TossAmendment amendment;
@@ -277,14 +263,11 @@ struct Normalizers {
    */
   static Result<tossinvest::TossAmendment> to_cancellation(const Ref& ref, const AmendInstruction& instruction) {
     if (!instruction.all_remaining_) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "partial_cancel_unsupported";
-      error.message_ =
+      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+        "partial_cancel_unsupported",
         "Toss cancels an order in full; use cancel_all() or modify the order to a smaller "
-        "quantity instead of cancelling part of it";
-      return Result<tossinvest::TossAmendment>(std::move(error));
+        "quantity instead of cancelling part of it"
+      ));
     }
     tossinvest::TossAmendment amendment;
     amendment.order_id_ = ref.primary_;

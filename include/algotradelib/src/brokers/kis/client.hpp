@@ -254,14 +254,11 @@ inline std::optional<BrokerError> unsupported_client_order_id(const OrderRequest
   if (!order.client_order_id_) {
     return std::nullopt;
   }
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = "idempotency_key_unsupported";
-  error.message_ =
+  return broker_detail::refusal(
+    "idempotency_key_unsupported",
     "KIS offers no client-supplied idempotency key for individual customers; clear "
-    "client_order_id_ and reconcile through an order inquiry after a transport failure";
-  return error;
+    "client_order_id_ and reconcile through an order inquiry after a transport failure"
+  );
 }
 
 /**
@@ -299,13 +296,11 @@ inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval)
   if (publishes_bar_interval(interval)) {
     return std::nullopt;
   }
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = "unsupported_interval";
-  error.message_ = std::string("KIS publishes no chart for ") + std::string(bar_interval_name(interval)) +
-    " bars; its minute chart is one minute only";
-  return error;
+  return broker_detail::refusal(
+    "unsupported_interval",
+    std::string("KIS publishes no chart for ") + std::string(bar_interval_name(interval)) +
+      " bars; its minute chart is one minute only"
+  );
 }
 
 namespace detail {
@@ -1054,23 +1049,16 @@ private:
 
   // Returns an error when KIS cannot answer the request as described.
   static std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
     if (query.instrument_.country_ != Country::KR) {
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS bars currently cover Korean equities only";
-      return error;
+      return broker_detail::refusal("invalid_instrument", "KIS bars currently cover Korean equities only");
     }
     if (!detail::valid_domestic_symbol(query.instrument_.symbol_)) {
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS bar symbol must contain six letters or digits, or seven for an ETN";
-      return error;
+      return broker_detail::refusal(
+        "invalid_instrument", "KIS bar symbol must contain six letters or digits, or seven for an ETN"
+      );
     }
     if (query.count_ < 1) {
-      error.broker_code_ = "invalid_count";
-      error.message_ = "bar request must ask for at least one bar";
-      return error;
+      return broker_detail::refusal("invalid_count", "bar request must ask for at least one bar");
     }
     // The session's guard (`BrokerTraits::validate_bars`) asks the same; a caller of this client does not go
     // through the session.
@@ -1407,11 +1395,9 @@ private:
   // the shared market-data helper.
   void start_instrument(InstrumentId instrument, InstrumentHandler completion) {
     if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS reference data covers Korean equities addressed by product number";
+      auto error = broker_detail::refusal(
+        "invalid_instrument", "KIS reference data covers Korean equities addressed by product number"
+      );
       deliver(std::move(completion), Result<Instrument>(std::move(error)));
       return;
     }
@@ -1626,11 +1612,7 @@ private:
   // the caller asks for a refresh explicitly.
   void start_calendar(Date from, bool refresh, CalendarHandler completion) {
     if (!is_valid_date(from)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_date";
-      error.message_ = "calendar request requires a valid Gregorian date";
+      auto error = broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
       deliver(std::move(completion), Result<TradingCalendar>(std::move(error)));
       return;
     }
@@ -1804,11 +1786,9 @@ private:
   ) {
     using ResultType = decltype(parse(InstrumentId{}, Result<network::HttpResponse>(BrokerError{})));
     if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS market data covers Korean equities addressed by product number";
+      auto error = broker_detail::refusal(
+        "invalid_instrument", "KIS market data covers Korean equities addressed by product number"
+      );
       deliver(std::move(completion), ResultType(std::move(error)));
       return;
     }
@@ -1983,11 +1963,9 @@ private:
   // Validates the instrument and requests its book.
   void start_depth(InstrumentId instrument, DepthHandler completion) {
     if (instrument.country_ != Country::KR || !detail::valid_domestic_symbol(instrument.symbol_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS order book covers Korean equities addressed by product number";
+      auto error = broker_detail::refusal(
+        "invalid_instrument", "KIS order book covers Korean equities addressed by product number"
+      );
       deliver(std::move(completion), Result<DepthSnapshot>(std::move(error)));
       return;
     }
@@ -2103,11 +2081,8 @@ private:
 
   void start_quote(InstrumentId instrument, QuoteHandler completion) {
     if (instrument.country_ != Country::KR || !broker_detail::valid_symbol(instrument.symbol_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS quote currently supports Korean equity symbols only";
+      auto error =
+        broker_detail::refusal("invalid_instrument", "KIS quote currently supports Korean equity symbols only");
       complete(std::move(completion), Result<QuoteSnapshot>(std::move(error)));
       return;
     }
@@ -2130,12 +2105,9 @@ private:
       // The domestic inquiry answers in won. Answering a dollar request with a won figure under a
       // dollar label is a silent downgrade, which this library refuses, and KIS's foreign-currency
       // buying power is a different endpoint answering a different question.
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "unsupported_currency";
-      error.message_ = "the KIS domestic buying-power inquiry answers in KRW only, not " + currency.str();
-      invalid = std::move(error);
+      invalid = broker_detail::refusal(
+        "unsupported_currency", "the KIS domestic buying-power inquiry answers in KRW only, not " + currency.str()
+      );
     }
     if (invalid) {
       complete_buying_power(std::move(completion), Result<BuyingPower>(std::move(*invalid)));
@@ -2704,12 +2676,9 @@ private:
     ) {
       return std::nullopt;
     }
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "invalid_account";
-    error.message_ = "KIS account number must contain eight digits and product code two digits";
-    return error;
+    return broker_detail::refusal(
+      "invalid_account", "KIS account number must contain eight digits and product code two digits"
+    );
   }
 
   // Returns an error when a quantity is not a positive whole number of shares.
@@ -2717,12 +2686,7 @@ private:
     if (quantity.coefficient() > 0 && quantity.scale() == 0) {
       return std::nullopt;
     }
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "invalid_quantity";
-    error.message_ = "KIS order quantity must be a positive whole number of shares";
-    return error;
+    return broker_detail::refusal("invalid_quantity", "KIS order quantity must be a positive whole number of shares");
   }
 
   // Returns an error when a price does not match its order type.
@@ -2731,34 +2695,28 @@ private:
   // rejected before any network I/O, because either would make the transmitted
   // order differ from the one the caller described.
   static std::optional<BrokerError> validate_price(OrderType type, const std::optional<Decimal64>& price) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "invalid_price";
     // `carries_caller_price`, not `== LIMIT`. 조건부지정가 (`02`) is a limit
     // instruction until the close and this refused the price it needs while
     // admitting one without, which `make_place_order_request` then sent as
     // `ORD_UNPR="0"` -- an order at zero rather than at the stated limit.
     if (carries_caller_price(type)) {
       if (!price) {
-        error.message_ = "KIS order of this price basis requires a price";
-        return error;
+        return broker_detail::refusal("invalid_price", "KIS order of this price basis requires a price");
       }
       if (price->coefficient() <= 0) {
-        error.message_ = "KIS order price must be positive";
-        return error;
+        return broker_detail::refusal("invalid_price", "KIS order price must be positive");
       }
       if (price->scale() != 0) {
-        error.message_ = "KIS domestic order price must be a whole number of won";
-        return error;
+        return broker_detail::refusal("invalid_price", "KIS domestic order price must be a whole number of won");
       }
       return std::nullopt;
     }
     if (price) {
-      error.message_ =
+      return broker_detail::refusal(
+        "invalid_price",
         "KIS takes no price for this basis; a market, best-limit, primary-limit, "
-        "mid-price or closing-price order is priced by the book";
-      return error;
+        "mid-price or closing-price order is priced by the book"
+      );
     }
     return std::nullopt;
   }
@@ -2778,26 +2736,25 @@ private:
   // Nothing about the trigger's direction or its relation to the limit is checked: the sheet
   // documents neither, and a local rule KIS does not state would refuse orders KIS accepts.
   static std::optional<BrokerError> validate_trigger(OrderType type, const std::optional<Decimal64>& trigger) {
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "invalid_trigger_price";
     if (carries_trigger_price(type)) {
       if (!trigger) {
-        error.message_ = "a KIS stop-limit order (22) requires a trigger price in CNDT_PRIC";
-        return error;
+        return broker_detail::refusal(
+          "invalid_trigger_price", "a KIS stop-limit order (22) requires a trigger price in CNDT_PRIC"
+        );
       }
       if (!valid_trigger_value(*trigger)) {
-        error.message_ = "a KIS trigger price must be a positive whole number of won";
-        return error;
+        return broker_detail::refusal(
+          "invalid_trigger_price", "a KIS trigger price must be a positive whole number of won"
+        );
       }
       return std::nullopt;
     }
     if (trigger) {
-      error.message_ =
+      return broker_detail::refusal(
+        "invalid_trigger_price",
         "KIS takes a trigger price only on a stop-limit order (22); on this basis it would be "
-        "dropped";
-      return error;
+        "dropped"
+      );
     }
     return std::nullopt;
   }
@@ -2972,12 +2929,7 @@ private:
       return error;
     }
     if (order.instrument_.country_ != Country::KR) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS cash orders currently support Korean equities only";
-      return error;
+      return broker_detail::refusal("invalid_instrument", "KIS cash orders currently support Korean equities only");
     }
     // KIS reports every Korean instrument at one identity venue, and a holding
     // carries no venue at all -- so an order whose `instrument_.venue_` said
@@ -2987,22 +2939,16 @@ private:
     // refused rather than routed on, because routing on it silently is exactly
     // how the resting quantity would go missing.
     if (order.instrument_.venue_ != instrument_venue()) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ =
+      return broker_detail::refusal(
+        "invalid_instrument",
         "KIS identifies a Korean instrument by its combined venue; set OrderRequest::venue_ to "
-        "route the order to a particular exchange instead of naming one on the instrument";
-      return error;
+        "route the order to a particular exchange instead of naming one on the instrument"
+      );
     }
     if (!detail::valid_domestic_symbol(order.instrument_.symbol_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_instrument";
-      error.message_ = "KIS domestic order symbol must contain six letters or digits, or seven for an ETN";
-      return error;
+      return broker_detail::refusal(
+        "invalid_instrument", "KIS domestic order symbol must contain six letters or digits, or seven for an ETN"
+      );
     }
     if (auto error = validate_quantity(order.quantity_)) {
       return error;
@@ -3104,14 +3050,11 @@ private:
     if (!config.is_demo_ || venue == Venue::UNSPECIFIED || venue == Venue::KRX) {
       return std::nullopt;
     }
-    BrokerError error;
-    error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    error.reached_broker_ = false;
-    error.broker_code_ = "venue_unavailable";
-    error.message_ =
+    return broker_detail::refusal(
+      "venue_unavailable",
       "KIS demo accounts trade on KRX only; the requested venue is unavailable on this "
-      "configuration";
-    return error;
+      "configuration"
+    );
   }
 
   // Returns the `EXCG_ID_DVSN_CD` value to transmit, or `""` to omit the field.
@@ -3500,14 +3443,11 @@ private:
     std::string division;
     auto invalid = validate_account(account);
     if (!invalid && !valid_order_reference(amendment.order_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_order_reference";
-      error.message_ =
+      invalid = broker_detail::refusal(
+        "invalid_order_reference",
         "KIS amendment requires a ten-digit order number and an empty or "
-        "five-digit branch number";
-      invalid = std::move(error);
+        "five-digit branch number"
+      );
     }
     if (!invalid) {
       invalid = validate_amendment(config_, amendment, division, cancel);
@@ -3754,12 +3694,8 @@ private:
   void start_order_history(KisAccount account, KisHistoryRange range, OrderPageHandler completion) {
     auto invalid = validate_account(account);
     if (!invalid && (!is_valid_date(range.from_) || !is_valid_date(range.to_) || range.to_ < range.from_)) {
-      BrokerError error;
-      error.category_ = ErrorCategory::INVALID_ARGUMENT;
-      error.reached_broker_ = false;
-      error.broker_code_ = "invalid_date_range";
-      error.message_ = "KIS order history requires a valid inclusive calendar range";
-      invalid = std::move(error);
+      invalid =
+        broker_detail::refusal("invalid_date_range", "KIS order history requires a valid inclusive calendar range");
     }
     if (invalid) {
       complete_order_page(std::move(completion), Result<OrderPage>(std::move(*invalid)));
