@@ -123,8 +123,8 @@ inline Currency usdt() {
  * @param message The message.
  * @return An `INVALID_ARGUMENT` error, not sent.
  */
-inline BrokerError refusal(std::string code, std::string message) {
-  return broker_detail::refusal(std::move(code), "Binance: " + std::move(message));
+inline BrokerError refusal(std::string code, std::string_view message) {
+  return broker_detail::refusal(std::move(code), "Binance: ", message);
 }
 
 /**

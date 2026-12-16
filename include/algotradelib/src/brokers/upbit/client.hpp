@@ -121,8 +121,8 @@ inline constexpr std::chrono::seconds longest_hold{86400};
  * @param message The message.
  * @return An `INVALID_ARGUMENT` error, not sent.
  */
-inline BrokerError refusal(std::string code, std::string message) {
-  return broker_detail::refusal(std::move(code), "Upbit: " + std::move(message));
+inline BrokerError refusal(std::string code, std::string_view message) {
+  return broker_detail::refusal(std::move(code), "Upbit: ", message);
 }
 
 /**

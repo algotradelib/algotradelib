@@ -201,6 +201,24 @@ inline BrokerError refusal(std::string code, std::string message) {
 }
 
 /**
+ * @brief A refusal before any request, its message a prefix and a text.
+ * @param code The code.
+ * @param prefix What precedes the message.
+ * @param message The message.
+ * @return An `INVALID_ARGUMENT` error, not sent.
+ */
+inline BrokerError refusal(std::string code, std::string_view prefix, std::string_view message) {
+  BrokerError error;
+  error.category_ = ErrorCategory::INVALID_ARGUMENT;
+  error.reached_broker_ = false;
+  error.broker_code_ = std::move(code);
+  error.message_.reserve(prefix.size() + message.size());
+  error.message_.append(prefix);
+  error.message_.append(message);
+  return error;
+}
+
+/**
  * @brief A listing that would not end.
  * @param message The message.
  * @return A `PROTOCOL` error, `incomplete_listing`, reached.
@@ -215,6 +233,19 @@ inline BrokerError incomplete_listing(std::string message) {
 }
 
 /**
+ * @brief The handler `run_until_complete` gives an operation: keeps its result.
+ * @tparam T The result's value type.
+ */
+template <typename T>
+struct ResultSink {
+  std::optional<Result<T>>* result_;
+
+  void operator()(Result<T> value) const {
+    result_->emplace(std::move(value));
+  }
+};
+
+/**
  * @brief Starts an operation on a private loop, runs the loop until it has no work left, then returns the result.
  * @tparam T The result's value type.
  * @param ioc The loop.
@@ -226,9 +257,7 @@ template <typename T, typename Start, typename StoppedMessage>
 Result<T> run_until_complete(net::io_context& ioc, Start start, StoppedMessage stopped_message) {
   std::optional<Result<T>> result;
   ioc.restart();
-  start([&result](Result<T> value) {
-    result.emplace(std::move(value));
-  });
+  start(ResultSink<T>{&result});
   ioc.run();
   if (!result) {
     BrokerError error;
