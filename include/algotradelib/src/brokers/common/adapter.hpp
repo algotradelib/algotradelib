@@ -285,7 +285,7 @@ inline std::string stopped_before(std::string_view operation) {
  * @param client The client.
  * @param start Starts the call with the handler it is given.
  * @param operation What the call is, for the message if the loop stops first.
- * @return The call's result, or the error that kept it from being sent.
+ * @return The call's result, the error that kept it from being sent, or a `TRANSPORT` error, `event_loop_stopped`.
  */
 template <typename T, typename Client, typename Start>
 Result<T> run_with_store(

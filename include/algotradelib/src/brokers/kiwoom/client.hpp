@@ -3886,14 +3886,6 @@ private:
     return broker_detail::run_with_store<T>(ioc_, store_.get(), identity_, *client_, std::move(start), operation);
   }
 
-  // Drives one asynchronous operation to completion on the private loop.
-  template <typename T, typename Start>
-  Result<T> drive(Start start, std::string_view operation) {
-    return broker_detail::run_until_complete<T>(ioc_, std::move(start), [operation] {
-      return broker_detail::stopped_before(operation);
-    });
-  }
-
   std::shared_ptr<network::TokenStore> store_;
   std::string identity_;
   net::io_context ioc_;
