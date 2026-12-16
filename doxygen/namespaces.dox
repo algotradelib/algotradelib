@@ -49,6 +49,12 @@
  */
 
 /**
+ * @namespace algotradelib::adapter
+ * @brief What a broker adapter of your own needs, in `<algotradelib/adapter>`: local refusals, reply readers,
+ *   rate-limit refusals and credential files.
+ */
+
+/**
  * @namespace algotradelib::kis
  * @brief The Korea Investment & Securities (KIS) Open API client.
  */

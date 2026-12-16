@@ -9,6 +9,8 @@
 
 #include <algotradelib/network>
 
+#include "../../core/adapter_errors.hpp"
+
 #include <boost/json.hpp>
 
 #include <charconv>
@@ -186,53 +188,6 @@ inline Decimal64 percent_to_ratio(std::string_view value) {
 }
 
 /**
- * @brief A refusal before any request.
- * @param code The code.
- * @param message The message.
- * @return An `INVALID_ARGUMENT` error, not sent.
- */
-inline BrokerError refusal(std::string code, std::string message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = std::move(code);
-  error.message_ = std::move(message);
-  return error;
-}
-
-/**
- * @brief A refusal before any request, its message a prefix and a text.
- * @param code The code.
- * @param prefix What precedes the message.
- * @param message The message.
- * @return An `INVALID_ARGUMENT` error, not sent.
- */
-inline BrokerError refusal(std::string code, std::string_view prefix, std::string_view message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = std::move(code);
-  error.message_.reserve(prefix.size() + message.size());
-  error.message_.append(prefix);
-  error.message_.append(message);
-  return error;
-}
-
-/**
- * @brief A listing that would not end.
- * @param message The message.
- * @return A `PROTOCOL` error, `incomplete_listing`, reached.
- */
-inline BrokerError incomplete_listing(std::string message) {
-  BrokerError error;
-  error.category_ = ErrorCategory::PROTOCOL;
-  error.reached_broker_ = true;
-  error.broker_code_ = "incomplete_listing";
-  error.message_ = std::move(message);
-  return error;
-}
-
-/**
  * @brief The handler `run_until_complete` gives an operation: keeps its result.
  * @tparam T The result's value type.
  */
@@ -267,32 +222,6 @@ Result<T> run_until_complete(net::io_context& ioc, Start start, StoppedMessage s
     return Result<T>(std::move(error));
   }
   return std::move(*result);
-}
-
-/**
- * @brief Runs a reader: a thrown `Failure` passes its error whole, a `std::exception` becomes `PROTOCOL`, reached;
- *   any other throw propagates.
- * @tparam T The result's value type.
- * @tparam Failure The broker's failure, which carries `error_`.
- * @param make The reader.
- * @param prefix What precedes the exception's text in the message.
- * @param code The code of an exception other than a `Failure`.
- * @return The reader's value, or the error.
- */
-template <typename T, typename Failure, typename Make>
-Result<T> attempt(Make make, std::string_view prefix, const char* code) {
-  try {
-    return Result<T>(make());
-  } catch (const Failure& failure) {
-    return Result<T>(failure.error_);
-  } catch (const std::exception& exception) {
-    BrokerError error;
-    error.category_ = ErrorCategory::PROTOCOL;
-    error.reached_broker_ = true;
-    error.broker_code_ = code;
-    error.message_ = std::string(prefix) + exception.what();
-    return Result<T>(std::move(error));
-  }
 }
 
 /**
@@ -345,28 +274,6 @@ Result<T> run_with_store(
   auto result = run_until_complete<T>(ioc, std::move(start), stopped);
   network::token_store_detail::discard_refused(*store, identity, carried, client.token());
   return result;
-}
-
-/**
- * @brief Holds admission after a rate-limit refusal: shrinks to the allowance the refusal reported, or waits.
- * @param limiter The connection's limiter, or null when it has none.
- * @param error The error; any other category changes nothing.
- */
-inline void apply_rate_limit_refusal(network::RateLimitController* limiter, const BrokerError& error) {
-  if (!error_category_is_rate_limit(error.category_)) {
-    return;
-  }
-  if (!limiter) {
-    return;
-  }
-  const auto retry = error.retry_after_ ?
-    std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
-    std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1));
-  if (error.rate_limit_) {
-    limiter->shrink(*error.rate_limit_, *error.rate_limit_, retry);
-    return;
-  }
-  limiter->hold(retry);
 }
 
 // Refuses an order sized by a notional amount, for an adapter that sends quantities only.

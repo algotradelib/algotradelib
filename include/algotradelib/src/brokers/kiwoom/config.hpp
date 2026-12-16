@@ -212,7 +212,7 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
    *   string, or `"demo"` is not a boolean.
    */
   void from_json_impl(const std::string& filename) {
-    const std::string content = broker_detail::read_credential_file(filename, "Kiwoom");
+    const std::string content = adapter::read_credential_file(filename, "Kiwoom");
     from_json_text_impl(content, "file " + filename);
   }
 

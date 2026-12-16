@@ -92,10 +92,10 @@ struct Normalizers {
    */
   static std::optional<BrokerError> validate_calendar(Country country, std::optional<Date> from) {
     if (country != Country::KR) {
-      return broker_detail::refusal("unsupported_market", "KIS publishes the domestic trading calendar only");
+      return adapter::local_refusal("unsupported_market", "KIS publishes the domestic trading calendar only");
     }
     if (from && !is_valid_date(*from)) {
-      return broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
+      return adapter::local_refusal("invalid_date", "calendar request requires a valid Gregorian date");
     }
     return std::nullopt;
   }
@@ -209,7 +209,7 @@ struct Normalizers {
    */
   static Result<KisAmendment> to_amendment(const Ref& ref, const AmendInstruction& instruction) {
     if (!instruction.quantity_) {
-      return Result<KisAmendment>(broker_detail::refusal(
+      return Result<KisAmendment>(adapter::local_refusal(
         "quantity_required",
         "KIS requires an explicit quantity on a modification or cancellation, including a full "
         "cancellation; read the amendable quantity from working orders first"
@@ -230,7 +230,7 @@ struct Normalizers {
       instruction.shape_.session_ :
       (instruction.resting_ ? instruction.resting_->session_ : std::nullopt);
     if (!condition || !session) {
-      return Result<KisAmendment>(broker_detail::refusal(
+      return Result<KisAmendment>(adapter::local_refusal(
         "incomplete_shape",
         "KIS re-sends the order code on an amendment and cannot compose one without the order's "
         "validity condition and session; state them on the shape or build the instruction with "
@@ -280,11 +280,11 @@ struct Normalizers {
   static Result<KisHistoryRange> to_history_query(const KisAccount&, const OrderHistoryQuery& query) {
     if (!query.from_ || !query.to_) {
       return Result<KisHistoryRange>(
-        broker_detail::refusal("range_required", "KIS order history requires an inclusive from and to calendar date")
+        adapter::local_refusal("range_required", "KIS order history requires an inclusive from and to calendar date")
       );
     }
     if (query.symbol_) {
-      return Result<KisHistoryRange>(broker_detail::refusal(
+      return Result<KisHistoryRange>(adapter::local_refusal(
         "symbol_filter_unsupported",
         "KIS order history is not filtered by instrument by this adapter; filter the returned "
         "orders instead"
@@ -292,12 +292,12 @@ struct Normalizers {
     }
     if (query.cursor_) {
       return Result<KisHistoryRange>(
-        broker_detail::refusal("cursor_unsupported", "KIS order history pages internally and exposes no cursor")
+        adapter::local_refusal("cursor_unsupported", "KIS order history pages internally and exposes no cursor")
       );
     }
     if (query.limit_) {
       return Result<KisHistoryRange>(
-        broker_detail::refusal("limit_unsupported", "KIS order history returns every page and cannot honor a row limit")
+        adapter::local_refusal("limit_unsupported", "KIS order history returns every page and cannot honor a row limit")
       );
     }
     return Result<KisHistoryRange>(KisHistoryRange{*query.from_, *query.to_});

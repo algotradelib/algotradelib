@@ -336,7 +336,7 @@ inline OrderStatus order_status(std::string_view status) {
   return OrderStatus::UNKNOWN;
 }
 
-using broker_detail::refusal;
+using adapter::local_refusal;
 
 /**
  * @brief The identity this adapter gives a US listing: `Country::US` and `Venue::UNSPECIFIED`, as Toss's adapter.
@@ -359,7 +359,7 @@ inline std::optional<BrokerError> unsupported_instrument(const InstrumentId& ins
     instrument.symbol_.size() > 16 ||
     instrument.symbol_.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.") != std::string::npos
   ) {
-    return refusal(
+    return local_refusal(
       "instrument_unsupported",
       "the Alpaca adapter takes US listings: Country::US, Venue::UNSPECIFIED and a symbol such as BRK.B"
     );
@@ -387,7 +387,7 @@ inline bool valid_order_id(std::string_view id) {
  * @return The error.
  */
 inline BrokerError invalid_order_id() {
-  return refusal("invalid_reference", "an Alpaca order id is 1 to 128 characters of letters, digits, - and _");
+  return local_refusal("invalid_reference", "an Alpaca order id is 1 to 128 characters of letters, digits, - and _");
 }
 
 /**
@@ -404,13 +404,13 @@ inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
     interval != BarInterval::FIFTEEN_MINUTES && interval != BarInterval::THIRTY_MINUTES &&
     interval != BarInterval::ONE_HOUR && interval != BarInterval::ONE_DAY
   ) {
-    return refusal("unsupported_interval", "the Alpaca adapter serves 1m, 5m, 15m, 30m, 1h and 1d bars");
+    return local_refusal("unsupported_interval", "the Alpaca adapter serves 1m, 5m, 15m, 30m, 1h and 1d bars");
   }
   if (query.count_ <= 0) {
-    return refusal("invalid_count", "ask Alpaca for at least one bar");
+    return local_refusal("invalid_count", "ask Alpaca for at least one bar");
   }
   if (query.count_ > bar_count_limit && !query.page_through_) {
-    return refusal("invalid_count", "ask Alpaca for at most 9999 bars in one request, or set page_through_");
+    return local_refusal("invalid_count", "ask Alpaca for at most 9999 bars in one request, or set page_through_");
   }
   return unsupported_instrument(query.instrument_);
 }
@@ -444,37 +444,39 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
     return refused;
   }
   if (order.venue_ != Venue::UNSPECIFIED) {
-    return refusal("venue_unsupported", "Alpaca routes orders itself; leave the venue unspecified");
+    return local_refusal("venue_unsupported", "Alpaca routes orders itself; leave the venue unspecified");
   }
   if (
     order.client_order_id_ &&
     (order.client_order_id_->empty() || order.client_order_id_->size() > client_order_id_limit)
   ) {
-    return refusal("invalid_client_order_id", "Alpaca takes a client_order_id of 1 to 128 characters");
+    return local_refusal("invalid_client_order_id", "Alpaca takes a client_order_id of 1 to 128 characters");
   }
   if (order.time_in_force_ != TimeInForce::DAY) {
-    return refusal("time_in_force_unsupported", "the Alpaca adapter sends day orders only");
+    return local_refusal("time_in_force_unsupported", "the Alpaca adapter sends day orders only");
   }
   if (order.session_ != OrderSession::REGULAR) {
-    return refusal("session_unsupported", "the Alpaca adapter sends regular-session orders only, no extended hours");
+    return local_refusal(
+      "session_unsupported", "the Alpaca adapter sends regular-session orders only, no extended hours"
+    );
   }
   if (order.trigger_price_) {
-    return refusal("order_type_unsupported", "the Alpaca adapter sends no stop orders, so no trigger price");
+    return local_refusal("order_type_unsupported", "the Alpaca adapter sends no stop orders, so no trigger price");
   }
   switch (order.type_) {
     case OrderType::LIMIT: {
       if (!order.price_ || !positive(*order.price_)) {
-        return refusal("invalid_price", "a limit order needs a positive price");
+        return local_refusal("invalid_price", "a limit order needs a positive price");
       }
       const auto on_grid = us::equity_price_rule().on_tick(*order.price_);
       if (!on_grid || !*on_grid) {
-        return refusal("off_tick", "a US limit price has at most 2 decimals from $1 and 4 below (Rule 612)");
+        return local_refusal("off_tick", "a US limit price has at most 2 decimals from $1 and 4 below (Rule 612)");
       }
       break;
     }
     case OrderType::MARKET:
       if (order.price_) {
-        return refusal("invalid_price", "a market order carries no price");
+        return local_refusal("invalid_price", "a market order carries no price");
       }
       break;
     case OrderType::UNKNOWN:
@@ -484,11 +486,11 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
     case OrderType::MID_PRICE:
     case OrderType::STOP_LIMIT:
     case OrderType::CLOSING_PRICE:
-      return refusal("order_type_unsupported", "the Alpaca adapter sends limit and market orders only");
+      return local_refusal("order_type_unsupported", "the Alpaca adapter sends limit and market orders only");
   }
   const auto quantity = decimal_normalized(order.quantity_);
   if (quantity.coefficient() <= 0 || quantity.scale() != 0) {
-    return refusal("invalid_quantity", "the Alpaca adapter sends whole, positive share quantities only");
+    return local_refusal("invalid_quantity", "the Alpaca adapter sends whole, positive share quantities only");
   }
   return std::nullopt;
 }
@@ -524,25 +526,25 @@ inline std::optional<BrokerError> unlisted_asset(const json::object& asset, cons
   const auto status = text(asset, "status");
   const auto exchange = text(asset, "exchange");
   if (text(asset, "symbol") != symbol) {
-    auto error = refusal("instrument_mismatch", "Alpaca's asset reply names another symbol than " + symbol);
+    auto error = local_refusal("instrument_mismatch", "Alpaca's asset reply names another symbol than " + symbol);
     error.category_ = ErrorCategory::PROTOCOL;
     return error;
   }
   if (tradable == nullptr || !tradable->is_bool() || asset_class.empty() || status.empty() || exchange.empty()) {
     auto error =
-      refusal("instrument_unreadable", "Alpaca's asset reply for " + symbol + " leaves out a field it needs");
+      local_refusal("instrument_unreadable", "Alpaca's asset reply for " + symbol + " leaves out a field it needs");
     error.category_ = ErrorCategory::PROTOCOL;
     return error;
   }
   if (asset_class != "us_equity" || !listed_exchange(exchange)) {
-    return refusal(
+    return local_refusal(
       "instrument_not_listed",
       symbol + " is a " + asset_class + " asset on " + exchange +
         ": the Alpaca adapter trades US equities listed on a national exchange only, not OTC"
     );
   }
   if (status != "active" || !tradable->as_bool()) {
-    return refusal("instrument_not_tradable", symbol + " is not active and tradable at Alpaca");
+    return local_refusal("instrument_not_tradable", symbol + " is not active and tradable at Alpaca");
   }
   return std::nullopt;
 }
@@ -875,10 +877,12 @@ public:
    */
   Result<TradingCalendar> calendar(Country country, std::optional<Date> from = std::nullopt) {
     if (country != Country::US) {
-      return Result<TradingCalendar>(detail::refusal("market_unsupported", "Alpaca's calendar is the US market's"));
+      return Result<TradingCalendar>(
+        detail::local_refusal("market_unsupported", "Alpaca's calendar is the US market's")
+      );
     }
     if (from && !is_valid_date(*from)) {
-      return Result<TradingCalendar>(detail::refusal("invalid_date", "the calendar needs a valid date"));
+      return Result<TradingCalendar>(detail::local_refusal("invalid_date", "the calendar needs a valid date"));
     }
     return attempt<TradingCalendar>(
       [&] {
@@ -1177,7 +1181,7 @@ private:
       network::RateLimitGroup::ACCOUNT
     );
     if (asset && asset.value().result_int() == 404) {
-      return detail::refusal("instrument_not_listed", "Alpaca lists no asset " + symbol);
+      return detail::local_refusal("instrument_not_listed", "Alpaca lists no asset " + symbol);
     }
     auto asset_reply = read_object(std::move(asset));
     if (!asset_reply) {
@@ -1192,7 +1196,7 @@ private:
         network::RateLimitGroup::ACCOUNT
       );
       if (position && position.value().result_int() == 404) {
-        return detail::refusal("no_position", "no position in " + symbol + ": a sell would open a short");
+        return detail::local_refusal("no_position", "no position in " + symbol + ": a sell would open a short");
       }
       auto position_reply = read_object(std::move(position));
       if (!position_reply) {
@@ -1213,7 +1217,7 @@ private:
           detail::text(row, "side") != "long" || !available || !detail::positive(held) ||
           decimal_less(*available, order.quantity_) || decimal_less(held, order.quantity_)
         ) {
-          return detail::refusal(
+          return detail::local_refusal(
             "sell_exceeds_position", "the sell exceeds the position available in " + symbol + ": it would open a short"
           );
         }
@@ -1370,7 +1374,7 @@ private:
   // The failure of a paged bar read that cannot finish: Alpaca sent back the token just used, or offered more after
   // the budget.
   static BrokerError incomplete_bars(int pages, bool repeated) {
-    return broker_detail::incomplete_listing(
+    return adapter::incomplete_listing(
       std::string(repeated ? "Alpaca sent back the page token just used" : "Alpaca offered more bars") + " after " +
       std::to_string(pages) + " pages; the read stopped instead of returning part of the history"
     );
@@ -1379,7 +1383,7 @@ private:
   // Runs a reader; any failure is the library's error.
   template <typename T, typename Make>
   Result<T> attempt(Make make, const char* code = "invalid_response") {
-    return broker_detail::attempt<T, Failure>(std::move(make), "Alpaca: ", code);
+    return adapter::attempt<T, Failure>(std::move(make), "Alpaca: ", code);
   }
 
   // A successful reply's body as JSON, or the error a failed one carries.

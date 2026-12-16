@@ -111,7 +111,7 @@ struct Normalizers {
     if (!from || is_valid_date(*from)) {
       return std::nullopt;
     }
-    return broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
+    return adapter::local_refusal("invalid_date", "calendar request requires a valid Gregorian date");
   }
 
   /**
@@ -218,7 +218,7 @@ struct Normalizers {
     // against a resting CLS order compared equal to a defaulted original and was
     // sent, and the order stayed CLS while the caller was told it had moved.
     if (!instruction.resting_) {
-      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+      return Result<tossinvest::TossAmendment>(adapter::local_refusal(
         "unknown_resting_shape",
         "Toss cannot change an order's validity condition or session by amending it, and this "
         "instruction does not say what the order's are, so neither can be verified; build the "
@@ -229,14 +229,14 @@ struct Normalizers {
     if (
       instruction.shape_.time_in_force_ && *instruction.shape_.time_in_force_ != instruction.resting_->time_in_force_
     ) {
-      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+      return Result<tossinvest::TossAmendment>(adapter::local_refusal(
         "unsupported_time_in_force",
         "Toss cannot change an order's validity condition by amending it; cancel the order and "
         "place a new one instead"
       ));
     }
     if (instruction.shape_.session_ && *instruction.shape_.session_ != instruction.resting_->session_) {
-      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+      return Result<tossinvest::TossAmendment>(adapter::local_refusal(
         "unsupported_session",
         "Toss cannot move an order to another trading session by amending it; cancel the order "
         "and place a new one instead"
@@ -263,7 +263,7 @@ struct Normalizers {
    */
   static Result<tossinvest::TossAmendment> to_cancellation(const Ref& ref, const AmendInstruction& instruction) {
     if (!instruction.all_remaining_) {
-      return Result<tossinvest::TossAmendment>(broker_detail::refusal(
+      return Result<tossinvest::TossAmendment>(adapter::local_refusal(
         "partial_cancel_unsupported",
         "Toss cancels an order in full; use cancel_all() or modify the order to a smaller "
         "quantity instead of cancelling part of it"

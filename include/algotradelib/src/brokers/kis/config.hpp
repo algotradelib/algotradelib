@@ -117,7 +117,7 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
    *   string, `"demo"` is not a boolean, or `"hts_id"` is not a string.
    */
   void from_json_impl(const std::string& filename) {
-    const std::string content = broker_detail::read_credential_file(filename, "KIS");
+    const std::string content = adapter::read_credential_file(filename, "KIS");
     from_json_text_impl(content, "file " + filename);
   }
 

@@ -208,10 +208,10 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
    */
   static std::optional<BrokerError> validate_calendar(Country country, std::optional<Date> from) {
     if (country != Country::US) {
-      return alpaca::detail::refusal("market_unsupported", "Alpaca's calendar is the US market's");
+      return alpaca::detail::local_refusal("market_unsupported", "Alpaca's calendar is the US market's");
     }
     if (from && !is_valid_date(*from)) {
-      return alpaca::detail::refusal("invalid_date", "the calendar needs a valid date");
+      return alpaca::detail::local_refusal("invalid_date", "the calendar needs a valid date");
     }
     return std::nullopt;
   }
@@ -270,9 +270,9 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
    * @return An `INVALID_ARGUMENT` error (`replace_unsupported`, not sent).
    */
   static Result<Amendment> to_replacement(const OrderRef<alpaca::Broker>&, const AmendInstruction&) {
-    return Result<Amendment>(
-      alpaca::detail::refusal("replace_unsupported", "the Alpaca adapter does not replace orders; cancel and place")
-    );
+    return Result<Amendment>(alpaca::detail::local_refusal(
+      "replace_unsupported", "the Alpaca adapter does not replace orders; cancel and place"
+    ));
   }
 
   /**
@@ -284,7 +284,7 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
   static Result<Amendment> to_cancellation(const OrderRef<alpaca::Broker>& ref, const AmendInstruction& instruction) {
     if (!instruction.all_remaining_) {
       return Result<Amendment>(
-        alpaca::detail::refusal("partial_cancel_unsupported", "Alpaca cancels the whole order only")
+        alpaca::detail::local_refusal("partial_cancel_unsupported", "Alpaca cancels the whole order only")
       );
     }
     if (!alpaca::detail::valid_order_id(ref.primary_)) {
@@ -300,10 +300,12 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
    */
   static Result<HistoryQuery> to_history_query(const Account&, const OrderHistoryQuery& query) {
     if (query.limit_ && (*query.limit_ <= 0 || *query.limit_ > history_limit)) {
-      return Result<HistoryQuery>(alpaca::detail::refusal("invalid_limit", "Alpaca's order list takes 1 to 500 rows"));
+      return Result<HistoryQuery>(
+        alpaca::detail::local_refusal("invalid_limit", "Alpaca's order list takes 1 to 500 rows")
+      );
     }
     if ((query.from_ && !is_valid_date(*query.from_)) || (query.to_ && !is_valid_date(*query.to_))) {
-      return Result<HistoryQuery>(alpaca::detail::refusal("invalid_date", "the history range needs valid dates"));
+      return Result<HistoryQuery>(alpaca::detail::local_refusal("invalid_date", "the history range needs valid dates"));
     }
     return Result<HistoryQuery>(query);
   }
@@ -418,9 +420,9 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
    * @return An `INVALID_ARGUMENT` error (`replace_unsupported`, not sent).
    */
   static Result<PlaceAck> replace_order(Client&, const Account&, Amendment) {
-    return Result<PlaceAck>(
-      alpaca::detail::refusal("replace_unsupported", "the Alpaca adapter does not replace orders; cancel and place")
-    );
+    return Result<PlaceAck>(alpaca::detail::local_refusal(
+      "replace_unsupported", "the Alpaca adapter does not replace orders; cancel and place"
+    ));
   }
 
   /**

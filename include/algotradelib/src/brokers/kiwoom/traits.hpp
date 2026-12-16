@@ -115,7 +115,7 @@ struct Normalizers {
   static std::optional<BrokerError> validate_calendar(Country country, std::optional<Date> from) {
     static_cast<void>(country);
     static_cast<void>(from);
-    return broker_detail::refusal("calendar_unsupported", "Kiwoom publishes no trading calendar");
+    return adapter::local_refusal("calendar_unsupported", "Kiwoom publishes no trading calendar");
   }
 
   /**
@@ -149,7 +149,7 @@ struct Normalizers {
    * @return An `INVALID_ARGUMENT` error (`holdings_scope_unestablished`, not sent).
    */
   static Result<HoldingsSnapshot> refuse_holdings() {
-    return Result<HoldingsSnapshot>(broker_detail::refusal(
+    return Result<HoldingsSnapshot>(adapter::local_refusal(
       "holdings_scope_unestablished",
       "Kiwoom's balance inquiry names one venue (kt00018 dmst_stex_tp: KRX or NXT) and publishes no "
       "all-venue value, and whether that filters the positions or only values them is not stated. "
@@ -262,7 +262,7 @@ struct Normalizers {
    */
   static Result<KiwoomAmendment> to_amendment(const Ref& ref, const AmendInstruction& instruction, bool cancel) {
     if (!instruction.all_remaining_ && !instruction.quantity_) {
-      return Result<KiwoomAmendment>(broker_detail::refusal(
+      return Result<KiwoomAmendment>(adapter::local_refusal(
         "quantity_required",
         "a Kiwoom modification or cancellation affects a stated quantity; set all_remaining_ to "
         "act on everything still resting, or build the instruction with cancel_all()"
@@ -315,7 +315,7 @@ struct Normalizers {
           "Kiwoom's amendment endpoints carry a quantity and a price only, so they cannot change an order's "
         ) +
           what + "; cancel the order and place a new one instead";
-      return broker_detail::refusal("shape_change_unsupported", std::move(message));
+      return adapter::local_refusal("shape_change_unsupported", std::move(message));
     };
 
     // An unset field means "leave it as it is", so it is never a change. A set field is a change
@@ -338,7 +338,7 @@ struct Normalizers {
       // withdrawal path is unaffected.
       const bool restates_price = instruction.resting_ && instruction.resting_->price_ == instruction.shape_.price_;
       if (instruction.shape_.price_ && !restates_price) {
-        return broker_detail::refusal(
+        return adapter::local_refusal(
           "price_on_cancellation",
           "Kiwoom's cancellation carries a quantity and no price, so it cannot reprice an order on "
           "the way out; cancel it and place a new one instead"
@@ -349,7 +349,7 @@ struct Normalizers {
       const bool restates_trigger =
         instruction.resting_ && instruction.resting_->trigger_price_ == instruction.shape_.trigger_price_;
       if (instruction.shape_.trigger_price_ && !restates_trigger) {
-        return broker_detail::refusal(
+        return adapter::local_refusal(
           "trigger_on_cancellation",
           "Kiwoom's cancellation carries a quantity and no trigger price, so it cannot move an "
           "order's stop on the way out; cancel it and place a new one instead"
@@ -362,7 +362,7 @@ struct Normalizers {
       // order is a best-limit order, accepting the instruction would send a price and leave the
       // basis where it was, reporting success for a change that did not happen. KIS refuses the
       // same case for the same reason, as `incomplete_shape`.
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "incomplete_shape",
         "Kiwoom's modification cannot change an order's price basis, validity condition or session, "
         "and without the order's current shape this adapter cannot tell a restatement from a "
@@ -429,7 +429,7 @@ struct Normalizers {
    */
   static Result<KiwoomHistoryQuery> to_history_query(const KiwoomAccount&, const OrderHistoryQuery& query) {
     if (!query.from_) {
-      return Result<KiwoomHistoryQuery>(broker_detail::refusal(
+      return Result<KiwoomHistoryQuery>(adapter::local_refusal(
         "date_required", "Kiwoom's order-history inquiry lists one calendar date, which must be given"
       ));
     }
@@ -438,7 +438,7 @@ struct Normalizers {
       !(query.to_->year_ == query.from_->year_ && query.to_->month_ == query.from_->month_ &&
         query.to_->day_ == query.from_->day_)
     ) {
-      return Result<KiwoomHistoryQuery>(broker_detail::refusal(
+      return Result<KiwoomHistoryQuery>(adapter::local_refusal(
         "single_date_only",
         "Kiwoom's order-history inquiry lists one calendar date; ask for each date separately "
         "rather than for a range"
@@ -446,12 +446,12 @@ struct Normalizers {
     }
     if (query.cursor_) {
       return Result<KiwoomHistoryQuery>(
-        broker_detail::refusal("cursor_unsupported", "Kiwoom order history pages internally and exposes no cursor")
+        adapter::local_refusal("cursor_unsupported", "Kiwoom order history pages internally and exposes no cursor")
       );
     }
     if (query.limit_) {
       return Result<KiwoomHistoryQuery>(
-        broker_detail::refusal("limit_unsupported", "Kiwoom order history documents no row limit and cannot honor one")
+        adapter::local_refusal("limit_unsupported", "Kiwoom order history documents no row limit and cannot honor one")
       );
     }
     KiwoomHistoryQuery converted;

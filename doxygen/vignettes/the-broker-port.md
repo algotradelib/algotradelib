@@ -173,7 +173,8 @@ account-side member as a refusal **before any I/O**: `INVALID_ARGUMENT` with
 exists". Writing those refusals by hand is where it goes wrong: a default
 `BrokerError{}` has category `PROTOCOL` and `reached_broker_ = true`, which the
 runner reads as an order of **unknown** outcome and holds the instrument for a
-reconciliation a vendor can never give. No member of the base answers success —
+reconciliation a vendor can never give; build one with `adapter::local_refusal`
+from `<algotradelib/adapter>`. No member of the base answers success —
 no empty holdings, no empty history — because both would be claims about an
 account the vendor does not have.
 

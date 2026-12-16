@@ -186,7 +186,7 @@ inline std::optional<BrokerError> unestablished_holdings_scope() {
   // **Names the way out, not only the gap.** A refusal that reports a fact about a vendor and no
   // action leaves a caller with nothing to do about it, and this one has a remedy: state what the
   // parameter means. Saying which setting that is turns a dead end into a decision.
-  return broker_detail::refusal(
+  return adapter::local_refusal(
     "holdings_scope_unestablished",
     "this library cannot establish what a Kiwoom account holds -- kt00018 names one venue "
     "(dmst_stex_tp: KRX or NXT) and publishes no all-venue value, and whether that filters the "
@@ -208,7 +208,7 @@ inline std::optional<BrokerError> unsupported_client_order_id(const OrderRequest
   if (!order.client_order_id_) {
     return std::nullopt;
   }
-  return broker_detail::refusal(
+  return adapter::local_refusal(
     "client_order_id_unsupported",
     "Kiwoom publishes no caller-supplied order identifier; its order endpoints accept no such "
     "field and it would be silently dropped"
@@ -237,19 +237,19 @@ inline bool valid_trigger_value(const Decimal64& trigger) {
 inline std::optional<BrokerError> invalid_trigger(OrderType type, const std::optional<Decimal64>& trigger) {
   if (carries_trigger_price(type)) {
     if (!trigger) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_trigger_price", "a Kiwoom stop-limit order (28) requires a trigger price in cond_uv"
       );
     }
     if (!valid_trigger_value(*trigger)) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_trigger_price", "a Kiwoom trigger price must be a positive whole number of won"
       );
     }
     return std::nullopt;
   }
   if (trigger) {
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "invalid_trigger_price",
       "Kiwoom takes a trigger price only on a stop-limit order (28); on this basis it would be "
       "dropped"
@@ -568,7 +568,7 @@ inline std::optional<BrokerError> order_division(
     }
   }
   if (matched == nullptr) {
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "unsupported_order",
       "Kiwoom publishes no order code for this combination of price basis, validity condition and "
       "session"
@@ -578,7 +578,7 @@ inline std::optional<BrokerError> order_division(
     const auto why = matched->code_ == nullptr ?
       ": it publishes no order code for that shape at all" :
       ": the code is read on a response and not sent on a request";
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "unsupported_order",
       std::string("Kiwoom reports ") + matched->name_ + " on an inquiry but this library cannot place one" + why
     );
@@ -790,7 +790,7 @@ inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval)
   if (chart_api_id(interval) != nullptr && chart_rows_field(interval) != nullptr) {
     return std::nullopt;
   }
-  return broker_detail::refusal(
+  return adapter::local_refusal(
     "unsupported_interval",
     std::string("this Kiwoom client does not request ") + std::string(bar_interval_name(interval)) +
       " bars yet (Kiwoom serves them through ka10080's tic_scope, which this adapter has not observed)"
@@ -1708,7 +1708,7 @@ private:
     ) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "invalid_instrument",
       "this adapter covers Kiwoom's domestic market, whose instruments are addressed by a six- or "
       "seven-character code"
@@ -1920,7 +1920,7 @@ private:
   // everywhere else. `KiwoomRateLimitLayer` is what tells a caller watching the refusals *which*
   // ceiling to lower.
   void note_rate_limit(const BrokerError& error) {
-    broker_detail::apply_rate_limit_refusal(http_->rate_limits(), error);
+    adapter::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
   // Issues the recent-execution read, whose parser needs the requested count.
@@ -1928,7 +1928,7 @@ private:
     using Prints = std::vector<TradePrint>;
     if (count <= 0) {
       auto error =
-        broker_detail::refusal("invalid_count", "a recent-execution request must ask for at least one print");
+        adapter::local_refusal("invalid_count", "a recent-execution request must ask for at least one print");
       deliver(std::move(completion), Result<Prints>(std::move(error)));
       return;
     }
@@ -2135,7 +2135,7 @@ private:
       return invalid;
     }
     if (query.count_ <= 0) {
-      return broker_detail::refusal("invalid_count", "a bar request must ask for at least one bar");
+      return adapter::local_refusal("invalid_count", "a bar request must ask for at least one bar");
     }
     return unsupported_bar_interval(query.interval_);
   }
@@ -2376,7 +2376,7 @@ private:
   // bar walk can say "there is more" in the value itself. Holdings, working orders and order
   // history have nowhere to say it, so they fail instead.
   static BrokerError incomplete_listing(std::string_view what, int pages) {
-    return broker_detail::incomplete_listing(
+    return adapter::incomplete_listing(
       std::string("Kiwoom still offered another page of ") + std::string(what) + " after " + std::to_string(pages) +
       " page(s); the listing is incomplete and is refused rather than returned in part"
     );
@@ -2450,7 +2450,7 @@ private:
     if (config_.holdings_venue_ == Venue::KRX || config_.holdings_venue_ == Venue::NXT) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "holdings_venue_required",
       "Kiwoom's balance inquiry names one venue and publishes no combined value, and whether that "
       "selects which positions are listed or only how they are valued is not stated; set "
@@ -2622,7 +2622,7 @@ private:
   // Issues the deposit inquiry and reduces it to what the port asked for.
   void start_buying_power(Currency currency, BuyingPowerHandler completion) {
     if (!(currency == Currency::krw())) {
-      auto error = broker_detail::refusal("unsupported_currency", "Kiwoom's domestic deposit inquiry answers in won");
+      auto error = adapter::local_refusal("unsupported_currency", "Kiwoom's domestic deposit inquiry answers in won");
       deliver(std::move(completion), Result<BuyingPower>(std::move(error)));
       return;
     }
@@ -2810,7 +2810,7 @@ private:
     if ((positive || (allow_zero && quantity.coefficient() == 0)) && quantity.scale() == 0) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "invalid_quantity",
       allow_zero ?
         "a Kiwoom amendment quantity must be a whole number of shares, or zero for all remaining" :
@@ -2826,18 +2826,18 @@ private:
   static std::optional<BrokerError> validate_price(OrderType type, const std::optional<Decimal64>& price) {
     if (carries_caller_price(type)) {
       if (!price) {
-        return broker_detail::refusal("invalid_price", "a Kiwoom order of this price basis requires a price");
+        return adapter::local_refusal("invalid_price", "a Kiwoom order of this price basis requires a price");
       }
       if (price->coefficient() <= 0) {
-        return broker_detail::refusal("invalid_price", "a Kiwoom order price must be positive");
+        return adapter::local_refusal("invalid_price", "a Kiwoom order price must be positive");
       }
       if (price->scale() != 0) {
-        return broker_detail::refusal("invalid_price", "a Kiwoom domestic order price must be a whole number of won");
+        return adapter::local_refusal("invalid_price", "a Kiwoom domestic order price must be a whole number of won");
       }
       return std::nullopt;
     }
     if (price) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_price",
         "Kiwoom takes no price for this basis; a market, best-limit, primary-limit, mid-price or "
         "closing-price order is priced by the book"
@@ -2856,7 +2856,7 @@ private:
     if (venue == Venue::KRX || venue == Venue::NXT || venue == Venue::COMBINED) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "venue_required",
       "Kiwoom requires dmst_stex_tp on every order and documents no default; set "
       "OrderRequest::venue_ to KRX, NXT or COMBINED (Kiwoom's SOR), or, for a strategy runner, "
@@ -2887,7 +2887,7 @@ private:
     // `InstrumentId` as its own holding, and `Portfolio::working_quantity` would read zero resting
     // quantity for it. A caller who set it there means *routing*, which is `OrderRequest::venue_`.
     if (order.instrument_.venue_ != instrument_venue()) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_instrument",
         "this adapter identifies a Korean instrument by its combined venue; set "
         "OrderRequest::venue_ to route the order to a particular exchange instead of naming one on "
@@ -2929,38 +2929,38 @@ private:
       return error;
     }
     if (amendment.order_.order_number_.empty()) {
-      return broker_detail::refusal("invalid_order_reference", "a Kiwoom amendment requires the original order number");
+      return adapter::local_refusal("invalid_order_reference", "a Kiwoom amendment requires the original order number");
     }
     if (amendment.order_.symbol_.empty()) {
       // kt10002 and kt10003 both require `stk_cd` beside `orig_ord_no`. A reference that lost the
       // symbol cannot address an order at all, which is why `KiwoomOrderRef` carries both.
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_order_reference",
         "a Kiwoom amendment requires the order's symbol beside its number; both are part of the "
         "reference this adapter issues"
       );
     }
     if (cancel && amendment.price_) {
-      return broker_detail::refusal("invalid_price", "Kiwoom's cancellation carries a quantity and no price");
+      return adapter::local_refusal("invalid_price", "Kiwoom's cancellation carries a quantity and no price");
     }
     if (cancel && amendment.condition_price_) {
       // `kt10003` has no trigger field, so a stated trigger cannot be sent -- and acknowledging
       // the instruction after dropping it would report success for a change that did not happen,
       // which is the same failure refusing a price on a cancellation exists to stop. The
       // normalized helpers never set this, so no port path is affected.
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_condition_price",
         "Kiwoom's cancellation carries a quantity and no trigger price, so it cannot change an "
         "order's stop condition on the way out; cancel the order and place a new one instead"
       );
     }
     if (!cancel && amendment.price_ && amendment.price_->scale() != 0) {
-      return broker_detail::refusal("invalid_price", "a Kiwoom domestic order price must be a whole number of won");
+      return adapter::local_refusal("invalid_price", "a Kiwoom domestic order price must be a whole number of won");
     }
     // Only the value: whether the order's basis wants a trigger at all is decided where the basis
     // is known, `BrokerTraits<KiwoomClient>::to_amendment`, because `kt10002` carries none.
     if (!cancel && amendment.condition_price_ && !valid_trigger_value(*amendment.condition_price_)) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_trigger_price", "a Kiwoom trigger price must be a positive whole number of won"
       );
     }
@@ -3351,7 +3351,7 @@ private:
   void start_order_history(KiwoomHistoryQuery query, OrderPageHandler completion) {
     if (!is_valid_date(query.date_)) {
       auto error =
-        broker_detail::refusal("invalid_date", "a Kiwoom order-history inquiry requires a valid Gregorian date");
+        adapter::local_refusal("invalid_date", "a Kiwoom order-history inquiry requires a valid Gregorian date");
       deliver(std::move(completion), Result<OrderPage>(std::move(error)));
       return;
     }

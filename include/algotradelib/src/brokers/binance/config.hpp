@@ -33,7 +33,7 @@ struct Config {
    * @throws std::runtime_error if the file cannot be read, or `from_json_text` refuses it.
    */
   void from_json(const std::string& filename) {
-    const std::string content = broker_detail::read_credential_file(filename, "Binance");
+    const std::string content = adapter::read_credential_file(filename, "Binance");
     from_json_text(content, "file " + filename);
   }
 

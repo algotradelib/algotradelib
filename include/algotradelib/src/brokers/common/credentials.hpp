@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace algotradelib::broker_detail {
+namespace algotradelib::adapter {
 
 /**
  * @brief Reads a credential file whole.
@@ -23,4 +23,4 @@ inline std::string read_credential_file(const std::string& filename, std::string
   return std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>{});
 }
 
-} // namespace algotradelib::broker_detail
+} // namespace algotradelib::adapter

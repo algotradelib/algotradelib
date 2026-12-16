@@ -34,7 +34,7 @@ struct TossConfig : public network::ClientCredentials<TossConfig> {
    *   field or has one that is not a string.
    */
   void from_json_impl(const std::string& filename) {
-    const std::string content = broker_detail::read_credential_file(filename, "Toss Invest");
+    const std::string content = adapter::read_credential_file(filename, "Toss Invest");
     from_json_text_impl(content, "file " + filename);
   }
 

@@ -44,7 +44,7 @@ struct AlpacaConfig : public network::ClientCredentials<AlpacaConfig> {
    *   is not a boolean.
    */
   void from_json_impl(const std::string& filename) {
-    const std::string content = broker_detail::read_credential_file(filename, "Alpaca");
+    const std::string content = adapter::read_credential_file(filename, "Alpaca");
     from_json_text_impl(content, "file " + filename);
   }
 

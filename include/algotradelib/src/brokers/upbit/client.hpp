@@ -122,7 +122,7 @@ inline constexpr std::chrono::seconds longest_hold{86400};
  * @return An `INVALID_ARGUMENT` error, not sent.
  */
 inline BrokerError refusal(std::string code, std::string_view message) {
-  return broker_detail::refusal(std::move(code), "Upbit: ", message);
+  return adapter::local_refusal(std::move(code), "Upbit: ", message);
 }
 
 /**
@@ -1598,13 +1598,13 @@ private:
 
   // A listing that would not end.
   static BrokerError incomplete(std::string message) {
-    return broker_detail::incomplete_listing(std::move(message));
+    return adapter::incomplete_listing(std::move(message));
   }
 
   // Runs a reader; any failure is the library's error.
   template <typename T, typename Make>
   Result<T> attempt(Make make) {
-    return broker_detail::attempt<T, Failure>(std::move(make), "Upbit: ", "invalid_response");
+    return adapter::attempt<T, Failure>(std::move(make), "Upbit: ", "invalid_response");
   }
 
   // The balances, as a list.

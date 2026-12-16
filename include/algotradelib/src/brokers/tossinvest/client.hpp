@@ -125,7 +125,7 @@ inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval)
   if (interval == BarInterval::ONE_MINUTE || interval == BarInterval::ONE_DAY) {
     return std::nullopt;
   }
-  return broker_detail::refusal(
+  return adapter::local_refusal(
     "unsupported_interval",
     "Toss publishes one-minute and one-day bars only; gate on "
     "BrokerCaps<Client>::supports_interval before asking for another"
@@ -894,10 +894,10 @@ private:
   // Returns an error when Toss cannot answer the request as described.
   static std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
     if (!broker_detail::valid_symbol(query.instrument_.symbol_)) {
-      return broker_detail::refusal("invalid_instrument", "bar request requires a symbol");
+      return adapter::local_refusal("invalid_instrument", "bar request requires a symbol");
     }
     if (query.count_ < 1) {
-      return broker_detail::refusal("invalid_count", "bar request must ask for at least one bar");
+      return adapter::local_refusal("invalid_count", "bar request must ask for at least one bar");
     }
     return unsupported_bar_interval(query.interval_);
   }
@@ -1223,7 +1223,7 @@ private:
   // Validates the request and asks for the calendar of one market.
   void start_calendar(Country country, std::optional<Date> from, CalendarHandler completion) {
     if (from && !is_valid_date(*from)) {
-      auto error = broker_detail::refusal("invalid_date", "calendar request requires a valid Gregorian date");
+      auto error = adapter::local_refusal("invalid_date", "calendar request requires a valid Gregorian date");
       deliver(std::move(completion), Result<TradingCalendar>(std::move(error)));
       return;
     }
@@ -1406,7 +1406,7 @@ private:
     using ResultType = decltype(parse(InstrumentId{}, Result<network::HttpResponse>(BrokerError{})));
     static_assert(!std::is_void<ResultType>::value, "a market-data parser must return a Result");
     if (!broker_detail::valid_symbol(instrument.symbol_)) {
-      auto error = broker_detail::refusal("invalid_instrument", "market data request requires a symbol");
+      auto error = adapter::local_refusal("invalid_instrument", "market data request requires a symbol");
       deliver(std::move(completion), ResultType(std::move(error)));
       return;
     }
@@ -1502,12 +1502,12 @@ private:
   // Validates a batch and requests every instrument's price in one call.
   void start_prices(std::vector<InstrumentId> instruments, PricesHandler completion) {
     if (instruments.empty()) {
-      auto error = broker_detail::refusal("empty_batch", "a batch price request needs at least one instrument");
+      auto error = adapter::local_refusal("empty_batch", "a batch price request needs at least one instrument");
       deliver(std::move(completion), Result<std::vector<QuoteSnapshot>>(std::move(error)));
       return;
     }
     if (static_cast<int>(instruments.size()) > price_batch_limit_) {
-      auto error = broker_detail::refusal(
+      auto error = adapter::local_refusal(
         "batch_too_large",
         "Toss quotes at most two hundred instruments per request; a longer list is "
         "refused rather than split, because splitting would spend several times the "
@@ -1521,7 +1521,7 @@ private:
     for (const auto& instrument : instruments) {
       if (!broker_detail::valid_symbol(instrument.symbol_)) {
         auto error =
-          broker_detail::refusal("invalid_instrument", "batch price request requires a symbol for every instrument");
+          adapter::local_refusal("invalid_instrument", "batch price request requires a symbol for every instrument");
         deliver(std::move(completion), Result<std::vector<QuoteSnapshot>>(std::move(error)));
         return;
       }
@@ -1614,7 +1614,7 @@ private:
   // Validates the instrument and requests its book.
   void start_depth(InstrumentId instrument, DepthHandler completion) {
     if (!broker_detail::valid_symbol(instrument.symbol_)) {
-      auto error = broker_detail::refusal("invalid_instrument", "order book request requires a symbol");
+      auto error = adapter::local_refusal("invalid_instrument", "order book request requires a symbol");
       deliver(std::move(completion), Result<DepthSnapshot>(std::move(error)));
       return;
     }
@@ -1671,7 +1671,7 @@ private:
   void start_quote(InstrumentId instrument, QuoteHandler completion) {
     if (instrument.country_ != Country::KR || !broker_detail::valid_symbol(instrument.symbol_)) {
       auto error =
-        broker_detail::refusal("invalid_instrument", "Toss quote currently supports Korean equity symbols only");
+        adapter::local_refusal("invalid_instrument", "Toss quote currently supports Korean equity symbols only");
       complete(std::move(completion), Result<QuoteSnapshot>(std::move(error)));
       return;
     }
@@ -1704,7 +1704,7 @@ private:
     if (!invalid && !priced_currency(currency)) {
       // Refused here rather than sent: the endpoint answers for the currencies Toss prices, and a
       // request for any other is a condition the caller stated that cannot be honored.
-      invalid = broker_detail::refusal(
+      invalid = adapter::local_refusal(
         "unsupported_currency", "Toss prices buying power in KRW and USD only, not " + currency.str()
       );
     }
@@ -1752,7 +1752,7 @@ private:
       return;
     }
     if (!broker_detail::valid_symbol(instrument.symbol_)) {
-      auto error = broker_detail::refusal("invalid_instrument", "sellable-quantity request requires a symbol");
+      auto error = adapter::local_refusal("invalid_instrument", "sellable-quantity request requires a symbol");
       complete_sellable_quantity(std::move(completion), Result<Decimal64>(std::move(error)));
       return;
     }
@@ -2477,7 +2477,7 @@ private:
     if (account_sequence > 0) {
       return std::nullopt;
     }
-    return broker_detail::refusal("invalid_account", "Toss account sequence must be positive");
+    return adapter::local_refusal("invalid_account", "Toss account sequence must be positive");
   }
 
   // Returns an error when an order identifier is empty.
@@ -2485,7 +2485,7 @@ private:
     if (!order_id.empty()) {
       return std::nullopt;
     }
-    return broker_detail::refusal("invalid_order_reference", "Toss order identifier must not be empty");
+    return adapter::local_refusal("invalid_order_reference", "Toss order identifier must not be empty");
   }
 
   // Returns an error when a client order identifier cannot be used as an
@@ -2504,7 +2504,7 @@ private:
     if (valid) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "invalid_client_order_id",
       "Toss client order id must be 1-36 characters of letters, digits, hyphen, or underscore"
     );
@@ -2520,7 +2520,7 @@ private:
     if (quantity.coefficient() > 0 && quantity.scale() <= max_scale) {
       return std::nullopt;
     }
-    return broker_detail::refusal(
+    return adapter::local_refusal(
       "invalid_quantity",
       "Toss order quantity must be a positive whole number of shares; Toss accepts a fraction, "
       "to six decimal places, only on a US market sell"
@@ -2531,16 +2531,16 @@ private:
   static std::optional<BrokerError> validate_price(OrderType type, const std::optional<Decimal64>& price) {
     if (type == OrderType::LIMIT) {
       if (!price) {
-        return broker_detail::refusal("invalid_price", "Toss limit order requires a price");
+        return adapter::local_refusal("invalid_price", "Toss limit order requires a price");
       }
       if (price->coefficient() <= 0) {
-        return broker_detail::refusal("invalid_price", "Toss limit order price must be positive");
+        return adapter::local_refusal("invalid_price", "Toss limit order price must be positive");
       }
       return std::nullopt;
     }
     if (type == OrderType::MARKET) {
       if (price) {
-        return broker_detail::refusal("invalid_price", "Toss market order must not carry a price");
+        return adapter::local_refusal("invalid_price", "Toss market order must not carry a price");
       }
       return std::nullopt;
     }
@@ -2548,7 +2548,7 @@ private:
     // the basis first (`validate_order_shape`, `validate_amendment_shape`), so
     // this fires only for a caller added without one. It stays because
     // returning `nullopt` for an unjudged basis would let the order through.
-    return broker_detail::refusal("unsupported_order", "Toss orders currently support limit and market orders only");
+    return adapter::local_refusal("unsupported_order", "Toss orders currently support limit and market orders only");
   }
 
   // Returns an error when Toss cannot express this order shape.
@@ -2566,10 +2566,10 @@ private:
     OrderType type, TimeInForce time_in_force, OrderSession session, Country country
   ) {
     if (type != OrderType::LIMIT && type != OrderType::MARKET) {
-      return broker_detail::refusal("unsupported_order_type", "Toss accepts a limit or market order only");
+      return adapter::local_refusal("unsupported_order_type", "Toss accepts a limit or market order only");
     }
     if (time_in_force != TimeInForce::DAY) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "unsupported_time_in_force",
         "Toss orders are day-valid; it publishes no immediate-or-cancel or "
         "fill-or-kill condition"
@@ -2583,18 +2583,18 @@ private:
         if (country == Country::US && type == OrderType::LIMIT) {
           return std::nullopt;
         }
-        return broker_detail::refusal(
+        return adapter::local_refusal(
           "unsupported_session", "Toss accepts a closing-auction order only for a US limit order"
         );
       case OrderSession::OPENING_AUCTION:
         if (country == Country::KR) {
           return std::nullopt;
         }
-        return broker_detail::refusal(
+        return adapter::local_refusal(
           "unsupported_session", "Toss accepts an opening-auction order only for a Korean order"
         );
       default:
-        return broker_detail::refusal("unsupported_session", "Toss publishes no order code for this trading session");
+        return adapter::local_refusal("unsupported_session", "Toss publishes no order code for this trading session");
     }
   }
 
@@ -2604,23 +2604,23 @@ private:
       return error;
     }
     if (!trades_country(order.instrument_.country_)) {
-      return broker_detail::refusal("unsupported_market", "Toss trades Korean and US listings only");
+      return adapter::local_refusal("unsupported_market", "Toss trades Korean and US listings only");
     }
     if (!broker_detail::valid_symbol(order.instrument_.symbol_)) {
-      return broker_detail::refusal("invalid_instrument", "Toss order symbol contains unsupported characters");
+      return adapter::local_refusal("invalid_instrument", "Toss order symbol contains unsupported characters");
     }
     // The identity venue Toss's own parses write, so an order is the same
     // `InstrumentId` as its holding and `Portfolio::working_quantity` finds it.
     // Anything else on the instrument means routing, and Toss routes nowhere.
     if (order.instrument_.venue_ != instrument_venue(order.instrument_.country_)) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "invalid_instrument",
         "Toss identifies an instrument by the venue its own listings report; it offers no venue "
         "choice, so an order may not name one"
       );
     }
     if (order.venue_ != Venue::UNSPECIFIED) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "venue_unavailable", "Toss publishes no venue choice on an order; leave OrderRequest::venue_ unspecified"
       );
     }
@@ -2634,7 +2634,7 @@ private:
     // and the order acknowledged as a plain limit. The session refuses it too, but a caller of
     // this client does not go through the session.
     if (order.trigger_price_) {
-      return broker_detail::refusal(
+      return adapter::local_refusal(
         "unsupported_trigger_price", "this Toss client does not place conditional orders, so it takes no trigger price"
       );
     }
@@ -2651,7 +2651,7 @@ private:
     // The shape check above refuses every session without a code; this keeps the two from drifting, before
     // any token is asked for.
     if (session_code(order.session_)[0] == '\0') {
-      return broker_detail::refusal("unsupported_session", "Toss publishes no order code for this trading session");
+      return adapter::local_refusal("unsupported_session", "Toss publishes no order code for this trading session");
     }
     // Toss's one fractional shape (`createOrder`, `fractionalQuantityUsSellOnly`). Its other rule,
     // the regular session until an hour before the close, is left to Toss's own `422`.
@@ -2664,7 +2664,7 @@ private:
       return error;
     }
     if (prices_in_whole_units(order.instrument_.country_) && order.price_ && order.price_->scale() != 0) {
-      return broker_detail::refusal("invalid_price", "Toss Korean limit order price must be a whole number of won");
+      return adapter::local_refusal("invalid_price", "Toss Korean limit order price must be a whole number of won");
     }
     return std::nullopt;
   }
@@ -2700,7 +2700,7 @@ private:
     if (type == OrderType::LIMIT || type == OrderType::MARKET) {
       return std::nullopt;
     }
-    return broker_detail::refusal("unsupported_order_type", "Toss modifies an order to a limit or market basis only");
+    return adapter::local_refusal("unsupported_order_type", "Toss modifies an order to a limit or market basis only");
   }
 
   // Returns Toss's `timeInForce` wire value for a normalized session.
@@ -2999,12 +2999,12 @@ private:
     }
     if (query.symbol_ && !broker_detail::valid_symbol(*query.symbol_)) {
       auto error =
-        broker_detail::refusal("invalid_instrument", "Toss order filter symbol contains unsupported characters");
+        adapter::local_refusal("invalid_instrument", "Toss order filter symbol contains unsupported characters");
       complete_order_page(std::move(completion), Result<OrderPage>(std::move(error)));
       return;
     }
     if (query.limit_ && (*query.limit_ < 1 || *query.limit_ > 100)) {
-      auto error = broker_detail::refusal("invalid_limit", "Toss order listing accepts a page size between 1 and 100");
+      auto error = adapter::local_refusal("invalid_limit", "Toss order listing accepts a page size between 1 and 100");
       complete_order_page(std::move(completion), Result<OrderPage>(std::move(error)));
       return;
     }
@@ -3013,7 +3013,7 @@ private:
       (query.from_ && query.to_ && *query.to_ < *query.from_)
     ) {
       auto error =
-        broker_detail::refusal("invalid_date_range", "Toss order listing requires valid inclusive calendar bounds");
+        adapter::local_refusal("invalid_date_range", "Toss order listing requires valid inclusive calendar bounds");
       complete_order_page(std::move(completion), Result<OrderPage>(std::move(error)));
       return;
     }
@@ -3563,7 +3563,7 @@ private:
   // The headers are documented on the refusal rather than promised on every
   // response, so an absent one only holds admission rather than guessing an allowance.
   void note_rate_limit(const BrokerError& error) {
-    broker_detail::apply_rate_limit_refusal(http_->rate_limits(), error);
+    adapter::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
   void complete_order_ack(OrderAckHandler handler, Result<OrderAck> result) {

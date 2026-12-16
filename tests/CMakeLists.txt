@@ -158,8 +158,8 @@ file(GLOB_RECURSE ATL_ALL_HEADERS
 )
 
 set(ATL_STANDALONE_SOURCES "")
-# The one umbrella with no other test that includes it.
-list(APPEND ATL_ALL_HEADERS algotradelib/builtin_brokers)
+# The umbrellas with no other test that includes them.
+list(APPEND ATL_ALL_HEADERS algotradelib/adapter algotradelib/builtin_brokers)
 foreach(header IN LISTS ATL_ALL_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" slug)
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/standalone/${slug}.cpp")
