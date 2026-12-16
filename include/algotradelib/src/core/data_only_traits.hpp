@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./adapter_errors.hpp"
 #include "./broker_traits.hpp"
 #include "./types.hpp"
 
@@ -45,12 +46,7 @@ struct NoWorkingOrders {};
  * @return The error.
  */
 inline BrokerError refusal() {
-  BrokerError error;
-  error.category_ = ErrorCategory::INVALID_ARGUMENT;
-  error.reached_broker_ = false;
-  error.broker_code_ = "data_only";
-  error.message_ = "a market-data source holds no account and takes no order";
-  return error;
+  return adapter::local_refusal("data_only", "a market-data source holds no account and takes no order");
 }
 
 /// \cond ATL_DATA_ONLY_DETAIL
