@@ -89,9 +89,10 @@ Result<T> attempt(Make make, std::string_view prefix, const char* code) {
 /**
  * @brief Holds a limiter's admission after a rate-limit refusal; returns nothing.
  *
- * A set `rate_limit_` must be a positive allowance the broker means as both burst and rate (as Toss's): it becomes
- * both, then admission holds. Without it admission only holds. The hold is `retry_after_`, or one second when it is
- * absent; with an allowance, zero or less holds one interval (`network::RateLimitController::shrink`).
+ * A set `rate_limit_` must be an allowance of 1 to 1,000,000,000 the broker means as both burst and rate (as Toss's):
+ * it becomes both, then admission holds. Without it admission only holds. The hold is at least `retry_after_` (a
+ * negative one counts as zero), or one second when it is absent; with an allowance, zero or less holds one interval
+ * (`network::RateLimitController::shrink`). The limiter's own schedule and reserve can make the wait longer.
  *
  * @param limiter The connection's limiter, or null, which changes nothing.
  * @param error The broker's error; any category but a rate limit changes nothing.
