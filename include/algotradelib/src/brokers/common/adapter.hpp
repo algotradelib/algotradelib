@@ -215,7 +215,7 @@ inline BrokerError incomplete_listing(std::string message) {
 }
 
 /**
- * @brief Runs a private loop until an operation completes.
+ * @brief Starts an operation on a private loop, runs the loop until it has no work left, then returns the result.
  * @tparam T The result's value type.
  * @param ioc The loop.
  * @param start Starts the operation with the handler it is given.
@@ -241,7 +241,8 @@ Result<T> run_until_complete(net::io_context& ioc, Start start, StoppedMessage s
 }
 
 /**
- * @brief Runs a reader: a thrown `Failure` passes its error whole, any other exception is `PROTOCOL`, reached.
+ * @brief Runs a reader: a thrown `Failure` passes its error whole, a `std::exception` becomes `PROTOCOL`, reached;
+ *   any other throw propagates.
  * @tparam T The result's value type.
  * @tparam Failure The broker's failure, which carries `error_`.
  * @param make The reader.

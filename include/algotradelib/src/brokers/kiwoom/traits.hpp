@@ -308,20 +308,14 @@ struct Normalizers {
    */
   static std::optional<BrokerError> refuse_shape_change(const AmendInstruction& instruction, bool cancel) {
     const auto refuse = [cancel](const char* what) {
-      return broker_detail::refusal(
-        "shape_change_unsupported",
-        cancel ?
-          std::string(
-            "Kiwoom's cancellation carries a quantity and nothing else, so it cannot "
-            "change an order's "
-          ) +
-            what + " on the way out" :
-          std::string(
-            "Kiwoom's amendment endpoints carry a quantity and a price only, so they "
-            "cannot change an order's "
-          ) +
-            what + "; cancel the order and place a new one instead"
-      );
+      auto message = cancel ?
+        std::string("Kiwoom's cancellation carries a quantity and nothing else, so it cannot change an order's ") +
+          what + " on the way out" :
+        std::string(
+          "Kiwoom's amendment endpoints carry a quantity and a price only, so they cannot change an order's "
+        ) +
+          what + "; cancel the order and place a new one instead";
+      return broker_detail::refusal("shape_change_unsupported", std::move(message));
     };
 
     // An unset field means "leave it as it is", so it is never a change. A set field is a change
