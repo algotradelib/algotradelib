@@ -2,13 +2,12 @@
 
 #include <boost/json.hpp>
 #include <ctime>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include "../../network/oauth.hpp"
 #include "../../network/token_store.hpp"
+#include "../common/credentials.hpp"
 
 namespace algotradelib {
 namespace tossinvest {
@@ -35,11 +34,7 @@ struct TossConfig : public network::ClientCredentials<TossConfig> {
    *   field or has one that is not a string.
    */
   void from_json_impl(const std::string& filename) {
-    std::ifstream ifs(filename);
-    if (!ifs.is_open()) {
-      throw std::runtime_error("Cannot open Toss Invest credential file: " + filename);
-    }
-    const std::string content(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>{});
+    const std::string content = broker_detail::read_credential_file(filename, "Toss Invest");
     from_json_text_impl(content, "file " + filename);
   }
 

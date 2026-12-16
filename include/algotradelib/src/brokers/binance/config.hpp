@@ -1,10 +1,10 @@
 #pragma once
 
+#include "../common/credentials.hpp"
+
 #include <boost/json.hpp>
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,11 +33,7 @@ struct Config {
    * @throws std::runtime_error if the file cannot be read, or `from_json_text` refuses it.
    */
   void from_json(const std::string& filename) {
-    std::ifstream ifs(filename);
-    if (!ifs.is_open()) {
-      throw std::runtime_error("Cannot open Binance credential file: " + filename);
-    }
-    const std::string content(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>{});
+    const std::string content = broker_detail::read_credential_file(filename, "Binance");
     from_json_text(content, "file " + filename);
   }
 
