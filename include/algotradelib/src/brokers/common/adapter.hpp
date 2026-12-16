@@ -267,6 +267,58 @@ Result<T> attempt(Make make, std::string_view prefix, const char* code) {
 }
 
 /**
+ * @brief The message of a facade call whose loop stopped before it completed.
+ * @param operation What the call was.
+ * @return The message.
+ */
+inline std::string stopped_before(std::string_view operation) {
+  return "event loop stopped before " + std::string(operation) + " completion";
+}
+
+/**
+ * @brief Runs one facade call on a private loop; with a store, prepares the token first and discards one the broker
+ *   refused during the call.
+ * @tparam T The result's value type.
+ * @param ioc The loop.
+ * @param store The token store, or null.
+ * @param identity The token's identity in the store.
+ * @param client The client.
+ * @param start Starts the call with the handler it is given.
+ * @param operation What the call is, for the message if the loop stops first.
+ * @return The call's result, or the error that kept it from being sent.
+ */
+template <typename T, typename Client, typename Start>
+Result<T> run_with_store(
+  net::io_context& ioc, network::TokenStore* store, const std::string& identity, Client& client, Start start,
+  std::string_view operation
+) {
+  const auto stopped = [operation] {
+    return stopped_before(operation);
+  };
+  if (!store) {
+    return run_until_complete<T>(ioc, std::move(start), stopped);
+  }
+  const auto request = [&ioc, &client] {
+    return run_until_complete<decltype(client.token())>(
+      ioc,
+      [&client](auto&& sink) {
+        client.async_ensure_token(std::move(sink));
+      },
+      [] {
+        return stopped_before("token request");
+      }
+    );
+  };
+  if (auto error = network::token_store_detail::prepare(*store, identity, client, request)) {
+    return Result<T>(std::move(*error));
+  }
+  const auto carried = client.token();
+  auto result = run_until_complete<T>(ioc, std::move(start), stopped);
+  network::token_store_detail::discard_refused(*store, identity, carried, client.token());
+  return result;
+}
+
+/**
  * @brief Holds admission after a rate-limit refusal: shrinks to the allowance the refusal reported, or waits.
  * @param limiter The connection's limiter, or null when it has none.
  * @param error The error; any other category changes nothing.

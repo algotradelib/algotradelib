@@ -3883,31 +3883,14 @@ private:
   // Runs one call: with a store, prepares the token first and discards one Kiwoom refused during the call.
   template <typename T, typename Start>
   Result<T> run(Start start, std::string_view operation) {
-    if (!store_) {
-      return drive<T>(std::move(start), operation);
-    }
-    const auto request = [this] {
-      return drive<KiwoomRest>(
-        [this](auto&& sink) {
-          client_->async_ensure_token(std::move(sink));
-        },
-        "token request"
-      );
-    };
-    if (auto error = network::token_store_detail::prepare(*store_, identity_, *client_, request)) {
-      return Result<T>(std::move(*error));
-    }
-    const auto carried = client_->token();
-    auto result = drive<T>(std::move(start), operation);
-    network::token_store_detail::discard_refused(*store_, identity_, carried, client_->token());
-    return result;
+    return broker_detail::run_with_store<T>(ioc_, store_.get(), identity_, *client_, std::move(start), operation);
   }
 
   // Drives one asynchronous operation to completion on the private loop.
   template <typename T, typename Start>
   Result<T> drive(Start start, std::string_view operation) {
     return broker_detail::run_until_complete<T>(ioc_, std::move(start), [operation] {
-      return "event loop stopped before " + std::string(operation) + " completion";
+      return broker_detail::stopped_before(operation);
     });
   }
 
