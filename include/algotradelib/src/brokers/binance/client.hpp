@@ -1519,18 +1519,7 @@ private:
   // Runs a reader; any failure is the library's error.
   template <typename T, typename Make>
   Result<T> attempt(Make make) {
-    try {
-      return Result<T>(make());
-    } catch (const Failure& failure) {
-      return Result<T>(failure.error_);
-    } catch (const std::exception& exception) {
-      BrokerError error;
-      error.category_ = ErrorCategory::PROTOCOL;
-      error.reached_broker_ = true;
-      error.broker_code_ = "invalid_response";
-      error.message_ = std::string("Binance: ") + exception.what();
-      return Result<T>(std::move(error));
-    }
+    return broker_detail::attempt<T, Failure>(std::move(make), "Binance: ", "invalid_response");
   }
 
   // The non-zero balances, as a list.
@@ -1645,20 +1634,15 @@ private:
       error.message_ = std::string("Binance: the request could not be signed: ") + exception.what();
       return Result<network::HttpResponse>(std::move(error));
     }
-    std::optional<Result<network::HttpResponse>> result;
-    ioc_.restart();
-    http_->async_request(std::move(request), [&result](Result<network::HttpResponse> value) {
-      result.emplace(std::move(value));
-    });
-    ioc_.run();
-    if (!result) {
-      BrokerError error;
-      error.category_ = ErrorCategory::TRANSPORT;
-      error.broker_code_ = "event_loop_stopped";
-      error.message_ = "the event loop stopped before the request completed";
-      return Result<network::HttpResponse>(std::move(error));
-    }
-    return std::move(*result);
+    return broker_detail::run_until_complete<network::HttpResponse>(
+      ioc_,
+      [&](auto complete) {
+        http_->async_request(std::move(request), std::move(complete));
+      },
+      [] {
+        return "the event loop stopped before the request completed";
+      }
+    );
   }
 
   Config config_;

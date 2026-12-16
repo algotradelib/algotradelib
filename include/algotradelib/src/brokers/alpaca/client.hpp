@@ -1379,17 +1379,7 @@ private:
   // Runs a reader; any failure is the library's error.
   template <typename T, typename Make>
   Result<T> attempt(Make make, const char* code = "invalid_response") {
-    try {
-      return Result<T>(make());
-    } catch (const Failure& failure) {
-      return Result<T>(failure.error_);
-    } catch (const std::exception& exception) {
-      BrokerError error;
-      error.category_ = ErrorCategory::PROTOCOL;
-      error.broker_code_ = code;
-      error.message_ = std::string("Alpaca: ") + exception.what();
-      return Result<T>(std::move(error));
-    }
+    return broker_detail::attempt<T, Failure>(std::move(make), "Alpaca: ", code);
   }
 
   // A successful reply's body as JSON, or the error a failed one carries.
@@ -1469,22 +1459,15 @@ private:
     network::AsyncHttpClient& http, http::verb method, std::string target, std::string body,
     network::RateLimitGroup group
   ) {
-    std::optional<Result<network::HttpResponse>> result;
-    ioc_.restart();
-    http.async_request(
-      make_request(method, std::move(target), std::move(body), group), [&result](Result<network::HttpResponse> value) {
-        result.emplace(std::move(value));
+    return broker_detail::run_until_complete<network::HttpResponse>(
+      ioc_,
+      [&](auto complete) {
+        http.async_request(make_request(method, std::move(target), std::move(body), group), std::move(complete));
+      },
+      [] {
+        return "the event loop stopped before the request completed";
       }
     );
-    ioc_.run();
-    if (!result) {
-      BrokerError error;
-      error.category_ = ErrorCategory::TRANSPORT;
-      error.broker_code_ = "event_loop_stopped";
-      error.message_ = "the event loop stopped before the request completed";
-      return Result<network::HttpResponse>(std::move(error));
-    }
-    return std::move(*result);
   }
 
   // The US equity orders among rows, after checking that no id appears twice among all of them.

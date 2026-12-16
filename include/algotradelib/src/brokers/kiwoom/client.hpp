@@ -3917,20 +3917,9 @@ private:
   // Drives one asynchronous operation to completion on the private loop.
   template <typename T, typename Start>
   Result<T> drive(Start start, std::string_view operation) {
-    std::optional<Result<T>> result;
-    ioc_.restart();
-    start([&result](Result<T> value) {
-      result.emplace(std::move(value));
+    return broker_detail::run_until_complete<T>(ioc_, std::move(start), [operation] {
+      return "event loop stopped before " + std::string(operation) + " completion";
     });
-    ioc_.run();
-    if (!result) {
-      BrokerError error;
-      error.category_ = ErrorCategory::TRANSPORT;
-      error.broker_code_ = "event_loop_stopped";
-      error.message_ = "event loop stopped before " + std::string(operation) + " completion";
-      return Result<T>(std::move(error));
-    }
-    return std::move(*result);
   }
 
   std::shared_ptr<network::TokenStore> store_;

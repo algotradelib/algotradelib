@@ -214,6 +214,57 @@ inline BrokerError incomplete_listing(std::string message) {
   return error;
 }
 
+/**
+ * @brief Runs a private loop until an operation completes.
+ * @tparam T The result's value type.
+ * @param ioc The loop.
+ * @param start Starts the operation with the handler it is given.
+ * @param stopped_message Makes the message if the loop stops first; called only then.
+ * @return The operation's result, or a `TRANSPORT` error, `event_loop_stopped`.
+ */
+template <typename T, typename Start, typename StoppedMessage>
+Result<T> run_until_complete(net::io_context& ioc, Start start, StoppedMessage stopped_message) {
+  std::optional<Result<T>> result;
+  ioc.restart();
+  start([&result](Result<T> value) {
+    result.emplace(std::move(value));
+  });
+  ioc.run();
+  if (!result) {
+    BrokerError error;
+    error.category_ = ErrorCategory::TRANSPORT;
+    error.broker_code_ = "event_loop_stopped";
+    error.message_ = stopped_message();
+    return Result<T>(std::move(error));
+  }
+  return std::move(*result);
+}
+
+/**
+ * @brief Runs a reader: a thrown `Failure` passes its error whole, any other exception is `PROTOCOL`, reached.
+ * @tparam T The result's value type.
+ * @tparam Failure The broker's failure, which carries `error_`.
+ * @param make The reader.
+ * @param prefix What precedes the exception's text in the message.
+ * @param code The code of an exception other than a `Failure`.
+ * @return The reader's value, or the error.
+ */
+template <typename T, typename Failure, typename Make>
+Result<T> attempt(Make make, std::string_view prefix, const char* code) {
+  try {
+    return Result<T>(make());
+  } catch (const Failure& failure) {
+    return Result<T>(failure.error_);
+  } catch (const std::exception& exception) {
+    BrokerError error;
+    error.category_ = ErrorCategory::PROTOCOL;
+    error.reached_broker_ = true;
+    error.broker_code_ = code;
+    error.message_ = std::string(prefix) + exception.what();
+    return Result<T>(std::move(error));
+  }
+}
+
 // Refuses an order sized by a notional amount, for an adapter that sends quantities only.
 inline std::optional<BrokerError> unsupported_notional(const OrderRequest& order) {
   if (!order.notional_) {
