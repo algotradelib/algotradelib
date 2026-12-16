@@ -4156,25 +4156,7 @@ private:
   // refusal means this key's own allowance was exceeded, but KIS reports no number
   // to correct to; so both only hold admission.
   void note_rate_limit(const BrokerError& error) {
-    if (!error_category_is_rate_limit(error.category_)) {
-      return;
-    }
-    auto* limiter = http_->rate_limits();
-    if (!limiter) {
-      return;
-    }
-
-    // KIS states no allowance with a refusal, of either layer, so there is nothing
-    // to correct the budget *to*. Admission is held and the refusal is counted; the
-    // configured budget is left exactly as the caller set it, because reducing a
-    // stated budget from a guess is the kind of silent downgrade this library
-    // refuses everywhere else. A caller watching `broker_rejections_` climb is being
-    // told to lower it.
-    limiter->hold(
-      error.retry_after_ ?
-        std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
-        std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1))
-    );
+    broker_detail::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
   void complete_order_ack(OrderAckHandler handler, Result<KisOrderAck> result) {

@@ -1920,18 +1920,7 @@ private:
   // everywhere else. `KiwoomRateLimitLayer` is what tells a caller watching the refusals *which*
   // ceiling to lower.
   void note_rate_limit(const BrokerError& error) {
-    if (!error_category_is_rate_limit(error.category_)) {
-      return;
-    }
-    auto* limiter = http_->rate_limits();
-    if (limiter == nullptr) {
-      return;
-    }
-    limiter->hold(
-      error.retry_after_ ?
-        std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
-        std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1))
-    );
+    broker_detail::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
   // Issues the recent-execution read, whose parser needs the requested count.

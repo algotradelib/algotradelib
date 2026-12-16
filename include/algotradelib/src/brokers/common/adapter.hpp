@@ -265,6 +265,28 @@ Result<T> attempt(Make make, std::string_view prefix, const char* code) {
   }
 }
 
+/**
+ * @brief Holds admission after a rate-limit refusal: shrinks to the allowance the refusal reported, or waits.
+ * @param limiter The connection's limiter, or null when it has none.
+ * @param error The error; any other category changes nothing.
+ */
+inline void apply_rate_limit_refusal(network::RateLimitController* limiter, const BrokerError& error) {
+  if (!error_category_is_rate_limit(error.category_)) {
+    return;
+  }
+  if (!limiter) {
+    return;
+  }
+  const auto retry = error.retry_after_ ?
+    std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
+    std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1));
+  if (error.rate_limit_) {
+    limiter->shrink(*error.rate_limit_, *error.rate_limit_, retry);
+    return;
+  }
+  limiter->hold(retry);
+}
+
 // Refuses an order sized by a notional amount, for an adapter that sends quantities only.
 inline std::optional<BrokerError> unsupported_notional(const OrderRequest& order) {
   if (!order.notional_) {

@@ -3563,24 +3563,7 @@ private:
   // The headers are documented on the refusal rather than promised on every
   // response, so an absent one only holds admission rather than guessing an allowance.
   void note_rate_limit(const BrokerError& error) {
-    if (!error_category_is_rate_limit(error.category_)) {
-      return;
-    }
-    auto* limiter = http_->rate_limits();
-    if (!limiter) {
-      return;
-    }
-    const auto retry = error.retry_after_ ?
-      std::chrono::duration_cast<network::RateLimitController::Duration>(*error.retry_after_) :
-      std::chrono::duration_cast<network::RateLimitController::Duration>(std::chrono::seconds(1));
-    if (error.rate_limit_) {
-      limiter->shrink(*error.rate_limit_, *error.rate_limit_, retry);
-      return;
-    }
-
-    // The headers are documented on the refusal rather than promised on it, so an
-    // absent allowance means waiting rather than guessing a smaller one.
-    limiter->hold(retry);
+    broker_detail::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
   void complete_order_ack(OrderAckHandler handler, Result<OrderAck> result) {
