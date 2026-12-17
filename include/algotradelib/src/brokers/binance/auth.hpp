@@ -1,13 +1,12 @@
 #pragma once
 
-#include "./config.hpp"
-
 #include "../common/adapter.hpp"
 
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -62,30 +61,36 @@ inline std::string base64(std::string_view input) {
 class Signer {
 public:
   /**
-   * @brief Loads an unencrypted PEM private key from a file and requires it to be Ed25519.
-   * @param path The file.
+   * @brief Loads an unencrypted private key and requires it to be Ed25519.
+   * @param text The key's PEM text, or its base64 body on one line; whitespace around it is ignored.
    * @return The signer.
-   * @throws std::runtime_error if the file cannot be opened, is not an unencrypted PEM key, or is not Ed25519; the
-   *   message carries nothing of the file's content.
+   * @throws std::runtime_error if the text is not an unencrypted PEM key or the key is not Ed25519; the message
+   *   carries nothing of the text.
    */
-  static Signer from_file(const std::string& path) {
-    std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new_file(path.c_str(), "r"), &BIO_free);
+  static Signer from_pem(std::string_view text) {
+    constexpr std::string_view space = " \t\r\n";
+    text.remove_prefix(std::min(text.find_first_not_of(space), text.size()));
+    text = text.substr(0, text.find_last_not_of(space) + 1);
+    const std::string pem = text.find("-----BEGIN") != std::string_view::npos ?
+      std::string(text) + "\n" :
+      "-----BEGIN PRIVATE KEY-----\n" + std::string(text) + "\n-----END PRIVATE KEY-----\n";
+    std::unique_ptr<BIO, decltype(&BIO_free)> bio(BIO_new_mem_buf(pem.c_str(), -1), &BIO_free);
     if (!bio) {
-      throw std::runtime_error("Binance: the Ed25519 private key file could not be opened");
+      throw std::runtime_error("Binance: the secret key could not be read");
     }
     // A password callback that gives none, so an encrypted key is refused instead of prompting on a terminal.
     Key key(
       PEM_read_bio_PrivateKey(
         bio.get(), nullptr,
         [](char*, int, int, void*) {
-          return 0;
+          return -1;
         },
         nullptr
       ),
       &EVP_PKEY_free
     );
     if (!key) {
-      throw std::runtime_error("Binance: the private key file is not an unencrypted PEM key");
+      throw std::runtime_error("Binance: the secret key is not an unencrypted PEM private key");
     }
     if (EVP_PKEY_get_id(key.get()) != EVP_PKEY_ED25519) {
       throw std::runtime_error("Binance: the private key is not Ed25519");

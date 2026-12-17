@@ -195,8 +195,8 @@ private:
   ) {
     const auto& config = client.config();
     return std::make_shared<detail::OrderStreamSession>(
-      ioc, tls, config.ws_api_host(), config.port(), config.api_key(),
-      detail::Signer::from_file(config.private_key_path()), inbox, thread
+      ioc, tls, config.ws_api_host(), config.port(), config.api_key(), detail::Signer::from_pem(config.secret_key()),
+      inbox, thread
     );
   }
 };

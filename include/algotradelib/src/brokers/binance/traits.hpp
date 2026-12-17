@@ -62,7 +62,7 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   /** @brief A broker that takes orders, not a market-data source. */
   static constexpr bool data_only = false;
   /** @brief The login's fields. */
-  static constexpr std::array<LoginField, 2> login_fields{{{"api_key"}, {"private_key_path"}}};
+  static constexpr std::array<LoginField, 2> login_fields{{{"api_key"}, {"secret_key", true}}};
   /** @brief Crypto in USDT, day and night. */
   static constexpr BrokerMarket market{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "USDT"};
   /** @brief `false`: the key is the account, and Binance lists none. */

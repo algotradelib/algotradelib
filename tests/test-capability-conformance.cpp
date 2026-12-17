@@ -19,11 +19,8 @@
 #include <boost/asio/use_future.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -391,18 +388,13 @@ TEST_CASE("a run takes a client's own pace, and a command one request a second",
   };
   const auto tls = network::verified_tls();
   const network::ClientStores stores;
-  // The example key Binance's documents publish (fix-api.md, "How to sign Logon").
-  const std::string example =
-    "-----BEGIN PRIVATE KEY-----\n"
-    "MC4CAQAwBQYDK2VwBCIEIIJEYWtGBrhACmb9Dvy+qa8WEf0lQOl1s4CLIAB9m89u\n"
-    "-----END PRIVATE KEY-----\n";
-  const auto key = std::filesystem::temp_directory_path() / ("atl-pace-" + std::to_string(std::random_device()()));
-  std::ofstream(key) << example;
+  // The example key Binance's documents publish (fix-api.md, "How to sign Logon"), its base64 body alone.
   binance::Config binance;
-  binance.from_json_text(R"({"api_key":"k","private_key_path":")" + key.generic_string() + R"("})", "test");
+  binance.from_json_text(
+    R"({"api_key":"k","secret_key":"MC4CAQAwBQYDK2VwBCIEIIJEYWtGBrhACmb9Dvy+qa8WEf0lQOl1s4CLIAB9m89u"})", "test"
+  );
   CHECK(pace(run_paced_client<binance::Client<>>(*tls, binance, stores)) == Pace{10, 1});
   CHECK(pace(paced_client<binance::Client<>>(*tls, binance, stores)) == Pace{1, 1});
-  std::filesystem::remove(key);
   const upbit::UpbitConfig upbit;
   CHECK(pace(run_paced_client<upbit::UpbitBlockingClient>(*tls, upbit, stores)) == Pace{6, 6});
   CHECK(pace(paced_client<upbit::UpbitBlockingClient>(*tls, upbit, stores)) == Pace{1, 1});

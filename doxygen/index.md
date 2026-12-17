@@ -317,7 +317,7 @@ Its calendar is local: every UTC day is one open session, so a live loop stays o
 Closed orders are read over at most 7 UTC dates, and a full page is marked as cut.
 
 **Binance: USDT markets on the Spot testnet only.**
-`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "private_key_path"}` in a credential document: the API key, and the absolute path of its Ed25519 private key file, which the client opens.
+`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "secret_key"}` in a credential document: the API key, and its Ed25519 private key, as PEM text or the PEM's base64 body on one line.
 The hosts are the testnet's: `"demo": false` is refused when the document is read, and `is_demo_ = false` when the client is built.
 A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT; the lot and the price tick come from Binance's filters, which also judge each order.
 It sends limits good till cancelled or immediate or cancel, and market buys and sells by quantity; Binance has no day order, so a `DAY` limit is sent good till cancelled.

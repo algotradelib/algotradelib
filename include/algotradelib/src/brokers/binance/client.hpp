@@ -798,8 +798,8 @@ public:
    * @param config The credentials.
    * @param options HTTP options; an empty `rate_limit_` gets the default pacing.
    * @param store Ignored: Binance has no token to keep. Accepted so `network::make_client` can build the client.
-   * @throws std::invalid_argument if `config.is_demo_` is `false`; std::runtime_error if the key file cannot be
-   *   loaded as an Ed25519 key.
+   * @throws std::invalid_argument if `config.is_demo_` is `false`; std::runtime_error if `config` holds no key, as a
+   *   default `Config` does.
    */
   Client(
     ssl::context& context, Config config, network::HttpClientOptions options = {},
@@ -1418,7 +1418,7 @@ private:
     if (!config.is_demo_) {
       throw std::invalid_argument("Binance: the library serves the Spot testnet only; is_demo_ must be true");
     }
-    return detail::Signer::from_file(config.private_key_path());
+    return detail::Signer::from_pem(config.secret_key());
   }
 
   // A listing that would not end.

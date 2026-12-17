@@ -1,10 +1,11 @@
 #pragma once
 
+#include "./auth.hpp"
+
 #include "../common/credentials.hpp"
 
 #include <boost/json.hpp>
 
-#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,10 +17,11 @@ namespace json = boost::json;
 namespace binance {
 
 /**
- * @brief Binance Spot testnet credentials: the API key and the path of its Ed25519 private key file.
+ * @brief Binance Spot testnet credentials: the API key and its Ed25519 private key.
  *
  * Load them with `from_json(filename)` or `from_json_text(text, origin)`:
- * `{"api_key": "...", "private_key_path": "/absolute/path.pem"}`. Neither reads the key file; the client opens it.
+ * `{"api_key": "...", "secret_key": "..."}`, the secret key being the key's PEM text or its base64 body on one line.
+ * Both load the key and refuse one that does not load.
  * The library speaks to the Spot testnet only, which is its demo environment: `"demo": false` is refused here, and
  * `is_demo_ = false` by the client.
  */
@@ -38,11 +40,12 @@ struct Config {
   }
 
   /**
-   * @brief Reads a credential document, without opening the key file. Nothing changes if it throws.
+   * @brief Reads a credential document and loads its key. Nothing changes if it throws.
    * @param text The JSON document.
    * @param origin What error messages call the source; not a secret.
-   * @throws std::runtime_error if the text is not a JSON object, the API key is missing, empty or not a string, the
-   *   key path is missing, empty or not absolute, or `"demo"` is not `true` when present.
+   * @throws std::runtime_error if the text is not a JSON object, a key is missing or not a string, the API key is
+   *   empty, the secret key does not load as an unencrypted Ed25519 key, or `"demo"` is not `true` when present; no
+   *   message carries the secret key.
    */
   void from_json_text(std::string_view text, const std::string& origin) {
     boost::system::error_code ec;
@@ -59,18 +62,21 @@ struct Config {
       }
     }
     const auto* key = doc.if_contains(api_key_field());
-    const auto* path = doc.if_contains(private_key_path_field());
-    if (!key || !path || !key->is_string() || !path->is_string() || key->get_string().empty()) {
+    const auto* secret = doc.if_contains(secret_key_field());
+    if (!key || !secret || !key->is_string() || !secret->is_string() || key->get_string().empty()) {
+      throw std::runtime_error("Binance credential " + origin + " should contain api_key and secret_key as strings");
+    }
+    const std::string_view secret_text(secret->get_string().data(), secret->get_string().size());
+    try {
+      detail::Signer::from_pem(secret_text);
+    } catch (const std::runtime_error&) {
       throw std::runtime_error(
-        "Binance credential " + origin + " should contain api_key and private_key_path as strings"
+        "Binance credential " + origin +
+        ": secret_key is not an unencrypted Ed25519 private key, as PEM text or its whole base64 body on one line"
       );
     }
-    const std::string file = path->get_string().c_str();
-    if (file.empty() || !std::filesystem::path(file).is_absolute()) {
-      throw std::runtime_error("Binance credential " + origin + " should give private_key_path as an absolute path");
-    }
     api_key_ = key->get_string().c_str();
-    private_key_path_ = file;
+    secret_key_ = std::string(secret_text);
     is_demo_ = true;
   }
 
@@ -83,11 +89,11 @@ struct Config {
   }
 
   /**
-   * @brief The credential document's field for the private key file's path.
-   * @return `"private_key_path"`.
+   * @brief The credential document's field for the private key.
+   * @return `"secret_key"`.
    */
-  static constexpr std::string_view private_key_path_field() noexcept {
-    return "private_key_path";
+  static constexpr std::string_view secret_key_field() noexcept {
+    return "secret_key";
   }
 
   /**
@@ -99,11 +105,11 @@ struct Config {
   }
 
   /**
-   * @brief Returns the path of the Ed25519 private key file.
-   * @return The absolute path.
+   * @brief Returns the Ed25519 private key, as the document gave it.
+   * @return The key's PEM text or base64 body; do not log it.
    */
-  const std::string& private_key_path() const noexcept {
-    return private_key_path_;
+  const std::string& secret_key() const noexcept {
+    return secret_key_;
   }
 
   /**
@@ -132,7 +138,7 @@ struct Config {
 
 private:
   std::string api_key_;
-  std::string private_key_path_;
+  std::string secret_key_;
 };
 
 } // namespace binance
