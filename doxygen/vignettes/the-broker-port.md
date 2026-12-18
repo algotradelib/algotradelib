@@ -143,6 +143,38 @@ It prints normalized holdings and working orders through the port only, reads
 credentials from the same environment variables as the other examples, and places
 no order. Without a broker argument it prints usage and exits.
 
+## A broker from a few operations
+
+A broker that fits one fixed profile needs no traits of its own: write its operations in library types and `adapter::BasicBroker` from `<algotradelib/adapter>` is the client.
+
+```cpp
+struct MyOperations {
+  static constexpr std::string_view name = "mybroker";
+  static constexpr bool has_buying_power = true;
+  static constexpr bool unique_order_references = false;
+  Result<QuoteSnapshot> quote(const InstrumentId& id);
+  Result<BarSeries> bars(const BarQuery& query);
+  Result<HoldingsSnapshot> holdings();
+  Result<Instrument> instrument(const InstrumentId& id);
+  Result<BuyingPower> buying_power(const Currency& currency); // only with has_buying_power
+  Result<std::string> place(const OrderRequest& order); // the order's reference
+  std::optional<BrokerError> cancel(const std::string& reference, const OrderRequest& placed);
+  Result<std::vector<OrderSnapshot>> working_orders();
+  Result<std::vector<OrderSnapshot>> order_history(const Date& start, const Date& end);
+};
+
+using Client = adapter::BasicBroker<MyOperations>; // BlockingSession<Client>(std::make_shared<Client>(MyOperations{}), {})
+```
+
+The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; minute to daily bars.
+It has no calendar, so the caller proves the market day, as `live::TradedToday` does.
+An operation returns a `BrokerError` for every outcome it knows, with `reached_broker_ = false` for one refused before sending; a reply it cannot read after sending is an unknown outcome, never a refusal.
+A listing returns every row or fails, each row under the reference `place` returned.
+`GOOD_TILL_CANCELLED` is taken only when `unique_order_references` is `true`.
+One client serves one logged-in account.
+It cancels only references it placed; a caller that cancels a reference the broker reuses on a later day keeps its own gate.
+An operation that takes a final `const adapter::HoldCheck&` is not held by the client and checks the hold itself, where it sends.
+
 ## A market-data source that cannot trade
 
 A data vendor — EODHD, Twelve Data, Yahoo — can sit behind the port too, so that a
