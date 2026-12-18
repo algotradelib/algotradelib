@@ -1,4 +1,5 @@
 #pragma once
 
+#include "src/brokers/common/basic_broker.hpp"
 #include "src/brokers/common/credentials.hpp"
 #include "src/core/adapter_errors.hpp"

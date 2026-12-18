@@ -1,0 +1,386 @@
+#pragma once
+
+#include "../../core/adapter_errors.hpp"
+#include "../../core/broker_traits.hpp"
+#include "../../core/market_data.hpp"
+#include "../../core/types.hpp"
+
+#include "../../network/rate_limit.hpp"
+
+#include <chrono>
+#include <exception>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace algotradelib::adapter {
+
+/** @brief A basic broker's account and configuration: its operations hold both. */
+struct BasicAccount {};
+
+/** @brief The hold a broker asked for, read where an operation sends: the unsent `RATE_LIMIT` error while it lasts. */
+class HoldCheck {
+public:
+  /** @brief Reads `limiter`, which must outlive it; `what` names the call in the error. */
+  HoldCheck(const network::RateLimitController& limiter, const char* what) noexcept : limiter_(&limiter), what_(what) {}
+
+  /** @brief The error while the hold lasts, or nothing. */
+  std::optional<BrokerError> operator()() const {
+    if (limiter_->delay_until(network::RateLimitGroup::TRADING) <= network::RateLimitController::Duration::zero()) {
+      return std::nullopt;
+    }
+    BrokerError error;
+    error.category_ = ErrorCategory::RATE_LIMIT;
+    error.reached_broker_ = false;
+    error.message_ = std::string(what_) + " not called: the broker asked to wait";
+    return error;
+  }
+
+private:
+  const network::RateLimitController* limiter_;
+  const char* what_;
+};
+
+/**
+ * @brief A blocking client made of a few operations in library types, as the broker-port guide shows them.
+ *
+ * An operation returns a `BrokerError` for every outcome it knows, `reached_broker_ = false` before sending; a reply it
+ * cannot read after sending is an unknown outcome. A thrown `std::exception` and an empty reference are `PROTOCOL` with
+ * `reached_broker_`; nothing is retried. After a refusal with `retry_after_` no operation is called until then; one that
+ * takes a final `const HoldCheck&` checks it itself. One client serves one logged-in account; a caller that cancels a
+ * reference the broker reuses on a later day keeps its own gate.
+ */
+template <typename Operations>
+class BasicBroker {
+public:
+  /** @brief The clock of the client's own stamps. */
+  using Clock = std::function<std::chrono::system_clock::time_point()>;
+  /** @brief An acknowledgement and its reference. */
+  using Placed = PlacedOrder<Operations>;
+
+  /** @brief Owns `operations`; stamps acknowledgements and listings with `now`. */
+  explicit BasicBroker(
+    Operations operations,
+    Clock now =
+      [] {
+        return std::chrono::system_clock::now();
+      }
+  )
+  : operations_(std::move(operations)), now_(std::move(now)), limiter_(network::RateLimitBudget{1, 1, 0}) {}
+
+  /** @brief The operations. */
+  Operations& operations() noexcept {
+    return operations_;
+  }
+
+  /** @brief The hold's counts. */
+  const network::RateLimitStats& stats() const noexcept {
+    return limiter_.stats();
+  }
+
+  /** @brief A quote. */
+  Result<QuoteSnapshot> quote(const InstrumentId& id) {
+    return call<Result<QuoteSnapshot>>("quote", &Operations::quote, id);
+  }
+
+  /** @brief Bars. */
+  Result<BarSeries> bars(const BarQuery& query) {
+    return call<Result<BarSeries>>("bars", &Operations::bars, query);
+  }
+
+  /** @brief Holdings, with the sellable basis the operation states. */
+  Result<HoldingsSnapshot> holdings() {
+    return call<Result<HoldingsSnapshot>>("holdings", &Operations::holdings);
+  }
+
+  /** @brief An instrument's reference data. */
+  Result<Instrument> instrument(const InstrumentId& id) {
+    return call<Result<Instrument>>("instrument", &Operations::instrument, id);
+  }
+
+  /** @brief Buying power; only where `Operations::has_buying_power`. */
+  Result<BuyingPower> buying_power(const Currency& currency) {
+    return call<Result<BuyingPower>>("buying_power", &Operations::buying_power, currency);
+  }
+
+  /** @brief Places an order, kept by its reference for `cancel`. */
+  Result<Placed> place(const OrderRequest& request) {
+    auto reference = call<Result<std::string>>("place", &Operations::place, request);
+    if (!reference) {
+      return Result<Placed>(std::move(reference.error()));
+    }
+    if (reference.value().empty()) {
+      return Result<Placed>(unknown("place returned an empty reference"));
+    }
+    placed_[reference.value()] = request;
+    return Result<Placed>(placed_as(reference.value()));
+  }
+
+  /** @brief Cancels an order this client placed; another reference is refused before sending. */
+  Result<Placed> cancel(const std::string& reference) {
+    const auto placed = placed_.find(reference);
+    if (placed == placed_.end()) {
+      return Result<Placed>(local_refusal("unknown_order", "not sent: the order was not placed by this client"));
+    }
+    if (auto refused = call<std::optional<BrokerError>>("cancel", &Operations::cancel, reference, placed->second)) {
+      return Result<Placed>(std::move(*refused));
+    }
+    return Result<Placed>(placed_as(reference));
+  }
+
+  /** @brief Every open order, by the reference it was placed under. */
+  Result<WorkingOrders<Operations>> working_orders() {
+    auto rows = call<Result<std::vector<OrderSnapshot>>>("working_orders", &Operations::working_orders);
+    if (auto failed = unlisted(rows, "working_orders")) {
+      return Result<WorkingOrders<Operations>>(std::move(*failed));
+    }
+    WorkingOrders<Operations> out;
+    for (auto& row : rows.value()) {
+      WorkingOrder<Operations> listed;
+      listed.ref_.primary_ = row.order_id_;
+      listed.order_ = std::move(row);
+      out.orders_.push_back(std::move(listed));
+    }
+    out.received_at_ = now_();
+    return Result<WorkingOrders<Operations>>(std::move(out));
+  }
+
+  /** @brief Every order from `start` to `end`, market-local dates, both inclusive, in one page. */
+  Result<OrderPage> order_history(const Date& start, const Date& end) {
+    auto rows = call<Result<std::vector<OrderSnapshot>>>("order_history", &Operations::order_history, start, end);
+    if (auto failed = unlisted(rows, "order_history")) {
+      return Result<OrderPage>(std::move(*failed));
+    }
+    OrderPage out;
+    out.orders_ = std::move(rows.value());
+    out.received_at_ = now_();
+    return Result<OrderPage>(std::move(out));
+  }
+
+private:
+  template <typename R, typename Method, typename... Args>
+  R call(const char* what, Method method, const Args&... args) {
+    try {
+      R out = [&]() -> R {
+        if constexpr (std::is_invocable_v<Method, Operations&, const Args&...>) {
+          if (auto held = HoldCheck(limiter_, what)()) {
+            return R(std::move(*held));
+          }
+          return std::invoke(method, operations_, args...);
+        } else {
+          return std::invoke(method, operations_, args..., HoldCheck(limiter_, what));
+        }
+      }();
+      if (const BrokerError* error = error_of(out); error && error->retry_after_) {
+        apply_rate_limit_refusal(&limiter_, *error);
+      }
+      return out;
+    } catch (const std::exception& raised) {
+      return R(unknown(std::string(what) + ": " + raised.what()));
+    }
+  }
+
+  template <typename T>
+  static const BrokerError* error_of(const Result<T>& result) {
+    return result ? nullptr : &result.error();
+  }
+
+  static const BrokerError* error_of(const std::optional<BrokerError>& error) {
+    return error ? &*error : nullptr;
+  }
+
+  static BrokerError unknown(std::string message) {
+    BrokerError error;
+    error.category_ = ErrorCategory::PROTOCOL;
+    error.reached_broker_ = true;
+    error.message_ = std::move(message);
+    return error;
+  }
+
+  static std::optional<BrokerError> unlisted(const Result<std::vector<OrderSnapshot>>& rows, const char* what) {
+    if (!rows) {
+      return rows.error();
+    }
+    for (const auto& row : rows.value()) {
+      if (row.order_id_.empty()) {
+        return incomplete_listing(std::string(what) + " listed an order without its reference");
+      }
+    }
+    return std::nullopt;
+  }
+
+  Placed placed_as(const std::string& reference) const {
+    Placed placed;
+    placed.ack_.order_id_ = reference;
+    placed.ack_.accepted_at_ = now_();
+    placed.ref_.primary_ = reference;
+    return placed;
+  }
+
+  Operations operations_;
+  Clock now_;
+  network::RateLimitController limiter_;
+  std::map<std::string, OrderRequest> placed_;
+};
+
+} // namespace algotradelib::adapter
+
+namespace algotradelib {
+
+/**
+ * @brief `adapter::BasicBroker`'s one profile, as the broker-port guide lists it: blocking; limit and market orders;
+ *   open orders; history by two dates; no calendar, amendment or partial cancel.
+ */
+template <typename Operations>
+struct BrokerTraits<adapter::BasicBroker<Operations>> {
+  using Client = adapter::BasicBroker<Operations>;
+  using Config = adapter::BasicAccount;
+  using Account = adapter::BasicAccount;
+  using BrokerTag = Operations;
+  using PlaceAck = PlacedOrder<Operations>;
+  using Amendment = OrderRef<Operations>;
+  using HistoryQuery = OrderHistoryQuery;
+  using WorkingOrdersResult = WorkingOrders<Operations>;
+
+  static constexpr std::string_view name = Operations::name;
+  static constexpr bool unique_order_references = Operations::unique_order_references;
+  static constexpr bool blocking = true;
+  static constexpr bool data_only = false;
+  static constexpr bool has_account_discovery = false;
+  static constexpr bool has_client_order_id = false;
+  static constexpr bool has_working_orders = true;
+  static constexpr bool has_amendable_quantity = false;
+  static constexpr bool working_orders_state_terminal = false;
+  static constexpr bool has_trigger_price = false;
+  static constexpr bool has_notional_order = false;
+  static constexpr bool has_order_by_id = false;
+  static constexpr bool has_partial_cancel = false;
+  static constexpr bool history_requires_range = true;
+  static constexpr bool has_history_cursor = false;
+  static constexpr bool has_history_limit = false;
+  static constexpr bool has_history_symbol_filter = false;
+  static constexpr bool history_requires_symbol = false;
+  static constexpr bool has_depth = false;
+  static constexpr bool has_price_limits = false;
+  static constexpr bool has_trade_prints = false;
+  static constexpr bool has_batch_prices = false;
+  static constexpr bool has_buying_power = Operations::has_buying_power;
+  static constexpr bool has_buying_power_quantity = false;
+  static constexpr SellableSource sellable_source = SellableSource::HOLDINGS;
+  static constexpr bool has_commission_schedule = false;
+  static constexpr bool has_reference_data = true;
+  static constexpr bool has_batch_reference_data = false;
+  static constexpr bool has_calendar = false;
+  static constexpr bool has_calendar_range = false;
+  static constexpr bool has_calendar_sessions = false;
+
+  static constexpr bool supports_interval(BarInterval interval) {
+    return bar_interval_length(interval).has_value() || interval == BarInterval::ONE_DAY;
+  }
+
+  static std::optional<BrokerError> validate_bars(const BarQuery& query) {
+    if (supports_interval(query.interval_)) {
+      return std::nullopt;
+    }
+    return adapter::local_refusal("unsupported_interval", name, " gives minute to daily bars");
+  }
+
+  static std::optional<BrokerError> validate_place(const OrderRequest& order) {
+    const auto lasts = order.time_in_force_;
+    const bool known = lasts == TimeInForce::DAY || lasts == TimeInForce::IMMEDIATE_OR_CANCEL ||
+      lasts == TimeInForce::FILL_OR_KILL ||
+      (lasts == TimeInForce::GOOD_TILL_CANCELLED && Operations::unique_order_references);
+    if (
+      (order.type_ == OrderType::LIMIT || order.type_ == OrderType::MARKET) && known &&
+      order.session_ == OrderSession::REGULAR && !order.client_order_id_
+    ) {
+      return std::nullopt;
+    }
+    return adapter::local_refusal(
+      "order_unsupported", name,
+      " takes limit and market orders in the regular session, without a client id, and good till cancelled only with "
+      "unique order references"
+    );
+  }
+
+  static Result<PlaceAck> normalize_place(Result<PlaceAck> raw) {
+    return raw;
+  }
+
+  static Result<WorkingOrdersResult> normalize_working_orders(Result<WorkingOrdersResult> raw) {
+    return raw;
+  }
+
+  static Result<Amendment> to_replacement(const OrderRef<Operations>&, const AmendInstruction&) {
+    return Result<Amendment>(adapter::local_refusal("replace_unsupported", name, " cancels and places"));
+  }
+
+  static Result<Amendment> to_cancellation(const OrderRef<Operations>& ref, const AmendInstruction& instruction) {
+    if (!instruction.all_remaining_) {
+      return Result<Amendment>(
+        adapter::local_refusal("partial_cancel_unsupported", name, " cancels the whole remainder only")
+      );
+    }
+    return Result<Amendment>(ref);
+  }
+
+  static Result<HistoryQuery> to_history_query(const Account&, const OrderHistoryQuery& query) {
+    if (!query.from_ || !query.to_ || query.symbol_ || query.limit_ || query.cursor_) {
+      return Result<HistoryQuery>(
+        adapter::local_refusal("history_query_unsupported", name, "'s history takes two dates alone")
+      );
+    }
+    return Result<HistoryQuery>(query);
+  }
+
+  static const network::RateLimitStats* rate_limit_stats(const Client& client) {
+    return &client.stats();
+  }
+
+  static Result<QuoteSnapshot> quote(Client& client, InstrumentId instrument) {
+    return client.quote(instrument);
+  }
+
+  static Result<Instrument> instrument(Client& client, InstrumentId instrument) {
+    return client.instrument(instrument);
+  }
+
+  static Result<BarSeries> bars(Client& client, BarQuery query) {
+    return client.bars(query);
+  }
+
+  static Result<HoldingsSnapshot> holdings(Client& client, const Account&) {
+    return client.holdings();
+  }
+
+  static Result<BuyingPower> buying_power(Client& client, const Account&, Currency currency) {
+    return client.buying_power(currency);
+  }
+
+  static Result<PlaceAck> place_order(Client& client, const Account&, OrderRequest order) {
+    return client.place(order);
+  }
+
+  static Result<PlaceAck> replace_order(Client&, const Account&, Amendment) {
+    return Result<PlaceAck>(adapter::local_refusal("replace_unsupported", name, " cancels and places"));
+  }
+
+  static Result<PlaceAck> cancel_order(Client& client, const Account&, Amendment amendment) {
+    return client.cancel(amendment.primary_);
+  }
+
+  static Result<WorkingOrdersResult> working_orders(Client& client, const Account&) {
+    return client.working_orders();
+  }
+
+  static Result<OrderPage> order_history(Client& client, const Account&, HistoryQuery query) {
+    return client.order_history(*query.from_, *query.to_);
+  }
+};
+
+} // namespace algotradelib
