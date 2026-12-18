@@ -1,3 +1,5 @@
+#include <algotradelib/adapter>
+#include <algotradelib/broker>
 #include <algotradelib/kis>
 #include <algotradelib/network>
 #include <algotradelib/tossinvest>
@@ -12,7 +14,9 @@
 
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
@@ -658,6 +662,187 @@ TEST_CASE("the port passes an expressible history filter through unchanged") {
   REQUIRE(client->last_selector_.has_value());
   REQUIRE(client->last_selector_->customer_ == "cust-7");
   REQUIRE(client->last_selector_->cursor_ == std::string("page-2"));
+}
+
+namespace basic_fakes {
+
+/** Answers set by the test; counts the calls that reach it. */
+struct Operations {
+  static constexpr std::string_view name = "basic";
+  static constexpr bool has_buying_power = true;
+  static constexpr bool unique_order_references = false;
+
+  Result<QuoteSnapshot> quote(const InstrumentId&) {
+    return QuoteSnapshot{};
+  }
+
+  Result<BarSeries> bars(const BarQuery&) {
+    return BarSeries{};
+  }
+
+  Result<HoldingsSnapshot> holdings() {
+    return HoldingsSnapshot{};
+  }
+
+  Result<Instrument> instrument(const InstrumentId&) {
+    return Instrument{};
+  }
+
+  Result<BuyingPower> buying_power(const Currency&) {
+    return BuyingPower{};
+  }
+
+  Result<std::string> place(const OrderRequest&) {
+    ++calls_;
+    if (throws_) {
+      throw std::runtime_error("no reply");
+    }
+    return placed_;
+  }
+
+  std::optional<BrokerError> cancel(const std::string& reference, const OrderRequest&) {
+    ++calls_;
+    cancelled_ = reference;
+    return std::nullopt;
+  }
+
+  Result<std::vector<OrderSnapshot>> working_orders() {
+    ++calls_;
+    return rows_;
+  }
+
+  Result<std::vector<OrderSnapshot>> order_history(const Date&, const Date&) {
+    ++calls_;
+    return rows_;
+  }
+
+  int calls_{0};
+  bool throws_{false};
+  Result<std::string> placed_{std::string("A-1")};
+  std::string cancelled_;
+  std::vector<OrderSnapshot> rows_;
+};
+
+/** Without buying power, checking the hold where it sends. */
+struct CheckedOperations {
+  static constexpr std::string_view name = "checked";
+  static constexpr bool has_buying_power = false;
+  static constexpr bool unique_order_references = true;
+
+  Result<QuoteSnapshot> quote(const InstrumentId&, const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  Result<BarSeries> bars(const BarQuery&, const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  Result<HoldingsSnapshot> holdings(const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  Result<Instrument> instrument(const InstrumentId&, const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  Result<std::string> place(const OrderRequest&, const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  std::optional<BrokerError> cancel(const std::string&, const OrderRequest&, const adapter::HoldCheck& held) {
+    return held();
+  }
+
+  Result<std::vector<OrderSnapshot>> working_orders(const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+
+  Result<std::vector<OrderSnapshot>> order_history(const Date&, const Date&, const adapter::HoldCheck& held) {
+    return held().value_or(BrokerError{});
+  }
+};
+
+} // namespace basic_fakes
+
+using BasicClient = adapter::BasicBroker<basic_fakes::Operations>;
+ATL_ASSERT_BROKER(BasicClient);
+ATL_ASSERT_BROKER(adapter::BasicBroker<basic_fakes::CheckedOperations>);
+
+TEST_CASE("a basic broker cancels only an order it placed", "[port][basic]") {
+  auto client = std::make_shared<BasicClient>(basic_fakes::Operations{});
+  BlockingSession<BasicClient> session(client, adapter::BasicAccount{});
+  auto& operations = client->operations();
+  OrderRequest order;
+  order.instrument_ = samsung();
+  order.quantity_ = Decimal64::parse("10");
+  order.price_ = Decimal64::parse("70000");
+
+  const auto placed = session.place(order);
+  REQUIRE(placed.has_value());
+  OrderSnapshot row;
+  row.order_id_ = "A-1";
+  row.instrument_ = samsung();
+  operations.rows_ = {row};
+  const auto working = session.working_orders();
+  REQUIRE(working.has_value());
+  REQUIRE(working.value().orders_.size() == 1);
+  REQUIRE(working.value().orders_[0].ref_ == placed.value().ref_);
+
+  OrderHistoryQuery dates;
+  dates.from_ = Date{2026, 12, 18};
+  dates.to_ = dates.from_;
+  REQUIRE(session.order_history(dates).value().orders_.size() == 1);
+  const int calls = operations.calls_;
+  dates.symbol_ = std::string("005930");
+  REQUIRE(session.order_history(dates).error().broker_code_ == "history_query_unsupported");
+  REQUIRE(operations.calls_ == calls);
+
+  REQUIRE(session.cancel(working.value().orders_[0].ref_, cancel_all(working.value().orders_[0])).has_value());
+  REQUIRE(operations.cancelled_ == "A-1");
+  auto stranger = working.value().orders_[0];
+  stranger.ref_.primary_ = "B-2";
+  const auto refused = session.cancel(stranger.ref_, cancel_all(stranger));
+  REQUIRE_FALSE(refused.error().reached_broker_);
+  REQUIRE(operations.calls_ == calls + 1);
+}
+
+TEST_CASE("a basic broker passes a refusal on and holds after retry_after", "[port][basic]") {
+  auto client = std::make_shared<BasicClient>(basic_fakes::Operations{});
+  BlockingSession<BasicClient> session(client, adapter::BasicAccount{});
+  auto& operations = client->operations();
+  OrderRequest order;
+  order.instrument_ = samsung();
+  order.quantity_ = Decimal64::parse("10");
+  order.price_ = Decimal64::parse("70000");
+
+  BrokerError refusal;
+  refusal.category_ = ErrorCategory::INVALID_ARGUMENT;
+  refusal.broker_code_ = "R1";
+  operations.placed_ = refusal;
+  const auto refused = session.place(order);
+  REQUIRE(refused.error().category_ == ErrorCategory::INVALID_ARGUMENT);
+  REQUIRE(refused.error().broker_code_ == "R1");
+
+  operations.throws_ = true;
+  const auto thrown = session.place(order);
+  REQUIRE(thrown.error().category_ == ErrorCategory::PROTOCOL);
+  REQUIRE(thrown.error().reached_broker_);
+  operations.throws_ = false;
+  operations.placed_ = std::string();
+  const auto empty = session.place(order);
+  REQUIRE(empty.error().category_ == ErrorCategory::PROTOCOL);
+  REQUIRE(empty.error().reached_broker_);
+
+  BrokerError wait;
+  wait.category_ = ErrorCategory::RATE_LIMIT;
+  wait.retry_after_ = std::chrono::seconds(60);
+  operations.placed_ = wait;
+  REQUIRE(session.place(order).error().category_ == ErrorCategory::RATE_LIMIT);
+  const int calls = operations.calls_;
+  const auto held = session.working_orders();
+  REQUIRE(held.error().category_ == ErrorCategory::RATE_LIMIT);
+  REQUIRE_FALSE(held.error().reached_broker_);
+  REQUIRE(operations.calls_ == calls);
 }
 
 TEST_CASE("bar intervals are a per-interval capability, not one flag") {
