@@ -26,10 +26,10 @@ struct BasicAccount {};
 /** @brief The hold a broker asked for, read where an operation sends: the unsent `RATE_LIMIT` error while it lasts. */
 class HoldCheck {
 public:
-  /** @brief Reads `limiter`, which must outlive it; `what` names the call in the error. */
+  /** @brief Reads the hold. @param limiter The client's, which outlives it. @param what The call, for the message. */
   HoldCheck(const network::RateLimitController& limiter, const char* what) noexcept : limiter_(&limiter), what_(what) {}
 
-  /** @brief The error while the hold lasts, or nothing. */
+  /** @brief Checks the hold. @return The unsent error while the hold lasts, or nothing. */
   std::optional<BrokerError> operator()() const {
     if (limiter_->delay_until(network::RateLimitGroup::TRADING) <= network::RateLimitController::Duration::zero()) {
       return std::nullopt;
@@ -51,9 +51,9 @@ private:
  *
  * An operation returns a `BrokerError` for every outcome it knows, `reached_broker_ = false` before sending; a reply it
  * cannot read after sending is an unknown outcome. A thrown `std::exception` and an empty reference are `PROTOCOL` with
- * `reached_broker_`; nothing is retried. After a refusal with `retry_after_` no operation is called until then; one that
- * takes a final `const HoldCheck&` checks it itself. One client serves one logged-in account; a caller that cancels a
- * reference the broker reuses on a later day keeps its own gate.
+ * `reached_broker_`; nothing is retried. After a refusal with `retry_after_` no operation is called until then; one
+ * that takes a final `const HoldCheck&` checks it itself. One client serves one logged-in account; a caller that
+ * cancels a reference the broker reuses on a later day keeps its own gate.
  */
 template <typename Operations>
 class BasicBroker {
@@ -63,7 +63,7 @@ public:
   /** @brief An acknowledgement and its reference. */
   using Placed = PlacedOrder<Operations>;
 
-  /** @brief Owns `operations`; stamps acknowledgements and listings with `now`. */
+  /** @brief Owns the operations. @param operations The operations. @param now The clock of its own stamps. */
   explicit BasicBroker(
     Operations operations,
     Clock now =
@@ -73,42 +73,42 @@ public:
   )
   : operations_(std::move(operations)), now_(std::move(now)), limiter_(network::RateLimitBudget{1, 1, 0}) {}
 
-  /** @brief The operations. */
+  /** @brief The operations. @return The operations. */
   Operations& operations() noexcept {
     return operations_;
   }
 
-  /** @brief The hold's counts. */
+  /** @brief The hold's counts. @return The counts. */
   const network::RateLimitStats& stats() const noexcept {
     return limiter_.stats();
   }
 
-  /** @brief A quote. */
+  /** @brief A quote. @param id The instrument. @return The quote, or an error. */
   Result<QuoteSnapshot> quote(const InstrumentId& id) {
     return call<Result<QuoteSnapshot>>("quote", &Operations::quote, id);
   }
 
-  /** @brief Bars. */
+  /** @brief Bars. @param query The bars asked. @return The bars, or an error. */
   Result<BarSeries> bars(const BarQuery& query) {
     return call<Result<BarSeries>>("bars", &Operations::bars, query);
   }
 
-  /** @brief Holdings, with the sellable basis the operation states. */
+  /** @brief Holdings, with the sellable basis the operation states. @return The holdings, or an error. */
   Result<HoldingsSnapshot> holdings() {
     return call<Result<HoldingsSnapshot>>("holdings", &Operations::holdings);
   }
 
-  /** @brief An instrument's reference data. */
+  /** @brief An instrument's reference data. @param id The instrument. @return The data, or an error. */
   Result<Instrument> instrument(const InstrumentId& id) {
     return call<Result<Instrument>>("instrument", &Operations::instrument, id);
   }
 
-  /** @brief Buying power; only where `Operations::has_buying_power`. */
+  /** @brief Buying power, if `Operations::has_buying_power`. @param currency The currency. @return It, or an error. */
   Result<BuyingPower> buying_power(const Currency& currency) {
     return call<Result<BuyingPower>>("buying_power", &Operations::buying_power, currency);
   }
 
-  /** @brief Places an order, kept by its reference for `cancel`. */
+  /** @brief Places an order, kept for `cancel`. @param request The order. @return The acknowledgement, or an error. */
   Result<Placed> place(const OrderRequest& request) {
     auto reference = call<Result<std::string>>("place", &Operations::place, request);
     if (!reference) {
@@ -121,7 +121,7 @@ public:
     return Result<Placed>(placed_as(reference.value()));
   }
 
-  /** @brief Cancels an order this client placed; another reference is refused before sending. */
+  /** @brief Cancels an order this client placed. @param reference Its reference. @return The acknowledgement. */
   Result<Placed> cancel(const std::string& reference) {
     const auto placed = placed_.find(reference);
     if (placed == placed_.end()) {
@@ -133,7 +133,7 @@ public:
     return Result<Placed>(placed_as(reference));
   }
 
-  /** @brief Every open order, by the reference it was placed under. */
+  /** @brief Every open order, by the reference it was placed under. @return The listing, or an error. */
   Result<WorkingOrders<Operations>> working_orders() {
     auto rows = call<Result<std::vector<OrderSnapshot>>>("working_orders", &Operations::working_orders);
     if (auto failed = unlisted(rows, "working_orders")) {
@@ -150,7 +150,7 @@ public:
     return Result<WorkingOrders<Operations>>(std::move(out));
   }
 
-  /** @brief Every order from `start` to `end`, market-local dates, both inclusive, in one page. */
+  /** @brief One page of orders. @param start The first market-local date. @param end The last. @return The page. */
   Result<OrderPage> order_history(const Date& start, const Date& end) {
     auto rows = call<Result<std::vector<OrderSnapshot>>>("order_history", &Operations::order_history, start, end);
     if (auto failed = unlisted(rows, "order_history")) {
@@ -238,6 +238,7 @@ namespace algotradelib {
  */
 template <typename Operations>
 struct BrokerTraits<adapter::BasicBroker<Operations>> {
+  /// \cond ATL_BASIC_BROKER_TRAITS
   using Client = adapter::BasicBroker<Operations>;
   using Config = adapter::BasicAccount;
   using Account = adapter::BasicAccount;
@@ -381,6 +382,7 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
   static Result<OrderPage> order_history(Client& client, const Account&, HistoryQuery query) {
     return client.order_history(*query.from_, *query.to_);
   }
+  /// \endcond
 };
 
 } // namespace algotradelib
