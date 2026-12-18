@@ -163,7 +163,8 @@ struct MyOperations {
   Result<std::vector<OrderSnapshot>> order_history(const Date& start, const Date& end);
 };
 
-using Client = adapter::BasicBroker<MyOperations>; // BlockingSession<Client>(std::make_shared<Client>(MyOperations{}), {})
+using Client = adapter::BasicBroker<MyOperations>;
+BlockingSession<Client> session(std::make_shared<Client>(MyOperations{}), adapter::BasicAccount{});
 ```
 
 The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; minute to daily bars.
