@@ -175,6 +175,7 @@ A listing returns every row or fails, each row under the reference `place` retur
 One client serves one logged-in account.
 It cancels only references it placed; a caller that cancels a reference the broker reuses on a later day keeps its own gate.
 An operation that takes a final `const adapter::HoldCheck&` is not held by the client and checks the hold itself, where it sends.
+Each operation is one member function, not overloaded: the client tells the two forms apart by its signature.
 
 ## A market-data source that cannot trade
 

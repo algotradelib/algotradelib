@@ -7,6 +7,7 @@
 
 #include "../../network/rate_limit.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -110,15 +111,17 @@ public:
 
   /** @brief Places an order, kept for `cancel`. @param request The order. @return The acknowledgement, or an error. */
   Result<Placed> place(const OrderRequest& request) {
-    auto reference = call<Result<std::string>>("place", &Operations::place, request);
-    if (!reference) {
-      return Result<Placed>(std::move(reference.error()));
-    }
-    if (reference.value().empty()) {
-      return Result<Placed>(unknown("place returned an empty reference"));
-    }
-    placed_[reference.value()] = request;
-    return Result<Placed>(placed_as(reference.value()));
+    return guarded<Result<Placed>>("place", [&] {
+      auto reference = call<Result<std::string>>("place", &Operations::place, request);
+      if (!reference) {
+        return Result<Placed>(std::move(reference.error()));
+      }
+      if (reference.value().empty()) {
+        return Result<Placed>(unknown("place returned an empty reference"));
+      }
+      placed_[reference.value()] = request;
+      return Result<Placed>(placed_as(reference.value()));
+    });
   }
 
   /** @brief Cancels an order this client placed. @param reference Its reference. @return The acknowledgement. */
@@ -127,62 +130,86 @@ public:
     if (placed == placed_.end()) {
       return Result<Placed>(local_refusal("unknown_order", "not sent: the order was not placed by this client"));
     }
-    if (auto refused = call<std::optional<BrokerError>>("cancel", &Operations::cancel, reference, placed->second)) {
-      return Result<Placed>(std::move(*refused));
-    }
-    return Result<Placed>(placed_as(reference));
+    return guarded<Result<Placed>>("cancel", [&] {
+      if (auto refused = call<std::optional<BrokerError>>("cancel", &Operations::cancel, reference, placed->second)) {
+        return Result<Placed>(std::move(*refused));
+      }
+      return Result<Placed>(placed_as(reference));
+    });
   }
 
   /** @brief Every open order, by the reference it was placed under. @return The listing, or an error. */
   Result<WorkingOrders<Operations>> working_orders() {
-    auto rows = call<Result<std::vector<OrderSnapshot>>>("working_orders", &Operations::working_orders);
-    if (auto failed = unlisted(rows, "working_orders")) {
-      return Result<WorkingOrders<Operations>>(std::move(*failed));
-    }
-    WorkingOrders<Operations> out;
-    for (auto& row : rows.value()) {
-      WorkingOrder<Operations> listed;
-      listed.ref_.primary_ = row.order_id_;
-      listed.order_ = std::move(row);
-      out.orders_.push_back(std::move(listed));
-    }
-    out.received_at_ = now_();
-    return Result<WorkingOrders<Operations>>(std::move(out));
+    using Out = Result<WorkingOrders<Operations>>;
+    return guarded<Out>("working_orders", [&] {
+      auto rows = call<Result<std::vector<OrderSnapshot>>>("working_orders", &Operations::working_orders);
+      if (auto failed = unlisted(rows, "working_orders")) {
+        return Out(std::move(*failed));
+      }
+      WorkingOrders<Operations> out;
+      for (auto& row : rows.value()) {
+        WorkingOrder<Operations> listed;
+        listed.ref_.primary_ = row.order_id_;
+        listed.order_ = std::move(row);
+        out.orders_.push_back(std::move(listed));
+      }
+      out.received_at_ = now_();
+      return Out(std::move(out));
+    });
   }
 
   /** @brief One page of orders. @param start The first market-local date. @param end The last. @return The page. */
   Result<OrderPage> order_history(const Date& start, const Date& end) {
-    auto rows = call<Result<std::vector<OrderSnapshot>>>("order_history", &Operations::order_history, start, end);
-    if (auto failed = unlisted(rows, "order_history")) {
-      return Result<OrderPage>(std::move(*failed));
-    }
-    OrderPage out;
-    out.orders_ = std::move(rows.value());
-    out.received_at_ = now_();
-    return Result<OrderPage>(std::move(out));
+    return guarded<Result<OrderPage>>("order_history", [&] {
+      auto rows = call<Result<std::vector<OrderSnapshot>>>("order_history", &Operations::order_history, start, end);
+      if (auto failed = unlisted(rows, "order_history")) {
+        return Result<OrderPage>(std::move(*failed));
+      }
+      OrderPage out;
+      out.orders_ = std::move(rows.value());
+      out.received_at_ = now_();
+      return Result<OrderPage>(std::move(out));
+    });
   }
 
 private:
-  template <typename R, typename Method, typename... Args>
-  R call(const char* what, Method method, const Args&... args) {
+  // Whatever throws after the operation was called is an unknown outcome, stamps and the cache included.
+  template <typename R, typename Body>
+  R guarded(const char* what, Body body) {
     try {
-      R out = [&]() -> R {
-        if constexpr (std::is_invocable_v<Method, Operations&, const Args&...>) {
-          if (auto held = HoldCheck(limiter_, what)()) {
-            return R(std::move(*held));
-          }
-          return std::invoke(method, operations_, args...);
-        } else {
-          return std::invoke(method, operations_, args..., HoldCheck(limiter_, what));
-        }
-      }();
-      if (const BrokerError* error = error_of(out); error && error->retry_after_) {
-        apply_rate_limit_refusal(&limiter_, *error);
-      }
-      return out;
+      return body();
     } catch (const std::exception& raised) {
       return R(unknown(std::string(what) + ": " + raised.what()));
     }
+  }
+
+  template <typename R, typename Method, typename... Args>
+  R call(const char* what, Method method, const Args&... args) {
+    return guarded<R>(what, [&] {
+      return held_or_called<R>(what, method, args...);
+    });
+  }
+
+  template <typename R, typename Method, typename... Args>
+  R held_or_called(const char* what, Method method, const Args&... args) {
+    R out = [&]() -> R {
+      if constexpr (std::is_invocable_v<Method, Operations&, const Args&...>) {
+        if (auto held = HoldCheck(limiter_, what)()) {
+          return R(std::move(*held));
+        }
+        return std::invoke(method, operations_, args...);
+      } else {
+        return std::invoke(method, operations_, args..., HoldCheck(limiter_, what));
+      }
+    }();
+    if (
+      const BrokerError* error = error_of(out);
+      error && error->reached_broker_ && error->retry_after_ && error_category_is_rate_limit(error->category_)
+    ) {
+      const auto wait = std::clamp(*error->retry_after_, std::chrono::seconds(0), std::chrono::seconds(86400));
+      limiter_.hold(std::chrono::duration_cast<network::RateLimitController::Duration>(wait));
+    }
+    return out;
   }
 
   template <typename T>

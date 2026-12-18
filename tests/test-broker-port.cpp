@@ -833,11 +833,27 @@ TEST_CASE("a basic broker passes a refusal on and holds after retry_after", "[po
   REQUIRE(empty.error().category_ == ErrorCategory::PROTOCOL);
   REQUIRE(empty.error().reached_broker_);
 
+  BasicClient stopped_clock(basic_fakes::Operations{}, []() -> std::chrono::system_clock::time_point {
+    throw std::runtime_error("no clock");
+  });
+  const auto unstamped = stopped_clock.place(order);
+  REQUIRE(unstamped.error().category_ == ErrorCategory::PROTOCOL);
+  REQUIRE(unstamped.error().reached_broker_);
+
   BrokerError wait;
   wait.category_ = ErrorCategory::RATE_LIMIT;
   wait.retry_after_ = std::chrono::seconds(60);
+  wait.reached_broker_ = false;
   operations.placed_ = wait;
   REQUIRE(session.place(order).error().category_ == ErrorCategory::RATE_LIMIT);
+  REQUIRE(session.working_orders().has_value());
+
+  wait.reached_broker_ = true;
+  wait.retry_after_ = std::chrono::seconds::max();
+  operations.placed_ = wait;
+  const auto waited = session.place(order);
+  REQUIRE(waited.error().category_ == ErrorCategory::RATE_LIMIT);
+  REQUIRE(waited.error().reached_broker_);
   const int calls = operations.calls_;
   const auto held = session.working_orders();
   REQUIRE(held.error().category_ == ErrorCategory::RATE_LIMIT);
