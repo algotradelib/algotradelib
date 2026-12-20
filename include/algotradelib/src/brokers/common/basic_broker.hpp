@@ -77,27 +77,6 @@ template <typename Operations>
 struct CalendarSessions<Operations, std::void_t<decltype(Operations::has_calendar_sessions)>>
 : std::bool_constant<Operations::has_calendar_sessions> {};
 
-template <typename Operations>
-constexpr bool calendar_signature() {
-  if constexpr (NamesCalendar<Operations>::value) {
-    using Method = decltype(&Operations::calendar);
-    using Out = Result<TradingCalendar>;
-    if constexpr (std::is_invocable_v<Method, Operations&, const Country&, const std::optional<Date>&>) {
-      return std::is_same_v<std::invoke_result_t<Method, Operations&, const Country&, const std::optional<Date>&>, Out>;
-    } else if constexpr (
-      std::is_invocable_v<Method, Operations&, const Country&, const std::optional<Date>&, HoldCheck>
-    ) {
-      return std::is_same_v<
-        std::invoke_result_t<Method, Operations&, const Country&, const std::optional<Date>&, HoldCheck>, Out
-      >;
-    } else {
-      return false;
-    }
-  } else {
-    return true;
-  }
-}
-
 /** @brief Whether `Operations` has a calendar, refusing one the client would not call. */
 template <typename Operations>
 struct CalendarOption {
@@ -105,11 +84,6 @@ struct CalendarOption {
   static_assert(
     has || !(CallsCalendar<void, Operations>::value || CallsCalendar<void, Operations, HoldCheck>::value),
     "Operations::calendar must be one public non-template member function"
-  );
-  static_assert(
-    calendar_signature<Operations>(),
-    "Operations::calendar must take a Country and a std::optional<Date>, with or without a final HoldCheck argument, "
-    "and return Result<TradingCalendar>"
   );
   static constexpr bool range = CalendarRange<Operations>::value;
   static constexpr bool sessions = CalendarSessions<Operations>::value;
