@@ -245,13 +245,14 @@ public:
   /**
    * @brief The trading calendar, from an optional `Operations::calendar` of the same form.
    *
-   * The operation refuses a market it does not serve, `reached_broker_ = false`. It returns valid market-local dates
-   * from `from`, and may cover fewer; a row it cannot read is dropped and counted in `unreadable_days_`. With
+   * The operation refuses a market it does not serve, `reached_broker_ = false`. It returns valid market-local dates:
+   * an asked `from` is the first; without one, they are anchored to today in that market and may start earlier. It may
+   * cover fewer; a row it cannot read is dropped and counted in `unreadable_days_`. With
    * `Operations::has_calendar_sessions` it fills each open day's regular hours, and any extended span around them;
    * without it, no hours. An answer for another market, or with dates not strictly ascending, is `PROTOCOL`.
    * @tparam Ops `Operations`; a template so that a client without a calendar never instantiates it.
    * @param country The market.
-   * @param from The first date asked; empty means today in that market.
+   * @param from The first date asked; empty means anchored to today in that market.
    * @return The calendar, stamped on receipt, or an error.
    */
   template <typename Ops = Operations>
