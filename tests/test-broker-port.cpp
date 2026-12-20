@@ -792,6 +792,7 @@ using BasicClient = adapter::BasicBroker<basic_fakes::Operations>;
 using CalendarClient = adapter::BasicBroker<basic_fakes::CalendarOperations>;
 using CheckedCalendarClient = adapter::BasicBroker<basic_fakes::CheckedCalendarOperations>;
 ATL_ASSERT_BROKER(BasicClient);
+template class adapter::BasicBroker<basic_fakes::Operations>;
 ATL_ASSERT_BROKER(adapter::BasicBroker<basic_fakes::CheckedOperations>);
 ATL_ASSERT_BROKER(CalendarClient);
 ATL_ASSERT_BROKER(CheckedCalendarClient);

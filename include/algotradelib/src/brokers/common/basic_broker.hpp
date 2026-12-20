@@ -108,8 +108,8 @@ struct CalendarOption {
   );
   static_assert(
     calendar_signature<Operations>(),
-    "Operations::calendar must take a Country and a std::optional<Date>, with or without a final const HoldCheck "
-    "reference, and return Result<TradingCalendar>"
+    "Operations::calendar must take a Country and a std::optional<Date>, with or without a final HoldCheck argument, "
+    "and return Result<TradingCalendar>"
   );
   static constexpr bool range = CalendarRange<Operations>::value;
   static constexpr bool sessions = CalendarSessions<Operations>::value;
@@ -236,14 +236,16 @@ public:
    * from `from`, and may cover fewer; a row it cannot read is dropped and counted in `unreadable_days_`. With
    * `Operations::has_calendar_sessions` it fills each open day's regular hours, and any extended span around them;
    * without it, no hours. An answer for another market, or with dates not strictly ascending, is `PROTOCOL`.
+   * @tparam Ops `Operations`; a template so that a client without a calendar never instantiates it.
    * @param country The market.
    * @param from The first date asked; empty means today in that market.
    * @return The calendar, stamped on receipt, or an error.
    */
+  template <typename Ops = Operations>
   Result<TradingCalendar> calendar(Country country, const std::optional<Date>& from) {
     using Out = Result<TradingCalendar>;
     return guarded<Out>("calendar", [&] {
-      auto answer = call<Out>("calendar", &Operations::calendar, country, from);
+      auto answer = call<Out>("calendar", &Ops::calendar, country, from);
       if (!answer) {
         return answer;
       }
