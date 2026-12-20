@@ -762,11 +762,45 @@ struct CheckedOperations {
   }
 };
 
+/** With a calendar, answering what the test sets. */
+struct CalendarOperations : Operations {
+  static constexpr bool has_calendar_range = true;
+
+  Result<TradingCalendar> calendar(Country, const std::optional<Date>&) {
+    ++calls_;
+    return days_;
+  }
+
+  Result<TradingCalendar> days_{TradingCalendar{}};
+};
+
+/** With a calendar, checking the hold where it sends. */
+struct CheckedCalendarOperations : CheckedOperations {
+  Result<TradingCalendar> calendar(Country country, const std::optional<Date>&, const adapter::HoldCheck& held) {
+    if (auto refused = held()) {
+      return *refused;
+    }
+    TradingCalendar days;
+    days.country_ = country;
+    return days;
+  }
+};
+
 } // namespace basic_fakes
 
 using BasicClient = adapter::BasicBroker<basic_fakes::Operations>;
+using CalendarClient = adapter::BasicBroker<basic_fakes::CalendarOperations>;
+using CheckedCalendarClient = adapter::BasicBroker<basic_fakes::CheckedCalendarOperations>;
 ATL_ASSERT_BROKER(BasicClient);
 ATL_ASSERT_BROKER(adapter::BasicBroker<basic_fakes::CheckedOperations>);
+ATL_ASSERT_BROKER(CalendarClient);
+ATL_ASSERT_BROKER(CheckedCalendarClient);
+static_assert(!BrokerCaps<BasicClient>::has_calendar);
+static_assert(!BrokerCaps<adapter::BasicBroker<basic_fakes::CheckedOperations>>::has_calendar);
+static_assert(BrokerCaps<CalendarClient>::has_calendar && BrokerCaps<CalendarClient>::has_calendar_range);
+static_assert(
+  BrokerCaps<CheckedCalendarClient>::has_calendar && !BrokerCaps<CheckedCalendarClient>::has_calendar_range
+);
 
 TEST_CASE("a basic broker cancels only an order it placed", "[port][basic]") {
   auto client = std::make_shared<BasicClient>(basic_fakes::Operations{});
@@ -859,6 +893,38 @@ TEST_CASE("a basic broker passes a refusal on and holds after retry_after", "[po
   REQUIRE(held.error().category_ == ErrorCategory::RATE_LIMIT);
   REQUIRE_FALSE(held.error().reached_broker_);
   REQUIRE(operations.calls_ == calls);
+}
+
+TEST_CASE("a basic broker reads a calendar and refuses one for another market or out of order", "[port][basic]") {
+  const auto stamp = std::chrono::system_clock::time_point(std::chrono::hours(1));
+  auto client = std::make_shared<CalendarClient>(basic_fakes::CalendarOperations{}, [stamp] {
+    return stamp;
+  });
+  BlockingSession<CalendarClient> session(client, adapter::BasicAccount{});
+  auto& operations = client->operations();
+  TradingCalendar days;
+  days.country_ = Country::US;
+  days.days_ = {TradingDay{Date{2026, 12, 18}, true}, TradingDay{Date{2026, 12, 19}, false}};
+  operations.days_ = days;
+
+  const auto read = session.calendar(Country::US, Date{2026, 12, 18});
+  REQUIRE(read.value().days_.size() == 2);
+  REQUIRE(read.value().received_at_ == stamp);
+  REQUIRE(operations.calls_ == 1);
+  REQUIRE(session.calendar(Country::US, Date{2026, 2, 30}).error().broker_code_ == "invalid_date");
+  REQUIRE(operations.calls_ == 1);
+
+  const auto elsewhere = session.calendar(Country::KR);
+  REQUIRE(elsewhere.error().category_ == ErrorCategory::PROTOCOL);
+  REQUIRE(elsewhere.error().reached_broker_);
+  days.days_.push_back(days.days_.back());
+  operations.days_ = days;
+  REQUIRE(session.calendar(Country::US).error().category_ == ErrorCategory::PROTOCOL);
+
+  BlockingSession<CheckedCalendarClient> checked(
+    std::make_shared<CheckedCalendarClient>(basic_fakes::CheckedCalendarOperations{}), adapter::BasicAccount{}
+  );
+  REQUIRE(checked.calendar(Country::US).value().country_ == Country::US);
 }
 
 TEST_CASE("bar intervals are a per-interval capability, not one flag") {
