@@ -2,6 +2,7 @@
 #include <algotradelib/broker>
 #include <algotradelib/kis>
 #include <algotradelib/network>
+#include <algotradelib/src/live/broker_sessions.hpp>
 #include <algotradelib/tossinvest>
 
 #include "mock_broker.hpp"
@@ -774,6 +775,27 @@ struct CalendarOperations : Operations {
   Result<TradingCalendar> days_{TradingCalendar{}};
 };
 
+/** With a calendar, read with a real login on a demo account; counts every account call. */
+struct DemoCalendarOperations : CalendarOperations {
+  static constexpr bool demo_needs_real_market_data = true;
+
+  bool is_demo() const {
+    return demo_;
+  }
+
+  Result<HoldingsSnapshot> holdings() {
+    ++calls_;
+    return HoldingsSnapshot{};
+  }
+
+  Result<BuyingPower> buying_power(const Currency&) {
+    ++calls_;
+    return BuyingPower{};
+  }
+
+  bool demo_{true};
+};
+
 /** With a calendar, checking the hold where it sends. */
 struct CheckedCalendarOperations : CheckedOperations {
   Result<TradingCalendar> calendar(Country country, const std::optional<Date>&, const adapter::HoldCheck& held) {
@@ -791,11 +813,21 @@ struct CheckedCalendarOperations : CheckedOperations {
 using BasicClient = adapter::BasicBroker<basic_fakes::Operations>;
 using CalendarClient = adapter::BasicBroker<basic_fakes::CalendarOperations>;
 using CheckedCalendarClient = adapter::BasicBroker<basic_fakes::CheckedCalendarOperations>;
+using DemoCalendarClient = adapter::BasicBroker<basic_fakes::DemoCalendarOperations>;
 ATL_ASSERT_BROKER(BasicClient);
 template class adapter::BasicBroker<basic_fakes::Operations>;
 ATL_ASSERT_BROKER(adapter::BasicBroker<basic_fakes::CheckedOperations>);
 ATL_ASSERT_BROKER(CalendarClient);
 ATL_ASSERT_BROKER(CheckedCalendarClient);
+ATL_ASSERT_BROKER(DemoCalendarClient);
+static_assert(
+  BrokerSetup<BrokerTraits<DemoCalendarClient>>::demo_needs_real_market_data &&
+  BrokerSetup<BrokerTraits<DemoCalendarClient>>::has_demo
+);
+static_assert(
+  !BrokerSetup<BrokerTraits<BasicClient>>::demo_needs_real_market_data &&
+  !BrokerSetup<BrokerTraits<BasicClient>>::has_demo
+);
 static_assert(!BrokerCaps<BasicClient>::has_calendar);
 static_assert(!BrokerCaps<adapter::BasicBroker<basic_fakes::CheckedOperations>>::has_calendar);
 static_assert(BrokerCaps<CalendarClient>::has_calendar && BrokerCaps<CalendarClient>::has_calendar_range);
@@ -926,6 +958,47 @@ TEST_CASE("a basic broker reads a calendar and refuses one for another market or
     std::make_shared<CheckedCalendarClient>(basic_fakes::CheckedCalendarOperations{}), adapter::BasicAccount{}
   );
   REQUIRE(checked.calendar(Country::US).value().country_ == Country::US);
+}
+
+TEST_CASE("a basic broker on a demo reads market data with a real login that cannot trade", "[port][basic]") {
+  auto demo = std::make_shared<DemoCalendarClient>(basic_fakes::DemoCalendarOperations{});
+  basic_fakes::DemoCalendarOperations real_login;
+  real_login.demo_ = false;
+  auto real = std::make_shared<DemoCalendarClient>(real_login);
+  live::BrokerSessions<DemoCalendarClient> sessions(demo, real);
+  sessions.bind(BrokerTraits<DemoCalendarClient>::Account{}, {});
+  auto& market = sessions.market();
+
+  REQUIRE(market.calendar(Country::KR).has_value());
+  REQUIRE(real->operations().calls_ == 1);
+  REQUIRE(demo->operations().calls_ == 0);
+
+  OrderRequest order;
+  order.instrument_ = samsung();
+  order.quantity_ = Decimal64::parse("1");
+  order.price_ = Decimal64::parse("70000");
+  const auto placed = real->place(order);
+  REQUIRE(placed.has_value());
+  AmendInstruction whole;
+  whole.all_remaining_ = true;
+  OrderHistoryQuery dates;
+  dates.from_ = Date{2026, 12, 18};
+  dates.to_ = Date{2026, 12, 19};
+  const int calls = real->operations().calls_;
+
+  const auto refused = [](const auto& result, const char* path) {
+    INFO(path);
+    REQUIRE_FALSE(result);
+    CHECK(result.error().broker_code_ == "invalid_account");
+    CHECK_FALSE(result.error().reached_broker_);
+  };
+  refused(market.holdings(), "holdings");
+  refused(market.buying_power(Currency::krw()), "buying_power");
+  refused(market.place(order), "place");
+  refused(market.cancel(placed.value().ref_, whole), "cancel");
+  refused(market.working_orders(), "working_orders");
+  refused(market.order_history(dates), "order_history");
+  REQUIRE(real->operations().calls_ == calls);
 }
 
 TEST_CASE("bar intervals are a per-interval capability, not one flag") {
