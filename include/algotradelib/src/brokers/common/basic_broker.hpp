@@ -2,6 +2,7 @@
 
 #include "../../core/adapter_errors.hpp"
 #include "../../core/broker_traits.hpp"
+#include "../../core/calendar.hpp"
 #include "../../core/market_data.hpp"
 #include "../../core/types.hpp"
 
@@ -46,6 +47,76 @@ private:
   const network::RateLimitController* limiter_;
   const char* what_;
 };
+
+namespace basic_detail {
+
+template <typename Operations, typename = void>
+struct NamesCalendar : std::false_type {};
+template <typename Operations>
+struct NamesCalendar<Operations, std::void_t<decltype(&Operations::calendar)>> : std::true_type {};
+
+template <typename Void, typename Operations, typename... Hold>
+struct CallsCalendar : std::false_type {};
+template <typename Operations, typename... Hold>
+struct CallsCalendar<
+  std::void_t<decltype(std::declval<Operations&>().calendar(
+    std::declval<const Country&>(), std::declval<const std::optional<Date>&>(), std::declval<Hold>()...
+  ))>,
+  Operations, Hold...
+> : std::true_type {};
+
+template <typename Operations, typename = void>
+struct CalendarRange : std::false_type {};
+template <typename Operations>
+struct CalendarRange<Operations, std::void_t<decltype(Operations::has_calendar_range)>>
+: std::bool_constant<Operations::has_calendar_range> {};
+
+template <typename Operations, typename = void>
+struct CalendarSessions : std::false_type {};
+template <typename Operations>
+struct CalendarSessions<Operations, std::void_t<decltype(Operations::has_calendar_sessions)>>
+: std::bool_constant<Operations::has_calendar_sessions> {};
+
+template <typename Operations>
+constexpr bool calendar_signature() {
+  if constexpr (NamesCalendar<Operations>::value) {
+    using Method = decltype(&Operations::calendar);
+    using Out = Result<TradingCalendar>;
+    if constexpr (std::is_invocable_v<Method, Operations&, const Country&, const std::optional<Date>&>) {
+      return std::is_same_v<std::invoke_result_t<Method, Operations&, const Country&, const std::optional<Date>&>, Out>;
+    } else if constexpr (
+      std::is_invocable_v<Method, Operations&, const Country&, const std::optional<Date>&, HoldCheck>
+    ) {
+      return std::is_same_v<
+        std::invoke_result_t<Method, Operations&, const Country&, const std::optional<Date>&, HoldCheck>, Out
+      >;
+    } else {
+      return false;
+    }
+  } else {
+    return true;
+  }
+}
+
+/** @brief Whether `Operations` has a calendar, refusing one the client would not call. */
+template <typename Operations>
+struct CalendarOption {
+  static constexpr bool has = NamesCalendar<Operations>::value;
+  static_assert(
+    has || !(CallsCalendar<void, Operations>::value || CallsCalendar<void, Operations, HoldCheck>::value),
+    "Operations::calendar must be one public non-template member function"
+  );
+  static_assert(
+    calendar_signature<Operations>(),
+    "Operations::calendar must take a Country and a std::optional<Date>, with or without a final const HoldCheck "
+    "reference, and return Result<TradingCalendar>"
+  );
+  static constexpr bool range = CalendarRange<Operations>::value;
+  static constexpr bool sessions = CalendarSessions<Operations>::value;
+  static_assert(has || !(range || sessions), "has_calendar_range and has_calendar_sessions need Operations::calendar");
+};
+
+} // namespace basic_detail
 
 /**
  * @brief A blocking client made of a few operations in library types, as the broker-port guide shows them.
@@ -158,6 +229,39 @@ public:
     });
   }
 
+  /**
+   * @brief The trading calendar, from an optional `Operations::calendar` of the same form.
+   *
+   * The operation refuses a market it does not serve, `reached_broker_ = false`. It returns valid market-local dates
+   * from `from`, and may cover fewer; a row it cannot read is dropped and counted in `unreadable_days_`. With
+   * `Operations::has_calendar_sessions` it fills each open day's regular hours, and any extended span around them;
+   * without it, no hours. An answer for another market, or with dates not strictly ascending, is `PROTOCOL`.
+   * @param country The market.
+   * @param from The first date asked; empty means today in that market.
+   * @return The calendar, stamped on receipt, or an error.
+   */
+  Result<TradingCalendar> calendar(Country country, const std::optional<Date>& from) {
+    using Out = Result<TradingCalendar>;
+    return guarded<Out>("calendar", [&] {
+      auto answer = call<Out>("calendar", &Operations::calendar, country, from);
+      if (!answer) {
+        return answer;
+      }
+      if (answer.value().country_ != country) {
+        return Out(unknown("calendar answered for another market"));
+      }
+      const auto& days = answer.value().days_;
+      const auto unordered = std::adjacent_find(days.begin(), days.end(), [](const auto& before, const auto& after) {
+        return !(before.date_ < after.date_);
+      });
+      if (unordered != days.end()) {
+        return Out(unknown("calendar listed a date out of order or twice"));
+      }
+      answer.value().received_at_ = now_();
+      return answer;
+    });
+  }
+
   /** @brief One page of orders. @param start The first market-local date. @param end The last. @return The page. */
   Result<OrderPage> order_history(const Date& start, const Date& end) {
     return guarded<Result<OrderPage>>("order_history", [&] {
@@ -261,7 +365,7 @@ namespace algotradelib {
 
 /**
  * @brief `adapter::BasicBroker`'s one profile, as the broker-port guide lists it: blocking; limit and market orders;
- *   open orders; history by two dates; no calendar, amendment or partial cancel.
+ *   open orders; history by two dates; a calendar if `Operations` has one; no amendment or partial cancel.
  */
 template <typename Operations>
 struct BrokerTraits<adapter::BasicBroker<Operations>> {
@@ -303,9 +407,9 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
   static constexpr bool has_commission_schedule = false;
   static constexpr bool has_reference_data = true;
   static constexpr bool has_batch_reference_data = false;
-  static constexpr bool has_calendar = false;
-  static constexpr bool has_calendar_range = false;
-  static constexpr bool has_calendar_sessions = false;
+  static constexpr bool has_calendar = adapter::basic_detail::CalendarOption<Operations>::has;
+  static constexpr bool has_calendar_range = adapter::basic_detail::CalendarOption<Operations>::range;
+  static constexpr bool has_calendar_sessions = adapter::basic_detail::CalendarOption<Operations>::sessions;
 
   static constexpr bool supports_interval(BarInterval interval) {
     return bar_interval_length(interval).has_value() || interval == BarInterval::ONE_DAY;
@@ -316,6 +420,13 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
       return std::nullopt;
     }
     return adapter::local_refusal("unsupported_interval", name, " gives minute to daily bars");
+  }
+
+  static std::optional<BrokerError> validate_calendar(Country, std::optional<Date> from) {
+    if (!from || is_valid_date(*from)) {
+      return std::nullopt;
+    }
+    return adapter::local_refusal("invalid_date", name, "'s calendar takes a valid Gregorian date");
   }
 
   static std::optional<BrokerError> validate_place(const OrderRequest& order) {
@@ -376,6 +487,10 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
 
   static Result<Instrument> instrument(Client& client, InstrumentId instrument) {
     return client.instrument(instrument);
+  }
+
+  static Result<TradingCalendar> calendar(Client& client, Country country, std::optional<Date> from) {
+    return client.calendar(country, from);
   }
 
   static Result<BarSeries> bars(Client& client, BarQuery query) {
