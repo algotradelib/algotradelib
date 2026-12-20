@@ -161,6 +161,7 @@ struct MyOperations {
   std::optional<BrokerError> cancel(const std::string& reference, const OrderRequest& placed);
   Result<std::vector<OrderSnapshot>> working_orders();
   Result<std::vector<OrderSnapshot>> order_history(const Date& start, const Date& end);
+  Result<TradingCalendar> calendar(Country country, const std::optional<Date>& from); // optional
 };
 
 using Client = adapter::BasicBroker<MyOperations>;
@@ -168,7 +169,7 @@ BlockingSession<Client> session(std::make_shared<Client>(MyOperations{}), adapte
 ```
 
 The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; minute to daily bars.
-It has no calendar, so the caller proves the market day, as `live::TradedToday` does.
+An optional `calendar`, with `has_calendar_range` or `has_calendar_sessions` set when it answers a span or fills the hours, gives it a calendar, as `BasicBroker::calendar` describes; without one, the caller proves the market day, as `live::TradedToday` does.
 An operation returns a `BrokerError` for every outcome it knows, with `reached_broker_ = false` for one refused before sending; a reply it cannot read after sending is an unknown outcome, never a refusal.
 A listing returns every row or fails, each row under the reference `place` returned.
 `GOOD_TILL_CANCELLED` is taken only when `unique_order_references` is `true`.
