@@ -25,6 +25,18 @@ namespace algotradelib::adapter {
 /** @brief A basic broker's account and configuration: its operations hold both. */
 struct BasicAccount {};
 
+/** @brief A basic broker's login, where a demo reads market data with a real one. */
+struct BasicLogin {
+  /** @brief Whether the login is a demo's. */
+  bool is_demo_{false};
+};
+
+/** @brief A basic broker's account, where a demo reads market data with a real login. */
+struct BasicLoginAccount {
+  /** @brief Whether it only reads market data: every account request refuses it before I/O. */
+  bool market_data_only_{false};
+};
+
 /** @brief The hold a broker asked for, read where an operation sends: the unsent `RATE_LIMIT` error while it lasts. */
 class HoldCheck {
 public:
@@ -77,6 +89,27 @@ template <typename Operations>
 struct CalendarSessions<Operations, std::void_t<decltype(Operations::has_calendar_sessions)>>
 : std::bool_constant<Operations::has_calendar_sessions> {};
 
+template <typename Operations, typename = void>
+struct DemoNeedsRealMarketData : std::false_type {};
+template <typename Operations>
+struct DemoNeedsRealMarketData<Operations, std::void_t<decltype(Operations::demo_needs_real_market_data)>>
+: std::bool_constant<Operations::demo_needs_real_market_data> {};
+
+template <typename Operations, typename = void>
+struct StatesDemo : std::false_type {};
+template <typename Operations>
+struct StatesDemo<Operations, std::void_t<decltype(std::declval<const Operations&>().is_demo())>>
+: std::is_same<decltype(std::declval<const Operations&>().is_demo()), bool> {};
+
+/** @brief Whether a demo login of `Operations` reads market data with a real one. */
+template <typename Operations>
+struct LoginOption {
+  static constexpr bool demo_market = DemoNeedsRealMarketData<Operations>::value;
+  static_assert(
+    !demo_market || StatesDemo<Operations>::value, "demo_needs_real_market_data needs bool is_demo() const"
+  );
+};
+
 /** @brief Whether `Operations` has a calendar, refusing one the client would not call. */
 template <typename Operations>
 struct CalendarOption {
@@ -122,6 +155,12 @@ public:
   /** @brief The operations. @return The operations. */
   Operations& operations() noexcept {
     return operations_;
+  }
+
+  /** @brief The login, where `Operations::demo_needs_real_market_data`. @return Whether it is a demo's. */
+  template <typename Ops = Operations, typename = std::enable_if_t<basic_detail::LoginOption<Ops>::demo_market>>
+  BasicLogin config() const {
+    return {operations_.is_demo()};
   }
 
   /** @brief The hold's counts. @return The counts. */
@@ -347,8 +386,12 @@ template <typename Operations>
 struct BrokerTraits<adapter::BasicBroker<Operations>> {
   /// \cond ATL_BASIC_BROKER_TRAITS
   using Client = adapter::BasicBroker<Operations>;
-  using Config = adapter::BasicAccount;
-  using Account = adapter::BasicAccount;
+  using Config = std::conditional_t<
+    adapter::basic_detail::LoginOption<Operations>::demo_market, adapter::BasicLogin, adapter::BasicAccount
+  >;
+  using Account = std::conditional_t<
+    adapter::basic_detail::LoginOption<Operations>::demo_market, adapter::BasicLoginAccount, adapter::BasicAccount
+  >;
   using BrokerTag = Operations;
   using PlaceAck = PlacedOrder<Operations>;
   using Amendment = OrderRef<Operations>;
@@ -357,6 +400,7 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
 
   static constexpr std::string_view name = Operations::name;
   static constexpr bool unique_order_references = Operations::unique_order_references;
+  static constexpr bool demo_needs_real_market_data = adapter::basic_detail::LoginOption<Operations>::demo_market;
   static constexpr bool blocking = true;
   static constexpr bool data_only = false;
   static constexpr bool has_account_discovery = false;
@@ -453,6 +497,24 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
     return Result<HistoryQuery>(query);
   }
 
+  template <
+    typename Ops = Operations, typename = std::enable_if_t<adapter::basic_detail::LoginOption<Ops>::demo_market>
+  >
+  static Account no_account() {
+    return {true};
+  }
+
+  static std::optional<BrokerError> refused(const Account& account) {
+    if constexpr (std::is_same_v<Account, adapter::BasicLoginAccount>) {
+      if (account.market_data_only_) {
+        return adapter::local_refusal("invalid_account", name, "'s market data login does not trade");
+      }
+    } else {
+      static_cast<void>(account);
+    }
+    return std::nullopt;
+  }
+
   static const network::RateLimitStats* rate_limit_stats(const Client& client) {
     return &client.stats();
   }
@@ -473,15 +535,24 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
     return client.bars(query);
   }
 
-  static Result<HoldingsSnapshot> holdings(Client& client, const Account&) {
+  static Result<HoldingsSnapshot> holdings(Client& client, const Account& account) {
+    if (auto refusal = refused(account)) {
+      return Result<HoldingsSnapshot>(std::move(*refusal));
+    }
     return client.holdings();
   }
 
-  static Result<BuyingPower> buying_power(Client& client, const Account&, Currency currency) {
+  static Result<BuyingPower> buying_power(Client& client, const Account& account, Currency currency) {
+    if (auto refusal = refused(account)) {
+      return Result<BuyingPower>(std::move(*refusal));
+    }
     return client.buying_power(currency);
   }
 
-  static Result<PlaceAck> place_order(Client& client, const Account&, OrderRequest order) {
+  static Result<PlaceAck> place_order(Client& client, const Account& account, OrderRequest order) {
+    if (auto refusal = refused(account)) {
+      return Result<PlaceAck>(std::move(*refusal));
+    }
     return client.place(order);
   }
 
@@ -489,15 +560,24 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
     return Result<PlaceAck>(adapter::local_refusal("replace_unsupported", name, " cancels and places"));
   }
 
-  static Result<PlaceAck> cancel_order(Client& client, const Account&, Amendment amendment) {
+  static Result<PlaceAck> cancel_order(Client& client, const Account& account, Amendment amendment) {
+    if (auto refusal = refused(account)) {
+      return Result<PlaceAck>(std::move(*refusal));
+    }
     return client.cancel(amendment.primary_);
   }
 
-  static Result<WorkingOrdersResult> working_orders(Client& client, const Account&) {
+  static Result<WorkingOrdersResult> working_orders(Client& client, const Account& account) {
+    if (auto refusal = refused(account)) {
+      return Result<WorkingOrdersResult>(std::move(*refusal));
+    }
     return client.working_orders();
   }
 
-  static Result<OrderPage> order_history(Client& client, const Account&, HistoryQuery query) {
+  static Result<OrderPage> order_history(Client& client, const Account& account, HistoryQuery query) {
+    if (auto refusal = refused(account)) {
+      return Result<OrderPage>(std::move(*refusal));
+    }
     return client.order_history(*query.from_, *query.to_);
   }
   /// \endcond
