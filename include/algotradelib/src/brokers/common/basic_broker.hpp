@@ -106,7 +106,8 @@ template <typename Operations>
 struct LoginOption {
   static constexpr bool demo_market = DemoNeedsRealMarketData<Operations>::value;
   static_assert(
-    !demo_market || StatesDemo<Operations>::value, "demo_needs_real_market_data needs bool is_demo() const"
+    std::disjunction_v<std::bool_constant<!demo_market>, StatesDemo<Operations>>,
+    "demo_needs_real_market_data needs bool is_demo() const"
   );
 };
 
