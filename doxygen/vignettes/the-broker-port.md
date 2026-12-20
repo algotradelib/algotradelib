@@ -170,6 +170,7 @@ BlockingSession<Client> session(std::make_shared<Client>(MyOperations{}), adapte
 
 The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; minute to daily bars.
 An optional `calendar`, with `has_calendar_range` or `has_calendar_sessions` set when it answers a span or fills the hours, gives it a calendar, as `BasicBroker::calendar` describes; without one, the caller proves the market day, as `live::TradedToday` does.
+An optional `demo_needs_real_market_data = true`, with `bool is_demo() const` saying whether the login is a demo's, reads a demo account's market data with a real login, as KIS does: `live::BrokerSessions` takes both clients.
 An operation returns a `BrokerError` for every outcome it knows, with `reached_broker_ = false` for one refused before sending; a reply it cannot read after sending is an unknown outcome, never a refusal.
 A listing returns every row or fails, each row under the reference `place` returned.
 `GOOD_TILL_CANCELLED` is taken only when `unique_order_references` is `true`.
@@ -235,7 +236,7 @@ data from the market-data session, so they need a vendor that declares
 `has_reference_data`.
 
 A session for a data-only client binds `BrokerTraits<Client>::no_account()`.
-KIS and Toss declare the same member: an account every account request refuses before any I/O, so `BlockingSession<Client>(client, BrokerTraits<Client>::no_account())` reads market data and cannot trade.
+KIS and Toss declare the same member, as does a basic broker with `demo_needs_real_market_data`: an account every account request refuses before any I/O, so `BlockingSession<Client>(client, BrokerTraits<Client>::no_account())` reads market data and cannot trade.
 Kiwoom declares none, since its key is its account, and such a line does not compile there.
 
 ## Choosing a broker by name
