@@ -1076,6 +1076,7 @@ public:
     runner_.context().set_session(config_.session_);
     // Its queue rows are the run's open orders, installed before every pass.
     runner::runner_detail::ReplayAccess::rows_listed(runner_);
+    runner::runner_detail::ReplayAccess::omit_send_lists(runner_);
     // So a report can compare an execution's currency with the curve's.
     result_.currency_ = config_.currency_;
     if constexpr (fills_books) {
@@ -2361,9 +2362,7 @@ private:
         // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
         // end's day is nominal there -- a day late for a daily bar, days into the next month for a
         // monthly one. See `NextBarFillModel::decide`'s `open_date`.
-        const auto open_date = event.stamp_ == BarStamp::OPEN ?
-          std::optional<Date>(clock_.session().local_date(event.bar_.timestamp_)) :
-          std::nullopt;
+        const auto open_date = event.stamp_ == BarStamp::OPEN ? std::optional<Date>(bar_date) : std::nullopt;
         auto decision = fills_.decide(
           order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
           entry->decision_price_, entry->decision_price_at_, entry->decided_at_
@@ -2399,10 +2398,11 @@ private:
         runner_.executor().withdraw_serial(serial);
         // Stamped from the same reference data the ledger is given, so the two can never disagree
         // about what currency one fill was in.
-        decision.execution_->currency_ = currency_for(order.instrument_);
+        const auto currency = currency_for(order.instrument_);
+        decision.execution_->currency_ = currency;
         // Not from `entry`: the withdrawal above can move another order into its slot.
         decision.execution_->fill_.order_id_ = order_id;
-        if (!ledger_.apply(*decision.execution_, currency_for(order.instrument_))) {
+        if (!ledger_.apply(*decision.execution_, currency)) {
           // **A modelled fill the ledger cannot record halts the replay**, for the same reason a cost
           // it cannot compute does. `apply` is atomic, so nothing is half-written -- but the fill
           // happened in the model and did not happen in the books, and continuing would carry on from

@@ -2374,6 +2374,12 @@ private:
 
     Report report;
     cancel_closing_run_orders(report);
+    // Nothing asked for: no plan, no check and no send, only the lines logged. An intraday batch still reads its clock.
+    if (context_.queued().empty() && !batch_session_) {
+      kept_this_pass_.clear();
+      report.log_ = context_.log().take();
+      return report;
+    }
     // **One index of the portfolio's rows for a pass with many instructions**, so each target finds its own
     // rows instead of scanning all of them (`strategy::PortfolioRows`). It describes the portfolio as it is
     // now; `plan_for` uses it only while the context's portfolio has been neither replaced nor edited since
@@ -2813,7 +2819,9 @@ private:
           reserve_for_later(at, order, last_ref());
           persist_reservation(order, inputs.reference_price_, inputs.order_currency_, last_ref());
           track_unconfirmed(order, last_ref(), /*indeterminate=*/false, baseline);
-          report.would_place_.push_back(std::move(order));
+          if (lists_sends_) {
+            report.would_place_.push_back(std::move(order));
+          }
           break;
         case SendOutcome::REJECTED:
           // A refusal is an answer: the order does not exist, so nothing needs reconciling. It
@@ -5713,7 +5721,9 @@ private:
         guard_.note_sent(send_instant());
         // A sent order still counted may have filled before the withdrawal; its history decides.
         note_withdrawal_accepted(ref);
-        report.would_cancel_.push_back(ref);
+        if (lists_sends_) {
+          report.would_cancel_.push_back(ref);
+        }
         return;
       case SendOutcome::REJECTED:
         // The broker refused the request, which is an answer: nothing needs reconciling. It is not
@@ -6072,6 +6082,8 @@ private:
   std::optional<Decimal64> run_committed_{Decimal64(0, 0)};
   // Whether a replay's queue rows carry the run's open orders (`runner_detail::ReplayAccess::rows_listed`).
   bool run_rows_listed_{false};
+  // Whether a report lists the orders and cancellations sent (`runner_detail::ReplayAccess::omit_send_lists`).
+  bool lists_sends_{true};
   // The instruments of the run's orders of unknown outcome, while the indeterminacy ledger withholds them.
   std::vector<InstrumentId> run_unknown_;
   std::optional<RunOpening> run_opening_;
@@ -6225,6 +6237,12 @@ struct ReplayAccess {
     runner.refuse_bar_without_books();
     const auto batch = runner.begin_batch();
     return runner.handle_bar(event);
+  }
+
+  // Leaves `would_place_` and `would_cancel_` out of the runner's reports, for a caller that reads neither.
+  template <typename R>
+  static void omit_send_lists(R& runner) noexcept {
+    runner.lists_sends_ = false;
   }
 
   // Books one execution in the runner's run, which must be open; `false` if `RunLedger::book` refuses it.
