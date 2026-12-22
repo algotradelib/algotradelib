@@ -459,13 +459,9 @@ public:
    */
   template <typename Each>
   void for_each_queued_in(const InstrumentId& instrument, Each&& each) const {
-    const auto found = by_instrument_.find(instrument);
-    if (found == by_instrument_.end()) {
-      return;
-    }
-    for (const auto serial : found->second) {
-      each(slots_[*slot_of(serial)].entry_);
-    }
+    each_serial_in(instrument, [&](std::uint64_t, const QueuedOrder<BrokerTag>& entry) {
+      each(entry);
+    });
   }
 
   /**
@@ -496,23 +492,7 @@ public:
    */
   bool withdraw(const OrderRef<BrokerTag>& ref) {
     const auto at = live_slot_of(ref);
-    if (!at) {
-      return false;
-    }
-    // **Marked removed where it is, not erased.** Erasing moved every later order (each with three strings)
-    // one place down, for every fill; the storage is compacted instead once removed orders outnumber the
-    // rest, which keeps placement order and costs each removal a constant on average. Finding the order in
-    // its instrument's list is linear in that instrument's outstanding orders, usually one.
-    auto& slot = slots_[*at];
-    slot.live_ = false;
-    --live_;
-    auto& serials = by_instrument_.find(slot.entry_.order_.instrument_)->second;
-    serials.erase(std::find(serials.begin(), serials.end(), slot.serial_));
-    ++changes_;
-    if (slots_.size() - live_ > live_) {
-      compact();
-    }
-    return true;
+    return at && withdraw_at(*at);
   }
 
   /**
@@ -668,6 +648,9 @@ public:
   }
 
 private:
+  template <typename Strategy, typename CapsType, typename Fills>
+  friend class Backtester;
+
   // One accepted order and its serial (the number its reference states), in placement order; `live_` turns
   // false when it fills or is withdrawn, until `compact` drops it.
   struct Slot {
@@ -707,6 +690,56 @@ private:
       return std::nullopt;
     }
     return at;
+  }
+
+  // The orders of one instrument with their serials, oldest first. The replay addresses an order by its serial, which
+  // spares reading the number back from the reference.
+  template <typename Each>
+  void each_serial_in(const InstrumentId& instrument, Each&& each) const {
+    const auto found = by_instrument_.find(instrument);
+    if (found == by_instrument_.end()) {
+      return;
+    }
+    for (const auto serial : found->second) {
+      each(serial, slots_[*slot_of(serial)].entry_);
+    }
+  }
+
+  // The outstanding order of a serial, or null.
+  const QueuedOrder<BrokerTag>* queued_at(std::uint64_t serial) const noexcept {
+    const auto at = slot_of(serial);
+    return at && slots_[*at].live_ ? &slots_[*at].entry_ : nullptr;
+  }
+
+  // `assign_session` and `release` for an outstanding order, by its serial.
+  void assign_serial_session(std::uint64_t serial, const Date& session) noexcept {
+    slots_[*slot_of(serial)].entry_.session_ = session;
+  }
+
+  void release_serial(std::uint64_t serial) noexcept {
+    slots_[*slot_of(serial)].entry_.released_ = true;
+  }
+
+  bool withdraw_serial(std::uint64_t serial) {
+    const auto at = slot_of(serial);
+    return at && slots_[*at].live_ && withdraw_at(*at);
+  }
+
+  bool withdraw_at(std::size_t at) {
+    // **Marked removed where it is, not erased.** Erasing moved every later order (each with three strings)
+    // one place down, for every fill; the storage is compacted instead once removed orders outnumber the
+    // rest, which keeps placement order and costs each removal a constant on average. Finding the order in
+    // its instrument's list is linear in that instrument's outstanding orders, usually one.
+    auto& slot = slots_[at];
+    slot.live_ = false;
+    --live_;
+    auto& serials = by_instrument_.find(slot.entry_.order_.instrument_)->second;
+    serials.erase(std::find(serials.begin(), serials.end(), slot.serial_));
+    ++changes_;
+    if (slots_.size() - live_ > live_) {
+      compact();
+    }
+    return true;
   }
 
   // Leaves a moved-from executor with nothing queued, its count of changes moved on.
@@ -2286,12 +2319,11 @@ private:
       // A session the replay had no closing bar for -- a missing last minute -- still ended: an order
       // of an earlier date is withdrawn before this bar can fill it.
       expire_day_orders(event, bar_date, false);
-      std::vector<OrderRef<Tag>> eligible;
-      std::vector<OrderRef<Tag>> first_session;
+      std::vector<std::uint64_t> eligible;
       // Only this instrument's orders, oldest first: a different instrument's order waits for that
       // instrument's next bar, which is what makes an interleaved multi-instrument replay behave. An order
       // accepted during this bar waits for the next one, which is the no-lookahead rule.
-      runner_.executor().for_each_queued_in(event.instrument_, [&](const QueuedOrder<Tag>& entry) {
+      runner_.executor().each_serial_in(event.instrument_, [&](std::uint64_t serial, const QueuedOrder<Tag>& entry) {
         if (entry.accepted_on_ >= runner_.executor().bar()) {
           return;
         }
@@ -2304,28 +2336,27 @@ private:
         if (!may_fill(entry, event)) {
           return;
         }
-        eligible.push_back(entry.ref_);
-        // **Which session a DAY order lives in**, fixed at the first bar it is eligible against: that
-        // bar's session is the one the order trades in. A decision the bar cannot fill without looking
-        // ahead -- a quote at 10:00 against the day's bar, or the day's close -- trades in the next
-        // session, as a market order decided there fills at the next open: one session, shifted, never
-        // the several a resting order had before. Recorded here, beside the one `may_fill` call, so
-        // `unchecked_fill_causality_` still counts each order once per bar.
-        if (!entry.session_ && time_in_force_expires_at_close(entry.order_.time_in_force_)) {
-          first_session.push_back(entry.ref_);
-        }
+        eligible.push_back(serial);
       });
-      for (const auto& ref : first_session) {
-        runner_.executor().assign_session(ref, bar_date);
+      // **Which session a DAY order lives in**, fixed at the first bar it is eligible against: that bar's session is
+      // the one the order trades in. A decision the bar cannot fill without looking ahead -- a quote at 10:00 against
+      // the day's bar, or the day's close -- trades in the next session, as a market order decided there fills at the
+      // next open: one session, shifted, never the several a resting order had before.
+      for (const auto serial : eligible) {
+        const auto* entry = runner_.executor().queued_at(serial);
+        if (!entry->session_ && time_in_force_expires_at_close(entry->order_.time_in_force_)) {
+          runner_.executor().assign_serial_session(serial, bar_date);
+        }
       }
 
-      for (const auto& ref : eligible) {
-        const auto* entry = runner_.executor().find(ref);
+      for (const auto serial : eligible) {
+        const auto* entry = runner_.executor().queued_at(serial);
         if (entry == nullptr) {
           // Withdrawn by a callback earlier in this loop. Nothing to fill.
           continue;
         }
         const auto order = entry->order_;
+        const auto order_id = entry->ref_.primary_;
         const auto& rule = rule_for(order.instrument_);
         // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
         // end's day is nominal there -- a day late for a daily bar, days into the next month for a
@@ -2340,14 +2371,14 @@ private:
         if (decision.released_) {
           // Recorded before anything below can withdraw the order, and whether or not it filled: a stop
           // that released and still rests is a limit from the next bar on.
-          runner_.executor().release(ref);
+          runner_.executor().release_serial(serial);
           ++result_.stop_releases_;
         }
         if (decision.costing_error_) {
           // **Checked before the generic no-execution branch**, because that branch would leave a
           // resting day limit queued to be retried on the next bar, and a refusal is not a bar that
           // failed to reach a price. The order goes whatever its type, exactly once.
-          runner_.executor().withdraw(ref);
+          runner_.executor().withdraw_serial(serial);
           result_.halted_ = std::move(*decision.costing_error_);
           // **The halt governs the engine, not just this order.** Returning here stops the other
           // orders eligible on this same bar from filling behind a cost the model could not compute,
@@ -2359,18 +2390,18 @@ private:
           if (!decision.still_working_) {
             // A market order the bar could not price, or a limit whose arithmetic did not fit. It does
             // not rest and it did not trade, so it stops being outstanding.
-            runner_.executor().withdraw(ref);
+            runner_.executor().withdraw_serial(serial);
           }
           continue;
         }
         // Removed before the ledger moves and before anything is shown a portfolio, so no view ever
         // carries a filled order as still working.
-        runner_.executor().withdraw(ref);
+        runner_.executor().withdraw_serial(serial);
         // Stamped from the same reference data the ledger is given, so the two can never disagree
         // about what currency one fill was in.
         decision.execution_->currency_ = currency_for(order.instrument_);
-        // From the loop's own reference, not `entry`: the withdrawal above can move another order into its slot.
-        decision.execution_->fill_.order_id_ = ref.primary_;
+        // Not from `entry`: the withdrawal above can move another order into its slot.
+        decision.execution_->fill_.order_id_ = order_id;
         if (!ledger_.apply(*decision.execution_, currency_for(order.instrument_))) {
           // **A modelled fill the ledger cannot record halts the replay**, for the same reason a cost
           // it cannot compute does. `apply` is atomic, so nothing is half-written -- but the fill
