@@ -443,7 +443,6 @@ inline Report summarize(
     totals.push_back(amount);
   };
 
-  std::vector<InstrumentId> seen;
   for (const auto& execution : result.executions_) {
     accumulate(report.commission_by_currency_, Money{execution.commission_, execution.currency_});
     if (execution.institution_fee_) {
@@ -483,15 +482,8 @@ inline Report summarize(
     } else {
       costs_fit = false;
     }
-    bool known = false;
-    for (const auto& id : seen) {
-      if (id == execution.fill_.instrument_) {
-        known = true;
-        break;
-      }
-    }
-    if (!known) {
-      seen.push_back(execution.fill_.instrument_);
+    if (!(execution.fill_.instrument_ == result.executions_.front().fill_.instrument_)) {
+      report.caveats_.multiple_instruments_ = true;
     }
   }
   report.caveats_.cost_totals_incomplete_ = !costs_fit;
@@ -516,7 +508,6 @@ inline Report summarize(
   if (fills.sell_tax() && costs_fit && report.tax_by_currency_.size() == 1) {
     report.tax_paid_ = report.tax_by_currency_.front().amount_;
   }
-  report.caveats_.multiple_instruments_ = seen.size() > 1;
   for (const auto& execution : result.executions_) {
     if (!(execution.currency_ == result.currency_)) {
       ++report.caveats_.other_currency_executions_;

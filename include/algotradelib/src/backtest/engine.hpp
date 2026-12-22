@@ -1327,7 +1327,11 @@ private:
       collect_for_slice(event, slot);
     } else {
       install_portfolio();
-      drain_reports(runner_.feed(event));
+      record_bar(event, slot);
+      // Again, for a context a handler of the phase change moved in.
+      set_price(slot, event);
+      runner_.context().set_now(event.period_end_);
+      drain_reports(runner::runner_detail::ReplayAccess::feed_recorded(runner_, event));
     }
     // **After the dispatch, not before it**, so an order this bar's `on_bar` or `on_phase` placed is
     // reported. Before it would report only what settlement had already changed.
@@ -2013,8 +2017,8 @@ private:
     FillKind kind_{FillKind::TAKER};
   };
 
-  // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
-  void collect_for_slice(const strategy::BarEvent& event, InstrumentSlot& slot) {
+  // Caches a bar in its series (or its newest bar time) through the slot. The caller moves the context's time after.
+  typename InstrumentSlot::ByInterval& record_bar(const strategy::BarEvent& event, InstrumentSlot& slot) {
     auto& by_interval = slot.interval(event.interval_);
     using Access = runner::context_detail::PortfolioAccess;
     forget_pointers_if_replaced();
@@ -2029,6 +2033,12 @@ private:
       }
       Access::advance_bar_time(*by_interval.bar_time_, event);
     }
+    return by_interval;
+  }
+
+  // Caches a bar for `on_bars` and holds it with the rest of its period; it is priced already, so not again.
+  void collect_for_slice(const strategy::BarEvent& event, InstrumentSlot& slot) {
+    auto& by_interval = record_bar(event, slot);
     runner_.context().set_now(event.period_end_);
     pending_.add_checked(event);
     by_interval.pending_ = event.period_end_;
@@ -2470,17 +2480,22 @@ private:
   // before order updates are published and before the strategy is shown the bar, so nothing reads an
   // expired order as working. Counted in `ReplayResult::expired_day_orders_`.
   void expire_day_orders(const strategy::BarEvent& event, const Date& bar_date, bool after_fills) {
-    // No fixed duration is what a day or longer has (`interval_duration`); an intraday interval has one.
-    const bool daily_or_longer = !interval_duration(event.interval_);
-    const auto closes =
-      clock_.session().opens_at(event.bar_.timestamp_) - clock_.session().open_ + clock_.session().close_;
-    const bool ends_session = after_fills && (daily_or_longer || !(event.period_end_ < closes));
+    if (after_fills) {
+      // No fixed duration is what a day or longer has (`interval_duration`); an intraday interval has one.
+      const bool daily_or_longer = !interval_duration(event.interval_);
+      const auto closes =
+        clock_.session().opens_at(event.bar_.timestamp_) - clock_.session().open_ + clock_.session().close_;
+      // Those of an earlier date went before the fills.
+      if (!daily_or_longer && event.period_end_ < closes) {
+        return;
+      }
+    }
     std::vector<OrderRef<Tag>> expired;
     runner_.executor().for_each_queued_in(event.instrument_, [&](const QueuedOrder<Tag>& entry) {
       if (!entry.session_ || !time_in_force_expires_at_close(entry.order_.time_in_force_)) {
         return;
       }
-      if (*entry.session_ < bar_date || (*entry.session_ == bar_date && ends_session)) {
+      if (*entry.session_ < bar_date || (after_fills && *entry.session_ == bar_date)) {
         expired.push_back(entry.ref_);
       }
     });

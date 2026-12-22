@@ -2086,6 +2086,11 @@ private:
     record_bar(event);
     context_.set_last_price(event.instrument_, event.bar_.close_);
     context_.set_now(event.period_end_);
+    return handle_bar(event);
+  }
+
+  // The rest of `feed_bar`, once the context holds the bar.
+  Report handle_bar(const strategy::BarEvent& event) {
     confirm_reservations();
     dispatch::bar(strategy_, context_, event);
     return settle();
@@ -6212,6 +6217,14 @@ struct ReplayAccess {
   template <typename R>
   static void rows_listed(R& runner) noexcept {
     runner.run_rows_listed_ = true;
+  }
+
+  // Feeds a bar whose series, price and time the replay has already put in the runner's context.
+  template <typename R>
+  static typename R::Report feed_recorded(R& runner, const strategy::BarEvent& event) {
+    runner.refuse_bar_without_books();
+    const auto batch = runner.begin_batch();
+    return runner.handle_bar(event);
   }
 
   // Books one execution in the runner's run, which must be open; `false` if `RunLedger::book` refuses it.
