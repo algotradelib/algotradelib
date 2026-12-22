@@ -5513,7 +5513,8 @@ private:
     std::optional<strategy::MarketSession> previous_;
     Context* context_{nullptr};
     decltype(std::declval<Context&>().drain()) held_{};
-    int exceptions_{std::uncaught_exceptions()};
+    // Counted when a queue is held, the only use of it.
+    int exceptions_{0};
 
     BatchScope(std::optional<strategy::MarketSession>* slot, std::optional<strategy::MarketSession> previous)
     : slot_(slot), previous_(std::move(previous)) {}
@@ -5561,6 +5562,7 @@ private:
   [[nodiscard]] BatchScope begin_batch(const strategy::MarketSession* of_event = nullptr) {
     BatchScope scope(&batch_session_, batch_session_);
     if (batch_session_) {
+      scope.exceptions_ = std::uncaught_exceptions();
       scope.context_ = &context_;
       scope.held_ = context_.drain();
     }
@@ -6223,6 +6225,12 @@ struct ReplayAccess {
   template <typename R>
   static bool has_run(const R& runner) noexcept {
     return runner.run_.has_value();
+  }
+
+  // Whether a target waits on a stop's cancellation; `Runner::deferred_targets` copies them.
+  template <typename R>
+  static bool has_deferred(const R& runner) noexcept {
+    return !runner.deferred_targets_.empty();
   }
 
   // Says the replay's queue rows carry the runner's open orders, so the runner keeps no commitment of its own.

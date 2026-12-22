@@ -3045,7 +3045,7 @@ private:
   // `Runner::retry_deferred_on_one_snapshot`. An order placed here waits for the next bar like any
   // other, which is the lookahead rule.
   void settle_deferred() {
-    if (runner_.deferred_targets().empty()) {
+    if (!runner::runner_detail::ReplayAccess::has_deferred(runner_)) {
       return;
     }
     install_portfolio();
