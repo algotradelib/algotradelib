@@ -5,7 +5,9 @@
 #include <algotradelib/core>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -21,6 +23,18 @@ namespace analytics {
  * computed value back into an order price.
  */
 
+/// \cond ATL_CONVERSION_DETAIL
+namespace conversion_detail {
+
+// The powers of ten a double holds exactly.
+inline constexpr std::array<Scalar, 23> exact_powers{
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
+  1e21, 1e22
+};
+
+} // namespace conversion_detail
+/// \endcond
+
 /**
  * @brief Converts an exact decimal to the nearest `Scalar`.
  *
@@ -35,9 +49,10 @@ namespace analytics {
  * @warning Do not send the result back to a broker as is; use `round_scalar_to_tick`.
  */
 inline Scalar to_scalar(const Decimal64& value) {
-  // Every power of ten up to 10^22 is a double, so this product is exact over that range.
-  Scalar divisor{1};
-  for (std::uint8_t step = 0; step < value.scale(); ++step) {
+  constexpr auto& powers = conversion_detail::exact_powers;
+  const std::size_t exact = std::min<std::size_t>(value.scale(), powers.size() - 1);
+  Scalar divisor = powers[exact];
+  for (std::size_t step = exact; step < value.scale(); ++step) {
     divisor *= Scalar(10);
   }
   return static_cast<Scalar>(value.coefficient()) / divisor;
