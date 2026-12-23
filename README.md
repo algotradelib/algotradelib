@@ -1,9 +1,9 @@
 # algotradelib <img src="doxygen/figures/logo.png" align="right" height="139" alt="" />
 
 <!-- badges: start -->
+[![Release](https://img.shields.io/github/v/release/algotradelib/algotradelib)](https://github.com/algotradelib/algotradelib/releases/latest)
 [![cmake-check](https://github.com/algotradelib/algotradelib/actions/workflows/cmake-check.yaml/badge.svg?branch=main)](https://github.com/algotradelib/algotradelib/actions/workflows/cmake-check.yaml?query=branch%3Amain)
 [![codecov](https://codecov.io/gh/algotradelib/algotradelib/graph/badge.svg)](https://codecov.io/gh/algotradelib/algotradelib)
-[![Release](https://img.shields.io/github/v/release/algotradelib/algotradelib)](https://github.com/algotradelib/algotradelib/releases/latest)
 <!-- badges: end -->
 
 A header-only C++ library for algorithmic trading through broker APIs.
