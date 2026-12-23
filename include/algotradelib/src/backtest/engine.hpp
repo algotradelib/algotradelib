@@ -2358,13 +2358,16 @@ private:
         }
         const auto order = entry->order_;
         const auto order_id = entry->ref_.primary_;
-        const auto& rule = rule_for(order.instrument_);
+        // One lookup for the rule and the currency: most orders on a bar only wait.
+        const auto* reference = runner_.context().find_instrument(order.instrument_);
+        const auto& rule = reference != nullptr ? reference->price_rule_ : unknown_rule_;
+        const auto currency = reference != nullptr ? reference->currency_ : config_.currency_;
         // An `OPEN`-stamped bar states its start, so a fill at its open has a known day; the period
         // end's day is nominal there -- a day late for a daily bar, days into the next month for a
         // monthly one. See `NextBarFillModel::decide`'s `open_date`.
         const auto open_date = event.stamp_ == BarStamp::OPEN ? std::optional<Date>(bar_date) : std::nullopt;
         auto decision = fills_.decide(
-          order, event, rule, clock_.session().local_date(event.period_end_), open_date, entry->released_,
+          order, event, rule, clock_.session().local_date(event.period_end_), currency, open_date, entry->released_,
           entry->decision_price_, entry->decision_price_at_, entry->decided_at_
         );
         if (decision.released_) {
@@ -2396,10 +2399,6 @@ private:
         // Removed before the ledger moves and before anything is shown a portfolio, so no view ever
         // carries a filled order as still working.
         runner_.executor().withdraw_serial(serial);
-        // Stamped from the same reference data the ledger is given, so the two can never disagree
-        // about what currency one fill was in.
-        const auto currency = currency_for(order.instrument_);
-        decision.execution_->currency_ = currency;
         // Not from `entry`: the withdrawal above can move another order into its slot.
         decision.execution_->fill_.order_id_ = order_id;
         if (!ledger_.apply(*decision.execution_, currency)) {
@@ -2999,11 +2998,6 @@ private:
   const Currency& currency_for(const InstrumentId& instrument) const {
     const auto* reference = runner_.context().find_instrument(instrument);
     return reference != nullptr ? reference->currency_ : config_.currency_;
-  }
-
-  const PriceRule& rule_for(const InstrumentId& instrument) const {
-    const auto* reference = runner_.context().find_instrument(instrument);
-    return reference != nullptr ? reference->price_rule_ : unknown_rule_;
   }
 
   // Collects what a runner pass reported, so a replay ends with the whole picture.
@@ -3640,6 +3634,7 @@ private:
     }
     auto& executor = runner_.executor();
     const auto charge_date = clock_.session().local_date(at);
+    const auto currency = currency_for(instrument);
     ReplayLedger ledger(ledger_);
     auto run = runner::runner_detail::ReplayAccess::run_copy(runner_);
     std::vector<Execution> executions;
@@ -3652,13 +3647,12 @@ private:
     std::optional<Decimal64> low;
     for (const auto& leg : legs) {
       const auto* entry = executor.find(leg.ref_);
-      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date);
+      auto decision = fills_.costs().execute(entry->order_, leg.quantity_, leg.price_, at, charge_date, currency);
       if (decision.costing_error_) {
         halt(std::move(*decision.costing_error_));
         return;
       }
       auto& execution = *decision.execution_;
-      execution.currency_ = currency_for(instrument);
       execution.fill_.order_id_ = leg.ref_.primary_;
       if (!ledger.apply(execution, execution.currency_)) {
         halt(not_representable(

@@ -267,15 +267,14 @@ private:
     const auto& commission = fills.commission();
     digest.add(commission.stated_model().rate_);
     digest.add(commission.stated_model().minimum_);
-    // The rounding increments, canonical, only when one is not whole units: every file kept before they existed was
-    // made at whole units, and keeps its fingerprint.
-    const auto commission_quantum = decimal_normalized(commission.stated_model().quantum_);
-    const auto tax_quantum = fills.sell_tax() ? decimal_normalized(fills.sell_tax()->quantum_) : Decimal64(1, 0);
-    const auto whole = [](const Decimal64& quantum) {
-      return quantum.coefficient() == 1 && quantum.scale() == 0;
+    // The increments, when one is stated. Empty ones follow the listing's currency, which is in the digest.
+    const auto canonical = [](const std::optional<Decimal64>& quantum) {
+      return quantum ? std::optional<Decimal64>(decimal_normalized(*quantum)) : std::nullopt;
     };
-    if (!whole(commission_quantum) || !whole(tax_quantum)) {
-      digest.add(std::string_view("quanta"));
+    const auto commission_quantum = canonical(commission.stated_model().quantum_);
+    const auto tax_quantum = fills.sell_tax() ? canonical(fills.sell_tax()->quantum_) : std::nullopt;
+    if (commission_quantum || tax_quantum) {
+      digest.add(std::string_view("stated increments"));
       digest.add(commission_quantum);
       digest.add(tax_quantum);
     }
@@ -314,6 +313,10 @@ private:
       digest.add(static_cast<std::int64_t>(series.interval_));
       digest.add(static_cast<std::int64_t>(series.stamp_));
       digest.add(series.currency_.str());
+      // The unit its charges are cut to by default; whole units, as every won file has them, add nothing.
+      if (const auto decimals = currency_decimals(series.currency_); decimals != 0) {
+        digest.add(static_cast<std::int64_t>(decimals));
+      }
       digest.add(static_cast<std::int64_t>(series.adjusted_));
       digest.add(static_cast<std::int64_t>(series.bars_.size()));
       for (const auto& bar : series.bars_) {

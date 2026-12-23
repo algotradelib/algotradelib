@@ -439,6 +439,17 @@ private:
 };
 
 /**
+ * @brief Returns the decimals amounts in a currency are charged in.
+ * @param currency The currency.
+ * @return 0 for won, 2 for dollars, 8 for any other.
+ */
+inline int currency_decimals(const Currency& currency) {
+  static const Currency won = Currency::krw();
+  static const Currency dollar = Currency::usd();
+  return currency == won ? 0 : currency == dollar ? 2 : 8;
+}
+
+/**
  * @brief An exact signed decimal: an `int64` coefficient times `10^-scale`.
  *
  * Prices, quantities and money are `Decimal64` wherever they come from or go to a broker. The

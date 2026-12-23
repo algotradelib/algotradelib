@@ -568,7 +568,10 @@ TEST_CASE("an immediate-or-cancel order does not rest when the bar misses it") {
   // The identical limit that rests as a day order above.
   auto order = order_of(OrderSide::BUY, "10", OrderType::LIMIT, "68000");
   order.time_in_force_ = TimeInForce::IMMEDIATE_OR_CANCEL;
-  const auto missed = model.decide(order, ohlc("70000", "71000", "69000", "70500"), krx_grid(), fill_date());
+  const auto tried = [&] {
+    return model.decide(order, ohlc("70000", "71000", "69000", "70500"), krx_grid(), fill_date(), Currency::krw());
+  };
+  const auto missed = tried();
   REQUIRE_FALSE(missed.execution_);
   // Resting is a property of the condition, not of the basis. This read
   // `type_ == LIMIT`, which was the same answer while every order was a day
@@ -578,12 +581,12 @@ TEST_CASE("an immediate-or-cancel order does not rest when the bar misses it") {
   REQUIRE_FALSE(missed.still_working_);
 
   order.time_in_force_ = TimeInForce::FILL_OR_KILL;
-  REQUIRE_FALSE(model.decide(order, ohlc("70000", "71000", "69000", "70500"), krx_grid(), fill_date()).still_working_);
+  REQUIRE_FALSE(tried().still_working_);
 
   // And the day order it was cloned from still rests, so the assertion above is
   // about the condition rather than about the fixture.
   order.time_in_force_ = TimeInForce::DAY;
-  REQUIRE(model.decide(order, ohlc("70000", "71000", "69000", "70500"), krx_grid(), fill_date()).still_working_);
+  REQUIRE(tried().still_working_);
 }
 
 TEST_CASE("the fill model states what it assumed, for a report to carry") {
@@ -1305,27 +1308,34 @@ TEST_CASE("a sell tax rate outside zero to one is refused", "[sell-tax]") {
   );
 }
 
-TEST_CASE("a commission truncates to its quantum, which is positive and read in its canonical form", "[costs]") {
+TEST_CASE("a charge truncates to its currency's increment, or to a stated one in its canonical form", "[costs]") {
   const auto rate = Decimal64::parse("0.0002");
-  const auto cents = Decimal64::parse("0.01");
-  // 50 at $1,892.65 is $94,632.50, and 2 bps of it is $18.9265.
-  CHECK(
-    backtest::CommissionModel::of(rate, Decimal64::parse("0"), cents)
-      .on(Decimal64::parse("50"), Decimal64::parse("1892.65")) == Decimal64::parse("18.92")
-  );
-  CHECK(
-    backtest::CommissionModel::of(rate).on(Decimal64::parse("50"), Decimal64::parse("1892.65")) ==
-    Decimal64::parse("18")
-  );
-  // $1,900 at 2 bps is 38 cents, which whole dollars would charge as nothing; a minimum lifts it after truncating.
-  CHECK(
-    backtest::CommissionModel::of(rate, Decimal64::parse("0"), cents)
-      .on(Decimal64::parse("1"), Decimal64::parse("1900")) == Decimal64::parse("0.38")
-  );
-  CHECK(
-    backtest::CommissionModel::of(rate, Decimal64::parse("1"), cents)
-      .on(Decimal64::parse("1"), Decimal64::parse("1900")) == Decimal64::parse("1")
-  );
+  const auto value = Decimal64::parse("1892.65123456");
+  const auto one = Decimal64::parse("1");
+  const auto fifty = Decimal64::parse("50");
+  const auto model = backtest::CommissionModel::of(rate);
+  const auto seller =
+    backtest::NextBarFillModel(backtest::CommissionModel::none(), backtest::SlippageModel::none())
+      .with_sell_tax(backtest::SellTax{rate, Country::KR});
+  // 2 bps of 94,632.561728 is 18.9265123456.
+  const std::pair<Currency, const char*> expected[]{
+    {Currency::krw(), "18"}, {Currency::usd(), "18.92"}, {Currency("USDT"), "18.92651234"}
+  };
+  for (const auto& [currency, charged] : expected) {
+    INFO(currency.str());
+    CHECK(model.on(fifty, value, currency) == Decimal64::parse(charged));
+    const auto sold = seller.decide(
+      order_of(OrderSide::SELL, "50"), ohlc("1892.65123456", "1892.65123456", "1892.65123456", "1892.65123456"),
+      PriceRule::unconstrained(), fill_date(), currency
+    );
+    REQUIRE(sold.execution_);
+    CHECK(sold.execution_->tax_ == Decimal64::parse(charged));
+    CHECK(sold.execution_->currency_ == currency);
+  }
+  const auto tenths = backtest::CommissionModel::of(rate, Decimal64::parse("0"), Decimal64::parse("0.1"));
+  CHECK(tenths.on(fifty, value, Currency::krw()) == Decimal64::parse("18.9"));
+  // A minimum lifts the charge after truncating.
+  CHECK(backtest::CommissionModel::of(rate, one).on(one, value, Currency::usd()) == one);
 
   CHECK_THROWS_AS(
     backtest::CommissionModel::of(rate, Decimal64::parse("0"), Decimal64::parse("0")), std::invalid_argument
@@ -1335,22 +1345,22 @@ TEST_CASE("a commission truncates to its quantum, which is positive and read in 
   );
   auto unset = backtest::CommissionModel::of(rate);
   unset.quantum_ = Decimal64::parse("0");
-  CHECK_FALSE(unset.on(Decimal64::parse("1"), Decimal64::parse("1900")));
+  CHECK_FALSE(unset.on(one, value, Currency::krw()));
 
   // One written 1.00 is one: used raw, multiplying 10^17 by it would leave 64 bits.
   const auto huge = Decimal64::parse("100000000000000000");
   auto written = backtest::CommissionModel::of(Decimal64::parse("1"));
   written.quantum_ = Decimal64(100, 2);
-  const auto charged = written.on(Decimal64::parse("1"), huge);
+  const auto charged = written.on(one, huge, Currency::krw());
   REQUIRE(charged);
-  CHECK(*charged == *backtest::CommissionModel::of(Decimal64::parse("1")).on(Decimal64::parse("1"), huge));
+  CHECK(*charged == huge);
   const auto taxed = backtest::NextBarFillModel().with_sell_tax(
     backtest::SellTax{Decimal64::parse("0.5"), Country::KR, Decimal64(100, 2)}
   );
   const auto sold = taxed.decide(
     order_of(OrderSide::SELL, "1"),
     ohlc("200000000000000000", "200000000000000000", "200000000000000000", "200000000000000000"), krx_grid(),
-    fill_date()
+    fill_date(), Currency::krw()
   );
   REQUIRE(sold.execution_);
   CHECK(sold.execution_->tax_ == huge);
@@ -2614,11 +2624,14 @@ TEST_CASE("a dated rate for another market's calendar is refused, not charged a 
   REQUIRE(policy);
 
   // The Korean fill is priced: its market is the one the dates were computed in.
-  CHECK(policy.value().charge(Decimal64::parse("10"), Decimal64::parse("70000"), Date{2026, 3, 10}, Country::KR));
+  CHECK(policy.value().charge(
+    Decimal64::parse("10"), Decimal64::parse("70000"), Date{2026, 3, 10}, Country::KR, Currency::krw()
+  ));
 
   // The American one is refused, naming why.
-  const auto refused =
-    policy.value().charge(Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US);
+  const auto refused = policy.value().charge(
+    Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US, Currency::usd()
+  );
   REQUIRE_FALSE(refused);
   CHECK(refused.error().broker_code_ == "commission_date_not_market_local");
 
@@ -2627,10 +2640,11 @@ TEST_CASE("a dated rate for another market's calendar is refused, not charged a 
   schedule.rates_.back().until_.reset();
   auto undated = backtest::CommissionPolicy::scheduled(schedule, *VenueKey::normalized(Venue::KRX), Country::KR);
   REQUIRE(undated);
-  const auto charged =
-    undated.value().charge(Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US);
+  const auto charged = undated.value().charge(
+    Decimal64::parse("10"), Decimal64::parse("201.3"), Date{2026, 3, 10}, Country::US, Currency::usd()
+  );
   REQUIRE(charged);
-  CHECK(charged.value().broker_ == Decimal64::parse("10"));
+  CHECK(charged.value().broker_ == Decimal64::parse("10.06"));
 }
 
 TEST_CASE("a costing refusal names the unreadable window, and the foreign guard sees it") {
@@ -2643,8 +2657,9 @@ TEST_CASE("a costing refusal names the unreadable window, and the foreign guard 
 
   auto policy = backtest::CommissionPolicy::scheduled(schedule, *VenueKey::normalized(Venue::KRX), Country::KR);
   REQUIRE(policy);
-  const auto refused =
-    policy.value().charge(Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::KR);
+  const auto refused = policy.value().charge(
+    Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::KR, Currency::krw()
+  );
   REQUIRE_FALSE(refused);
   CHECK(refused.error().broker_code_ == "rate_bounds_unreadable");
   // A refusal a reader has to reproduce to understand is one they work around, so the date and the
@@ -2666,8 +2681,9 @@ TEST_CASE("a costing refusal names the unreadable window, and the foreign guard 
 
   auto abroad = backtest::CommissionPolicy::scheduled(foreign, *VenueKey::normalized(Venue::KRX), Country::KR);
   REQUIRE(abroad);
-  const auto not_local =
-    abroad.value().charge(Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US);
+  const auto not_local = abroad.value().charge(
+    Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US, Currency::usd()
+  );
   REQUIRE_FALSE(not_local);
   CHECK(not_local.error().broker_code_ == "commission_date_not_market_local");
 }
@@ -2845,15 +2861,17 @@ TEST_CASE("a stop released inside the bar whose limit was not marketable stays w
   const backtest::NextBarFillModel model;
   // A sell stop limited *above* its trigger: at the release the price was 69,500 and the limit wants
   // 69,800. The bar's high came before or after -- it cannot say -- so it does not fill here.
-  const auto released =
-    model.decide(sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "68500"), krx_grid(), fill_date());
+  const auto released = model.decide(
+    sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "68500"), krx_grid(), fill_date(), Currency::krw()
+  );
   CHECK_FALSE(released.execution_);
   CHECK(released.released_);
   CHECK(released.still_working_);
 
   // The next bar treats it as the limit it has become.
   const auto later = model.decide(
-    sell_stop("69500", "69800"), ohlc("69000", "70000", "68800", "69900"), krx_grid(), fill_date(), std::nullopt, true
+    sell_stop("69500", "69800"), ohlc("69000", "70000", "68800", "69900"), krx_grid(), fill_date(), Currency::krw(),
+    std::nullopt, true
   );
   REQUIRE(later.execution_);
   CHECK_FALSE(later.released_);
@@ -2867,14 +2885,16 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
   SECTION("a limit below the bar's low is credited the low, not the limit") {
     // Released at 69,500 and marketable there, but the bar never traded below 69,000: crediting the
     // 68,000 limit would name a price nobody could have been filled at.
-    const auto sell =
-      model.decide(sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date());
+    const auto sell = model.decide(
+      sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date(), Currency::krw()
+    );
     REQUIRE(sell.execution_);
     CHECK(sell.intrabar_release_fill_);
     CHECK(sell.execution_->fill_.price_ == Decimal64::parse("69000"));
 
-    const auto buy =
-      model.decide(buy_stop("70500", "72000"), ohlc("70000", "71000", "69500", "70800"), krx_grid(), fill_date());
+    const auto buy = model.decide(
+      buy_stop("70500", "72000"), ohlc("70000", "71000", "69500", "70800"), krx_grid(), fill_date(), Currency::krw()
+    );
     REQUIRE(buy.execution_);
     CHECK(buy.execution_->fill_.price_ == Decimal64::parse("71000"));
   }
@@ -2882,14 +2902,16 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
   SECTION("a limit the close proves the price came back to fills on the same bar") {
     // Limited above the trigger, so not marketable at the release -- but the close is always last, and
     // at 69,900 it proves the price rose through the 69,800 limit after falling through 69,500.
-    const auto sell =
-      model.decide(sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "69900"), krx_grid(), fill_date());
+    const auto sell = model.decide(
+      sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "69900"), krx_grid(), fill_date(), Currency::krw()
+    );
     REQUIRE(sell.execution_);
     CHECK(sell.intrabar_release_fill_);
     CHECK(sell.execution_->fill_.price_ == Decimal64::parse("69800"));
 
-    const auto buy =
-      model.decide(buy_stop("70500", "70200"), ohlc("70000", "71500", "69800", "70100"), krx_grid(), fill_date());
+    const auto buy = model.decide(
+      buy_stop("70500", "70200"), ohlc("70000", "71500", "69800", "70100"), krx_grid(), fill_date(), Currency::krw()
+    );
     REQUIRE(buy.execution_);
     CHECK(buy.execution_->fill_.price_ == Decimal64::parse("70200"));
   }
@@ -2899,7 +2921,7 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
     bar.bar_.open_.reset();
     // Limited above the trigger with a close below it: whether 69,800 traded after the release is
     // unknowable, so it rests.
-    const auto rests = model.decide(sell_stop("69500", "69800"), bar, krx_grid(), fill_date());
+    const auto rests = model.decide(sell_stop("69500", "69800"), bar, krx_grid(), fill_date(), Currency::krw());
     CHECK_FALSE(rests.execution_);
     CHECK(rests.released_);
     CHECK(rests.still_working_);
@@ -2911,15 +2933,17 @@ TEST_CASE("a stop fill is never credited through its limit, slippage included", 
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("10"))
   );
   // Credited 69,000 before slippage; ten basis points would record 68,931, below the limit.
-  const auto sell =
-    slipping.decide(sell_stop("69500", "69000"), ohlc("70000", "70500", "68000", "68500"), krx_grid(), fill_date());
+  const auto sell = slipping.decide(
+    sell_stop("69500", "69000"), ohlc("70000", "70500", "68000", "68500"), krx_grid(), fill_date(), Currency::krw()
+  );
   REQUIRE(sell.execution_);
   CHECK(sell.execution_->fill_.price_ == Decimal64::parse("69000"));
 
   // Credited the bar's 69,000 low with the limit far below: ten basis points would record 68,931,
   // below every price the bar showed, so it is held at the low.
-  const auto out_of_bar =
-    slipping.decide(sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date());
+  const auto out_of_bar = slipping.decide(
+    sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date(), Currency::krw()
+  );
   REQUIRE(out_of_bar.execution_);
   CHECK(out_of_bar.execution_->fill_.price_ == Decimal64::parse("69000"));
 
@@ -2929,8 +2953,9 @@ TEST_CASE("a stop fill is never credited through its limit, slippage included", 
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("10")),
     backtest::LimitFillPrice::AT_OPEN_IF_BETTER
   );
-  const auto roomy =
-    roomy_model.decide(sell_stop("69500", "68000"), ohlc("69200", "69400", "69000", "69100"), krx_grid(), fill_date());
+  const auto roomy = roomy_model.decide(
+    sell_stop("69500", "68000"), ohlc("69200", "69400", "69000", "69100"), krx_grid(), fill_date(), Currency::krw()
+  );
   REQUIRE(roomy.execution_);
   CHECK(roomy.execution_->fill_.price_ == Decimal64::parse("69130.8"));
 }
@@ -2997,14 +3022,16 @@ TEST_CASE("favourable slippage cannot credit a price the bar reached before the 
   const backtest::NextBarFillModel generous(
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("-1000"))
   );
-  const auto sell =
-    generous.decide(sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date());
+  const auto sell = generous.decide(
+    sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date(), Currency::krw()
+  );
   REQUIRE(sell.execution_);
   CHECK(sell.intrabar_release_fill_);
   CHECK(sell.execution_->fill_.price_ == Decimal64::parse("69000"));
 
-  const auto buy =
-    generous.decide(buy_stop("70500", "72000"), ohlc("70000", "71000", "69500", "70800"), krx_grid(), fill_date());
+  const auto buy = generous.decide(
+    buy_stop("70500", "72000"), ohlc("70000", "71000", "69500", "70800"), krx_grid(), fill_date(), Currency::krw()
+  );
   REQUIRE(buy.execution_);
   CHECK(buy.intrabar_release_fill_);
   CHECK(buy.execution_->fill_.price_ == Decimal64::parse("71000"));
@@ -3093,7 +3120,7 @@ TEST_CASE("a limit fill held at the bar's far extreme is counted as bounded", "[
   );
   const auto buy = generous.decide(
     order_of(OrderSide::BUY, "10", OrderType::LIMIT, "72000"), ohlc("70000", "71000", "69000", "70500"), krx_grid(),
-    fill_date()
+    fill_date(), Currency::krw()
   );
   REQUIRE(buy.execution_);
   CHECK(buy.execution_->fill_.price_ == Decimal64::parse("69000"));
@@ -3101,7 +3128,7 @@ TEST_CASE("a limit fill held at the bar's far extreme is counted as bounded", "[
 
   const auto sell = generous.decide(
     order_of(OrderSide::SELL, "10", OrderType::LIMIT, "68000"), ohlc("70000", "71000", "69000", "70500"), krx_grid(),
-    fill_date()
+    fill_date(), Currency::krw()
   );
   REQUIRE(sell.execution_);
   CHECK(sell.execution_->fill_.price_ == Decimal64::parse("71000"));

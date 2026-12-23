@@ -416,13 +416,13 @@ you state, and `analytics` deliberately carries none of its own:
 
 ```cpp
 backtest::CommissionModel::of(rate, per_execution_minimum);
-backtest::CommissionModel::of(rate, per_execution_minimum, Decimal64::parse("0.01")); // charged in cents
+backtest::CommissionModel::of(rate, per_execution_minimum, Decimal64::parse("0.0001")); // its own increment
 backtest::SlippageModel::of_ticks(1); // one tick at the instrument's own grid
 backtest::SlippageModel::of_basis_points(bps); // a fraction of the price
 ```
 
-A commission is truncated to whole currency units unless you state its increment, the third argument: right for won,
-wrong for dollars, where 2 bps on a $1,900 order would be charged nothing. The minimum is charged as stated.
+A commission is truncated to its currency's increment: whole won, cents for dollars, eight decimals for any other.
+State your own as the third argument. The minimum is charged as stated.
 
 Slippage always moves **against** the order — slippage that helped would not be slippage, and a model
 cutting both ways would be right on average and flattering in exactly the cases a strategy trades most.
@@ -443,11 +443,7 @@ replay's session gives it, and the venue you assert — so a replay spanning a r
 rate throughout, and a KRX fill and an NXT fill can differ. The schedule can be the one a broker
 published (Toss does; KIS publishes none for domestic stock, and
 `backtest::commission_model_from(schedule, country, date)` remains for the older one-date shape) or
-one you state from your own fee page. A scheduled policy truncates each component to whole currency units, so a US
-rate is charged in whole dollars. For cents, and only where the schedule's venue-neutral row is one inclusive rate
-(no separate institution fee) that suits the whole replay, take it with `commission_model_from` and set the model's
-`quantum_` to `0.01`: that helper reads only the venue-neutral row and only its `rate_`, so a venue-keyed rate, a
-split institution fee or a rate change within the replay stays with the scheduled policy, in whole units.
+one you state from your own fee page. A scheduled policy truncates each component to the currency's increment.
 
 Five things to know before you rely on it:
 
@@ -510,7 +506,7 @@ const auto fills = backtest::NextBarFillModel(commission, slippage)
                      .with_sell_tax(backtest::SellTax{Decimal64::parse("0.0020"), Country::KR});
 ```
 
-It is floored to a multiple of `SellTax::quantum_` (whole currency units by default, `0.01` for cents), charged to the account with the commission (and, like it,
+It is floored to its currency's increment, as a commission is (or to `SellTax::quantum_`), charged to the account with the commission (and, like it,
 not in realized profit), and reported apart from it: `Execution::tax_`, `Report::tax_paid_` /
 `tax_by_currency_`, and `ReportCaveats::sell_tax_`. Only sales in the stated market pay it. A replay
 spanning a change in the rate is charged one rate throughout, and instruments exempt in that market —

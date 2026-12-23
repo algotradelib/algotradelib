@@ -487,16 +487,20 @@ TEST_CASE("a mock market file of another market is refused and left as it was", 
       CHECK(bytes_of(file.str()) == text);
     }
   }
-  // Untouched, it opens; so it does with whole units written 1.00, which replay the same.
+  // Untouched, it opens.
   CHECK(kept(file)->market().order_history({}).orders_.size() == 2);
-  auto settings = costed();
-  auto commission = backtest::CommissionModel::of(dec("0.00015"), dec("10"));
-  commission.quantum_ = Decimal64(100, 2);
-  settings.fills_ =
-    backtest::NextBarFillModel(commission, settings.fills_.slippage())
-      .with_sell_tax(backtest::SellTax{dec("0.0020"), Country::KR, Decimal64(100, 2)});
-  mock::MarketFile written(file.str(), two_instruments(), settings, references());
-  CHECK(written.open());
+  // One kept at a stated 1 opens at 1.00, which replays the same.
+  const TempFile stated("stated");
+  for (const auto& unit : {dec("1"), Decimal64(100, 2)}) {
+    auto settings = costed();
+    settings.fills_ =
+      backtest::NextBarFillModel(
+        backtest::CommissionModel::of(dec("0.00015"), dec("10"), unit), settings.fills_.slippage()
+      )
+        .with_sell_tax(backtest::SellTax{dec("0.0020"), Country::KR, unit});
+    mock::MarketFile written(stated.str(), two_instruments(), settings, references());
+    CHECK(written.open());
+  }
 }
 
 TEST_CASE("a mock market file compares the whole commission schedule but not its name", "[mock][file]") {

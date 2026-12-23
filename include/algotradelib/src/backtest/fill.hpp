@@ -132,10 +132,10 @@ struct SellTax {
   /** @brief The market whose sales pay it. */
   Country country_{Country::KR};
   /**
-   * @brief The increment the tax is floored to (`1`, whole currency units, by default; `0.01` for cents); read in its
-   *   canonical form, so `1.00` is `1`. Must be positive.
+   * @brief The increment the tax is floored to; empty (the default) for the currency's own (`charge_unit`). Must be
+   *   positive.
    */
-  Decimal64 quantum_{Decimal64::parse("1")};
+  std::optional<Decimal64> quantum_{};
 };
 
 /**
@@ -201,8 +201,8 @@ public:
    * @brief Returns a copy of this model that charges a tax on sales.
    *
    * The library has no tax rate of its own (Korean securities transaction tax changes yearly); one rate applies to the
-   * whole replay. The tax is floored to a multiple of `tax.quantum_` (whole currency units by default, `0.01` for
-   * cents) and reported apart from commission (`Execution::tax_`, `Report::tax_paid_`). Only sales of instruments in
+   * whole replay. The tax is floored to a multiple of its increment (whole won, cents; `SellTax::quantum_`) and
+   * reported apart from commission (`Execution::tax_`, `Report::tax_paid_`). Only sales of instruments in
    * `tax.country_` pay it; exempt instruments (Korean ETFs and ETNs) need a replay without it.
    *
    * @param tax The rate and market.
@@ -213,8 +213,7 @@ public:
     if (decimal_less(tax.rate_, Decimal64::parse("0")) || !decimal_less(tax.rate_, Decimal64::parse("1"))) {
       throw std::invalid_argument("a sell tax rate must be at least 0 and below 1");
     }
-    tax.quantum_ = decimal_normalized(tax.quantum_);
-    if (tax.quantum_.coefficient() <= 0) {
+    if (tax.quantum_ && tax.quantum_->coefficient() <= 0) {
       throw std::invalid_argument("a sell tax quantum must be positive");
     }
     auto model = *this;
@@ -390,6 +389,7 @@ public:
    * @param rule The instrument's price grid, for tick slippage.
    * @param date The market-local trading date of the fill, for the commission rate (see
    *   `SessionWindow::local_date`).
+   * @param currency The instrument's currency: the costs' increment, and the execution's `currency_`.
    * @param open_date The market-local date of the bar's open, if known; used instead of `date` for a
    *   fill priced at the open. For a fill inside a multi-day bar `date` is used, which can be a later
    *   day than the fill.
@@ -403,7 +403,7 @@ public:
    */
   FillDecision decide(
     const strategy::PlannedOrder& order, const strategy::BarEvent& next, const PriceRule& rule, const Date& date,
-    const std::optional<Date>& open_date = std::nullopt, bool released = false,
+    const Currency& currency, const std::optional<Date>& open_date = std::nullopt, bool released = false,
     const std::optional<Decimal64>& decision_price = std::nullopt,
     const std::optional<std::chrono::system_clock::time_point>& decision_price_at = std::nullopt,
     const std::optional<std::chrono::system_clock::time_point>& decided_at = std::nullopt
@@ -552,7 +552,9 @@ public:
       return decision;
     }
     const auto& charged_on = at_open && open_date ? *open_date : date;
-    cost_into(decision, order, order.quantity_, slipped->first, next.period_end_, charged_on, slipped->second);
+    cost_into(
+      decision, order, order.quantity_, slipped->first, next.period_end_, charged_on, currency, slipped->second
+    );
     return decision;
   }
 
@@ -567,14 +569,15 @@ public:
    * @param price The execution price.
    * @param at When the execution happened, stamped on it.
    * @param charge_date The market-local date the commission rate is read for.
+   * @param currency The instrument's currency.
    * @return The execution, or a costing error (no rate for the date or venue, or a tax that does not fit).
    */
   FillDecision execute(
     const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
-    std::chrono::system_clock::time_point at, const Date& charge_date
+    std::chrono::system_clock::time_point at, const Date& charge_date, const Currency& currency
   ) const {
     FillDecision decision;
-    cost_into(decision, order, quantity, price, at, charge_date, Decimal64{});
+    cost_into(decision, order, quantity, price, at, charge_date, currency, Decimal64{});
     return decision;
   }
 
@@ -583,21 +586,22 @@ private:
   // `execute` share it.
   void cost_into(
     FillDecision& decision, const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
-    std::chrono::system_clock::time_point at, const Date& charge_date, const Decimal64& slippage
+    std::chrono::system_clock::time_point at, const Date& charge_date, const Currency& currency,
+    const Decimal64& slippage
   ) const {
-    auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_);
+    auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_, currency);
     if (!charged) {
       // A cost that cannot be resolved halts the engine; it is neither a non-fill nor silent.
       decision.costing_error_ = std::move(charged.error());
       return;
     }
 
-    // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's quantum.
+    // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's increment.
     std::optional<Decimal64> tax;
     if (sell_tax_ && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
       const auto value = decimal_multiply(quantity, price);
       const auto charged = value ? decimal_multiply(*value, sell_tax_->rate_) : std::nullopt;
-      tax = charged ? decimal_floor_to_multiple(*charged, decimal_normalized(sell_tax_->quantum_)) : std::nullopt;
+      tax = charged ? decimal_floor_to_multiple(*charged, charge_unit(sell_tax_->quantum_, currency)) : std::nullopt;
       if (!tax) {
         // Not a tax of zero: the cost is unknown, so the engine halts.
         BrokerError error;
@@ -617,6 +621,7 @@ private:
     execution.fill_.price_ = price;
     execution.fill_.tag_ = order.tag_;
     execution.fill_.at_ = at;
+    execution.currency_ = currency;
     execution.commission_ = charged.value().broker_;
     execution.institution_fee_ = charged.value().institution_;
     execution.applied_ = std::move(charged.value().applied_);

@@ -908,8 +908,8 @@ private:
       planned.quantity_ = snapshot.quantity_;
       planned.price_ = snapshot.price_;
       const auto decision = settings_.fills_.decide(
-        planned, event, listing.reference_.price_rule_, fill_date, open_date, false, order.decision_price_,
-        order.decision_price_at_, snapshot.ordered_at_
+        planned, event, listing.reference_.price_rule_, fill_date, snapshot.currency_, open_date, false,
+        order.decision_price_, order.decision_price_at_, snapshot.ordered_at_
       );
       if (decision.costing_error_) {
         halted_ = "the mock market halted: order " + snapshot.order_id_ + "'s fill could not be costed (" +
@@ -919,7 +919,6 @@ private:
       if (decision.execution_) {
         auto execution = *decision.execution_;
         execution.fill_.order_id_ = snapshot.order_id_;
-        execution.currency_ = snapshot.currency_;
         if (!ledger_.apply(execution, snapshot.currency_)) {
           halted_ = "the mock market halted: order " + snapshot.order_id_ + "'s fill does not fit an exact decimal";
           return;

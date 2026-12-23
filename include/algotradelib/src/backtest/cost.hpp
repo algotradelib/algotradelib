@@ -22,11 +22,21 @@ namespace backtest {
  */
 
 /**
- * @brief A flat commission: a rate on traded value, truncated to a multiple of `quantum_`, with an optional
+ * @brief Returns the increment a charge is cut down to.
+ * @param stated The increment the caller stated, if any.
+ * @param currency The charge's currency.
+ * @return `stated` in its canonical form (`1.00` is `1`), or the currency's own: 1 won, 0.01 dollars, 0.00000001 of
+ *   any other (`currency_decimals`).
+ */
+inline Decimal64 charge_unit(const std::optional<Decimal64>& stated, const Currency& currency) {
+  return stated ? decimal_normalized(*stated) : Decimal64(1, static_cast<std::uint8_t>(currency_decimals(currency)));
+}
+
+/**
+ * @brief A flat commission: a rate on traded value, truncated to a multiple of its increment, with an optional
  *   per-execution minimum.
  *
- * Charged on buys and sells alike; it carries no tax (see `NextBarFillModel::with_sell_tax`). The quantum is whole
- * currency units by default; a market charged in cents takes `0.01`.
+ * Charged on buys and sells alike; it carries no tax (see `NextBarFillModel::with_sell_tax`).
  */
 struct CommissionModel {
   /** @brief The fraction of traded value charged per execution (`0.00015`, not `0.015`). */
@@ -39,20 +49,21 @@ struct CommissionModel {
    */
   bool from_broker_{false};
   /**
-   * @brief The increment a commission is truncated to (`1`, whole currency units, by default; `0.01` for cents); read
-   *   in its canonical form, so `1.00` is `1`. Must be positive.
+   * @brief The increment a commission is truncated to; empty (the default) for the currency's own (`charge_unit`).
+   *   Must be positive.
    */
-  Decimal64 quantum_{Decimal64::parse("1")};
+  std::optional<Decimal64> quantum_{};
 
   /**
    * @brief Computes the commission on one execution.
    * @param quantity The quantity.
    * @param price The price.
-   * @return `quantity * price * rate_` truncated toward zero to a multiple of `quantum_`, or `minimum_` if that is
+   * @param currency The price's currency.
+   * @return `quantity * price * rate_` truncated toward zero to a multiple of the increment, or `minimum_` if that is
    *   larger; `std::nullopt` if `quantum_` is not positive or the arithmetic does not fit.
    */
-  std::optional<Decimal64> on(const Decimal64& quantity, const Decimal64& price) const {
-    const auto quantum = decimal_normalized(quantum_);
+  std::optional<Decimal64> on(const Decimal64& quantity, const Decimal64& price, const Currency& currency) const {
+    const auto quantum = charge_unit(quantum_, currency);
     if (quantum.coefficient() <= 0) {
       return std::nullopt;
     }
@@ -64,7 +75,7 @@ struct CommissionModel {
     if (!charged) {
       return std::nullopt;
     }
-    // Truncated to the increment the broker charges in; at the default, whole currency units.
+    // Truncated to the increment the broker charges in.
     const auto steps = decimal_divide(*charged, quantum, 0);
     if (!steps) {
       return std::nullopt;
@@ -88,19 +99,18 @@ struct CommissionModel {
    * @brief Returns a rate-based model.
    * @param rate The fraction of traded value charged.
    * @param minimum The smallest commission per execution, charged as stated.
-   * @param quantum The increment each commission is truncated to: `1` (whole units) by default, `0.01` for cents.
+   * @param quantum The increment each commission is truncated to; by default the currency's own (`charge_unit`).
    * @return The model.
    * @throws std::invalid_argument if `quantum` is not positive.
    */
   static CommissionModel of(
-    Decimal64 rate, Decimal64 minimum = Decimal64::parse("0"), const Decimal64& quantum = Decimal64::parse("1")
+    Decimal64 rate, Decimal64 minimum = Decimal64::parse("0"), const std::optional<Decimal64>& quantum = std::nullopt
   ) {
-    const auto canonical = decimal_normalized(quantum);
-    if (canonical.coefficient() <= 0) {
+    if (quantum && quantum->coefficient() <= 0) {
       throw std::invalid_argument("a commission quantum must be positive");
     }
     CommissionModel model{std::move(rate), std::move(minimum)};
-    model.quantum_ = canonical;
+    model.quantum_ = quantum;
     return model;
   }
 };
@@ -112,8 +122,7 @@ struct CommissionModel {
  * copies only that row's `rate_`: an `institution_rate_` on it is not charged, so the model is right only where the
  * row's rate is inclusive. The model has no minimum (none is published) and no tax; it charges that one rate for the
  * whole replay, even if the schedule changes rate later. For per-date, per-venue or split rates use
- * `CommissionPolicy::scheduled`. Its `quantum_` is whole units; set it for a market charged in smaller units
- * (`0.01` for cents), which a scheduled policy cannot do.
+ * `CommissionPolicy::scheduled`.
  *
  * @param schedule The schedule, published by a broker or stated by the caller.
  * @param country The market.
@@ -191,8 +200,9 @@ struct AppliedRate {
 /**
  * @brief What one execution was charged: the broker's commission and the institution fee.
  *
- * A stated model's charge is truncated to its `quantum_`; a scheduled policy truncates each component to whole
- * currency units separately. An empty `institution_` means the rate was not split, so `broker_` includes everything.
+ * A stated model's charge is truncated to its increment; a scheduled policy truncates each component separately, to
+ * the currency's increment (`charge_unit`). An empty `institution_` means the rate was not split, so `broker_`
+ * includes everything.
  */
 struct CommissionCharge {
   /** @brief The broker's commission, after its minimum. */
@@ -230,11 +240,7 @@ public:
   /**
    * @brief Makes a policy that picks a rate from a schedule for each execution.
    *
-   * Each component is truncated to whole currency units, whatever the market: a US rate is charged in whole dollars.
-   * Where the schedule's venue-neutral row is one inclusive rate (no `institution_rate_`) that suits the whole replay,
-   * a stated model charges it in smaller units: `commission_model_from` for the date, then the model's `quantum_`
-   * (`0.01` for cents). A venue-keyed rate, a split institution fee or a rate that changes within the replay needs this
-   * policy, in whole units.
+   * Each component is truncated to the increment of the execution's currency (`charge_unit`): whole won, cents.
    *
    * @param schedule The rates. A caller-stated schedule must name its `tariff_`.
    * @param asserted The venue fills are assumed to happen at; not `Venue::COMBINED`, which is
@@ -323,15 +329,16 @@ public:
    * @param price The price.
    * @param date The market-local trading date of the execution (see `SessionWindow::local_date`).
    * @param country The instrument's market.
+   * @param currency The instrument's currency.
    * @return The charge, or an `INVALID_ARGUMENT` error: `commission_not_representable`,
    *   `commission_date_not_market_local` (a dated rate for a market other than `dating_market`),
    *   `rate_bounds_unreadable` or `no_rate_for_date`.
    */
   Result<CommissionCharge> charge(
-    const Decimal64& quantity, const Decimal64& price, const Date& date, Country country
+    const Decimal64& quantity, const Decimal64& price, const Date& date, Country country, const Currency& currency
   ) const {
     if (!schedule_) {
-      const auto charged = flat_.on(quantity, price);
+      const auto charged = flat_.on(quantity, price, currency);
       if (!charged) {
         return Result<CommissionCharge>(
           refusal("commission_not_representable", "the commission on that execution does not fit an exact decimal")
@@ -384,7 +391,7 @@ public:
     }
 
     // No minimum on a scheduled rate: no schedule states one. A caller with a minimum uses `stated`.
-    const auto broker = component(quantity, price, rate->rate_, Decimal64::parse("0"));
+    const auto broker = component(quantity, price, currency, rate->rate_, Decimal64::parse("0"));
     if (!broker) {
       return Result<CommissionCharge>(
         refusal("commission_not_representable", "the commission on that execution does not fit an exact decimal")
@@ -394,7 +401,7 @@ public:
     result.broker_ = *broker;
     if (rate->institution_rate_) {
       // Its own component, with no minimum (the minimum is the broker's).
-      const auto institution = component(quantity, price, *rate->institution_rate_, Decimal64::parse("0"));
+      const auto institution = component(quantity, price, currency, *rate->institution_rate_, Decimal64::parse("0"));
       if (!institution) {
         return Result<CommissionCharge>(
           refusal("commission_not_representable", "the institution fee on that execution does not fit an exact decimal")
@@ -444,14 +451,15 @@ private:
     return error;
   }
 
-  // One component's charge on the scheduled path, truncated to whole units and floored at `minimum`.
+  // One component's charge on the scheduled path, truncated to the currency's increment and floored at `minimum`.
   static std::optional<Decimal64> component(
-    const Decimal64& quantity, const Decimal64& price, const Decimal64& rate, const Decimal64& minimum
+    const Decimal64& quantity, const Decimal64& price, const Currency& currency, const Decimal64& rate,
+    const Decimal64& minimum
   ) {
     CommissionModel model;
     model.rate_ = rate;
     model.minimum_ = minimum;
-    return model.on(quantity, price);
+    return model.on(quantity, price, currency);
   }
 
   // The stated model; unused by a scheduled policy.
