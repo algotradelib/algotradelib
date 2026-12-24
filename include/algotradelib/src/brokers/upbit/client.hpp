@@ -1246,7 +1246,10 @@ public:
           }
           series.bars_.push_back(std::move(bar));
         }
-        if (!query.page_through_ || static_cast<int>(rows.size()) < detail::candle_page_size) {
+        if (
+          !query.page_through_ || static_cast<int>(rows.size()) < detail::candle_page_size ||
+          static_cast<int>(series.bars_.size()) == query.count_
+        ) {
           break;
         }
         if (page >= detail::candle_page_budget) {

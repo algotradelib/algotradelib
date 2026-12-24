@@ -1015,7 +1015,10 @@ public:
           bar.traded_value_ = detail::decimal_of(row[7]);
           newest_first.push_back(std::move(bar));
         }
-        if (!query.page_through_ || static_cast<int>(rows.size()) < detail::kline_page_size || !oldest) {
+        if (
+          !query.page_through_ || static_cast<int>(rows.size()) < detail::kline_page_size || !oldest ||
+          static_cast<int>(newest_first.size()) == query.count_
+        ) {
           break;
         }
         if (page >= detail::kline_page_budget) {
