@@ -6515,3 +6515,26 @@ static_assert(
 } // namespace
 
 template class algotradelib::backtest::Backtester<StartsWithTemplate>;
+
+TEST_CASE("an equity curve gives its periods a year from its exact span") {
+  const auto count = [](const std::vector<long long>& seconds) {
+    std::vector<backtest::EquityPoint> curve;
+    for (const auto at : seconds) {
+      backtest::EquityPoint point;
+      point.at_ = std::chrono::system_clock::time_point(std::chrono::seconds(1577836800 + at));
+      curve.push_back(point);
+    }
+    return backtest::counted_periods_per_year(curve);
+  };
+  // Two points a day, at the open and the close: a span cut to whole days would fail.
+  std::vector<long long> halves;
+  for (long long day = 0; day < 8; ++day) {
+    halves.push_back(86400 * day + 52200);
+    halves.push_back(86400 * day + 75600);
+  }
+  CHECK(count(halves).value() == Catch::Approx(15 * 31557600.0 / (7 * 86400 + 23400)).epsilon(1e-9));
+  CHECK(count({0, 3600}).value() == Catch::Approx(8766).epsilon(1e-9));
+  CHECK_FALSE(count({}));
+  CHECK_FALSE(count({0}));
+  CHECK_FALSE(count({0, 0}));
+}

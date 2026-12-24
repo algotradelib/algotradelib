@@ -592,12 +592,36 @@ inline Report summarize(
 } // namespace report_detail
 
 /**
+ * @brief Counts the periods a year an equity curve holds: its points less one, over the years of 365.25 days between
+ *   its first and last point.
+ *
+ * A curve shorter than a year extrapolates its own rate.
+ * @param curve The curve, in time order (`ReplayResult::equity_`).
+ * @return The count, or `std::nullopt` with fewer than two points or no time between them.
+ */
+inline std::optional<math::Scalar> counted_periods_per_year(const std::vector<EquityPoint>& curve) {
+  if (curve.size() < 2) {
+    return std::nullopt;
+  }
+  using Clock = std::chrono::system_clock;
+  const auto first = curve.front().at_.time_since_epoch().count();
+  const auto last = curve.back().at_.time_since_epoch().count();
+  if (!(first < last)) {
+    return std::nullopt;
+  }
+  // Unsigned, so that a long span does not overflow.
+  const auto ticks = static_cast<std::uint64_t>(last) - static_cast<std::uint64_t>(first);
+  const auto span = static_cast<math::Scalar>(ticks) * Clock::period::num / Clock::period::den;
+  return static_cast<math::Scalar>(curve.size() - 1) / (span / (365.25 * 86400));
+}
+
+/**
  * @brief Summarizes a replay into a `Report`.
  *
  * @param result The replay's result.
  * @param fills The fill model the replay used, so the report states its costs and assumptions.
  * @param periods_per_year Periods in a year, for the annualized Sharpe ratio (see
- *   `backtest::periods_per_year`); absent leaves it `missing()`.
+ *   `backtest::periods_per_year` and `counted_periods_per_year`); absent leaves it `missing()`.
  * @param risk_free The risk-free rate per period, in the units of the returns.
  * @return The report.
  * @throws std::invalid_argument if `periods_per_year` is given, not positive, and the equity curve
