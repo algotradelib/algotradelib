@@ -429,3 +429,14 @@ TEST_CASE("a day without a calendar is open only from its own trade and is prove
   run.market_.advance_to(first_close() + std::chrono::hours(24));
   CHECK(days() == 1);
 }
+
+TEST_CASE("the pace of an account's run follows the bars and how the trading day is proven") {
+  live::RunSettings settings;
+  live::set_account_pace<Session>(settings);
+  CHECK(settings.schedule_.bars_ == std::chrono::seconds(60));
+  CHECK(settings.schedule_.calendar_ == std::chrono::hours(6));
+  settings.interval_ = BarInterval{1, BarUnit::MINUTE};
+  live::set_account_pace<live::TradedToday<Session>>(settings);
+  CHECK(settings.schedule_.bars_ == std::chrono::seconds(10));
+  CHECK(settings.schedule_.calendar_ == std::chrono::minutes(1));
+}

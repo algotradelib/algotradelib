@@ -2,6 +2,7 @@
 
 #include "./bind.hpp"
 #include "./session_source.hpp"
+#include "./traded_today.hpp"
 
 #include "../core/instrument.hpp"
 #include "../core/market_data.hpp"
@@ -87,6 +88,31 @@ struct RunSettings {
   /** @brief The wait before each of those reads. */
   std::chrono::nanoseconds final_step_{std::chrono::minutes(1)};
 };
+
+/**
+ * @brief Sets how often a run on a broker's account reads, and how it closes; `RunSettings` alone keeps its defaults.
+ *
+ * Everything every 10 seconds, but daily bars and data every minute; the calendar every six hours, or every minute
+ * where trades prove the day (`ProvesTradingDay`). Closing waits up to 30 seconds for what it needs to know, and is then
+ * confirmed up to 20 times, with 3 seconds before each; the closing itself has no time limit.
+ * @tparam MarketData The session the run reads its bars and calendar from.
+ * @param settings The settings, with `interval_` set.
+ */
+template <typename MarketData>
+void set_account_pace(RunSettings& settings) {
+  using std::chrono::seconds;
+  auto& schedule = settings.schedule_;
+  schedule.tick_ = seconds(10);
+  schedule.holdings_ = seconds(10);
+  schedule.working_orders_ = seconds(10);
+  schedule.buying_power_ = seconds(10);
+  schedule.bars_ = bar_interval_length(settings.interval_) ? seconds(10) : seconds(60);
+  schedule.data_ = seconds(60);
+  schedule.calendar_ = ProvesTradingDay<MarketData>::value ? seconds(60) : seconds(6 * 60 * 60);
+  settings.closing_wait_ = seconds(30);
+  settings.final_rounds_ = 20;
+  settings.final_step_ = seconds(3);
+}
 
 /** @brief How a live run ended. */
 enum class RunEnd {
