@@ -20,6 +20,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -32,6 +33,25 @@ namespace live {
  * @brief One live run: its steps (`LiveRun`), and `trade`, which takes them in order.
  */
 
+/**
+ * @brief Whether a live run trades bars of an interval.
+ *
+ * Only the newest bar of a read may send, so most bars shorter than the reads are apart would be passed over.
+ * A bar that ends in a later session is history: the day's last one in a 24-hour market, so every second of 12 hours.
+ * A bar longer than a day cannot be told finished while it is read.
+ * @param interval The interval.
+ * @return `true` from 1 minute to 4 hours, and for a day.
+ */
+constexpr bool trades_interval(BarInterval interval) noexcept {
+  const auto length = bar_interval_length(interval);
+  return length ?
+    std::chrono::minutes(1) <= *length && *length <= std::chrono::hours(4) :
+    interval == BarInterval{1, BarUnit::DAY};
+}
+
+/** @brief What `trades_interval` takes, for a message. */
+inline constexpr std::string_view traded_intervals = "1m to 4h and 1d";
+
 /** @brief The settings of a live run. */
 struct RunSettings {
   /** @brief The instruments traded. */
@@ -40,7 +60,7 @@ struct RunSettings {
   strategy::RiskLimits limits_;
   /** @brief How often each kind is polled. */
   runner::PollSchedule schedule_;
-  /** @brief The bars' interval; an intraday one sets `Runner::set_intraday_live`. */
+  /** @brief The bars' interval, one `trades_interval` takes; an intraday one sets `Runner::set_intraday_live`. */
   BarInterval interval_{1, BarUnit::DAY};
   /** @brief How many bars each read asks for; the first read is the history. */
   int bar_count_{1};
@@ -76,6 +96,8 @@ enum class RunEnd {
   CLEAN,
   /** @brief The strategy defines `on_fill`, which a live runner never calls; nothing was started. */
   ON_FILL_UNSUPPORTED,
+  /** @brief `trades_interval` refuses the bars' interval; nothing was started. */
+  INTERVAL_UNSUPPORTED,
   /** @brief The budgeted run was not opened (`RunResult::run_refusal_`); nothing was started. */
   RUN_REFUSED,
   /** @brief Recovery halted the runner; nothing was started. */
@@ -181,12 +203,21 @@ public:
 
   /**
    * @brief Recovers the journal into the runner.
-   * @return `false` with `ON_FILL_UNSUPPORTED`, `RUN_REFUSED` or `RECOVERY_HALTED`.
+   * @return `false` with `ON_FILL_UNSUPPORTED`, `INTERVAL_UNSUPPORTED`, `RUN_REFUSED` or `RECOVERY_HALTED`.
    */
   bool recover() {
     enter(Stage::BOUND, "recover is the first step, taken once");
     if constexpr (Runner::on_fill_never_fires) {
       return end(RunEnd::ON_FILL_UNSUPPORTED, "the strategy defines on_fill, which a live runner never calls");
+    }
+    if (!trades_interval(settings_.interval_)) {
+      return end(
+        RunEnd::INTERVAL_UNSUPPORTED,
+        std::string("a run trades bars of ")
+          .append(traded_intervals)
+          .append(", not of ")
+          .append(bar_interval_name(settings_.interval_))
+      );
     }
     runner::recover_runner(runner_, *journal_);
     if (settings_.limits_.run_budget_) {

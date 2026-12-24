@@ -203,6 +203,11 @@ TEST_CASE("a live run on the mock maps each ending") {
   };
   const std::vector<Case> cases{
     {"clean", End::CLEAN, "", [](Run&) {}},
+    {"bars shorter than the reads are apart", End::INTERVAL_UNSUPPORTED,
+      "a run trades bars of 1m to 4h and 1d, not of 59s",
+      [](Run& run) {
+        run.settings_.interval_ = BarInterval{59, BarUnit::SECOND};
+      }},
     {"no run to resume", End::RUN_REFUSED, "",
       [](Run& run) {
         run.settings_.limits_.run_budget_ = Money{Decimal64::parse("100000"), Currency::krw()};
@@ -268,13 +273,18 @@ TEST_CASE("a live run on the mock maps each ending") {
     if (*one.detail != '\0') {
       CHECK(result.detail_ == one.detail);
     }
-    const bool started =
-      one.end != End::RUN_REFUSED && one.end != End::RECOVERY_HALTED && one.end != End::REFERENCE_UNREADABLE;
+    const bool started = one.end != End::INTERVAL_UNSUPPORTED && one.end != End::RUN_REFUSED &&
+      one.end != End::RECOVERY_HALTED && one.end != End::REFERENCE_UNREADABLE;
     CHECK(result.report_.has_value() == started);
     CHECK(result.run_refusal_ == (one.end == End::RUN_REFUSED ? runner::RunRefusal::NO_RUN : runner::RunRefusal::NONE));
   }
   Run run;
   CHECK(run.trade(RestsBelowAndWaitsForFills{}).end_ == End::ON_FILL_UNSUPPORTED);
+  STATIC_REQUIRE(live::trades_interval(BarInterval{1, BarUnit::MINUTE}));
+  STATIC_REQUIRE(live::trades_interval(BarInterval{4, BarUnit::HOUR}));
+  STATIC_REQUIRE(live::trades_interval(BarInterval{1, BarUnit::DAY}));
+  STATIC_REQUIRE_FALSE(live::trades_interval(BarInterval{5, BarUnit::HOUR}));
+  STATIC_REQUIRE_FALSE(live::trades_interval(BarInterval{1, BarUnit::WEEK}));
 }
 
 TEST_CASE("a live run's hooks run between its steps, and a refused start sends nothing") {
