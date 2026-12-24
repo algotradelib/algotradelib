@@ -342,6 +342,42 @@ TEST_CASE("session edges: the first and last bar of each session, whatever the i
       edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, utc(2026, 3, 12, 6, 30)), krx), false, true, false
     ));
   }
+  SECTION("a long bar that began the evening before finds its session") {
+    strategy::SessionEdges edges;
+    const auto long_bar = BarInterval{22, BarUnit::HOUR};
+    REQUIRE(same(edges.next(at(long_bar, BarStamp::CLOSE, utc(2026, 3, 10, 6, 30)), krx), true, true, false));
+    REQUIRE(same(edges.next(at(long_bar, BarStamp::CLOSE, utc(2026, 3, 11, 6, 30)), krx), true, true, false));
+    CHECK(edges.outside() == 0);
+    // The same period stamped at its start, 17:30 to 15:30; a day stamped after its date's close keeps that date.
+    REQUIRE(same(edges.next(at(long_bar, BarStamp::OPEN, utc(2026, 3, 11, 8, 30)), krx), true, true, false));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::OPEN, utc(2026, 3, 12, 8, 30)), krx), false, false, false
+    ));
+    // 18h bars from 21:30 KST: the second begins at the close the first one ran and opens the day after.
+    const auto eighteen = BarInterval{18, BarUnit::HOUR};
+    const bool expected[4][2] = {{true, true}, {true, false}, {false, true}, {true, true}};
+    for (const auto stamp : {BarStamp::OPEN, BarStamp::CLOSE}) {
+      strategy::SessionEdges run;
+      auto when = utc(2026, 3, 9, 12, 30) + std::chrono::hours(stamp == BarStamp::CLOSE ? 18 : 0);
+      for (const auto& edge : expected) {
+        REQUIRE(same(run.next(at(eighteen, stamp, when), krx), edge[0], edge[1], false));
+        when += std::chrono::hours(18);
+      }
+    }
+    // A minute that ends at a whole-day session's midnight closes the day it began on.
+    auto whole_day = krx;
+    whole_day.open_ = whole_day.utc_offset_ = std::chrono::minutes(0);
+    whole_day.close_ = std::chrono::hours(24);
+    strategy::SessionEdges crypto;
+    REQUIRE(same(
+      crypto.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, utc(2026, 3, 11, 0, 0)), whole_day), true, true,
+      false
+    ));
+    REQUIRE(same(
+      crypto.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, utc(2026, 3, 11, 0, 1)), whole_day), true, false,
+      false
+    ));
+  }
   SECTION("a replay hands its window to the strategy") {
     // `Context::session` is what generated code and a user's strategy read; the probe context has it too.
     strategy::MinimalContext probe;

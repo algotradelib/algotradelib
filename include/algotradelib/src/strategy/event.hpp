@@ -504,6 +504,9 @@ struct SessionEdge {
  * a close-stamped daily bar at midnight UTC is a point at the open (09:00 KST), which opens the session and closes
  * nothing; one at midnight KST ends before its session opens and is neither edge.
  *
+ * A bar that delivers a session's close and extends into the next session has the edges of the earlier session only.
+ * With bars that share one grid, the next session opens on the first later bar that still reaches it, if any.
+ *
  * Feed it the bars of one series, or the first bar of each `BarSlice` (one interval), in time order.
  */
 class SessionEdges {
@@ -518,12 +521,26 @@ public:
     SessionEdge edge;
     const auto end = event.period_end_;
     const auto start = bar_period_start(event, session).value_or(end);
-    const auto date = session.local_date(start);
-    const auto open = session.opens_at(start);
-    const auto close = session.closes_at(start);
+    auto date = session.local_date(start);
+    bool reaches = false;
+    bool holds_close = false;
     edge.point_ = start == end;
-    const bool reaches = start < close && (open < end || (edge.point_ && end == open));
-    const bool holds_close = start <= close && close <= end;
+    const auto look = [&](std::chrono::system_clock::time_point day) {
+      const auto open = session.opens_at(day);
+      const auto close = session.closes_at(day);
+      reaches = start < close && (open < end || (edge.point_ && end == open));
+      holds_close = start <= close && close <= end;
+    };
+    look(start);
+    // A long bar can begin on the date before its session's, as one of an overnight market does.
+    // An open-stamped day or longer keeps its start's date: it states no close.
+    const bool tries_end = event.stamp_ == BarStamp::CLOSE || bar_interval_length(event.interval_);
+    // One that begins at a close already run adds nothing on that date either.
+    const bool closed_before = holds_close && closed_ && *closed_ == date;
+    if (!reaches && (!holds_close || closed_before) && tries_end && !(session.local_date(end) == date)) {
+      date = session.local_date(end);
+      look(end);
+    }
     if (!reaches && !holds_close) {
       // Before the open or after the close: pre-market or after-hours data, which still enters a strategy's series.
       ++outside_count_;
