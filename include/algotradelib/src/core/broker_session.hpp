@@ -1,5 +1,6 @@
 #pragma once
 
+#include "./adapter_errors.hpp"
 #include "./broker_caps.hpp"
 #include "./broker_traits.hpp"
 #include "./calendar.hpp"
@@ -47,6 +48,15 @@ Result<std::vector<AccountInfo<Client>>> to_account_info(Result<Items> raw) {
   }
   return Result<Accounts>(std::move(listed));
 }
+
+/// \cond ATL_UNSERVED_INTERVAL
+// For a broker whose `validate_bars` let through an interval its `supports_interval` denies.
+inline BrokerError unserved_interval(BarInterval interval) {
+  return adapter::local_refusal(
+    "unsupported_interval", std::string("this broker serves no ") + bar_interval_name(interval) + " bars"
+  );
+}
+/// \endcond
 
 /**
  * Refuses a trigger price bound for a broker that does not declare it transmits one.
@@ -591,6 +601,11 @@ public:
   auto async_bars(BarQuery query, CompletionToken&& token) {
     if (auto invalid = Traits::validate_bars(query)) {
       return complete_error<BarSeries>(std::forward<CompletionToken>(token), std::move(*invalid));
+    }
+    if (!Caps::supports_interval(query.interval_)) {
+      return complete_error<BarSeries>(
+        std::forward<CompletionToken>(token), port_detail::unserved_interval(query.interval_)
+      );
     }
     return translate<BarSeries>(
       std::forward<CompletionToken>(token),
@@ -1159,6 +1174,9 @@ public:
   Result<BarSeries> bars(BarQuery query) {
     if (auto invalid = Traits::validate_bars(query)) {
       return Result<BarSeries>(std::move(*invalid));
+    }
+    if (!Caps::supports_interval(query.interval_)) {
+      return Result<BarSeries>(port_detail::unserved_interval(query.interval_));
     }
     return Traits::bars(*client_, std::move(query));
   }

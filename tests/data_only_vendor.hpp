@@ -178,7 +178,31 @@ namespace vendor {
  */
 struct TradingStandIn : BlockingClient {};
 
+/** Clients whose traits forget to refuse an interval they do not serve. */
+struct ForgetfulBlocking : BlockingClient {};
+struct ForgetfulAsync : AsyncClient {
+  using AsyncClient::AsyncClient;
+};
+
 } // namespace vendor
+
+/** The blocking vendor's traits, without the refusal. */
+template <>
+struct algotradelib::BrokerTraits<vendor::ForgetfulBlocking> : algotradelib::BrokerTraits<vendor::BlockingClient> {
+  using Client = vendor::ForgetfulBlocking;
+  static std::optional<BrokerError> validate_bars(const BarQuery&) {
+    return std::nullopt;
+  }
+};
+
+/** The asynchronous vendor's traits, without the refusal. */
+template <>
+struct algotradelib::BrokerTraits<vendor::ForgetfulAsync> : algotradelib::BrokerTraits<vendor::AsyncClient> {
+  using Client = vendor::ForgetfulAsync;
+  static std::optional<BrokerError> validate_bars(const BarQuery&) {
+    return std::nullopt;
+  }
+};
 
 /** The stand-in's traits: the blocking vendor's, minus the data-only mark. */
 template <>

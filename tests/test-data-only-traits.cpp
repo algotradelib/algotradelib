@@ -87,6 +87,27 @@ TEST_CASE("a blocking data-only session serves bars and quotes", "[data-only]") 
   CHECK(client->bar_calls_ == 1);
 }
 
+TEST_CASE("a session refuses an interval the broker does not serve though its traits let it through", "[data-only]") {
+  BarQuery query;
+  query.instrument_ = kInstrument;
+  query.interval_ = BarInterval{7, BarUnit::MINUTE};
+  const auto check = [](const BrokerError& error) {
+    CHECK(error.broker_code_ == "unsupported_interval");
+    CHECK_FALSE(error.reached_broker_);
+  };
+  auto client = std::make_shared<vendor::ForgetfulBlocking>();
+  BlockingSession<vendor::ForgetfulBlocking> blocking(client, data_only::NoAccount{});
+  check(blocking.bars(query).error());
+  CHECK(client->bar_calls_ == 0);
+  net::io_context io;
+  BrokerSession<vendor::ForgetfulAsync> session(
+    std::make_shared<vendor::ForgetfulAsync>(io.get_executor()), data_only::NoAccount{}
+  );
+  auto refused = session.async_bars(query, net::use_future);
+  io.run();
+  check(refused.get().error());
+}
+
 TEST_CASE("every blocking order verb refuses locally", "[data-only]") {
   BlockingSession<vendor::BlockingClient> session(std::make_shared<vendor::BlockingClient>(), data_only::NoAccount{});
   OrderRequest order;
