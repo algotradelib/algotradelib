@@ -328,14 +328,20 @@ inline Result<Fields> order_fields(const OrderRequest& order) {
 
 /** @brief The intervals the adapter serves. */
 inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::SECOND},
   {1, BarUnit::MINUTE},
   {3, BarUnit::MINUTE},
   {5, BarUnit::MINUTE},
   {15, BarUnit::MINUTE},
   {30, BarUnit::MINUTE},
   {1, BarUnit::HOUR},
+  {2, BarUnit::HOUR},
   {4, BarUnit::HOUR},
+  {6, BarUnit::HOUR},
+  {8, BarUnit::HOUR},
+  {12, BarUnit::HOUR},
   {1, BarUnit::DAY},
+  {3, BarUnit::DAY},
   {1, BarUnit::WEEK},
   {1, BarUnit::MONTH},
 };
@@ -951,7 +957,7 @@ public:
   }
 
   /**
-   * @brief Returns klines, oldest first, stamped at their open in UTC (`/api/v3/klines`).
+   * @brief Returns klines, oldest first, stamped at their open in UTC, `3d` ones at their close (`/api/v3/klines`).
    *
    * One request of up to 1000 unless `page_through_`; a kline whose period has not ended is left out.
    *
@@ -967,7 +973,9 @@ public:
       BarSeries series;
       series.instrument_ = query.instrument_;
       series.interval_ = query.interval_;
-      series.stamp_ = BarStamp::OPEN;
+      // An open does not tell when several days ended; the kline does.
+      const bool at_close = query.interval_ == BarInterval{3, BarUnit::DAY};
+      series.stamp_ = at_close ? BarStamp::CLOSE : BarStamp::OPEN;
       series.currency_ = detail::usdt();
       series.adjusted_ = false;
       std::optional<std::int64_t> end;
@@ -1006,7 +1014,11 @@ public:
             continue;
           }
           Bar bar;
-          bar.timestamp_ = detail::instant(opens);
+          // A kline closes in its last millisecond.
+          bar.timestamp_ = detail::instant(at_close ? closes + 1 : opens);
+          if (query.before_ && *query.before_ < bar.timestamp_) {
+            continue;
+          }
           bar.open_ = detail::decimal_of(row[1]);
           bar.high_ = detail::decimal_of(row[2]);
           bar.low_ = detail::decimal_of(row[3]);

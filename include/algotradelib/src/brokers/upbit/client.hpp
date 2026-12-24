@@ -571,6 +571,7 @@ inline std::chrono::system_clock::time_point utc_midnight(const Date& date) {
 
 /** @brief The intervals the adapter serves. */
 inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::SECOND},
   {1, BarUnit::MINUTE},
   {3, BarUnit::MINUTE},
   {5, BarUnit::MINUTE},
@@ -604,7 +605,7 @@ inline std::string candle_path(BarInterval interval) {
  */
 inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
   if (!interval_served(served_intervals, query.interval_)) {
-    return refusal("unsupported_interval", "the adapter serves 1m, 3m, 5m, 10m, 15m, 30m, 1h, 4h and 1d candles");
+    return refusal("unsupported_interval", "the adapter serves 1s, 1m, 3m, 5m, 10m, 15m, 30m, 1h, 4h and 1d candles");
   }
   if (query.count_ <= 0) {
     return refusal("invalid_count", "ask for at least one candle");
