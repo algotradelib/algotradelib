@@ -19,6 +19,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2216,8 +2217,8 @@ TEST_CASE("Kiwoom's capability answers are what the adapter can back", "[kiwoom]
   STATIC_REQUIRE(Caps::has_reference_data);
   STATIC_REQUIRE_FALSE(Caps::has_batch_reference_data);
   STATIC_REQUIRE_FALSE(Caps::has_calendar);
-  STATIC_REQUIRE(Caps::supports_interval(BarInterval::ONE_MINUTE));
-  STATIC_REQUIRE(Caps::supports_interval(BarInterval::ONE_YEAR));
+  STATIC_REQUIRE(Caps::supports_interval(BarInterval{1, BarUnit::MINUTE}));
+  STATIC_REQUIRE(Caps::supports_interval(BarInterval{1, BarUnit::YEAR}));
 
   // Kiwoom disagrees with both shipped brokers about the history shape, which is the point of
   // asserting it here rather than only in the traits.
@@ -2264,7 +2265,7 @@ TEST_CASE("a Kiwoom minute series is stamped at the start of each minute", "[kiw
   // minute in progress carries its own minute. Read as closes, the forming minute would be fed as closed.
   BarQuery query;
   query.instrument_ = samsung();
-  query.interval_ = BarInterval::ONE_MINUTE;
+  query.interval_ = BarInterval{1, BarUnit::MINUTE};
   query.count_ = 3;
   const auto series = kiwoom::KiwoomClientTestAccess::walk(query, {{3, std::nullopt}});
   REQUIRE(series);
@@ -2274,7 +2275,7 @@ TEST_CASE("a Kiwoom minute series is stamped at the start of each minute", "[kiw
 TEST_CASE("a bar walk reports a cursor exactly when it can be acted on", "[kiwoom][bars]") {
   BarQuery query;
   query.instrument_ = samsung();
-  query.interval_ = BarInterval::ONE_DAY;
+  query.interval_ = BarInterval{1, BarUnit::DAY};
   query.count_ = 6;
 
   // Two pages of three, and Kiwoom says there is more after the second. The count is satisfied, so
@@ -2541,40 +2542,25 @@ TEST_CASE("the shape table is the codes Kiwoom publishes, and only those", "[kiw
   CHECK(codeless == 1);
 }
 
-TEST_CASE("the interval guard reads the same table the request does", "[kiwoom][bars]") {
-  // The guard used to answer from a constant, so it could have said "supported" for an interval
-  // the request builder had no endpoint for -- and the builder fell through to the daily endpoint,
-  // which would have returned *daily bars* under another interval's name.
-  for (
-    const auto interval :
-    {BarInterval::ONE_MINUTE, BarInterval::ONE_DAY, BarInterval::ONE_WEEK, BarInterval::ONE_MONTH,
-      BarInterval::ONE_YEAR}
-  ) {
+TEST_CASE("each interval the client serves has its own chart", "[kiwoom][bars]") {
+  std::set<std::string_view> charts;
+  std::set<std::string_view> fields;
+  for (const auto interval : kiwoom::served_intervals) {
     INFO(bar_interval_name(interval));
     CHECK_FALSE(kiwoom::unsupported_bar_interval(interval));
-    REQUIRE(kiwoom::chart_api_id(interval) != nullptr);
-    REQUIRE(kiwoom::chart_rows_field(interval) != nullptr);
-    CHECK(BrokerCaps<kiwoom::KiwoomClient>::supports_interval(interval));
+    const auto chart = kiwoom::chart_of(interval.unit());
+    CHECK(*chart.api_id_ != '\0');
+    CHECK(charts.insert(chart.api_id_).second);
+    CHECK(fields.insert(chart.rows_field_).second);
   }
-  // Each interval has its own endpoint and its own row field; none shares with another.
-  CHECK(std::string_view(kiwoom::chart_api_id(BarInterval::ONE_WEEK)) == "ka10082");
-  CHECK(std::string_view(kiwoom::chart_rows_field(BarInterval::ONE_WEEK)) == "stk_stk_pole_chart_qry");
-  CHECK(std::string_view(kiwoom::chart_api_id(BarInterval::ONE_YEAR)) == "ka10094");
-  // Kiwoom serves these through ka10080's tic_scope, but how it stamps them is not established, so this
-  // client refuses them before any request.
-  for (
-    const auto interval :
-    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR,
-      BarInterval::THREE_MINUTES, BarInterval::TEN_MINUTES, BarInterval::FOUR_HOURS}
-  ) {
-    INFO(bar_interval_name(interval));
-    const auto refused = kiwoom::unsupported_bar_interval(interval);
-    REQUIRE(refused);
-    CHECK(refused->broker_code_ == "unsupported_interval");
-    CHECK_FALSE(refused->reached_broker_);
-    CHECK(kiwoom::chart_api_id(interval) == nullptr);
-    CHECK_FALSE(BrokerCaps<kiwoom::KiwoomClient>::supports_interval(interval));
-  }
+  CHECK(std::string_view(kiwoom::chart_of(BarUnit::WEEK).api_id_) == "ka10082");
+  CHECK(std::string_view(kiwoom::chart_of(BarUnit::WEEK).rows_field_) == "stk_stk_pole_chart_qry");
+  CHECK(std::string_view(kiwoom::chart_of(BarUnit::YEAR).api_id_) == "ka10094");
+  // Kiwoom serves it through ka10080's tic_scope, but how it stamps the rows is not established.
+  const auto refused = kiwoom::unsupported_bar_interval({5, BarUnit::MINUTE});
+  REQUIRE(refused);
+  CHECK(refused->broker_code_ == "unsupported_interval");
+  CHECK_FALSE(refused->reached_broker_);
 }
 
 TEST_CASE("a priced limit order can be cancelled through the runner's own helper", "[kiwoom][orders]") {

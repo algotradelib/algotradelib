@@ -62,6 +62,7 @@ namespace live = algotradelib::live;
 
 using algotradelib::BarInterval;
 using algotradelib::BarQuery;
+using algotradelib::BarUnit;
 using algotradelib::BlockingSession;
 using algotradelib::Country;
 using algotradelib::Decimal64;
@@ -261,7 +262,7 @@ int trade(Session& session, const InstrumentId& instrument, Mode mode) {
 
   BarQuery query;
   query.instrument_ = instrument;
-  query.interval_ = BarInterval::ONE_DAY;
+  query.interval_ = BarInterval{1, BarUnit::DAY};
   query.count_ = 30;
   auto bars = session.bars(query);
   if (!bars) {
@@ -379,7 +380,7 @@ int trade_dry(const std::string& symbol) {
 
   dry.start();
   const auto report =
-    dry.feed(strategy::make_bar_event(instrument, BarInterval::ONE_DAY, algotradelib::BarStamp::CLOSE, bar));
+    dry.feed(strategy::make_bar_event(instrument, BarInterval{1, BarUnit::DAY}, algotradelib::BarStamp::CLOSE, bar));
   for (const auto& order : report.would_place_) {
     std::cout
       << "would send: " << (order.side_ == OrderSide::BUY ? "BUY " : "SELL") << ' ' << order.quantity_.str()

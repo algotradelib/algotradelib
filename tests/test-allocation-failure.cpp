@@ -339,7 +339,7 @@ TEST_CASE("a reservation that cannot be recorded leaves the rows and the buying 
   dry.context().set_instrument(reference);
   dry.context().set_phase(strategy::MarketPhase::OPEN);
   // Each attempt a day later, since a bar must be later than the last one fed.
-  auto event = bar_of(symbol, BarInterval::ONE_DAY);
+  auto event = bar_of(symbol, BarInterval{1, BarUnit::DAY});
   const auto next_day = [&event] {
     event.bar_.timestamp_ += std::chrono::hours(24);
     event.period_end_ += std::chrono::hours(24);
@@ -523,10 +523,10 @@ TEST_CASE("a period bucket adding a bar keeps its slice and its ids together aft
     INFO(bars << " bars before the add");
     strategy::slice_detail::Bucket before;
     for (int k = 0; k < bars; ++k) {
-      before.add(bar_of("S" + std::to_string(k), BarInterval::ONE_DAY));
+      before.add(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
     }
     auto bucket = before;
-    const auto added = bar_of("NEW", BarInterval::ONE_DAY);
+    const auto added = bar_of("NEW", BarInterval{1, BarUnit::DAY});
     const int failures = fail_each_allocation(
       [&] {
         bucket.add(added);
@@ -535,7 +535,7 @@ TEST_CASE("a period bucket adding a bar keeps its slice and its ids together aft
         // The bar was not added, so it is not held.
         CHECK_FALSE(bucket.holds(added));
         for (int k = 0; k < bars; ++k) {
-          REQUIRE(bucket.holds(bar_of("S" + std::to_string(k), BarInterval::ONE_DAY)));
+          REQUIRE(bucket.holds(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY})));
         }
         bucket = before;
       }
@@ -553,23 +553,23 @@ TEST_CASE("a period bucket copy that fails leaves the destination as it was") {
   strategy::slice_detail::Bucket source;
   strategy::slice_detail::Bucket bucket;
   for (int k = 0; k < 25; ++k) {
-    source.add(bar_of("T" + std::to_string(k), BarInterval::ONE_DAY));
+    source.add(bar_of("T" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
   for (int k = 0; k < 20; ++k) {
-    bucket.add(bar_of("S" + std::to_string(k), BarInterval::ONE_DAY));
+    bucket.add(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
   const int failures = fail_each_allocation(
     [&] {
       bucket = source;
     },
     [&] {
-      CHECK(bucket.holds(bar_of("S19", BarInterval::ONE_DAY)));
-      CHECK_FALSE(bucket.holds(bar_of("T0", BarInterval::ONE_DAY)));
+      CHECK(bucket.holds(bar_of("S19", BarInterval{1, BarUnit::DAY})));
+      CHECK_FALSE(bucket.holds(bar_of("T0", BarInterval{1, BarUnit::DAY})));
     }
   );
   CHECK(failures > 0);
-  CHECK(bucket.holds(bar_of("T24", BarInterval::ONE_DAY)));
-  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval::ONE_DAY)));
+  CHECK(bucket.holds(bar_of("T24", BarInterval{1, BarUnit::DAY})));
+  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval{1, BarUnit::DAY})));
 }
 
 TEST_CASE("a wide slice taken first leaves a narrow one answering by its own bars") {
@@ -577,59 +577,59 @@ TEST_CASE("a wide slice taken first leaves a narrow one answering by its own bar
   // hourly one's answers with it, and the hourly one turning wide later gets ids of its own.
   strategy::slice_detail::Bucket bucket;
   for (int k = 0; k < 20; ++k) {
-    bucket.add(bar_of("S" + std::to_string(k), BarInterval::ONE_DAY));
+    bucket.add(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
-  bucket.add(bar_of("S3", BarInterval::ONE_HOUR));
-  CHECK(bucket.holds(bar_of("S3", BarInterval::ONE_HOUR)));
-  CHECK_FALSE(bucket.holds(bar_of("S4", BarInterval::ONE_HOUR)));
+  bucket.add(bar_of("S3", BarInterval{1, BarUnit::HOUR}));
+  CHECK(bucket.holds(bar_of("S3", BarInterval{1, BarUnit::HOUR})));
+  CHECK_FALSE(bucket.holds(bar_of("S4", BarInterval{1, BarUnit::HOUR})));
 
   const auto daily = bucket.take_first();
-  CHECK(daily.interval_ == BarInterval::ONE_DAY);
+  CHECK(daily.interval_ == BarInterval{1, BarUnit::DAY});
   CHECK(daily.bars_.size() == 20);
-  CHECK_FALSE(bucket.holds(bar_of("S5", BarInterval::ONE_DAY)));
-  CHECK(bucket.holds(bar_of("S3", BarInterval::ONE_HOUR)));
+  CHECK_FALSE(bucket.holds(bar_of("S5", BarInterval{1, BarUnit::DAY})));
+  CHECK(bucket.holds(bar_of("S3", BarInterval{1, BarUnit::HOUR})));
 
   for (int k = 0; k < 20; ++k) {
     if (k != 3) {
-      bucket.add(bar_of("S" + std::to_string(k), BarInterval::ONE_HOUR));
+      bucket.add(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::HOUR}));
     }
   }
   for (int k = 0; k < 20; ++k) {
-    CHECK(bucket.holds(bar_of("S" + std::to_string(k), BarInterval::ONE_HOUR)));
+    CHECK(bucket.holds(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::HOUR})));
   }
-  CHECK_FALSE(bucket.holds(bar_of("S20", BarInterval::ONE_HOUR)));
-  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval::ONE_DAY)));
+  CHECK_FALSE(bucket.holds(bar_of("S20", BarInterval{1, BarUnit::HOUR})));
+  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval{1, BarUnit::DAY})));
 
   // A new daily slice turning wide answers by its own ids, not the ones taken out with the first; it is smaller
   // than the first, so a position left over from that one would point past its end.
   for (int k = 0; k < 17; ++k) {
-    bucket.add(bar_of("D" + std::to_string(k), BarInterval::ONE_DAY));
+    bucket.add(bar_of("D" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
-  CHECK(bucket.holds(bar_of("D16", BarInterval::ONE_DAY)));
-  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval::ONE_DAY)));
-  CHECK_FALSE(bucket.holds(bar_of("S19", BarInterval::ONE_DAY)));
-  CHECK(bucket.take_first().interval_ == BarInterval::ONE_HOUR);
-  CHECK(bucket.take_first().interval_ == BarInterval::ONE_DAY);
+  CHECK(bucket.holds(bar_of("D16", BarInterval{1, BarUnit::DAY})));
+  CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval{1, BarUnit::DAY})));
+  CHECK_FALSE(bucket.holds(bar_of("S19", BarInterval{1, BarUnit::DAY})));
+  CHECK(bucket.take_first().interval_ == BarInterval{1, BarUnit::HOUR});
+  CHECK(bucket.take_first().interval_ == BarInterval{1, BarUnit::DAY});
   CHECK(bucket.empty());
 
   // Emptied by `take_first` alone, as the live source empties it, and filled again: the same.
   for (int k = 0; k < 20; ++k) {
-    bucket.add(bar_of("E" + std::to_string(k), BarInterval::ONE_DAY));
+    bucket.add(bar_of("E" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
-  CHECK(bucket.holds(bar_of("E0", BarInterval::ONE_DAY)));
-  CHECK_FALSE(bucket.holds(bar_of("D0", BarInterval::ONE_DAY)));
+  CHECK(bucket.holds(bar_of("E0", BarInterval{1, BarUnit::DAY})));
+  CHECK_FALSE(bucket.holds(bar_of("D0", BarInterval{1, BarUnit::DAY})));
   CHECK(bucket.take_first().bars_.size() == 20);
-  bucket.add(bar_of("S3", BarInterval::ONE_HOUR));
+  bucket.add(bar_of("S3", BarInterval{1, BarUnit::HOUR}));
 
   // Emptied and reused, the bucket answers by what it holds now.
   bucket.clear();
   CHECK(bucket.empty());
-  CHECK_FALSE(bucket.holds(bar_of("S3", BarInterval::ONE_HOUR)));
+  CHECK_FALSE(bucket.holds(bar_of("S3", BarInterval{1, BarUnit::HOUR})));
   for (int k = 0; k < 18; ++k) {
-    bucket.add(bar_of("U" + std::to_string(k), BarInterval::ONE_HOUR));
+    bucket.add(bar_of("U" + std::to_string(k), BarInterval{1, BarUnit::HOUR}));
   }
-  CHECK(bucket.holds(bar_of("U17", BarInterval::ONE_HOUR)));
-  CHECK_FALSE(bucket.holds(bar_of("S3", BarInterval::ONE_HOUR)));
+  CHECK(bucket.holds(bar_of("U17", BarInterval{1, BarUnit::HOUR})));
+  CHECK_FALSE(bucket.holds(bar_of("S3", BarInterval{1, BarUnit::HOUR})));
   const auto hourly = bucket.take_first();
   CHECK(symbols_of(hourly).size() == 18);
   CHECK(bucket.empty());
@@ -637,7 +637,7 @@ TEST_CASE("a wide slice taken first leaves a narrow one answering by its own bar
 
 TEST_CASE("a wide bucket moved away leaves its source empty and usable") {
   const auto daily = [](const std::string& symbol) {
-    return bar_of(symbol, BarInterval::ONE_DAY);
+    return bar_of(symbol, BarInterval{1, BarUnit::DAY});
   };
   const auto twenty = [&daily](const std::string& prefix) {
     strategy::slice_detail::Bucket bucket;
@@ -813,7 +813,7 @@ std::vector<BarSeries> market_bars() {
   series.stamp_ = BarStamp::CLOSE;
   series.currency_ = krw();
   for (int day = 0; day < 3; ++day) {
-    series.bars_.push_back(bar_of("KEPT", BarInterval::ONE_DAY).bar_);
+    series.bars_.push_back(bar_of("KEPT", BarInterval{1, BarUnit::DAY}).bar_);
     series.bars_.back().timestamp_ += std::chrono::hours(24 * day);
   }
   return {series};

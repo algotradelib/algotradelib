@@ -6287,7 +6287,7 @@ struct ReplayAccess {
  * @code
  * runner::DryRunner<MyStrategy> dry(MyStrategy{}, limits);
  * dry.context().set_instrument(reference);
- * const auto report = dry.feed(strategy::make_bar_event(id, BarInterval::ONE_DAY, BarStamp::CLOSE, bar));
+ * const auto report = dry.feed(strategy::make_bar_event(id, BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar));
  * // report.would_place_ holds what would have been sent
  * @endcode
  *

@@ -62,6 +62,20 @@ private:
 
 namespace basic_detail {
 
+// The intervals `Operations::served_intervals` lists; one that states none is asked for any up to a day.
+template <typename Operations, typename = void>
+struct Intervals {
+  static constexpr bool serves(BarInterval interval) {
+    return within_a_day(interval);
+  }
+};
+template <typename Operations>
+struct Intervals<Operations, std::void_t<decltype(Operations::served_intervals)>> {
+  static constexpr bool serves(BarInterval interval) {
+    return interval_served(Operations::served_intervals, interval);
+  }
+};
+
 template <typename Operations, typename = void>
 struct NamesCalendar : std::false_type {};
 template <typename Operations>
@@ -174,7 +188,11 @@ public:
     return call<Result<QuoteSnapshot>>("quote", &Operations::quote, id);
   }
 
-  /** @brief Bars. @param query The bars asked. @return The bars, or an error. */
+  /**
+   * @brief Bars.
+   * @param query The bars asked, of an interval in `served_intervals`; without that list, of any up to a day, and the operation refuses the others.
+   * @return The bars, or an error.
+   */
   Result<BarSeries> bars(const BarQuery& query) {
     return call<Result<BarSeries>>("bars", &Operations::bars, query);
   }
@@ -434,14 +452,16 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
   static constexpr bool has_calendar_sessions = adapter::basic_detail::CalendarOption<Operations>::sessions;
 
   static constexpr bool supports_interval(BarInterval interval) {
-    return bar_interval_length(interval).has_value() || interval == BarInterval::ONE_DAY;
+    return adapter::basic_detail::Intervals<Operations>::serves(interval);
   }
 
   static std::optional<BrokerError> validate_bars(const BarQuery& query) {
     if (supports_interval(query.interval_)) {
       return std::nullopt;
     }
-    return adapter::local_refusal("unsupported_interval", name, " gives minute to daily bars");
+    return adapter::local_refusal(
+      "unsupported_interval", name, " gives no " + bar_interval_name(query.interval_) + " bars"
+    );
   }
 
   static std::optional<BrokerError> validate_calendar(Country, std::optional<Date> from) {

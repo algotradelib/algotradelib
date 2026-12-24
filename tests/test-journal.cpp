@@ -893,7 +893,7 @@ strategy::BarEvent bar_at(int day) {
   bar.low_ = bar.high_;
   bar.close_ = bar.high_;
   bar.volume_ = Decimal64::parse("1000000");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar);
 }
 
 using BrokenExecutor =

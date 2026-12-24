@@ -82,6 +82,7 @@ static_assert(BrokerSetup<BrokerTraits<alpaca::AlpacaBlockingClient>>::unique_or
 static_assert(BrokerSetup<BrokerTraits<upbit::UpbitBlockingClient>>::unique_order_references);
 static_assert(!BrokerSetup<BrokerTraits<kis::KisClient>>::unique_order_references);
 static_assert(!BrokerSetup<BrokerTraits<binance::Client<binance::Rest>>>::unique_order_references);
+static_assert(!BrokerCaps<binance::Client<>>::supports_interval({10, BarUnit::MINUTE}));
 
 // Every built-in states its login and its market; an adapter that states neither still conforms.
 template <typename... Clients>

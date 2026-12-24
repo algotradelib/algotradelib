@@ -97,7 +97,7 @@ public:
       for (std::size_t i = 0; i < instruments_.size() && i < PROBES && !proven_; ++i) {
         BarQuery query;
         query.instrument_ = instruments_[i];
-        query.interval_ = BarInterval::ONE_DAY;
+        query.interval_ = BarInterval{1, BarUnit::DAY};
         query.count_ = 1;
         const auto series = session_->bars(std::move(query));
         if (series && traded_on(series.value(), today)) {

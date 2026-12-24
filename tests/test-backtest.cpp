@@ -176,10 +176,10 @@ TEST_CASE("an intraday interval annualizes on the whole bars a session holds") {
   // 390 minutes: 78 five-minute bars, 26 of fifteen, 13 of thirty, and 7 hourly ones, the last of them 30 minutes.
   const auto session = strategy::SessionWindow::krx();
   const std::pair<BarInterval, double> per_day[] = {
-    {BarInterval::FIVE_MINUTES, 78.0},
-    {BarInterval::FIFTEEN_MINUTES, 26.0},
-    {BarInterval::THIRTY_MINUTES, 13.0},
-    {BarInterval::ONE_HOUR, 7.0},
+    {BarInterval{5, BarUnit::MINUTE}, 78.0},
+    {BarInterval{15, BarUnit::MINUTE}, 26.0},
+    {BarInterval{30, BarUnit::MINUTE}, 13.0},
+    {BarInterval{1, BarUnit::HOUR}, 7.0},
   };
   for (const auto& [interval, bars] : per_day) {
     INFO(bar_interval_name(interval));
@@ -187,38 +187,39 @@ TEST_CASE("an intraday interval annualizes on the whole bars a session holds") {
     REQUIRE(count);
     CHECK(*count == Catch::Approx(bars * 245.0));
   }
-  CHECK(backtest::interval_duration(BarInterval::FIVE_MINUTES) == std::chrono::seconds(300));
-  CHECK(backtest::interval_duration(BarInterval::ONE_HOUR) == std::chrono::seconds(3600));
-  CHECK_FALSE(backtest::interval_duration(BarInterval::ONE_DAY));
+  CHECK(backtest::interval_duration(BarInterval{5, BarUnit::MINUTE}) == std::chrono::seconds(300));
+  CHECK(backtest::interval_duration(BarInterval{1, BarUnit::HOUR}) == std::chrono::seconds(3600));
+  CHECK_FALSE(backtest::interval_duration(BarInterval{1, BarUnit::DAY}));
 }
 
 TEST_CASE("an open-stamped intraday bar ends one interval after its start") {
   Bar bar;
   bar.timestamp_ = std::chrono::system_clock::time_point{} + std::chrono::hours(1000);
   const std::pair<BarInterval, std::chrono::minutes> lengths[] = {
-    {BarInterval::FIVE_MINUTES, std::chrono::minutes(5)},
-    {BarInterval::FIFTEEN_MINUTES, std::chrono::minutes(15)},
-    {BarInterval::THIRTY_MINUTES, std::chrono::minutes(30)},
-    {BarInterval::ONE_HOUR, std::chrono::minutes(60)},
+    {BarInterval{5, BarUnit::MINUTE}, std::chrono::minutes(5)},
+    {BarInterval{15, BarUnit::MINUTE}, std::chrono::minutes(15)},
+    {BarInterval{30, BarUnit::MINUTE}, std::chrono::minutes(30)},
+    {BarInterval{1, BarUnit::HOUR}, std::chrono::minutes(60)},
   };
   for (const auto& [interval, length] : lengths) {
     INFO(bar_interval_name(interval));
-    CHECK(strategy::bar_period_end(bar, interval, BarStamp::OPEN) == bar.timestamp_ + length);
-    CHECK(strategy::bar_period_end(bar, interval, BarStamp::CLOSE) == bar.timestamp_);
+    CHECK(bar_period_end(bar, interval, BarStamp::OPEN) == bar.timestamp_ + length);
+    CHECK(bar_period_end(bar, interval, BarStamp::CLOSE) == bar.timestamp_);
   }
-  CHECK(bar_interval_name(BarInterval::FIVE_MINUTES) == "5m");
-  CHECK(bar_interval_name(BarInterval::FIFTEEN_MINUTES) == "15m");
-  CHECK(bar_interval_name(BarInterval::THIRTY_MINUTES) == "30m");
-  CHECK(bar_interval_name(BarInterval::ONE_HOUR) == "1h");
+  CHECK(bar_interval_name(BarInterval{5, BarUnit::MINUTE}) == "5m");
+  CHECK(bar_interval_name(BarInterval{15, BarUnit::MINUTE}) == "15m");
+  CHECK(bar_interval_name(BarInterval{30, BarUnit::MINUTE}) == "30m");
+  CHECK(bar_interval_name(BarInterval{1, BarUnit::HOUR}) == "1h");
 }
 
 TEST_CASE("a calendar interval has no derivable period count, and says so") {
   // A month has no fixed length and a week's divisor depends on the market's week, so answering would
   // be inventing a constant. Nothing is better than a plausible wrong number here.
   const auto session = strategy::SessionWindow::krx();
-  REQUIRE_FALSE(backtest::periods_per_year(BarInterval::ONE_WEEK, session, 245.0));
-  REQUIRE_FALSE(backtest::periods_per_year(BarInterval::ONE_MONTH, session, 245.0));
-  REQUIRE_FALSE(backtest::periods_per_year(BarInterval::ONE_YEAR, session, 245.0));
+  REQUIRE_FALSE(backtest::periods_per_year(BarInterval{48, BarUnit::HOUR}, session, 245.0));
+  REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::WEEK}, session, 245.0));
+  REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::MONTH}, session, 245.0));
+  REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::YEAR}, session, 245.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -485,7 +486,7 @@ strategy::BarEvent ohlc(const char* o, const char* h, const char* l, const char*
   bar.low_ = Decimal64::parse(l);
   bar.close_ = Decimal64::parse(c);
   bar.volume_ = Decimal64::parse("1000");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar);
 }
 
 /**
@@ -786,8 +787,8 @@ TEST_CASE("an open-stamped week whose successor starts exactly a week later is c
   // causality and nothing is counted. A shortened week would not, and would be counted -- which is
   // the honest difference between "checked" and "assumed".
   backtest::Backtester<BuysOnFirstBar> engine(BuysOnFirstBar{}, replay_config());
-  engine.feed(open_stamped(utc(2026, 3, 2, 0, 0), BarInterval::ONE_WEEK, "60000", "61000"));
-  engine.feed(open_stamped(utc(2026, 3, 9, 0, 0), BarInterval::ONE_WEEK, "70000", "71000"));
+  engine.feed(open_stamped(utc(2026, 3, 2, 0, 0), BarInterval{1, BarUnit::WEEK}, "60000", "61000"));
+  engine.feed(open_stamped(utc(2026, 3, 9, 0, 0), BarInterval{1, BarUnit::WEEK}, "70000", "71000"));
   engine.finish();
 
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
@@ -809,8 +810,8 @@ TEST_CASE("an order is never filled from the bar that produced it") {
   // next bar gives that bar's open, 80,000. The difference is the whole point.
   backtest::Backtester<BuysOnce> engine(BuysOnce{}, replay_config());
 
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "80000", "81000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "80000", "81000"));
   engine.finish();
 
   REQUIRE(engine.strategy().close_when_submitted_.size() == 1);
@@ -862,8 +863,8 @@ TEST_CASE("a replay books its executions in the run ledger") {
   config.limits_.run_fees_ = strategy::RunFees{};
   backtest::Backtester<SpendsItsCash> engine(SpendsItsCash{}, config);
 
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "500", "500"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "500", "500"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "500", "500"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "500", "500"));
   // The ten filled at 500: no cash is left, and the eleventh share is refused.
   REQUIRE(engine.run_cash() == std::optional<Money>(Money{Decimal64::parse("0"), Currency{"USD"}}));
   REQUIRE(engine.run_holding(samsung()) == std::optional<Decimal64>(Decimal64::parse("10")));
@@ -872,10 +873,10 @@ TEST_CASE("a replay books its executions in the run ledger") {
   CHECK(engine.result().refused_.front().attempted_ == std::optional<Decimal64>(Decimal64::parse("500")));
 
   // Sold at 600, the proceeds are the run's to spend.
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "600", "600"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "600", "600"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "600", "600"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "600", "600"));
   REQUIRE(engine.run_cash() == std::optional<Money>(Money{Decimal64::parse("6000"), Currency{"USD"}}));
-  engine.feed(moving_bar(utc(2026, 3, 16, 6, 30), BarInterval::ONE_DAY, "500", "500"));
+  engine.feed(moving_bar(utc(2026, 3, 16, 6, 30), BarInterval{1, BarUnit::DAY}, "500", "500"));
   engine.finish();
   CHECK(engine.result().refused_.size() == 1);
   CHECK(engine.run_cash() == std::optional<Money>(Money{Decimal64::parse("0"), Currency{"USD"}}));
@@ -887,8 +888,8 @@ TEST_CASE("a replay that fills a buy its cash cannot pay for says it borrowed", 
   auto config = replay_config();
   config.cash_ = Decimal64::parse("500000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(bar_at(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000"));
-  engine.feed(bar_at(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000"));
+  engine.feed(bar_at(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000"));
+  engine.feed(bar_at(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000"));
   engine.finish();
 
   const auto& result = engine.result();
@@ -911,8 +912,8 @@ TEST_CASE("a replay that fills a buy its cash cannot pay for says it borrowed", 
 
 TEST_CASE("a replay whose cash covers its buys reports no borrowing", "[overdraft]") {
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config());
-  engine.feed(bar_at(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000"));
-  engine.feed(bar_at(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000"));
+  engine.feed(bar_at(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000"));
+  engine.feed(bar_at(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000"));
   engine.finish();
   REQUIRE(engine.result().executions_.size() == 1);
   CHECK(engine.result().overdrawn_bars_ == 0);
@@ -927,8 +928,8 @@ TEST_CASE("the buying-power check still lets a gap up overdraw", "[overdraft]") 
   config.cash_ = Decimal64::parse("700000");
   config.limits_.enforce_buying_power_ = true;
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "72000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "72000", "72000"));
   engine.finish();
   REQUIRE(engine.result().executions_.size() == 1);
   REQUIRE(engine.result().lowest_cash_.has_value());
@@ -943,11 +944,11 @@ TEST_CASE("no return is measured from equity at or below zero, and the ratios ar
   auto config = replay_config();
   config.cash_ = Decimal64::parse("100000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "50000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "50000", "40000"));
-  engine.feed(moving_bar(utc(2026, 3, 16, 6, 30), BarInterval::ONE_DAY, "40000", "45000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "50000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "50000", "40000"));
+  engine.feed(moving_bar(utc(2026, 3, 16, 6, 30), BarInterval{1, BarUnit::DAY}, "40000", "45000"));
   engine.finish();
 
   const auto& curve = engine.result().equity_;
@@ -974,9 +975,9 @@ TEST_CASE("a replay that opens with negative equity has no total return and no t
   auto config = replay_config();
   config.cash_ = Decimal64::parse("-100000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "75000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "75000"));
   engine.finish();
 
   REQUIRE(engine.result().equity_.front().equity_ == Decimal64::parse("-100000"));
@@ -991,10 +992,10 @@ TEST_CASE("equity that reaches zero only at the last point leaves every return d
   auto config = replay_config();
   config.cash_ = Decimal64::parse("100000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "65000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "65000", "60000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "65000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "65000", "60000"));
   engine.finish();
 
   REQUIRE(engine.result().equity_.back().equity_ == Decimal64::parse("0"));
@@ -1013,14 +1014,14 @@ TEST_CASE("an annualized figure is unobserved unless a period count was supplied
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config());
   for (int day = 10; day < 20; ++day) {
     const auto close = std::to_string(70000 + 500 * (day - 10));
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, close.c_str(), close.c_str()));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, close.c_str(), close.c_str()));
   }
   engine.finish();
 
   const auto without = backtest::summarize(engine.result(), engine.fills());
   REQUIRE_FALSE(math::observed(without.annualized_sharpe_));
 
-  const auto periods = backtest::periods_per_year(BarInterval::ONE_DAY, strategy::SessionWindow::krx(), 245.0);
+  const auto periods = backtest::periods_per_year(BarInterval{1, BarUnit::DAY}, strategy::SessionWindow::krx(), 245.0);
   REQUIRE(periods);
   const auto with = backtest::summarize(engine.result(), engine.fills(), *periods);
   if (math::observed(with.sharpe_)) {
@@ -1160,10 +1161,10 @@ TEST_CASE("a phase flatten closes a replay under the default limits") {
   combined.buying_.quantity_ = Decimal64::parse("100");
 
   backtest::Backtester<BuyThenLiquidate> engine(combined, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 3, 0), BarInterval::ONE_MINUTE, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 3, 1), BarInterval::ONE_MINUTE, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_MINUTE, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 31), BarInterval::ONE_MINUTE, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 3, 0), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 3, 1), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 31), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
   engine.finish();
 
   REQUIRE(engine.result().refused_.empty());
@@ -1179,7 +1180,7 @@ TEST_CASE("a stated tax is charged on a sale only, and leaves the account", "[se
     backtest::NextBarFillModel().with_sell_tax(backtest::SellTax{Decimal64::parse("0.002"), Country::KR});
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config(), fills);
   for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   }
   engine.finish();
 
@@ -1203,7 +1204,7 @@ TEST_CASE("a stated tax is charged on a sale only, and leaves the account", "[se
 TEST_CASE("no stated tax charges none and reports no figure", "[sell-tax]") {
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config());
   for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   }
   engine.finish();
   REQUIRE(engine.result().executions_.size() == 2);
@@ -1242,7 +1243,7 @@ TEST_CASE("a replay refuses a short unless its configuration turns the sellable 
   const auto run = [](backtest::ReplayConfig config) {
     backtest::Backtester<ShortsThenCovers> engine(ShortsThenCovers{}, std::move(config));
     for (int day = 10; day < 16; ++day) {
-      engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+      engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     }
     engine.finish();
     return engine.result();
@@ -1263,7 +1264,7 @@ TEST_CASE("a replay refuses a short unless its configuration turns the sellable 
 TEST_CASE("a sale opening a short pays the tax, and the buy covering it does not", "[sell-tax]") {
   backtest::Backtester<ShortsThenCovers> engine(ShortsThenCovers{}, short_replay_config(), taxed(Country::KR));
   for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   }
   engine.finish();
   const auto& executions = engine.result().executions_;
@@ -1277,7 +1278,7 @@ TEST_CASE("a sale opening a short pays the tax, and the buy covering it does not
 TEST_CASE("a tax stated for one market is not charged on another market's sales", "[sell-tax]") {
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config(), taxed(Country::US));
   for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   }
   engine.finish();
   REQUIRE(engine.result().executions_.size() == 2);
@@ -1287,7 +1288,7 @@ TEST_CASE("a tax stated for one market is not charged on another market's sales"
 TEST_CASE("the tax is truncated to whole units", "[sell-tax]") {
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config(), taxed(Country::KR));
   for (int day = 10; day < 16; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70001", "70001"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70001", "70001"));
   }
   engine.finish();
   REQUIRE(engine.result().executions_.size() == 2);
@@ -1372,9 +1373,9 @@ TEST_CASE("a market-price rule that names no price leaves a day order resting fo
     return decimal_less(in.next_.bar_.close_, Decimal64::parse("70000")) ? std::nullopt : in.next_.bar_.open_;
   });
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), model);
-  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval::ONE_DAY, "60000", "61000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "65000", "66000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval{1, BarUnit::DAY}, "60000", "61000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "65000", "66000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.finish();
   const auto& executions = engine.result().executions_;
   REQUIRE(executions.size() == 1);
@@ -1416,9 +1417,9 @@ TEST_CASE("a period delivered by a quote stamps its orders before the quote move
       return in.decision_price_;
     });
   backtest::Backtester<BuysOnFirstSlice> engine(BuysOnFirstSlice{}, replay_config(), model);
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.feed(quote_at(utc(2026, 3, 11, 1, 30), "75000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "74000", "76000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "74000", "76000"));
   engine.finish();
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
   CHECK(engine.strategy().fill_prices_[0] == Decimal64::parse("70000"));
@@ -1429,8 +1430,8 @@ TEST_CASE("a market-price rule's price that is not positive halts the replay", "
     return std::optional<Decimal64>(Decimal64::parse("-1"));
   });
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), model);
-  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval::ONE_DAY, "60000", "61000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "65000", "66000"));
+  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval{1, BarUnit::DAY}, "60000", "61000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "65000", "66000"));
   engine.finish();
   CHECK(engine.result().executions_.empty());
   REQUIRE(engine.result().halted_.has_value());
@@ -1489,9 +1490,9 @@ struct DecidesEverywhere {
 
 std::vector<Decimal64> decides_everywhere(const backtest::NextBarFillModel& model) {
   backtest::Backtester<DecidesEverywhere> engine(DecidesEverywhere{}, replay_config(), model);
-  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval::ONE_DAY, "60000", "61000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "71000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval{1, BarUnit::DAY}, "60000", "61000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "71000", "72000"));
   engine.finish();
   return engine.strategy().fill_prices_;
 }
@@ -1527,7 +1528,7 @@ TEST_CASE("the next-open preset removes a market-price rule", "[market-price]") 
 
 TEST_CASE("a stated tax with nothing executed reports no tax figure", "[sell-tax]") {
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), taxed(Country::KR));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.finish();
   REQUIRE(engine.result().executions_.empty());
   const auto report = backtest::summarize(engine.result(), engine.fills());
@@ -1693,10 +1694,10 @@ TEST_CASE("a DAY order on daily bars lasts one session, not until it fills") {
   // expires at its close, before the strategy is shown the 11th's bar -- as a broker expires it. It
   // was good-till-cancelled: still working on the 12th, and on any later day the market reached it.
   backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "45000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "45000", "70000"));
   engine.finish();
 
   const auto& seen = engine.strategy().working_seen_;
@@ -1741,10 +1742,10 @@ TEST_CASE("a limit from a quote inside a daily bar's session gets the next sessi
   // the 11th's close, would let no quote-placed limit ever fill on daily bars.
   SECTION("reached in that session: filled") {
     backtest::Backtester<LimitFromQuote> engine(LimitFromQuote{}, replay_config());
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     engine.feed(quote_at(utc(2026, 3, 11, 1, 0), "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "68000", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "68500", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "68000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "68500", "70000"));
     engine.finish();
 
     REQUIRE(engine.result().executions_.size() == 1);
@@ -1756,11 +1757,11 @@ TEST_CASE("a limit from a quote inside a daily bar's session gets the next sessi
 
   SECTION("reached only in a later one: expired") {
     backtest::Backtester<LimitFromQuote> engine(LimitFromQuote{}, replay_config());
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     engine.feed(quote_at(utc(2026, 3, 11, 1, 0), "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "68000", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "69500", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "68000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "68000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "69500", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "68000", "70000"));
     engine.finish();
 
     REQUIRE(engine.result().executions_.empty());
@@ -1818,12 +1819,12 @@ TEST_CASE("an order from on_depth is dated at the book and fills at a later bar'
   // Books at 10:00 and 10:30 on the 11th: the order decided on the first cannot fill against the 11th's bar,
   // whose session began at 09:00, and fills at the 12th's open. A book prices nothing.
   backtest::Backtester<BuysOnFirstBook> engine(BuysOnFirstBook{}, replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.feed(book_at(utc(2026, 3, 11, 1, 0)));
   engine.feed(book_at(utc(2026, 3, 11, 1, 30)));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "71000", "71500"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "71000", "71500"));
   REQUIRE(engine.result().executions_.empty());
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "72000", "72500"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "72000", "72500"));
   engine.finish();
 
   const auto& seen = engine.strategy();
@@ -1841,11 +1842,12 @@ TEST_CASE("a first book is kept from on_start and read by a later bar while an e
   CHECK_FALSE(engine.strategy().start_saw_book_);
   CHECK(engine.result().books_ == 1);
   CHECK_THROWS_AS(
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000")), std::invalid_argument
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000")),
+    std::invalid_argument
   );
   CHECK(engine.result().bars_ == 0);
   CHECK(engine.strategy().bar_saw_book_.empty());
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   CHECK(engine.strategy().bar_saw_book_ == std::vector<bool>{true});
 }
 
@@ -1874,7 +1876,7 @@ TEST_CASE("a replayed bar takes its top from the books, a seed before trade_from
   // 10:01 KST on the 11th.
   const auto first_end = utc(2026, 3, 11, 1, 1);
   const auto minute_ending = [](Clock::time_point end) {
-    return moving_bar(end, BarInterval::ONE_MINUTE, "70000", "70000");
+    return moving_bar(end, BarInterval{1, BarUnit::MINUTE}, "70000", "70000");
   };
 
   // Without a book, refused at the first traded bar before anything changes; allowed with the top undefined.
@@ -1902,7 +1904,7 @@ TEST_CASE("a replayed bar takes its top from the books, a seed before trade_from
   expiring.book_.valid_until_ = first_end + std::chrono::minutes(1);
   engine.feed(expiring);
   engine.feed(minute_ending(first_end + std::chrono::minutes(1)));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
 
   const auto& tops = engine.strategy().tops_;
   REQUIRE(tops.size() == 3);
@@ -1920,10 +1922,10 @@ TEST_CASE("a DAY order on open-stamped daily bars lasts one session too") {
   // the 10th's nominal end is the 11th's start, so the order trades in the 11th's session and
   // expires with it.
   backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
-  engine.feed(open_stamped(utc(2026, 3, 9, 15, 0), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(open_stamped(utc(2026, 3, 10, 15, 0), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(open_stamped(utc(2026, 3, 11, 15, 0), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(open_stamped(utc(2026, 3, 12, 15, 0), BarInterval::ONE_DAY, "45000", "70000"));
+  engine.feed(open_stamped(utc(2026, 3, 9, 15, 0), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(open_stamped(utc(2026, 3, 10, 15, 0), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(open_stamped(utc(2026, 3, 11, 15, 0), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(open_stamped(utc(2026, 3, 12, 15, 0), BarInterval{1, BarUnit::DAY}, "45000", "70000"));
   engine.finish();
 
   REQUIRE(engine.strategy().working_seen_ == std::vector<std::size_t>{0, 0, 0, 0});
@@ -1937,12 +1939,12 @@ TEST_CASE("a DAY order on minute bars rests through its session and expires at t
   // next session's first.
   SECTION("the bar ending at the close") {
     backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
-    engine.feed(moving_bar(session_minute(1), BarInterval::ONE_MINUTE, "70000", "70000"));
-    engine.feed(moving_bar(session_minute(2), BarInterval::ONE_MINUTE, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(1), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(2), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
     // 15:29 and 15:30 KST: the second ends at the close.
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 29), BarInterval::ONE_MINUTE, "70000", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_MINUTE, "70000", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 11, 0, 1), BarInterval::ONE_MINUTE, "45000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 29), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 0, 1), BarInterval{1, BarUnit::MINUTE}, "45000", "70000"));
     engine.finish();
 
     REQUIRE(engine.strategy().working_seen_ == std::vector<std::size_t>{0, 1, 1, 0, 0});
@@ -1952,10 +1954,10 @@ TEST_CASE("a DAY order on minute bars rests through its session and expires at t
 
   SECTION("no bar at the close: the next session's first bar") {
     backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
-    engine.feed(moving_bar(session_minute(1), BarInterval::ONE_MINUTE, "70000", "70000"));
-    engine.feed(moving_bar(session_minute(2), BarInterval::ONE_MINUTE, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(1), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(2), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
     // 09:01 KST the next day, reaching the limit: withdrawn before it is filled.
-    engine.feed(moving_bar(utc(2026, 3, 11, 0, 1), BarInterval::ONE_MINUTE, "45000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 0, 1), BarInterval{1, BarUnit::MINUTE}, "45000", "70000"));
     engine.finish();
 
     REQUIRE(engine.strategy().working_seen_ == std::vector<std::size_t>{0, 1, 0});
@@ -1980,7 +1982,7 @@ strategy::Price far_below() {
 
 /** A flat bar for `instrument` at `close`, for interleaving two instruments in one replay. */
 strategy::BarEvent bar_for(
-  InstrumentId instrument, Clock::time_point at, const char* close, BarInterval interval = BarInterval::ONE_DAY
+  InstrumentId instrument, Clock::time_point at, const char* close, BarInterval interval = BarInterval{1, BarUnit::DAY}
 ) {
   Bar bar;
   bar.timestamp_ = at;
@@ -2026,7 +2028,7 @@ struct RecordsBuyingPower {
 template <typename Engine>
 void replay_flat_bars(Engine& engine, int bars) {
   for (int minute = 1; minute <= bars; ++minute) {
-    engine.feed(moving_bar(session_minute(minute), BarInterval::ONE_MINUTE, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(minute), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
   }
   engine.finish();
 }
@@ -2035,7 +2037,7 @@ void replay_flat_bars(Engine& engine, int bars) {
 template <typename Engine>
 void replay_flat_days(Engine& engine, int bars) {
   for (int day = 0; day < bars; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, 10 + day, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10 + day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   }
   engine.finish();
 }
@@ -2142,16 +2144,16 @@ TEST_CASE("an order placed from a fill waits for its own instrument's next bar")
   config.instruments_ = {samsung_reference(), hynix_reference()};
 
   backtest::Backtester<PlacesTheOtherOnFill> engine(PlacesTheOtherOnFill{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
 
   // The seed fills against this bar, and `on_fill` places a hynix market buy during it.
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   REQUIRE(engine.strategy().placed_on_fill_);
   REQUIRE(engine.result().executions_.size() == 1);
 
   // A later samsung bar does not touch it: a market order fills against the next bar *of its own
   // instrument*, and this is not one.
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   REQUIRE(engine.result().executions_.size() == 1);
 
   // Hynix's own bar fills it, at that bar's open.
@@ -2208,10 +2210,10 @@ TEST_CASE("one replay spanning a rate change charges each rate on its own dates"
     BuysThenSells{}, replay_config(), backtest::NextBarFillModel(std::move(policy.value()))
   );
   // Buys on the 11th at the old rate, sells on the 13th at the new one.
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.finish();
 
   const auto report = backtest::summarize(engine.result(), engine.fills());
@@ -2231,8 +2233,8 @@ TEST_CASE("next-close fills a close-stamped daily bar and a minute bar at their 
   const auto model = backtest::NextBarFillModel{}.with_market_price(backtest::MarketPrice::NEXT_CLOSE);
   {
     backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), model);
-    engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval::ONE_DAY, "60000", "61000"));
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 9, 6, 30), BarInterval{1, BarUnit::DAY}, "60000", "61000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
     engine.finish();
     const auto& executions = engine.result().executions_;
     REQUIRE(executions.size() == 1);
@@ -2241,8 +2243,8 @@ TEST_CASE("next-close fills a close-stamped daily bar and a minute bar at their 
   }
   {
     backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), model);
-    engine.feed(moving_bar(session_minute(1), BarInterval::ONE_MINUTE, "70000", "70100"));
-    engine.feed(moving_bar(session_minute(2), BarInterval::ONE_MINUTE, "70200", "70300"));
+    engine.feed(moving_bar(session_minute(1), BarInterval{1, BarUnit::MINUTE}, "70000", "70100"));
+    engine.feed(moving_bar(session_minute(2), BarInterval{1, BarUnit::MINUTE}, "70200", "70300"));
     engine.finish();
     const auto& executions = engine.result().executions_;
     REQUIRE(executions.size() == 1);
@@ -2255,8 +2257,8 @@ TEST_CASE("next-close halts on a weekly bar only for an order it would price", "
   const auto model = backtest::NextBarFillModel{}.with_market_price(backtest::MarketPrice::NEXT_CLOSE);
   {
     backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config(), model);
-    engine.feed(moving_bar(utc(2026, 3, 6, 6, 30), BarInterval::ONE_WEEK, "60000", "61000"));
-    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_WEEK, "69000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 6, 6, 30), BarInterval{1, BarUnit::WEEK}, "60000", "61000"));
+    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::WEEK}, "69000", "70000"));
     engine.finish();
     CHECK(engine.result().executions_.empty());
     REQUIRE(engine.result().halted_.has_value());
@@ -2265,8 +2267,8 @@ TEST_CASE("next-close halts on a weekly bar only for an order it would price", "
   {
     // A limit order is priced against its limit, never by the rule.
     backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config(), model);
-    engine.feed(moving_bar(utc(2026, 3, 6, 6, 30), BarInterval::ONE_WEEK, "60000", "61000"));
-    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_WEEK, "69000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 6, 6, 30), BarInterval{1, BarUnit::WEEK}, "60000", "61000"));
+    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::WEEK}, "69000", "70000"));
     engine.finish();
     CHECK_FALSE(engine.result().halted_.has_value());
   }
@@ -2403,9 +2405,9 @@ TEST_CASE("a halted replay consumes no quote either") {
   backtest::Backtester<PlacesTwoEachBar> engine(
     PlacesTwoEachBar{}, replay_config(), backtest::NextBarFillModel(std::move(policy.value()))
   );
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   REQUIRE(engine.result().halted_);
 
   const auto quotes_before = engine.result().quotes_;
@@ -2431,8 +2433,8 @@ TEST_CASE("a mark that will not fit halts the replay before the strategy decides
     auto config = replay_config();
     config.equity_curve_ = curve;
     backtest::Backtester<PlacesTwoEachBar> engine(PlacesTwoEachBar{}, config);
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     REQUIRE_FALSE(engine.result().halted_);
     REQUIRE(engine.strategy().bars_seen_ == 2);
     const auto fills_before = engine.strategy().fills_;
@@ -2440,7 +2442,7 @@ TEST_CASE("a mark that will not fit halts the replay before the strategy decides
     const auto second = engine.result().equity_.empty() ? Clock::time_point{} : engine.result().equity_.back().at_;
     const auto phases_before = engine.strategy().phases_seen_;
 
-    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "9223372036854775807"));
+    engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "9223372036854775807"));
 
     REQUIRE(engine.result().halted_);
     CHECK(engine.result().halted_->broker_code_ == "mark_not_representable");
@@ -2460,7 +2462,7 @@ TEST_CASE("a mark that will not fit halts the replay before the strategy decides
     }
 
     // A later ordinary bar changes nothing: the replay stopped.
-    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     CHECK(engine.strategy().bars_seen_ == 2);
     CHECK(engine.result().equity_.size() == equity_before);
 
@@ -2529,12 +2531,12 @@ TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the fai
   config.cash_ = Decimal64::parse("9223372036854000000");
   config.limits_.max_gross_exposure_ = Decimal64::parse("10000000");
   backtest::Backtester<ReadsTheBookEachBar> engine(ReadsTheBookEachBar{}, config);
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   REQUIRE(engine.ledger().quantity_of(samsung()) == std::optional<Decimal64>(Decimal64::parse("2")));
 
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "70000", "1000000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "1000000"));
   REQUIRE_FALSE(engine.result().halted_);
   REQUIRE(engine.result().unvalued_bars_ == 1);
   REQUIRE_FALSE(engine.ledger().equity_in(Currency{"KRW"}));
@@ -2549,7 +2551,7 @@ TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the fai
   CHECK(unvalued.market_value_ == std::optional<Decimal64>(Decimal64::parse("2000000")));
 
   // And the order it placed there passed the exposure ceiling -- (2 + 1) x 1,000,000 -- and filled.
-  engine.feed(moving_bar(utc(2026, 3, 14, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 14, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   CHECK(engine.result().refused_.empty());
   CHECK(engine.result().rejected_.empty());
   CHECK(engine.ledger().quantity_of(samsung()) == std::optional<Decimal64>(Decimal64::parse("3")));
@@ -2576,7 +2578,7 @@ TEST_CASE("a fill the ledger cannot record halts the replay rather than disappea
     BuysHuge{}, config, backtest::NextBarFillModel(backtest::CommissionModel::none())
   );
   for (int day = 10; day < 14; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "70000.50", "70000.50"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "70000.50", "70000.50"));
   }
   engine.finish();
 
@@ -2701,7 +2703,7 @@ TEST_CASE("an unsummable cost total is reported through a real replay, not only 
     backtest::NextBarFillModel(backtest::CommissionModel::of(Decimal64::parse("5000000000000000000")))
   );
   for (int day = 10; day < 14; ++day) {
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "1", "1"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "1", "1"));
   }
   engine.finish();
 
@@ -2826,8 +2828,8 @@ TEST_CASE("an update is not dispatched for an order a previous update handler wi
   // alongside it -- which correctly no longer lists it -- and would invite a strategy to act on an
   // order that no longer exists.
   backtest::Backtester<WithdrawsAnotherFromAnUpdate> engine(WithdrawsAnotherFromAnUpdate{}, replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "80000", "81000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "80000", "81000"));
   engine.finish();
 
   // Two orders were placed and one was withdrawn from the first update, so exactly one update is
@@ -2985,11 +2987,12 @@ struct PlacesStopAt {
 };
 
 strategy::BarEvent stop_bar(
-  int day, const char* o, const char* h, const char* l, const char* c, BarInterval interval = BarInterval::ONE_DAY
+  int day, const char* o, const char* h, const char* l, const char* c,
+  BarInterval interval = BarInterval{1, BarUnit::DAY}
 ) {
   Bar bar;
   // A daily bar of the `day`th, or the one-minute bar ending `day` minutes past 10:00 on the 10th.
-  bar.timestamp_ = interval == BarInterval::ONE_DAY ? utc(2026, 3, day, 6, 30) : session_minute(day);
+  bar.timestamp_ = interval == BarInterval{1, BarUnit::DAY} ? utc(2026, 3, day, 6, 30) : session_minute(day);
   bar.open_ = Decimal64::parse(o);
   bar.high_ = Decimal64::parse(h);
   bar.low_ = Decimal64::parse(l);
@@ -3397,7 +3400,7 @@ backtest::ReplayConfig pair_config() {
 struct RecordsSlices {
   struct Seen {
     Clock::time_point end_;
-    BarInterval interval_{BarInterval::ONE_DAY};
+    BarInterval interval_{1, BarUnit::DAY};
     std::vector<std::string> symbols_;
     Clock::time_point now_;
     bool cached_to_its_bar_{true};
@@ -3467,10 +3470,10 @@ TEST_CASE("an order decided in on_bars fills on a later period and never on a ba
   backtest::Backtester<RecordsSlices> engine(std::move(strategy), pair_config());
   // The order for the second instrument is decided after that instrument's bar of the same period was
   // settled, so the first price it can meet is the next period's open.
-  engine.feed(slice_bar(samsung(), utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "100", "101"));
-  engine.feed(slice_bar(hynix(), utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "200", "210"));
-  engine.feed(slice_bar(samsung(), utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "102", "103"));
-  engine.feed(slice_bar(hynix(), utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "220", "230"));
+  engine.feed(slice_bar(samsung(), utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "100", "101"));
+  engine.feed(slice_bar(hynix(), utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "200", "210"));
+  engine.feed(slice_bar(samsung(), utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "102", "103"));
+  engine.feed(slice_bar(hynix(), utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "220", "230"));
   engine.finish();
 
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
@@ -3485,9 +3488,9 @@ TEST_CASE("a slice's order does not meet a same-instant bar of another interval 
   strategy.buy_ = samsung();
   backtest::Backtester<RecordsSlices> engine(std::move(strategy), replay_config());
   const auto t = utc(2026, 3, 13, 6, 30);
-  engine.feed(slice_bar(samsung(), t, BarInterval::ONE_MINUTE, "100", "101"));
-  engine.feed(slice_bar(samsung(), t, BarInterval::ONE_WEEK, "50", "101"));
-  engine.feed(slice_bar(samsung(), t + std::chrono::minutes(1), BarInterval::ONE_MINUTE, "120", "121"));
+  engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::MINUTE}, "100", "101"));
+  engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::WEEK}, "50", "101"));
+  engine.feed(slice_bar(samsung(), t + std::chrono::minutes(1), BarInterval{1, BarUnit::MINUTE}, "120", "121"));
   engine.finish();
 
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
@@ -3497,8 +3500,8 @@ TEST_CASE("a slice's order does not meet a same-instant bar of another interval 
 TEST_CASE("a quote after a period comes after its on_bars which sees the period's own state") {
   backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
   const auto t = utc(2026, 3, 10, 6, 30);
-  engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
-  engine.feed(slice_bar(hynix(), t, BarInterval::ONE_DAY, "200", "201"));
+  engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
+  engine.feed(slice_bar(hynix(), t, BarInterval{1, BarUnit::DAY}, "200", "201"));
   engine.feed(quote_at(samsung(), t + std::chrono::minutes(30), "999"));
   engine.finish();
 
@@ -3515,11 +3518,13 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
 
   SECTION("a bar for a period a same-instant quote already delivered") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
     engine.feed(quote_at(samsung(), t, "101"));
     REQUIRE(engine.strategy().seen_.size() == 1);
     const auto bars_before = engine.result().bars_;
-    CHECK_THROWS_AS(engine.feed(slice_bar(hynix(), t, BarInterval::ONE_DAY, "200", "201")), std::invalid_argument);
+    CHECK_THROWS_AS(
+      engine.feed(slice_bar(hynix(), t, BarInterval{1, BarUnit::DAY}, "200", "201")), std::invalid_argument
+    );
     CHECK(engine.result().bars_ == bars_before);
     engine.finish();
     CHECK(engine.strategy().seen_.size() == 1);
@@ -3527,9 +3532,9 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
 
   SECTION("a bar earlier than the period being collected") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
     CHECK_THROWS_AS(
-      engine.feed(slice_bar(hynix(), t - std::chrono::hours(24), BarInterval::ONE_DAY, "200", "201")),
+      engine.feed(slice_bar(hynix(), t - std::chrono::hours(24), BarInterval{1, BarUnit::DAY}, "200", "201")),
       std::invalid_argument
     );
     CHECK(engine.result().bars_ == 1);
@@ -3539,23 +3544,29 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
     // An open-stamped daily bar ends a day after its stamp, so it can share a period end with a
     // close-stamped one of the same instrument.
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, replay_config());
-    engine.feed(slice_bar(samsung(), t - std::chrono::hours(24), BarInterval::ONE_DAY, "100", "101", BarStamp::OPEN));
-    CHECK_THROWS_AS(engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101")), std::invalid_argument);
+    engine.feed(
+      slice_bar(samsung(), t - std::chrono::hours(24), BarInterval{1, BarUnit::DAY}, "100", "101", BarStamp::OPEN)
+    );
+    CHECK_THROWS_AS(
+      engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101")), std::invalid_argument
+    );
     CHECK(engine.result().bars_ == 1);
   }
 
   SECTION("a bar of another interval at an instant a quote already delivered") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, replay_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_MINUTE, "100", "101"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::MINUTE}, "100", "101"));
     engine.feed(quote_at(samsung(), t, "101"));
-    CHECK_THROWS_AS(engine.feed(slice_bar(samsung(), t, BarInterval::ONE_WEEK, "50", "101")), std::invalid_argument);
+    CHECK_THROWS_AS(
+      engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::WEEK}, "50", "101")), std::invalid_argument
+    );
     CHECK(engine.result().bars_ == 1);
   }
 
   SECTION("a quote earlier than a period already delivered") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
-    engine.feed(slice_bar(samsung(), t + std::chrono::hours(24), BarInterval::ONE_DAY, "102", "103"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
+    engine.feed(slice_bar(samsung(), t + std::chrono::hours(24), BarInterval{1, BarUnit::DAY}, "102", "103"));
     REQUIRE(engine.strategy().seen_.size() == 1);
     engine.finish();
     CHECK_THROWS_AS(engine.feed(quote_at(samsung(), t, "100")), std::invalid_argument);
@@ -3564,16 +3575,18 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
 
   SECTION("a bar for a period finish already delivered") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
     engine.finish();
     REQUIRE(engine.strategy().seen_.size() == 1);
-    CHECK_THROWS_AS(engine.feed(slice_bar(hynix(), t, BarInterval::ONE_DAY, "200", "201")), std::invalid_argument);
+    CHECK_THROWS_AS(
+      engine.feed(slice_bar(hynix(), t, BarInterval{1, BarUnit::DAY}, "200", "201")), std::invalid_argument
+    );
     CHECK(engine.strategy().seen_.size() == 1);
   }
 
   SECTION("a quote earlier than the period being collected") {
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, pair_config());
-    engine.feed(slice_bar(samsung(), t, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t, BarInterval{1, BarUnit::DAY}, "100", "101"));
     CHECK_THROWS_AS(engine.feed(quote_at(samsung(), t - std::chrono::minutes(1), "100")), std::invalid_argument);
     CHECK(engine.result().quotes_ == 0);
   }
@@ -3595,15 +3608,19 @@ TEST_CASE("a period of forty instruments reaches on_bars whole and still refuses
   const auto d2 = utc(2026, 3, 11, 6, 30);
   backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, config);
   for (const auto& id : ids) {
-    engine.feed(slice_bar(id, d1, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(id, d1, BarInterval{1, BarUnit::DAY}, "100", "101"));
   }
   // Another interval at the same instant is another slice, with its own ids.
-  engine.feed(slice_bar(ids[29], d1, BarInterval::ONE_HOUR, "100", "101"));
+  engine.feed(slice_bar(ids[29], d1, BarInterval{1, BarUnit::HOUR}, "100", "101"));
   // A second daily bar, for a name fed after the set was built and for one fed before.
-  CHECK_THROWS_AS(engine.feed(slice_bar(ids[29], d1, BarInterval::ONE_DAY, "100", "101")), std::invalid_argument);
-  CHECK_THROWS_AS(engine.feed(slice_bar(ids[3], d1, BarInterval::ONE_DAY, "100", "101")), std::invalid_argument);
+  CHECK_THROWS_AS(
+    engine.feed(slice_bar(ids[29], d1, BarInterval{1, BarUnit::DAY}, "100", "101")), std::invalid_argument
+  );
+  CHECK_THROWS_AS(
+    engine.feed(slice_bar(ids[3], d1, BarInterval{1, BarUnit::DAY}, "100", "101")), std::invalid_argument
+  );
   CHECK(engine.result().bars_ == 42);
-  engine.feed(slice_bar(ids[0], d2, BarInterval::ONE_DAY, "102", "103"));
+  engine.feed(slice_bar(ids[0], d2, BarInterval{1, BarUnit::DAY}, "102", "103"));
   engine.finish();
 
   const auto& seen = engine.strategy().seen_;
@@ -3612,7 +3629,7 @@ TEST_CASE("a period of forty instruments reaches on_bars whole and still refuses
   for (std::size_t k = 0; k < ids.size(); ++k) {
     CHECK(seen[0].symbols_[k] == ids[k].symbol_);
   }
-  CHECK(seen[1].interval_ == BarInterval::ONE_HOUR);
+  CHECK(seen[1].interval_ == BarInterval{1, BarUnit::HOUR});
   CHECK(seen[1].symbols_ == std::vector<std::string>{ids[29].symbol_});
   CHECK(seen[2].end_ == d2);
   CHECK(seen[2].symbols_ == std::vector<std::string>{ids[0].symbol_});
@@ -3628,8 +3645,8 @@ TEST_CASE("a slice with a bar stating its end is decided at that end and not at 
     strategy.buy_ = samsung();
     backtest::Backtester<RecordsSlices> engine(std::move(strategy), pair_config());
     const auto nominal =
-      slice_bar(samsung(), t - std::chrono::hours(24), BarInterval::ONE_DAY, "100", "101", BarStamp::OPEN);
-    const auto exact = slice_bar(hynix(), t, BarInterval::ONE_DAY, "200", "201");
+      slice_bar(samsung(), t - std::chrono::hours(24), BarInterval{1, BarUnit::DAY}, "100", "101", BarStamp::OPEN);
+    const auto exact = slice_bar(hynix(), t, BarInterval{1, BarUnit::DAY}, "200", "201");
     if (exact_first) {
       engine.feed(exact);
       engine.feed(nominal);
@@ -3638,8 +3655,12 @@ TEST_CASE("a slice with a bar stating its end is decided at that end and not at 
       engine.feed(exact);
     }
     // Began an hour before the decision: not eligible.
-    engine.feed(slice_bar(samsung(), t - std::chrono::hours(1), BarInterval::ONE_DAY, "150", "151", BarStamp::OPEN));
-    engine.feed(slice_bar(samsung(), t + std::chrono::hours(23), BarInterval::ONE_DAY, "170", "171", BarStamp::OPEN));
+    engine.feed(
+      slice_bar(samsung(), t - std::chrono::hours(1), BarInterval{1, BarUnit::DAY}, "150", "151", BarStamp::OPEN)
+    );
+    engine.feed(
+      slice_bar(samsung(), t + std::chrono::hours(23), BarInterval{1, BarUnit::DAY}, "170", "171", BarStamp::OPEN)
+    );
     engine.finish();
     REQUIRE(engine.strategy().fill_prices_.size() == 1);
     CHECK(engine.strategy().fill_prices_[0] == Decimal64::parse("170"));
@@ -3653,10 +3674,18 @@ TEST_CASE("an all-nominal monthly slice's order fills in the next month and not 
   strategy.buy_ = samsung();
   strategy.buy_on_ = 1;
   backtest::Backtester<RecordsSlices> engine(std::move(strategy), replay_config());
-  engine.feed(slice_bar(samsung(), utc(2026, 1, 1, 0, 0), BarInterval::ONE_MONTH, "100", "101", BarStamp::OPEN));
-  engine.feed(slice_bar(samsung(), utc(2026, 2, 1, 0, 0), BarInterval::ONE_MONTH, "110", "111", BarStamp::OPEN));
-  engine.feed(slice_bar(samsung(), utc(2026, 3, 1, 0, 0), BarInterval::ONE_MONTH, "120", "121", BarStamp::OPEN));
-  engine.feed(slice_bar(samsung(), utc(2026, 4, 1, 0, 0), BarInterval::ONE_MONTH, "130", "131", BarStamp::OPEN));
+  engine.feed(
+    slice_bar(samsung(), utc(2026, 1, 1, 0, 0), BarInterval{1, BarUnit::MONTH}, "100", "101", BarStamp::OPEN)
+  );
+  engine.feed(
+    slice_bar(samsung(), utc(2026, 2, 1, 0, 0), BarInterval{1, BarUnit::MONTH}, "110", "111", BarStamp::OPEN)
+  );
+  engine.feed(
+    slice_bar(samsung(), utc(2026, 3, 1, 0, 0), BarInterval{1, BarUnit::MONTH}, "120", "121", BarStamp::OPEN)
+  );
+  engine.feed(
+    slice_bar(samsung(), utc(2026, 4, 1, 0, 0), BarInterval{1, BarUnit::MONTH}, "130", "131", BarStamp::OPEN)
+  );
   engine.finish();
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
   CHECK(engine.strategy().fill_prices_[0] == Decimal64::parse("120"));
@@ -4124,7 +4153,7 @@ Wandered wander(std::uint32_t seed, const backtest::ReplayConfig& config) {
         bar.low_ = Decimal64(std::min(open, close) - 100 * static_cast<long>(step(3)), 0);
         bar.volume_ = Decimal64::parse("1000");
         engine.feed(
-          strategy::make_bar_event(k == 0 ? samsung() : hynix(), BarInterval::ONE_MINUTE, BarStamp::CLOSE, bar)
+          strategy::make_bar_event(k == 0 ? samsung() : hynix(), BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, bar)
         );
       }
     }
@@ -4387,7 +4416,7 @@ TEST_CASE("a replay rebuilds what reference data or a replaced portfolio changed
   // the strategy's own readings say what it saw.
   backtest::Backtester<RewritesWhatItReads> engine(RewritesWhatItReads{}, replay_config());
   for (int minute = 1; minute <= 6; ++minute) {
-    engine.feed(moving_bar(session_minute(minute), BarInterval::ONE_MINUTE, "70000", "70000"));
+    engine.feed(moving_bar(session_minute(minute), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
   }
   const auto& seen = engine.strategy();
   REQUIRE(seen.bars_ == 6);
@@ -4683,7 +4712,7 @@ TEST_CASE("a replay records its equity curve per period, per bar or not at all")
     const char* closes[] = {"70000", "71000", "69500", "72000", "70500"};
     for (int day = 0; day < 5; ++day) {
       for (const char* symbol : {"005930", "000660", "035420"}) {
-        auto bar = moving_bar(utc(2026, 3, 10 + day, 6, 30), BarInterval::ONE_DAY, closes[day], closes[day]);
+        auto bar = moving_bar(utc(2026, 3, 10 + day, 6, 30), BarInterval{1, BarUnit::DAY}, closes[day], closes[day]);
         bar.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, symbol};
         engine.feed(bar);
       }
@@ -4767,7 +4796,9 @@ TEST_CASE("a replay keeps pricing and caching bars after a context is moved into
   backtest::Backtester<MovesAContextInEachPeriod> engine(MovesAContextInEachPeriod{}, replay_config());
   const char* closes[] = {"70000", "70100", "70200", "70300", "70400"};
   for (int minute = 1; minute <= 5; ++minute) {
-    engine.feed(moving_bar(session_minute(minute), BarInterval::ONE_MINUTE, closes[minute - 1], closes[minute - 1]));
+    engine.feed(
+      moving_bar(session_minute(minute), BarInterval{1, BarUnit::MINUTE}, closes[minute - 1], closes[minute - 1])
+    );
   }
   engine.finish();
   const auto& seen = engine.strategy();
@@ -4801,7 +4832,7 @@ TEST_CASE("a replay keeping no bar history refuses a read after a context is mov
   backtest::Backtester<ReadsAfterMovingAContextIn> engine(ReadsAfterMovingAContextIn{}, replay_config());
   const auto feed_all = [&engine] {
     for (int minute = 1; minute <= 4; ++minute) {
-      engine.feed(moving_bar(session_minute(minute), BarInterval::ONE_MINUTE, "70000", "70000"));
+      engine.feed(moving_bar(session_minute(minute), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
     }
   };
   CHECK_THROWS_AS(feed_all(), std::logic_error);
@@ -4840,12 +4871,12 @@ TEST_CASE("a lot opened by a fill whose handler threw is still marked on later b
   // The replay learns where a new lot is as soon as the ledger has it, before `on_fill` runs: a caller that
   // catches the handler's exception and keeps feeding must see the position marked at each later close.
   backtest::Backtester<ThrowsOnItsFirstFill> engine(ThrowsOnItsFirstFill{}, replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   CHECK_THROWS_AS(
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000")), std::runtime_error
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000")), std::runtime_error
   );
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "71000", "72000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "72000", "73000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "71000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "72000", "73000"));
   REQUIRE(engine.ledger().positions().size() == 1);
   CHECK(engine.ledger().positions()[0].quantity_ == Decimal64::parse("1"));
   CHECK(engine.ledger().positions()[0].last_price_ == Decimal64::parse("73000"));
@@ -4912,10 +4943,10 @@ TEST_CASE("an order on_start places at a first quote waits for a bar that began 
   // would credit a price from before the decision.
   backtest::Backtester<RecordsStart> engine(buying_at_start(), replay_config());
   engine.feed(quote_at(utc(2026, 3, 10, 1, 30), "71000"));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "72000"));
   CHECK(engine.strategy().fill_prices_.empty());
 
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "72000"));
   CHECK(engine.strategy().fill_prices_.size() == 1);
   CHECK(engine.strategy().calls_.front() == "start");
   CHECK(engine.strategy().calls_[1] == "quote");
@@ -4924,8 +4955,8 @@ TEST_CASE("an order on_start places at a first quote waits for a bar that began 
 TEST_CASE("under the default risk limits a replay refuses an opening order from on_start") {
   // The phase is unknown before the first event, and the default limits trade only while open.
   backtest::Backtester<RecordsStart> engine(buying_at_start(), replay_config_with_default_phases());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "72000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "72000"));
   engine.finish();
 
   CHECK(engine.strategy().fill_prices_.empty());
@@ -5006,9 +5037,9 @@ strategy::DataEvent<Flag> flag_at(Clock::time_point at, int value) {
 TEST_CASE("a record reaches on_data when it became known and before the bars of its instant") {
   backtest::Backtester<ReadsRecords> engine(ReadsRecords{}, replay_config());
   const auto day11 = utc(2026, 3, 11, 6, 30);
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.feed(flag_at(day11, 1));
-  engine.feed(moving_bar(day11, BarInterval::ONE_DAY, "70500", "72000"));
+  engine.feed(moving_bar(day11, BarInterval{1, BarUnit::DAY}, "70500", "72000"));
   engine.finish();
 
   CHECK(engine.strategy().events_ == std::vector<std::string>{"bar", "data", "bar"});
@@ -5023,10 +5054,10 @@ TEST_CASE("an order placed on a record fills at the open of the first bar that b
   ReadsRecords strategy;
   strategy.buy_on_record_ = true;
   backtest::Backtester<ReadsRecords> engine(std::move(strategy), replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.feed(flag_at(utc(2026, 3, 11, 1, 30), 1));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70500", "72000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "73000", "74000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70500", "72000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "73000", "74000"));
   engine.finish();
 
   REQUIRE(engine.strategy().fill_prices_.size() == 1);
@@ -5036,10 +5067,11 @@ TEST_CASE("an order placed on a record fills at the open of the first bar that b
 
 TEST_CASE("a bar that ended before a record already fed is refused before anything changes") {
   backtest::Backtester<ReadsRecords> engine(ReadsRecords{}, replay_config());
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.feed(flag_at(utc(2026, 3, 12, 0, 0), 1));
   CHECK_THROWS_AS(
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70500", "72000")), std::invalid_argument
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70500", "72000")),
+    std::invalid_argument
   );
   CHECK(engine.result().bars_ == 1);
   CHECK(engine.strategy().seen_at_bar_.size() == 1);
@@ -5051,10 +5083,10 @@ TEST_CASE("with on_bars a record at a buffered period's instant is in that perio
 
   SECTION("an equal instant keeps the period buffered; a later record delivers it first") {
     backtest::Backtester<ReadsRecordsInSlices> engine(ReadsRecordsInSlices{}, replay_config());
-    engine.feed(slice_bar(samsung(), t10, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t10, BarInterval{1, BarUnit::DAY}, "100", "101"));
     engine.feed(flag_at(t10, 1));
     engine.feed(flag_at(t10 + std::chrono::hours(1), 2));
-    engine.feed(slice_bar(samsung(), t11, BarInterval::ONE_DAY, "102", "103"));
+    engine.feed(slice_bar(samsung(), t11, BarInterval{1, BarUnit::DAY}, "102", "103"));
     engine.finish();
     CHECK(engine.strategy().events_ == std::vector<std::string>{"data", "bars", "data", "bars"});
     CHECK(engine.strategy().seen_at_slice_ == std::vector<std::optional<int>>{1, 2});
@@ -5062,14 +5094,14 @@ TEST_CASE("with on_bars a record at a buffered period's instant is in that perio
 
   SECTION("a record earlier than bars already fed is refused") {
     backtest::Backtester<ReadsRecordsInSlices> engine(ReadsRecordsInSlices{}, replay_config());
-    engine.feed(slice_bar(samsung(), t11, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t11, BarInterval{1, BarUnit::DAY}, "100", "101"));
     CHECK_THROWS_AS(engine.feed(flag_at(t10, 1)), std::invalid_argument);
     CHECK(engine.result().records_ == 0);
   }
 
   SECTION("a record earlier than a period already delivered is refused") {
     backtest::Backtester<ReadsRecordsInSlices> engine(ReadsRecordsInSlices{}, replay_config());
-    engine.feed(slice_bar(samsung(), t10, BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), t10, BarInterval{1, BarUnit::DAY}, "100", "101"));
     engine.feed(flag_at(t11, 1));
     CHECK_THROWS_AS(engine.feed(flag_at(t10, 2)), std::invalid_argument);
     CHECK(engine.result().records_ == 1);
@@ -5079,12 +5111,12 @@ TEST_CASE("with on_bars a record at a buffered period's instant is in that perio
 TEST_CASE("records of any frequency are ordered with the bars by when they became known") {
   SECTION("several records between two daily bars: the bar sees the last") {
     backtest::Backtester<ReadsRecords> engine(ReadsRecords{}, replay_config());
-    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "69000", "70000"));
+    engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
     engine.feed(flag_at(utc(2026, 3, 11, 0, 5), 1));
     engine.feed(flag_at(utc(2026, 3, 11, 0, 7), 2));
     // Irregular, and stamped on another market's clock (a New York evening is a Seoul morning).
     engine.feed(flag_at(utc(2026, 3, 11, 1, 13), 3));
-    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70500", "72000"));
+    engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70500", "72000"));
     engine.finish();
     CHECK(engine.strategy().seen_at_bar_ == std::vector<std::optional<int>>{std::nullopt, 3});
     CHECK(engine.result().records_ == 3);
@@ -5092,10 +5124,10 @@ TEST_CASE("records of any frequency are ordered with the bars by when they becam
 
   SECTION("one record under minute bars: every later bar sees it, no earlier one") {
     backtest::Backtester<ReadsRecords> engine(ReadsRecords{}, replay_config());
-    engine.feed(moving_bar(session_minute(1), BarInterval::ONE_MINUTE, "70000", "70100"));
+    engine.feed(moving_bar(session_minute(1), BarInterval{1, BarUnit::MINUTE}, "70000", "70100"));
     engine.feed(flag_at(session_minute(1) + std::chrono::seconds(30), 7));
-    engine.feed(moving_bar(session_minute(2), BarInterval::ONE_MINUTE, "70100", "70200"));
-    engine.feed(moving_bar(session_minute(3), BarInterval::ONE_MINUTE, "70200", "70300"));
+    engine.feed(moving_bar(session_minute(2), BarInterval{1, BarUnit::MINUTE}, "70100", "70200"));
+    engine.feed(moving_bar(session_minute(3), BarInterval{1, BarUnit::MINUTE}, "70200", "70300"));
     engine.finish();
     CHECK(engine.strategy().seen_at_bar_ == std::vector<std::optional<int>>{std::nullopt, 7, 7});
   }
@@ -5110,10 +5142,10 @@ TEST_CASE("the measure input holds the report and the curve's levels and returns
   auto config = replay_config();
   config.cash_ = Decimal64::parse("100000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
-  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval::ONE_DAY, "70000", "70000"));
-  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval::ONE_DAY, "70000", "50000"));
-  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval::ONE_DAY, "50000", "40000"));
+  engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
+  engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "50000"));
+  engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "50000", "40000"));
   engine.finish();
 
   const auto in = backtest::measure_input(engine.result(), engine.fills(), 252.0);
@@ -5235,9 +5267,9 @@ TEST_CASE("bars before trade_from_ warm the strategy up and trade nothing") {
 
   SECTION("history primes the strategy, and its first traded order fills on the next bar") {
     backtest::Backtester<BuysOnSecondBar> engine(BuysOnSecondBar{}, trading_from(d11));
-    engine.feed(moving_bar(d10, BarInterval::ONE_DAY, "69000", "70000"));
-    engine.feed(moving_bar(d11, BarInterval::ONE_DAY, "70500", "71000"));
-    engine.feed(moving_bar(d12, BarInterval::ONE_DAY, "72000", "73000"));
+    engine.feed(moving_bar(d10, BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+    engine.feed(moving_bar(d11, BarInterval{1, BarUnit::DAY}, "70500", "71000"));
+    engine.feed(moving_bar(d12, BarInterval{1, BarUnit::DAY}, "72000", "73000"));
     engine.finish();
     const auto& result = engine.result();
     CHECK(result.history_bars_ == 1);
@@ -5248,32 +5280,32 @@ TEST_CASE("bars before trade_from_ warm the strategy up and trade nothing") {
     CHECK(result.equity_.front().at_ == d11);
     // History is over once an event traded.
     CHECK_THROWS_AS(
-      engine.feed(slice_bar(hynix(), d10 + std::chrono::hours(1), BarInterval::ONE_DAY, "1", "1")),
+      engine.feed(slice_bar(hynix(), d10 + std::chrono::hours(1), BarInterval{1, BarUnit::DAY}, "1", "1")),
       std::invalid_argument
     );
   }
 
   SECTION("what history asks for is dropped, uncounted; on_start's order rests through it") {
     backtest::Backtester<BuysOnFirstBar> dropped(BuysOnFirstBar{}, trading_from(d11));
-    dropped.feed(moving_bar(d10, BarInterval::ONE_DAY, "69000", "70000"));
-    dropped.feed(moving_bar(d11, BarInterval::ONE_DAY, "70500", "71000"));
+    dropped.feed(moving_bar(d10, BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+    dropped.feed(moving_bar(d11, BarInterval{1, BarUnit::DAY}, "70500", "71000"));
     dropped.finish();
     CHECK(dropped.result().executions_.empty());
     CHECK(dropped.result().rejected_.empty());
     CHECK(dropped.result().refused_.empty());
 
     backtest::Backtester<RecordsStart> starts(buying_at_start(), trading_from(d11));
-    starts.feed(moving_bar(d10, BarInterval::ONE_DAY, "70000", "72000"));
+    starts.feed(moving_bar(d10, BarInterval{1, BarUnit::DAY}, "70000", "72000"));
     CHECK(starts.strategy().fill_prices_.empty());
-    starts.feed(moving_bar(d11, BarInterval::ONE_DAY, "70000", "72000"));
+    starts.feed(moving_bar(d11, BarInterval{1, BarUnit::DAY}, "70000", "72000"));
     CHECK(starts.strategy().fill_prices_ == std::vector<Decimal64>{Decimal64::parse("71000")});
   }
 
   SECTION("a history period reaches on_bars and its order is dropped") {
     backtest::Backtester<BuysOnFirstSlice> engine(BuysOnFirstSlice{}, trading_from(d11));
-    engine.feed(slice_bar(samsung(), d10, BarInterval::ONE_DAY, "69000", "70000"));
-    engine.feed(slice_bar(samsung(), d11, BarInterval::ONE_DAY, "70500", "71000"));
-    engine.feed(slice_bar(samsung(), d12, BarInterval::ONE_DAY, "72000", "73000"));
+    engine.feed(slice_bar(samsung(), d10, BarInterval{1, BarUnit::DAY}, "69000", "70000"));
+    engine.feed(slice_bar(samsung(), d11, BarInterval{1, BarUnit::DAY}, "70500", "71000"));
+    engine.feed(slice_bar(samsung(), d12, BarInterval{1, BarUnit::DAY}, "72000", "73000"));
     engine.finish();
     CHECK(engine.strategy().done_);
     CHECK(engine.result().executions_.empty());
@@ -5285,10 +5317,10 @@ TEST_CASE("bars before trade_from_ warm the strategy up and trade nothing") {
     strategy.buy_on_record_ = true;
     backtest::Backtester<ReadsRecords> engine(std::move(strategy), trading_from(d11));
     engine.feed(flag_at(utc(2026, 3, 10, 1, 0), 1));
-    engine.feed(moving_bar(d10, BarInterval::ONE_DAY, "69000", "70000"));
+    engine.feed(moving_bar(d10, BarInterval{1, BarUnit::DAY}, "69000", "70000"));
     CHECK_THROWS_AS(engine.feed(quote_at(utc(2026, 3, 10, 7, 0), "70000")), std::invalid_argument);
-    engine.feed(moving_bar(d11, BarInterval::ONE_DAY, "70500", "71000"));
-    engine.feed(moving_bar(d12, BarInterval::ONE_DAY, "72000", "73000"));
+    engine.feed(moving_bar(d11, BarInterval{1, BarUnit::DAY}, "70500", "71000"));
+    engine.feed(moving_bar(d12, BarInterval{1, BarUnit::DAY}, "72000", "73000"));
     engine.finish();
     CHECK(engine.strategy().seen_at_bar_ == std::vector<std::optional<int>>{1, 1, 1});
     CHECK(engine.result().records_ == 1);
@@ -5298,7 +5330,7 @@ TEST_CASE("bars before trade_from_ warm the strategy up and trade nothing") {
 
   SECTION("open-stamped daily bars: the last history bar ends where the first traded bar starts") {
     const auto day = [](Clock::time_point at, const char* close) {
-      return slice_bar(samsung(), at, BarInterval::ONE_DAY, close, close, BarStamp::OPEN);
+      return slice_bar(samsung(), at, BarInterval{1, BarUnit::DAY}, close, close, BarStamp::OPEN);
     };
     const auto open10 = utc(2026, 3, 10, 0, 0);
     const auto open11 = utc(2026, 3, 11, 0, 0);
@@ -5324,7 +5356,7 @@ struct CountsCloses {
   template <class Ctx>
   void on_bars(Ctx&, const strategy::BarSlice& slice) {
     ++slices_;
-    closes_ += slice.interval_ == BarInterval::ONE_DAY ? 1 : 0;
+    closes_ += slice.interval_ == BarInterval{1, BarUnit::DAY} ? 1 : 0;
   }
 };
 
@@ -5333,8 +5365,8 @@ struct CountsCloses {
 TEST_CASE("finish_history delivers the last history period and ends history") {
   // Each day is a point at the open and the day's close, as a consumer splits it; two days of history, two traded.
   const auto day = [](backtest::Backtester<CountsCloses>& engine, int date) {
-    engine.feed(slice_bar(samsung(), utc(2026, 3, date, 0, 1), BarInterval::ONE_MINUTE, "100", "100"));
-    engine.feed(slice_bar(samsung(), utc(2026, 3, date, 6, 30), BarInterval::ONE_DAY, "100", "101"));
+    engine.feed(slice_bar(samsung(), utc(2026, 3, date, 0, 1), BarInterval{1, BarUnit::MINUTE}, "100", "100"));
+    engine.feed(slice_bar(samsung(), utc(2026, 3, date, 6, 30), BarInterval{1, BarUnit::DAY}, "100", "101"));
   };
   const auto config = trading_from(utc(2026, 3, 12, 0, 1));
   backtest::Backtester<CountsCloses> engine(CountsCloses{}, config);
@@ -5346,7 +5378,8 @@ TEST_CASE("finish_history delivers the last history period and ends history") {
   CHECK(engine.strategy().slices_ == 4);
   CHECK(engine.strategy().closes_ == 2);
   CHECK_THROWS_AS(
-    engine.feed(slice_bar(hynix(), utc(2026, 3, 11, 7, 0), BarInterval::ONE_DAY, "1", "1")), std::invalid_argument
+    engine.feed(slice_bar(hynix(), utc(2026, 3, 11, 7, 0), BarInterval{1, BarUnit::DAY}, "1", "1")),
+    std::invalid_argument
   );
   day(engine, 12);
   day(engine, 13);
@@ -5360,7 +5393,7 @@ TEST_CASE("finish_history delivers the last history period and ends history") {
   backtest::Backtester<CountsCloses> implicit(CountsCloses{}, config);
   day(implicit, 10);
   day(implicit, 11);
-  implicit.feed(slice_bar(samsung(), utc(2026, 3, 12, 0, 1), BarInterval::ONE_MINUTE, "100", "100"));
+  implicit.feed(slice_bar(samsung(), utc(2026, 3, 12, 0, 1), BarInterval{1, BarUnit::MINUTE}, "100", "100"));
   CHECK(implicit.strategy().slices_ == 4);
   CHECK(implicit.strategy().closes_ == 2);
 }
@@ -5392,8 +5425,8 @@ TEST_CASE("chained replays keep a small positive level positive at any decimal s
     auto config = replay_config();
     config.cash_ = Decimal64::parse("10000");
     backtest::Backtester<BuysOnFirstBar> engine(BuysOnFirstBar{}, config);
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "10000", "10000"));
-    engine.feed(moving_bar(utc(2026, 3, day + 1, 6, 30), BarInterval::ONE_DAY, "10000", "1"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "10000", "10000"));
+    engine.feed(moving_bar(utc(2026, 3, day + 1, 6, 30), BarInterval{1, BarUnit::DAY}, "10000", "1"));
     engine.finish();
     return engine.result();
   };
@@ -5413,8 +5446,8 @@ TEST_CASE("chained replays keep a small positive level positive at any decimal s
     auto config = replay_config();
     config.cash_ = Decimal64(1, 252);
     backtest::Backtester<Idles> engine(Idles{}, config);
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "100", "100"));
-    engine.feed(moving_bar(utc(2026, 3, day + 1, 6, 30), BarInterval::ONE_DAY, "100", "100"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "100", "100"));
+    engine.feed(moving_bar(utc(2026, 3, day + 1, 6, 30), BarInterval{1, BarUnit::DAY}, "100", "100"));
     engine.finish();
     return engine.result();
   };
@@ -5430,7 +5463,7 @@ TEST_CASE("chained replays keep a small positive level positive at any decimal s
     auto config = replay_config();
     config.cash_ = Decimal64::parse("10000");
     backtest::Backtester<BuysOnFirstBar> engine(BuysOnFirstBar{}, config);
-    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval::ONE_DAY, "10000", "10000"));
+    engine.feed(moving_bar(utc(2026, 3, day, 6, 30), BarInterval{1, BarUnit::DAY}, "10000", "10000"));
     Bar marked;
     marked.timestamp_ = utc(2026, 3, day + 1, 6, 30);
     marked.open_ = Decimal64::parse("10000");
@@ -5438,7 +5471,7 @@ TEST_CASE("chained replays keep a small positive level positive at any decimal s
     marked.high_ = Decimal64(1, 200);
     marked.close_ = Decimal64(1, 200);
     marked.volume_ = Decimal64::parse("1000");
-    engine.feed(strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, marked));
+    engine.feed(strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, marked));
     engine.finish();
     return engine.result();
   };
@@ -5541,7 +5574,9 @@ TEST_CASE("two replays on two threads over shared bars match a replay on one") {
   for (std::size_t at = 0; at < path().size(); ++at) {
     const auto close = std::to_string(path()[at]);
     const auto day = std::chrono::hours(24 * static_cast<int>(at));
-    bars.push_back(moving_bar(utc(2026, 3, 10, 6, 30) + day, BarInterval::ONE_DAY, close.c_str(), close.c_str()));
+    bars.push_back(
+      moving_bar(utc(2026, 3, 10, 6, 30) + day, BarInterval{1, BarUnit::DAY}, close.c_str(), close.c_str())
+    );
   }
   auto config = replay_config();
   config.series_capacity_ = 64;
@@ -5828,7 +5863,7 @@ TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
       value.low_ = Decimal64::parse("70000");
       value.close_ = Decimal64::parse("70000");
       value.volume_ = Decimal64::parse("1000000");
-      engine.feed(strategy::make_bar_event(id, BarInterval::ONE_DAY, BarStamp::CLOSE, value));
+      engine.feed(strategy::make_bar_event(id, BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, value));
     }
   }
   engine.finish();
@@ -6083,8 +6118,8 @@ TEST_CASE("a book taker walks the levels and a batch commits whole or not at all
     both.feed(recorded_book(book_time(60), {{"100", "10"}}, {}, true, Venue::KRX, hynix()));
     REQUIRE(both.result().executions_.size() == 2);
     const auto t2 = utc(2026, 3, 10, 1, 1);
-    both.feed(moving_bar(t2, BarInterval::ONE_MINUTE, "200", "200"));
-    auto overflow = moving_bar(t2, BarInterval::ONE_MINUTE, "1000000000000000000", "1000000000000000000");
+    both.feed(moving_bar(t2, BarInterval{1, BarUnit::MINUTE}, "200", "200"));
+    auto overflow = moving_bar(t2, BarInterval{1, BarUnit::MINUTE}, "1000000000000000000", "1000000000000000000");
     overflow.instrument_ = hynix();
     both.feed(overflow);
     both.finish();
@@ -6325,7 +6360,7 @@ TEST_CASE("book fills keep the event boundary and the equity points around them"
     );
     replay.feed(recorded_book(t - std::chrono::seconds(60), asks, bids));
     replay.feed(recorded_book(t - std::chrono::seconds(30), asks, bids));
-    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.feed(moving_bar(t, BarInterval{1, BarUnit::MINUTE}, "100", "100"));
     replay.feed(recorded_trade(t, "100", "1", TradeSide::SELL));
     replay.feed(recorded_trade(t + std::chrono::seconds(30), "100", "1", TradeSide::SELL));
     replay.finish();
@@ -6346,7 +6381,7 @@ TEST_CASE("book fills keep the event boundary and the equity points around them"
     );
     replay.feed(recorded_book(t - std::chrono::seconds(60), {{"100", "5"}}, bids));
     replay.feed(recorded_book(t - std::chrono::seconds(30), {{"100", "5"}}, bids));
-    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.feed(moving_bar(t, BarInterval{1, BarUnit::MINUTE}, "100", "100"));
     replay.finish();
     const auto input = backtest::measure_input(replay.result(), replay.fills());
     REQUIRE(replay.result().equity_.size() == 2);
@@ -6365,7 +6400,7 @@ TEST_CASE("book fills keep the event boundary and the equity points around them"
     );
     replay.feed(recorded_book(t - std::chrono::seconds(60), asks, bids));
     replay.feed(recorded_book(t - std::chrono::seconds(30), asks, bids));
-    replay.feed(moving_bar(t, BarInterval::ONE_MINUTE, "100", "100"));
+    replay.feed(moving_bar(t, BarInterval{1, BarUnit::MINUTE}, "100", "100"));
     replay.feed(recorded_trade(t, "100", "1", TradeSide::SELL));
     replay.finish();
     const auto& equity = replay.result().equity_;

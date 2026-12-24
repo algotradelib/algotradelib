@@ -261,44 +261,27 @@ inline std::optional<BrokerError> unsupported_client_order_id(const OrderRequest
   );
 }
 
-/**
- * @brief Tests whether KIS publishes a chart at an interval.
- * @param interval The interval.
- * @return `true` for one minute and for a day or longer; `false` for every other intraday interval (its minute
- *   chart is one minute only).
- */
-inline constexpr bool publishes_bar_interval(BarInterval interval) noexcept {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-    case BarInterval::ONE_DAY:
-    case BarInterval::ONE_WEEK:
-    case BarInterval::ONE_MONTH:
-    case BarInterval::ONE_YEAR:
-      return true;
-    case BarInterval::FIVE_MINUTES:
-    case BarInterval::FIFTEEN_MINUTES:
-    case BarInterval::THIRTY_MINUTES:
-    case BarInterval::ONE_HOUR:
-    case BarInterval::THREE_MINUTES:
-    case BarInterval::TEN_MINUTES:
-    case BarInterval::FOUR_HOURS:
-      return false;
-  }
-  return false;
-}
+/** @brief The intervals KIS publishes a chart for; its minute chart is one minute only. */
+inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::MINUTE},
+  {1, BarUnit::DAY},
+  {1, BarUnit::WEEK},
+  {1, BarUnit::MONTH},
+  {1, BarUnit::YEAR},
+};
 
 /**
- * @brief Refuses a bar interval KIS publishes no chart for (`publishes_bar_interval`).
+ * @brief Refuses a bar interval KIS publishes no chart for (`served_intervals`).
  * @param interval The interval.
  * @return An `INVALID_ARGUMENT` error (not sent), or `std::nullopt`.
  */
 inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval) {
-  if (publishes_bar_interval(interval)) {
+  if (interval_served(served_intervals, interval)) {
     return std::nullopt;
   }
   return adapter::local_refusal(
     "unsupported_interval",
-    std::string("KIS publishes no chart for ") + std::string(bar_interval_name(interval)) +
+    std::string("KIS publishes no chart for ") + bar_interval_name(interval) +
       " bars; its minute chart is one minute only"
   );
 }
@@ -1034,7 +1017,7 @@ private:
     }
 
     auto operation = std::make_shared<BarOperation>(std::move(query), std::move(completion));
-    operation->minutes_ = operation->query_.interval_ == BarInterval::ONE_MINUTE;
+    operation->minutes_ = operation->query_.interval_ == BarInterval{1, BarUnit::MINUTE};
     const auto bound = operation->query_.before_ ? *operation->query_.before_ : std::chrono::system_clock::now();
     detail::korea_calendar(bound, operation->date_, operation->time_);
 
@@ -1065,28 +1048,9 @@ private:
     return unsupported_bar_interval(query.interval_);
   }
 
-  // Returns KIS's `FID_PERIOD_DIV_CODE` for a period interval.
-  static const char* period_code(BarInterval interval) {
-    switch (interval) {
-      case BarInterval::ONE_WEEK:
-        return "W";
-      case BarInterval::ONE_MONTH:
-        return "M";
-      case BarInterval::ONE_YEAR:
-        return "Y";
-      case BarInterval::ONE_DAY:
-      case BarInterval::ONE_MINUTE:
-      // Refused before any request (`unsupported_bar_interval`).
-      case BarInterval::FIVE_MINUTES:
-      case BarInterval::FIFTEEN_MINUTES:
-      case BarInterval::THIRTY_MINUTES:
-      case BarInterval::ONE_HOUR:
-      case BarInterval::THREE_MINUTES:
-      case BarInterval::TEN_MINUTES:
-      case BarInterval::FOUR_HOURS:
-        break;
-    }
-    return "D";
+  // KIS's `FID_PERIOD_DIV_CODE` for a day or longer.
+  static const char* period_code(BarUnit unit) {
+    return unit == BarUnit::WEEK ? "W" : unit == BarUnit::MONTH ? "M" : unit == BarUnit::YEAR ? "Y" : "D";
   }
 
   // Returns the fewest calendar days one bar of `interval` can span.
@@ -1104,23 +1068,17 @@ private:
   // never holds more than a page and the row cap cannot truncate it from an end
   // this code has not established.
   static constexpr int shortest_days_per_bar(BarInterval interval) {
-    switch (interval) {
-      case BarInterval::ONE_WEEK:
+    switch (interval.unit()) {
+      case BarUnit::WEEK:
         return 7;
-      case BarInterval::ONE_MONTH:
+      case BarUnit::MONTH:
         return 28;
-      case BarInterval::ONE_YEAR:
+      case BarUnit::YEAR:
         return 365;
-      case BarInterval::ONE_DAY:
-      case BarInterval::ONE_MINUTE:
-      // Refused before any request (`unsupported_bar_interval`).
-      case BarInterval::FIVE_MINUTES:
-      case BarInterval::FIFTEEN_MINUTES:
-      case BarInterval::THIRTY_MINUTES:
-      case BarInterval::ONE_HOUR:
-      case BarInterval::THREE_MINUTES:
-      case BarInterval::TEN_MINUTES:
-      case BarInterval::FOUR_HOURS:
+      case BarUnit::DAY:
+      case BarUnit::SECOND:
+      case BarUnit::MINUTE:
+      case BarUnit::HOUR:
         break;
     }
     return 1;
@@ -1182,7 +1140,7 @@ private:
       request.target_ = "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice" +
         market_query(config_, operation->query_.instrument_.symbol_) + "&FID_INPUT_DATE_1=" + compact_date(from) +
         "&FID_INPUT_DATE_2=" + compact_date(operation->date_) +
-        "&FID_PERIOD_DIV_CODE=" + period_code(operation->query_.interval_) +
+        "&FID_PERIOD_DIV_CODE=" + period_code(operation->query_.interval_.unit()) +
         // KIS spells this the other way round from every reading of its name:
         // `0` asks for adjusted prices and `1` for raw ones.
         "&FID_ORG_ADJ_PRC=" + std::string(operation->query_.adjusted_ ? "0" : "1");

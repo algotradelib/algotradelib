@@ -108,15 +108,15 @@ struct BrokerTraits<mock::MockClient> {
   static constexpr bool has_calendar_sessions = false;
 
   /**
-   * @brief Tests whether the mock can hold bars of an interval: minute to daily.
+   * @brief Tests whether the mock can hold bars of an interval: up to a day.
    *
    * A market answers only the interval of each instrument's own series (`unsupported_interval`).
    *
    * @param interval The interval.
-   * @return `true` for every interval from a minute to a day.
+   * @return `true` for every interval up to a day.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return bar_interval_length(interval).has_value() || interval == BarInterval::ONE_DAY;
+    return within_a_day(interval);
   }
 
   /**
@@ -128,7 +128,7 @@ struct BrokerTraits<mock::MockClient> {
     if (supports_interval(query.interval_)) {
       return std::nullopt;
     }
-    return refusal("unsupported_interval", "the mock broker holds minute to daily bars only");
+    return refusal("unsupported_interval", "the mock broker holds bars up to a day only");
   }
 
   /**

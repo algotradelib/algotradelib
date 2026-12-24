@@ -61,7 +61,7 @@ strategy::BarEvent bar_at(int day, const char* close) {
   bar.low_ = Decimal64::parse(close);
   bar.close_ = Decimal64::parse(close);
   bar.volume_ = Decimal64::parse("1000000");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar);
 }
 
 /** Holds a fixed number of shares, stated as a target. */
@@ -662,7 +662,7 @@ TEST_CASE("the runner caches bars as a contiguous series an indicator can read")
     dry.feed(bar_at(day, "70000"));
   }
 
-  const auto* series = dry.context().bars(samsung(), BarInterval::ONE_DAY);
+  const auto* series = dry.context().bars(samsung(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   REQUIRE(series->size() == 6);
   // The same call an indicator makes, over the runner's own memory.
@@ -1164,22 +1164,22 @@ TEST_CASE("a cached series stays where it is as more instruments and intervals a
     bar.volume_ = Decimal64::parse("1");
     return strategy::make_bar_event(id, interval, BarStamp::CLOSE, bar);
   };
-  context.record_bar(bar_for(samsung(), BarInterval::ONE_DAY, 0, "70000"));
-  const auto* daily = context.bars(samsung(), BarInterval::ONE_DAY);
+  context.record_bar(bar_for(samsung(), BarInterval{1, BarUnit::DAY}, 0, "70000"));
+  const auto* daily = context.bars(samsung(), BarInterval{1, BarUnit::DAY});
   REQUIRE(daily != nullptr);
   for (int k = 0; k < 600; ++k) {
-    context.record_bar(
-      bar_for(InstrumentId{Country::KR, Venue::COMBINED, "N" + std::to_string(k)}, BarInterval::ONE_DAY, 0, "100")
-    );
+    context.record_bar(bar_for(
+      InstrumentId{Country::KR, Venue::COMBINED, "N" + std::to_string(k)}, BarInterval{1, BarUnit::DAY}, 0, "100"
+    ));
   }
-  context.record_bar(bar_for(samsung(), BarInterval::ONE_MINUTE, 1, "70100"));
-  REQUIRE(context.bars(samsung(), BarInterval::ONE_DAY) == daily);
+  context.record_bar(bar_for(samsung(), BarInterval{1, BarUnit::MINUTE}, 1, "70100"));
+  REQUIRE(context.bars(samsung(), BarInterval{1, BarUnit::DAY}) == daily);
   REQUIRE(daily->size() == 1);
-  const auto* minute = context.bars(samsung(), BarInterval::ONE_MINUTE);
+  const auto* minute = context.bars(samsung(), BarInterval{1, BarUnit::MINUTE});
   REQUIRE(minute != nullptr);
   REQUIRE(minute != daily);
   REQUIRE(minute->size() == 1);
-  REQUIRE(context.bars(samsung(), BarInterval::ONE_HOUR) == nullptr);
+  REQUIRE(context.bars(samsung(), BarInterval{1, BarUnit::HOUR}) == nullptr);
   REQUIRE(context.bars(InstrumentId{Country::KR, Venue::COMBINED, "N599"}) != nullptr);
   REQUIRE(context.bars(InstrumentId{Country::KR, Venue::COMBINED, "N600"}) == nullptr);
 }
@@ -1203,7 +1203,7 @@ strategy::BarEvent minute_bar(int minute) {
   bar.timestamp_ = utc(2026, 3, 10, 1, minute);
   bar.open_ = bar.high_ = bar.low_ = bar.close_ = Decimal64::parse("70000");
   bar.volume_ = Decimal64::parse("1");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_MINUTE, BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, bar);
 }
 
 /** Says it reads no bar history; counts its bars. */
@@ -1275,12 +1275,12 @@ TEST_CASE("reads_bar_history is read only from a public static bool and defaults
 TEST_CASE("ctx.bars throws when the runner keeps no bar history") {
   runner::DryRunner<KeepsNoHistory> dry;
   // Before any bar too: a missing history is not the same as one not filled yet.
-  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval::ONE_MINUTE), std::logic_error);
+  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   dry.feed(minute_bar(1));
   CHECK(dry.strategy().bars_ == 1);
   CHECK(dry.context().last_price(samsung()) == Decimal64::parse("70000"));
   CHECK(dry.context().now() == utc(2026, 3, 10, 1, 1));
-  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval::ONE_MINUTE), std::logic_error);
+  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   // Nor can it be filled by hand.
   CHECK_THROWS_AS(dry.context().record_bar(minute_bar(2)), std::logic_error);
 
@@ -1290,9 +1290,9 @@ TEST_CASE("ctx.bars throws when the runner keeps no bar history") {
 
   // An unseen series of a runner keeping history is still nullptr.
   runner::DryRunner<ReadsAfterAll> reads;
-  CHECK(reads.context().bars(samsung(), BarInterval::ONE_MINUTE) == nullptr);
+  CHECK(reads.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}) == nullptr);
   reads.feed(minute_bar(1));
-  REQUIRE(reads.context().bars(samsung(), BarInterval::ONE_MINUTE) != nullptr);
+  REQUIRE(reads.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}) != nullptr);
 }
 
 TEST_CASE("a runner keeping no bar history still refuses a bar not later than its series' last") {
@@ -1326,14 +1326,14 @@ TEST_CASE("a context moved between runners keeping and not keeping history keeps
   CHECK(dropping.strategy().bars_ == 0);
   dropping.feed(minute_bar(11));
   CHECK(dropping.strategy().bars_ == 1);
-  CHECK_THROWS_AS(dropping.context().bars(samsung(), BarInterval::ONE_MINUTE), std::logic_error);
+  CHECK_THROWS_AS(dropping.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
 
   // And back: a context that kept only newest bar times, moved into a runner keeping history.
   runner::DryRunner<ReadsAfterAll> keeping;
   keeping.context() = std::move(dropping.context());
   CHECK_THROWS_WITH(keeping.feed(minute_bar(11)), later);
   keeping.feed(minute_bar(12));
-  const auto* series = keeping.context().bars(samsung(), BarInterval::ONE_MINUTE);
+  const auto* series = keeping.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE});
   REQUIRE(series != nullptr);
   CHECK(series->size() == 1);
   CHECK_THROWS_WITH(keeping.feed(minute_bar(12)), later);
@@ -1347,15 +1347,15 @@ TEST_CASE("a runner keeping no bar history keeps refusing reads after its contex
   // A context moved into the runner's place keeps the runner's setting, not the one it was made with.
   Ctx fresh;
   dry.context() = std::move(fresh);
-  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval::ONE_MINUTE), std::logic_error);
+  CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   Runner moved(std::move(dry));
-  CHECK_THROWS_AS(moved.context().bars(samsung(), BarInterval::ONE_MINUTE), std::logic_error);
+  CHECK_THROWS_AS(moved.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   moved.feed(minute_bar(2));
   CHECK(moved.strategy().bars_ == 2);
   // A context of one's own keeps its history whatever is moved into it.
   Ctx own;
   own = std::move(moved.context());
-  CHECK(own.bars(samsung(), BarInterval::ONE_MINUTE) == nullptr);
+  CHECK(own.bars(samsung(), BarInterval{1, BarUnit::MINUTE}) == nullptr);
 }
 
 // --- Phase strategies: weights and flattens -------------------------------------------------------------

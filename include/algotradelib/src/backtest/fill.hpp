@@ -412,7 +412,7 @@ public:
     bool at_open = false;
     std::optional<Decimal64> reference;
     if (market_price_ && !limit_priced(order.type_)) {
-      if (next_close_ && longer_than_a_day(next.interval_)) {
+      if (next_close_ && !within_a_day(next.interval_)) {
         // The close of a calendar bar has no known date or session to charge and expire it by.
         BrokerError error;
         error.category_ = ErrorCategory::INVALID_ARGUMENT;
@@ -703,27 +703,6 @@ private:
       return limit;
     }
     return std::nullopt;
-  }
-
-  // Whether a bar spans more than one trading day (a week, a month, a year).
-  static bool longer_than_a_day(BarInterval interval) noexcept {
-    switch (interval) {
-      case BarInterval::ONE_WEEK:
-      case BarInterval::ONE_MONTH:
-      case BarInterval::ONE_YEAR:
-        return true;
-      case BarInterval::ONE_MINUTE:
-      case BarInterval::FIVE_MINUTES:
-      case BarInterval::FIFTEEN_MINUTES:
-      case BarInterval::THIRTY_MINUTES:
-      case BarInterval::ONE_HOUR:
-      case BarInterval::THREE_MINUTES:
-      case BarInterval::TEN_MINUTES:
-      case BarInterval::FOUR_HOURS:
-      case BarInterval::ONE_DAY:
-        return false;
-    }
-    return true;
   }
 
   // Returns the price before slippage, or nothing when the order does not trade against this bar.

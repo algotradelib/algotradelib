@@ -326,48 +326,27 @@ inline Result<Fields> order_fields(const OrderRequest& order) {
   return Result<Fields>(std::move(fields));
 }
 
-/**
- * @brief Binance's kline interval for an interval.
- * @param interval The interval.
- * @return `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1w` or `1M`; empty for 10 minutes and a year, which
- *   Binance does not publish.
- */
-inline constexpr std::string_view kline_interval(BarInterval interval) {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return "1m";
-    case BarInterval::THREE_MINUTES:
-      return "3m";
-    case BarInterval::FIVE_MINUTES:
-      return "5m";
-    case BarInterval::FIFTEEN_MINUTES:
-      return "15m";
-    case BarInterval::THIRTY_MINUTES:
-      return "30m";
-    case BarInterval::ONE_HOUR:
-      return "1h";
-    case BarInterval::FOUR_HOURS:
-      return "4h";
-    case BarInterval::ONE_DAY:
-      return "1d";
-    case BarInterval::ONE_WEEK:
-      return "1w";
-    case BarInterval::ONE_MONTH:
-      return "1M";
-    case BarInterval::TEN_MINUTES:
-    case BarInterval::ONE_YEAR:
-      return "";
-  }
-  return "";
-}
+/** @brief The intervals the adapter serves. */
+inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::MINUTE},
+  {3, BarUnit::MINUTE},
+  {5, BarUnit::MINUTE},
+  {15, BarUnit::MINUTE},
+  {30, BarUnit::MINUTE},
+  {1, BarUnit::HOUR},
+  {4, BarUnit::HOUR},
+  {1, BarUnit::DAY},
+  {1, BarUnit::WEEK},
+  {1, BarUnit::MONTH},
+};
 
 /**
- * @brief Whether the adapter serves an interval.
+ * @brief Binance's kline interval for one the adapter serves.
  * @param interval The interval.
- * @return `true` for every interval but 10 minutes and a year.
+ * @return The library's name for it, except a month's `1M`.
  */
-inline constexpr bool serves_interval(BarInterval interval) {
-  return !kline_interval(interval).empty();
+inline std::string kline_interval(BarInterval interval) {
+  return interval == BarInterval{1, BarUnit::MONTH} ? "1M" : bar_interval_name(interval);
 }
 
 /**
@@ -376,8 +355,11 @@ inline constexpr bool serves_interval(BarInterval interval) {
  * @return The refusal, or none.
  */
 inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
-  if (!serves_interval(query.interval_)) {
-    return refusal("unsupported_interval", "Binance publishes no 10-minute or yearly klines");
+  if (!interval_served(served_intervals, query.interval_)) {
+    return refusal(
+      "unsupported_interval",
+      std::string("the Binance adapter serves no ") + bar_interval_name(query.interval_) + " klines"
+    );
   }
   if (query.count_ <= 0) {
     return refusal("invalid_count", "ask for at least one kline");
@@ -997,7 +979,7 @@ public:
       for (int page = 1; static_cast<int>(newest_first.size()) < query.count_; ++page) {
         detail::Fields fields{
           {"symbol", query.instrument_.symbol_},
-          {"interval", std::string(detail::kline_interval(query.interval_))},
+          {"interval", detail::kline_interval(query.interval_)},
         };
         if (end) {
           fields.emplace_back("endTime", std::to_string(*end));

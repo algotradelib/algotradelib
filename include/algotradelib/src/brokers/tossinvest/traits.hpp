@@ -114,14 +114,16 @@ struct Normalizers {
     return adapter::local_refusal("invalid_date", "calendar request requires a valid Gregorian date");
   }
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = tossinvest::served_intervals;
+
   /**
-   * @brief Tests whether Toss publishes bars at an interval.
+   * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for one-minute and one-day bars.
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    static_cast<void>(interval);
-    return interval == BarInterval::ONE_MINUTE || interval == BarInterval::ONE_DAY;
+    return interval_served(served_intervals, interval);
   }
 
   /**

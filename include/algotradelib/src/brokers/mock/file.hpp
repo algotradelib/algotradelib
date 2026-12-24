@@ -310,7 +310,7 @@ private:
     for (const auto& listing : market_.listings_) {
       const auto& series = listing.series_;
       digest.add(series.instrument_);
-      digest.add(static_cast<std::int64_t>(series.interval_));
+      digest.add(bar_interval_name(series.interval_));
       digest.add(static_cast<std::int64_t>(series.stamp_));
       digest.add(series.currency_.str());
       // The unit its charges are cut to by default; whole units, as every won file has them, add nothing.

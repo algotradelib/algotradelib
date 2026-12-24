@@ -191,7 +191,12 @@ struct BarHistory {
     // when it bounds the first bar pushed.
     std::optional<std::chrono::system_clock::time_point> newest_;
   };
-  using ByInterval = std::map<BarInterval, Entry>;
+  struct ByUnitThenCount {
+    bool operator()(BarInterval lhs, BarInterval rhs) const noexcept {
+      return lhs.unit() != rhs.unit() ? lhs.unit() < rhs.unit() : lhs.count() < rhs.count();
+    }
+  };
+  using ByInterval = std::map<BarInterval, Entry, ByUnitThenCount>;
 
   // Node-based both ways, so an entry never moves once made.
   std::unordered_map<InstrumentId, ByInterval, id_detail::InstrumentIdHash> entries_;
@@ -233,27 +238,6 @@ private:
 };
 
 } // namespace context_detail
-
-/** @brief Identifies one cached bar series: an instrument at one bar interval. */
-struct SeriesKey {
-  /** @brief The instrument. */
-  InstrumentId instrument_;
-  /** @brief The bar interval; one instrument at two intervals is two series. */
-  BarInterval interval_{BarInterval::ONE_DAY};
-
-  /**
-   * @brief Orders keys by instrument, then interval, so they can key a map.
-   * @param lhs The first key.
-   * @param rhs The second key.
-   * @return `true` if `lhs` sorts first.
-   */
-  friend bool operator<(const SeriesKey& lhs, const SeriesKey& rhs) {
-    if (!(lhs.instrument_ == rhs.instrument_)) {
-      return lhs.instrument_ < rhs.instrument_;
-    }
-    return lhs.interval_ < rhs.interval_;
-  }
-};
 
 /**
  * @brief What a strategy's handlers receive as `ctx`: everything the strategy may read, and where it
@@ -448,7 +432,9 @@ public:
    * @throws std::logic_error if the runner keeps no bar history, because its strategy declares
    *   `reads_bar_history = false`; also before any bar.
    */
-  const analytics::SeriesBuffer* bars(const InstrumentId& id, BarInterval interval = BarInterval::ONE_DAY) const {
+  const analytics::SeriesBuffer* bars(
+    const InstrumentId& id, BarInterval interval = BarInterval{1, BarUnit::DAY}
+  ) const {
     require_bar_history();
     const auto found = history_.entries_.find(id);
     if (found == history_.entries_.end()) {

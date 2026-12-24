@@ -66,7 +66,7 @@ struct Settings {
    */
   runner::PollSchedule schedule_;
   /** @brief Which bars the source asks for, and how many: the history read at start is this many. */
-  atl::BarInterval bar_interval_{atl::BarInterval::ONE_DAY};
+  atl::BarInterval bar_interval_{1, atl::BarUnit::DAY};
   /** @brief How many bars each bar poll asks for. */
   int bar_count_{100};
   /** @brief How old a holdings snapshot -- and the order listing -- may be before the loop stops sizing against it. */

@@ -100,14 +100,16 @@ struct Normalizers {
     return std::nullopt;
   }
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = kis::served_intervals;
+
   /**
-   * @brief Tests whether KIS publishes bars at an interval.
+   * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for one minute and for a day or longer; `false` for 5, 15, 30 and 60 minutes, which
-   *   KIS does not publish (its minute chart is one minute only).
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return kis::publishes_bar_interval(interval);
+    return interval_served(served_intervals, interval);
   }
 
   /**

@@ -390,6 +390,26 @@ inline BrokerError invalid_order_id() {
   return local_refusal("invalid_reference", "an Alpaca order id is 1 to 128 characters of letters, digits, - and _");
 }
 
+/** @brief The intervals the adapter serves. */
+inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::MINUTE},
+  {5, BarUnit::MINUTE},
+  {15, BarUnit::MINUTE},
+  {30, BarUnit::MINUTE},
+  {1, BarUnit::HOUR},
+  {1, BarUnit::DAY},
+};
+
+/**
+ * @brief Alpaca's timeframe for an interval.
+ * @param interval One the adapter serves.
+ * @return The count, then `Min`, `Hour` or `Day`.
+ */
+inline std::string timeframe(BarInterval interval) {
+  const char* unit = interval.unit() == BarUnit::MINUTE ? "Min" : interval.unit() == BarUnit::HOUR ? "Hour" : "Day";
+  return std::to_string(interval.count()) + unit;
+}
+
 /**
  * @brief Refuses a bar request this adapter cannot answer as asked, before any I/O: an interval other than 1, 5, 15
  *   and 30 minutes, an hour and a day, a count below 1, a count above 9,999 without `BarQuery::page_through_`, or an
@@ -398,12 +418,7 @@ inline BrokerError invalid_order_id() {
  * @return The refusal (not sent), or nothing.
  */
 inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
-  const auto interval = query.interval_;
-  if (
-    interval != BarInterval::ONE_MINUTE && interval != BarInterval::FIVE_MINUTES &&
-    interval != BarInterval::FIFTEEN_MINUTES && interval != BarInterval::THIRTY_MINUTES &&
-    interval != BarInterval::ONE_HOUR && interval != BarInterval::ONE_DAY
-  ) {
+  if (!interval_served(served_intervals, query.interval_)) {
     return local_refusal("unsupported_interval", "the Alpaca adapter serves 1m, 5m, 15m, 30m, 1h and 1d bars");
   }
   if (query.count_ <= 0) {
@@ -690,11 +705,12 @@ public:
     return attempt<BarSeries>([&] {
       const auto now = clock_();
       const auto end = query.before_ ? *query.before_ : now;
-      const auto length =
-        query.interval_ == BarInterval::ONE_DAY ? std::chrono::hours(24) : *bar_interval_length(query.interval_);
+      const auto length = query.interval_ == BarInterval{1, BarUnit::DAY} ?
+        std::chrono::hours(24) :
+        *bar_interval_length(query.interval_);
       const int limit = query.count_ < detail::bar_page_limit ? query.count_ + 1 : detail::bar_page_limit;
-      const auto target = "/v2/stocks/" + broker_detail::query_encode(query.instrument_.symbol_) +
-        "/bars?timeframe=" + timeframe(query.interval_) + "&feed=iex&adjustment=" + (query.adjusted_ ? "all" : "raw") +
+      const auto target = "/v2/stocks/" + broker_detail::query_encode(query.instrument_.symbol_) + "/bars?timeframe=" +
+        detail::timeframe(query.interval_) + "&feed=iex&adjustment=" + (query.adjusted_ ? "all" : "raw") +
         "&sort=desc&start=2015-01-01T00:00:00Z&end=" + format_iso8601_utc(end + std::chrono::seconds(1)) +
         "&limit=" + std::to_string(limit);
       BarSeries series;
@@ -1122,31 +1138,6 @@ private:
     /** @brief A cancellation. */
     CANCEL,
   };
-
-  // Alpaca's timeframe for an interval `validate_bar_query` admits.
-  static std::string timeframe(BarInterval interval) {
-    switch (interval) {
-      case BarInterval::ONE_MINUTE:
-        return "1Min";
-      case BarInterval::FIVE_MINUTES:
-        return "5Min";
-      case BarInterval::FIFTEEN_MINUTES:
-        return "15Min";
-      case BarInterval::THIRTY_MINUTES:
-        return "30Min";
-      case BarInterval::ONE_HOUR:
-        return "1Hour";
-      case BarInterval::ONE_DAY:
-      case BarInterval::ONE_WEEK:
-      case BarInterval::ONE_MONTH:
-      case BarInterval::ONE_YEAR:
-      case BarInterval::THREE_MINUTES:
-      case BarInterval::TEN_MINUTES:
-      case BarInterval::FOUR_HOURS:
-        break;
-    }
-    return "1Day";
-  }
 
   // A calendar reply that cannot be a calendar.
   static BrokerError calendar_error(std::string code, std::string message) {

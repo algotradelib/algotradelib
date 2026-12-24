@@ -58,7 +58,7 @@ Bar bar(Clock::time_point at, const char* open, const char* high, const char* lo
 BarSeries daily(std::vector<Bar> bars) {
   BarSeries series;
   series.instrument_ = samsung();
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::CLOSE;
   series.currency_ = Currency{"KRW"};
   series.bars_ = std::move(bars);
@@ -138,7 +138,7 @@ TEST_CASE("the mock market answers only bars that have ended", "[mock]") {
   query.count_ = 0;
   CHECK(code_of(market.bars(query).error()) == "bars_count");
   query.count_ = 1;
-  query.interval_ = BarInterval::ONE_MINUTE;
+  query.interval_ = BarInterval{1, BarUnit::MINUTE};
   CHECK(code_of(market.bars(query).error()) == "unsupported_interval");
   query.instrument_.symbol_ = "000660";
   CHECK(code_of(market.bars(query).error()) == "unknown_instrument");
@@ -269,7 +269,7 @@ namespace {
 BarSeries minutes(std::vector<std::pair<int, int>> ends, Clock::time_point (*day)(int, int)) {
   BarSeries series;
   series.instrument_ = samsung();
-  series.interval_ = BarInterval::ONE_MINUTE;
+  series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::CLOSE;
   series.currency_ = Currency{"KRW"};
   int price = 100;
@@ -367,7 +367,7 @@ TEST_CASE("the mock history keeps orders accepted on the dates asked", "[mock]")
 
 TEST_CASE("the mock market refuses what it cannot model", "[mock]") {
   auto weekly = three_days();
-  weekly.interval_ = BarInterval::ONE_WEEK;
+  weekly.interval_ = BarInterval{1, BarUnit::WEEK};
   CHECK_THROWS_AS(mock::Market({weekly}, cash("1", {})), std::invalid_argument);
   auto backwards = three_days();
   std::swap(backwards.bars_[0], backwards.bars_[1]);
@@ -607,7 +607,7 @@ TEST_CASE("the mock broker reports its own environment and is bound like any oth
   CHECK(code_of(bound.session_.order_history(filtered).error()) == "history_filter_unsupported");
   BarQuery weekly;
   weekly.instrument_ = samsung();
-  weekly.interval_ = BarInterval::ONE_WEEK;
+  weekly.interval_ = BarInterval{1, BarUnit::WEEK};
   CHECK(code_of(bound.session_.bars(weekly).error()) == "unsupported_interval");
   REQUIRE(bound.session_.working_orders().value().orders_.size() == 1);
   AmendInstruction all;
@@ -797,7 +797,7 @@ TEST_CASE("a live run on the mock trades as a backtest of the same bars", "[mock
   config.limits_ = limits;
   backtest::Backtester<Flips> replay(Flips{}, config);
   for (const auto& one : bars.bars_) {
-    replay.feed(strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, one));
+    replay.feed(strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, one));
   }
   replay.finish();
   const auto& replayed = replay.result().executions_;

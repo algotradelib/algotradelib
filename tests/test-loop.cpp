@@ -200,7 +200,9 @@ strategy::BarEvent bar_at(std::size_t index) {
   bar.low_ = bar.high_;
   bar.close_ = bar.high_;
   bar.volume_ = algotradelib::Decimal64::parse("1000000");
-  return strategy::make_bar_event(samsung(), algotradelib::BarInterval::ONE_DAY, algotradelib::BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(
+    samsung(), algotradelib::BarInterval{1, algotradelib::BarUnit::DAY}, algotradelib::BarStamp::CLOSE, bar
+  );
 }
 
 /**
@@ -217,7 +219,9 @@ strategy::BarEvent bar_seconds_apart(std::size_t index) {
   bar.low_ = bar.high_;
   bar.close_ = bar.high_;
   bar.volume_ = algotradelib::Decimal64::parse("1000000");
-  return strategy::make_bar_event(samsung(), algotradelib::BarInterval::ONE_DAY, algotradelib::BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(
+    samsung(), algotradelib::BarInterval{1, algotradelib::BarUnit::DAY}, algotradelib::BarStamp::CLOSE, bar
+  );
 }
 
 /**
@@ -2866,7 +2870,9 @@ public:
     bar.close_ = algotradelib::Decimal64::parse("100");
     bar.volume_ = algotradelib::Decimal64::parse("1");
     runner_instance.feed(
-      strategy::make_bar_event(samsung(), algotradelib::BarInterval::ONE_MINUTE, algotradelib::BarStamp::CLOSE, bar)
+      strategy::make_bar_event(
+        samsung(), algotradelib::BarInterval{1, algotradelib::BarUnit::MINUTE}, algotradelib::BarStamp::CLOSE, bar
+      )
     );
     return runner::PollOutcome::UPDATED;
   }

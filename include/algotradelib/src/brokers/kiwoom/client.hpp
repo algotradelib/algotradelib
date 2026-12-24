@@ -723,77 +723,62 @@ inline OrderStatus normalized_order_status(std::string_view text) noexcept {
 }
 
 /**
- * @brief Returns the `api-id` of the chart endpoint for a bar interval.
- * @param interval The interval.
- * @return The id, or null where this client requests none: 3, 5, 10, 15, 30 and 60 minutes, which Kiwoom
- *   serves through `ka10080`'s `tic_scope` but whose row stamps are not established yet, and 4 hours.
+ * @brief The intervals this client requests a chart for.
+ *
+ * Kiwoom also serves 3, 5, 10, 15, 30, 45 and 60 minutes through `ka10080`'s `tic_scope`, but their row stamps are not
+ * established yet.
  */
-inline constexpr const char* chart_api_id(BarInterval interval) noexcept {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return "ka10080";
-    case BarInterval::ONE_DAY:
-      return "ka10081";
-    case BarInterval::ONE_WEEK:
-      return "ka10082";
-    case BarInterval::ONE_MONTH:
-      return "ka10083";
-    case BarInterval::ONE_YEAR:
-      return "ka10094";
-    case BarInterval::FIVE_MINUTES:
-    case BarInterval::FIFTEEN_MINUTES:
-    case BarInterval::THIRTY_MINUTES:
-    case BarInterval::ONE_HOUR:
-    case BarInterval::THREE_MINUTES:
-    case BarInterval::TEN_MINUTES:
-    case BarInterval::FOUR_HOURS:
-      return nullptr;
+inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::MINUTE},
+  {1, BarUnit::DAY},
+  {1, BarUnit::WEEK},
+  {1, BarUnit::MONTH},
+  {1, BarUnit::YEAR},
+};
+
+/** @brief A chart endpoint: its `api-id` and the array field it returns its rows in. */
+struct Chart {
+  /** @brief The `api-id`. */
+  const char* api_id_;
+  /** @brief The field. */
+  const char* rows_field_;
+};
+
+/**
+ * @brief Returns the chart endpoint for bars of a unit.
+ * @param unit The unit of an interval in `served_intervals`.
+ * @return The endpoint.
+ */
+inline constexpr Chart chart_of(BarUnit unit) noexcept {
+  switch (unit) {
+    case BarUnit::DAY:
+      return {"ka10081", "stk_dt_pole_chart_qry"};
+    case BarUnit::WEEK:
+      return {"ka10082", "stk_stk_pole_chart_qry"};
+    case BarUnit::MONTH:
+      return {"ka10083", "stk_mth_pole_chart_qry"};
+    case BarUnit::YEAR:
+      return {"ka10094", "stk_yr_pole_chart_qry"};
+    case BarUnit::MINUTE:
+      return {"ka10080", "stk_min_pole_chart_qry"};
+    case BarUnit::SECOND:
+    case BarUnit::HOUR:
+      break;
   }
-  return nullptr;
+  return {"", ""};
 }
 
 /**
- * @brief Returns the array field a bar interval's chart endpoint returns its rows in.
- * @param interval The interval.
- * @return The field name, or null where `chart_api_id` names no endpoint.
- */
-inline constexpr const char* chart_rows_field(BarInterval interval) noexcept {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return "stk_min_pole_chart_qry";
-    case BarInterval::ONE_DAY:
-      return "stk_dt_pole_chart_qry";
-    case BarInterval::ONE_WEEK:
-      return "stk_stk_pole_chart_qry";
-    case BarInterval::ONE_MONTH:
-      return "stk_mth_pole_chart_qry";
-    case BarInterval::ONE_YEAR:
-      return "stk_yr_pole_chart_qry";
-    case BarInterval::FIVE_MINUTES:
-    case BarInterval::FIFTEEN_MINUTES:
-    case BarInterval::THIRTY_MINUTES:
-    case BarInterval::ONE_HOUR:
-    case BarInterval::THREE_MINUTES:
-    case BarInterval::TEN_MINUTES:
-    case BarInterval::FOUR_HOURS:
-      return nullptr;
-  }
-  return nullptr;
-}
-
-/**
- * @brief Refuses a bar interval this client requests no chart for (`chart_api_id`).
+ * @brief Refuses a bar interval this client requests no chart for (`served_intervals`).
  * @param interval The interval.
  * @return An `INVALID_ARGUMENT` error (not sent), or `std::nullopt`.
  */
 inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval) {
-  if (chart_api_id(interval) != nullptr && chart_rows_field(interval) != nullptr) {
+  if (interval_served(served_intervals, interval)) {
     return std::nullopt;
   }
   return adapter::local_refusal(
-    "unsupported_interval",
-    std::string("this Kiwoom client does not request ") + std::string(bar_interval_name(interval)) +
-      " bars yet (Kiwoom serves them through ka10080's tic_scope, which this adapter has not observed)"
+    "unsupported_interval", "this Kiwoom client does not request " + bar_interval_name(interval) + " bars"
   );
 }
 
@@ -2149,8 +2134,8 @@ private:
       }
       json::object body;
       body["stk_cd"] = self->config_.tape_symbol(operation->query_.instrument_.symbol_);
-      if (operation->query_.interval_ == BarInterval::ONE_MINUTE) {
-        body["tic_scope"] = "1";
+      if (operation->query_.interval_.unit() == BarUnit::MINUTE) {
+        body["tic_scope"] = std::to_string(operation->query_.interval_.count());
       }
       // `upd_stkpc_tp`: `1` asks for prices adjusted for corporate actions, `0` for raw ones.
       // `BarQuery::adjusted_` exists because the brokers disagree about how to spell it, and
@@ -2158,7 +2143,7 @@ private:
       body["upd_stkpc_tp"] = operation->query_.adjusted_ ? "1" : "0";
       body["base_dt"] = detail::compact_text(operation->date_);
       auto request = self->make_request(
-        chart_api_id(operation->query_.interval_), "/api/dostk/chart", json::serialize(body),
+        chart_of(operation->query_.interval_.unit()).api_id_, "/api/dostk/chart", json::serialize(body),
         network::RateLimitGroup::MARKET_DATA, operation->next_key_
       );
       self->send(std::move(request), [self, operation](Result<network::HttpResponse> result) mutable {
@@ -2183,9 +2168,11 @@ private:
     }
     const std::size_t before = operation->descending_.size();
     try {
-      const auto rows = body.value().if_contains(chart_rows_field(operation->query_.interval_));
+      const auto rows = body.value().if_contains(chart_of(operation->query_.interval_.unit()).rows_field_);
       if (!rows || !rows->is_array()) {
-        throw std::runtime_error(std::string("missing array field: ") + chart_rows_field(operation->query_.interval_));
+        throw std::runtime_error(
+          std::string("missing array field: ") + chart_of(operation->query_.interval_.unit()).rows_field_
+        );
       }
       for (const auto& value : rows->as_array()) {
         if (!value.is_object()) {
@@ -2251,7 +2238,7 @@ private:
   // direction prefix rather than a sign.
   static Bar parse_bar(const json::object& row, BarInterval interval) {
     Bar bar;
-    if (interval == BarInterval::ONE_MINUTE) {
+    if (interval.unit() == BarUnit::MINUTE) {
       const auto stamp = detail::text_field(row, "cntr_tm");
       if (stamp.size() != 14) {
         throw std::runtime_error("invalid minute bar timestamp");
@@ -2314,7 +2301,7 @@ private:
     // exhausted history reports no cursor rather than one that would return nothing, and a minute
     // series reports none because `base_dt` is a date and cannot resume inside a day. A minute
     // walk that cannot satisfy its count fails instead; see `advance_bars`.
-    const bool resumable = operation.query_.interval_ != BarInterval::ONE_MINUTE;
+    const bool resumable = operation.query_.interval_.unit() != BarUnit::MINUTE;
     if (!series.bars_.empty() && operation.more_ && resumable) {
       series.next_cursor_ = format_iso8601_utc(series.bars_.front().timestamp_);
     }

@@ -121,7 +121,7 @@ public:
     ++fed_;
 
     live_runner.context().set_last_price(samsung(), bar.close_);
-    live_runner.feed(strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar));
+    live_runner.feed(strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar));
     return runner::PollOutcome::UPDATED;
   }
 

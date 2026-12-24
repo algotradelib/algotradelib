@@ -144,7 +144,7 @@ class Market {
 public:
   /**
    * @brief Builds a market at `settings.start_`.
-   * @param bars One series per instrument, each strictly ascending, of a minute to daily interval;
+   * @param bars One series per instrument, each strictly ascending, of an interval up to a day;
    *   series may differ in interval, stamp and currency.
    * @param settings The starting cash, the first instant, the fill rule and the session window.
    * @param instruments Reference data for some or all of the instruments, as `instrument` answers it
@@ -164,8 +164,8 @@ public:
     }
     listings_.reserve(bars.size());
     for (auto& series : bars) {
-      if (!bar_interval_length(series.interval_) && series.interval_ != BarInterval::ONE_DAY) {
-        throw std::invalid_argument("the mock market takes minute to daily bars only");
+      if (!within_a_day(series.interval_)) {
+        throw std::invalid_argument("the mock market takes bars up to a day only");
       }
       if (!series.ascending()) {
         throw std::invalid_argument("a mock market series is not strictly ascending");
@@ -763,7 +763,7 @@ private:
 
   /** Returns when a bar's period ended. */
   static std::chrono::system_clock::time_point period_end(const Listing& listing, std::size_t at) {
-    return strategy::bar_period_end(listing.series_.bars_[at], listing.series_.interval_, listing.series_.stamp_);
+    return bar_period_end(listing.series_.bars_[at], listing.series_.interval_, listing.series_.stamp_);
   }
 
   /** Returns when a bar's period began, as the backtest derives it. */

@@ -811,14 +811,14 @@ private:
     const std::optional<std::chrono::system_clock::time_point>& seen, std::chrono::system_clock::time_point instant,
     bool timed, std::chrono::system_clock::time_point observed
   ) {
-    if (series.interval_ != BarInterval::ONE_MINUTE) {
+    if (series.interval_ != BarInterval{1, BarUnit::MINUTE}) {
       return;
     }
     for (auto bar = series.bars_.rbegin(); bar != series.bars_.rend(); ++bar) {
       if (seen && bar->timestamp_ <= *seen) {
         return;
       }
-      const auto end = strategy::bar_period_end(*bar, series.interval_, series.stamp_);
+      const auto end = bar_period_end(*bar, series.interval_, series.stamp_);
       if (timed && instant < end) {
         continue;
       }
@@ -852,7 +852,7 @@ private:
     const auto& verdict = this->frozen_[lane][this->slot(minute)].verdict_;
     // A refusal at the cutoff stays one; a flow given then is checked again against this read's row.
     if (
-      event.interval_ == BarInterval::ONE_MINUTE && verdict.gap_ == FlowGap::NONE &&
+      event.interval_ == BarInterval{1, BarUnit::MINUTE} && verdict.gap_ == FlowGap::NONE &&
       trade_flow_matches(verdict.flow_, event.bar_.volume_)
     ) {
       event.flow_ = verdict.flow_;
@@ -1042,7 +1042,7 @@ private:
       // guess would hold every closed week back by a week.
       const auto observed = runner_instance.observed_at();
       const auto instant = std::max(observed, series.received_at_);
-      const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval::ONE_DAY ||
+      const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval{1, BarUnit::DAY} ||
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};
       const auto& seen = last_bar_[instrument.symbol_];
@@ -1054,7 +1054,7 @@ private:
         if (seen && bar.timestamp_ <= *seen) {
           continue;
         }
-        if (timed && instant < strategy::bar_period_end(bar, series.interval_, series.stamp_)) {
+        if (timed && instant < bar_period_end(bar, series.interval_, series.stamp_)) {
           // Counted once per bar, not once per poll: a daily bar is met by every poll of its session.
           auto& held = held_bar_[instrument.symbol_];
           if (!held || !(*held == bar.timestamp_)) {
@@ -2196,7 +2196,7 @@ private:
   runner::ReconcileReport reconcile_;
   // Turns successive working-order listings into `on_order_update` events.
   runner::OrderUpdateWatch<BrokerTag> updates_;
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   int count_{100};
   std::size_t bars_not_yet_closed_{0};
   std::size_t bars_without_session_feed_{0};

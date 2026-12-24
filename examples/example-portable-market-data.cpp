@@ -38,6 +38,7 @@ using algotradelib::bar_interval_name;
 using algotradelib::BarInterval;
 using algotradelib::BarQuery;
 using algotradelib::BarSeries;
+using algotradelib::BarUnit;
 using algotradelib::BlockingSession;
 using algotradelib::BrokerCaps;
 using algotradelib::BrokerError;
@@ -164,7 +165,7 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
 
   BarQuery daily;
   daily.instrument_ = subject;
-  daily.interval_ = BarInterval::ONE_DAY;
+  daily.interval_ = BarInterval{1, BarUnit::DAY};
   daily.count_ = 120;
   if (auto bars = session.bars(daily)) {
     print_bars(bars.value());
@@ -172,11 +173,11 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
     print_error("daily bars", bars.error());
   }
 
-  if constexpr (Caps::supports_interval(BarInterval::ONE_WEEK)) {
+  if constexpr (Caps::supports_interval(BarInterval{1, BarUnit::WEEK})) {
     // Only one broker publishes bars longer than a day. They are not aggregated for
     // the other, because resampling answers a different question from the one asked.
     BarQuery weekly = daily;
-    weekly.interval_ = BarInterval::ONE_WEEK;
+    weekly.interval_ = BarInterval{1, BarUnit::WEEK};
     weekly.count_ = 12;
     if (auto bars = session.bars(weekly)) {
       print_bars(bars.value());

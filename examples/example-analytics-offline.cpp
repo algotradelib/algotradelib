@@ -33,6 +33,7 @@ namespace {
 using algotradelib::Bar;
 using algotradelib::BarInterval;
 using algotradelib::BarSeries;
+using algotradelib::BarUnit;
 using algotradelib::Country;
 using algotradelib::Currency;
 using algotradelib::Decimal64;
@@ -189,7 +190,7 @@ BarSeries fixture() {
 
   BarSeries series;
   series.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.currency_ = Currency{"KRW"};
   series.received_at_ = std::chrono::system_clock::now();
 

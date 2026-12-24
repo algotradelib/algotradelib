@@ -41,7 +41,7 @@ struct RunSettings {
   /** @brief How often each kind is polled. */
   runner::PollSchedule schedule_;
   /** @brief The bars' interval; an intraday one sets `Runner::set_intraday_live`. */
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /** @brief How many bars each read asks for; the first read is the history. */
   int bar_count_{1};
   /** @brief How old holdings and the order list may be at a decision. */

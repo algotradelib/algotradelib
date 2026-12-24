@@ -61,6 +61,7 @@ std::string money_or_absent(const std::optional<algotradelib::Decimal64>& amount
 using algotradelib::BarInterval;
 using algotradelib::BarQuery;
 using algotradelib::BarSeries;
+using algotradelib::BarUnit;
 using algotradelib::BlockingSession;
 using algotradelib::Country;
 using algotradelib::Currency;
@@ -91,7 +92,7 @@ std::optional<FetchedHistory> read_history(Session& session, const InstrumentId&
 
   BarQuery query;
   query.instrument_ = instrument;
-  query.interval_ = BarInterval::ONE_DAY;
+  query.interval_ = BarInterval{1, BarUnit::DAY};
   query.count_ = count;
   // Adjusted, and this matters more than it looks: unadjusted prices invent a signal at every split
   // and every dividend, so a backtest on them measures corporate actions rather than a strategy.

@@ -50,6 +50,7 @@ namespace backtest = algotradelib::backtest;
 using algotradelib::Bar;
 using algotradelib::BarInterval;
 using algotradelib::BarStamp;
+using algotradelib::BarUnit;
 using algotradelib::Country;
 using algotradelib::Currency;
 using algotradelib::Decimal64;
@@ -233,12 +234,12 @@ int main() {
     // signal's bar, on whose close the next decision is made.
     engine.feed(
       strategy::make_bar_event(
-        inverse_fund(), BarInterval::ONE_DAY, BarStamp::CLOSE, daily(when, day.fund_open_, day.fund_close_)
+        inverse_fund(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, daily(when, day.fund_open_, day.fund_close_)
       )
     );
     engine.feed(
       strategy::make_bar_event(
-        index_fund(), BarInterval::ONE_DAY, BarStamp::CLOSE, daily(when, day.index_close_, day.index_close_)
+        index_fund(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, daily(when, day.index_close_, day.index_close_)
       )
     );
   }

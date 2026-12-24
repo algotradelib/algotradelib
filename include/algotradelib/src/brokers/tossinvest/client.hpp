@@ -115,6 +115,9 @@ inline std::optional<int> reported_rate_limit(const network::HttpResponse& respo
   return static_cast<int>(*limit);
 }
 
+/** @brief The intervals Toss publishes; its codes are the library's names. */
+inline constexpr BarInterval served_intervals[] = {{1, BarUnit::MINUTE}, {1, BarUnit::DAY}};
+
 /**
  * @brief Refuses a bar interval Toss does not publish (it publishes one-minute and one-day bars
  *   only; nothing is aggregated).
@@ -122,7 +125,7 @@ inline std::optional<int> reported_rate_limit(const network::HttpResponse& respo
  * @return An `INVALID_ARGUMENT` error (`unsupported_interval`, not sent), or `std::nullopt`.
  */
 inline std::optional<BrokerError> unsupported_bar_interval(BarInterval interval) {
-  if (interval == BarInterval::ONE_MINUTE || interval == BarInterval::ONE_DAY) {
+  if (interval_served(served_intervals, interval)) {
     return std::nullopt;
   }
   return adapter::local_refusal(
@@ -902,11 +905,6 @@ private:
     return unsupported_bar_interval(query.interval_);
   }
 
-  // Returns Toss's code for a supported interval.
-  static const char* bar_interval_code(BarInterval interval) {
-    return interval == BarInterval::ONE_MINUTE ? "1m" : "1d";
-  }
-
   // Sends the next page of a bar request.
   void request_bars(const std::shared_ptr<BarOperation>& operation) {
     const int outstanding = operation->query_.count_ - static_cast<int>(operation->descending_.size());
@@ -914,7 +912,7 @@ private:
 
     std::string target =
       "/api/v1/candles?symbol=" + broker_detail::query_encode(operation->query_.instrument_.symbol_) +
-      "&interval=" + bar_interval_code(operation->query_.interval_) + "&count=" + std::to_string(wanted) +
+      "&interval=" + bar_interval_name(operation->query_.interval_) + "&count=" + std::to_string(wanted) +
       "&adjusted=" + (operation->query_.adjusted_ ? "true" : "false");
     if (operation->before_) {
       target += "&before=" + broker_detail::query_encode(*operation->before_);
@@ -1055,7 +1053,7 @@ private:
     series.interval_ = operation->query_.interval_;
     // Toss stamps a one-minute bar at the instant it closed, aggregating
     // `[t - 1m, t)`, and a one-day bar at local midnight, which is its open.
-    series.stamp_ = operation->query_.interval_ == BarInterval::ONE_MINUTE ? BarStamp::CLOSE : BarStamp::OPEN;
+    series.stamp_ = operation->query_.interval_ == BarInterval{1, BarUnit::MINUTE} ? BarStamp::CLOSE : BarStamp::OPEN;
     series.currency_ = operation->currency_;
     series.adjusted_ = operation->query_.adjusted_;
     series.received_at_ = std::chrono::system_clock::now();

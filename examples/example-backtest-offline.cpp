@@ -47,6 +47,7 @@ std::string money_or_absent(const std::optional<algotradelib::Decimal64>& amount
 using algotradelib::Bar;
 using algotradelib::BarInterval;
 using algotradelib::BarStamp;
+using algotradelib::BarUnit;
 using algotradelib::Country;
 using algotradelib::Currency;
 using algotradelib::Decimal64;
@@ -207,7 +208,7 @@ backtest::Backtester<Strategy> replay(
   backtest::Backtester<Strategy> engine(std::move(instance), config_for(), fills);
   const auto start = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 20000);
   for (std::size_t at = 0; at < closes().size(); ++at) {
-    const auto step = interval == BarInterval::ONE_MINUTE ?
+    const auto step = interval == BarInterval{1, BarUnit::MINUTE} ?
       std::chrono::minutes(static_cast<int>(at)) :
       std::chrono::duration_cast<std::chrono::minutes>(std::chrono::hours(24 * static_cast<int>(at)));
     Bar bar;
@@ -311,13 +312,14 @@ int main() {
   std::cout << "005930, " << closes().size() << " bars built in code -- no credentials, no network\n\n";
 
   // The same strategy over the same path: daily, then as minute bars, then daily at no cost at all.
-  const auto daily = replay(MyStrategy{}, BarInterval::ONE_DAY);
-  const auto minutes = replay(MyStrategy{}, BarInterval::ONE_MINUTE);
-  const auto costless = replay(MyStrategy{}, BarInterval::ONE_DAY, backtest::NextBarFillModel{});
+  const auto daily = replay(MyStrategy{}, BarInterval{1, BarUnit::DAY});
+  const auto minutes = replay(MyStrategy{}, BarInterval{1, BarUnit::MINUTE});
+  const auto costless = replay(MyStrategy{}, BarInterval{1, BarUnit::DAY}, backtest::NextBarFillModel{});
 
-  const auto daily_periods = backtest::periods_per_year(BarInterval::ONE_DAY, strategy::SessionWindow::krx(), 245.0);
+  const auto daily_periods =
+    backtest::periods_per_year(BarInterval{1, BarUnit::DAY}, strategy::SessionWindow::krx(), 245.0);
   const auto minute_periods =
-    backtest::periods_per_year(BarInterval::ONE_MINUTE, strategy::SessionWindow::krx(), 245.0);
+    backtest::periods_per_year(BarInterval{1, BarUnit::MINUTE}, strategy::SessionWindow::krx(), 245.0);
   std::cout
     << "periods per year: " << *daily_periods << " daily, " << *minute_periods
     << " minute -- which is why annualizing takes the count rather than assuming it\n\n";

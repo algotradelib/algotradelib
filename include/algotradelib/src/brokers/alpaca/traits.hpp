@@ -172,15 +172,16 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
    */
   static constexpr bool has_calendar_sessions = true;
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = alpaca::detail::served_intervals;
+
   /**
    * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for 1, 5, 15 and 30 minutes, an hour and a day.
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return interval == BarInterval::ONE_MINUTE || interval == BarInterval::FIVE_MINUTES ||
-      interval == BarInterval::FIFTEEN_MINUTES || interval == BarInterval::THIRTY_MINUTES ||
-      interval == BarInterval::ONE_HOUR || interval == BarInterval::ONE_DAY;
+    return interval_served(served_intervals, interval);
   }
 
   /**

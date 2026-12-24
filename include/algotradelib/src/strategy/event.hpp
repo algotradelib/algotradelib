@@ -398,7 +398,7 @@ struct BarEvent {
   /** @brief The instrument the bar is for. */
   InstrumentId instrument_;
   /** @brief The period length the bar covers. */
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /** @brief Whether `bar_.timestamp_` marks the period's open or close. */
   BarStamp stamp_{BarStamp::CLOSE};
   /**
@@ -428,51 +428,6 @@ struct BarEvent {
 };
 
 /**
- * @brief Computes the instant a bar's period ended.
- *
- * @param bar The bar.
- * @param interval The period length the bar covers.
- * @param stamp Whether `bar.timestamp_` marks the period's open or close.
- * @return `bar.timestamp_` for a `CLOSE`-stamped bar; for an `OPEN`-stamped bar, the timestamp
- *   plus one interval. A month counts as 31 days and a year as 366, so for those intervals the
- *   result is an upper bound, not the exact end. So is an intraday bar cut short by the session's
- *   close (KRX's 15:00 hourly bar ends at 15:30, not 16:00): late, never early.
- */
-inline std::chrono::system_clock::time_point bar_period_end(const Bar& bar, BarInterval interval, BarStamp stamp) {
-  if (stamp == BarStamp::CLOSE) {
-    return bar.timestamp_;
-  }
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return bar.timestamp_ + std::chrono::minutes(1);
-    case BarInterval::FIVE_MINUTES:
-      return bar.timestamp_ + std::chrono::minutes(5);
-    case BarInterval::FIFTEEN_MINUTES:
-      return bar.timestamp_ + std::chrono::minutes(15);
-    case BarInterval::THIRTY_MINUTES:
-      return bar.timestamp_ + std::chrono::minutes(30);
-    case BarInterval::ONE_HOUR:
-      return bar.timestamp_ + std::chrono::hours(1);
-    case BarInterval::THREE_MINUTES:
-      return bar.timestamp_ + std::chrono::minutes(3);
-    case BarInterval::TEN_MINUTES:
-      return bar.timestamp_ + std::chrono::minutes(10);
-    case BarInterval::FOUR_HOURS:
-      return bar.timestamp_ + std::chrono::hours(4);
-    case BarInterval::ONE_DAY:
-      return bar.timestamp_ + std::chrono::hours(24);
-    case BarInterval::ONE_WEEK:
-      return bar.timestamp_ + std::chrono::hours(24 * 7);
-    case BarInterval::ONE_MONTH:
-      // Nominal: a month has no fixed length. Documented on the function.
-      return bar.timestamp_ + std::chrono::hours(24 * 31);
-    case BarInterval::ONE_YEAR:
-      return bar.timestamp_ + std::chrono::hours(24 * 366);
-  }
-  return bar.timestamp_;
-}
-
-/**
  * @brief Makes a bar event, computing its `period_end_` with `bar_period_end`.
  *
  * @param instrument The instrument the bar is for.
@@ -496,7 +451,7 @@ inline BarEvent make_bar_event(InstrumentId instrument, BarInterval interval, Ba
  *
  * An open-stamped bar states it; an intraday close-stamped bar began one interval before its end; a
  * close-stamped daily bar began at its session's open, so one stamped at the open is an empty period, a
- * single price at the open. A close-stamped weekly, monthly or yearly bar does not say.
+ * single price at the open. A longer close-stamped bar does not say.
  *
  * @param event The bar.
  * @param session The session window, for close-stamped daily bars.
@@ -511,7 +466,7 @@ inline std::optional<std::chrono::system_clock::time_point> bar_period_start(
   if (const auto duration = bar_interval_length(event.interval_)) {
     return event.period_end_ - *duration;
   }
-  if (event.interval_ == BarInterval::ONE_DAY) {
+  if (event.interval_ == BarInterval{1, BarUnit::DAY}) {
     return session.opens_at(event.period_end_);
   }
   return std::nullopt;
@@ -677,7 +632,7 @@ struct BarSlice {
   /** @brief When the period ended, shared by every bar in `bars_`. */
   std::chrono::system_clock::time_point period_end_{};
   /** @brief The period length every bar in `bars_` covers. */
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /** @brief The bars, one per instrument, in the order they were fed. */
   std::vector<BarEvent> bars_;
 

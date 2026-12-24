@@ -118,14 +118,16 @@ struct Normalizers {
     return adapter::local_refusal("calendar_unsupported", "Kiwoom publishes no trading calendar");
   }
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = kiwoom::served_intervals;
+
   /**
-   * @brief Tests whether Kiwoom publishes bars at an interval.
+   * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for one minute and for a day or longer; `false` for 5, 15, 30 and 60 minutes, which
-   *   this client does not request yet.
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return kiwoom::chart_api_id(interval) != nullptr && kiwoom::chart_rows_field(interval) != nullptr;
+    return interval_served(served_intervals, interval);
   }
 
   /**

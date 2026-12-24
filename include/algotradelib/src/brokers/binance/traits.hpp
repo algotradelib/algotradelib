@@ -122,13 +122,16 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   /** @brief `true`: each day's session is the whole UTC day, so a live loop stays open across midnight. */
   static constexpr bool has_calendar_sessions = true;
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = binance::detail::served_intervals;
+
   /**
    * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for every interval but 10 minutes and a year.
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return binance::detail::serves_interval(interval);
+    return interval_served(served_intervals, interval);
   }
 
   /**

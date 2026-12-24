@@ -779,7 +779,7 @@ strategy::BarEvent bar_at(int hour, const char* close) {
   bar.low_ = Decimal64::parse(close);
   bar.close_ = Decimal64::parse(close);
   bar.volume_ = Decimal64::parse("1000000");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar);
 }
 
 /** Sells everything it holds, so a sellable check has something to refuse. */
@@ -2212,7 +2212,7 @@ TradingCalendar one_day_calendar(const Date& date, bool trades = true) {
 /** A two-bar series ending at `last_close`. */
 BarSeries two_bars(const char* first_close, const char* last_close) {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::CLOSE;
   Bar first;
   first.timestamp_ = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 100);
@@ -2235,7 +2235,7 @@ namespace {
 /** Fifty closed daily bars, the shape of a cold start's first read. */
 BarSeries history_bars(int count) {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::CLOSE;
   for (int at = 0; at < count; ++at) {
     Bar bar;
@@ -2578,7 +2578,7 @@ struct RecordsCloses {
 /** Two daily bars stamped at their open, the second the session still trading at `second_close`. */
 BarSeries daily_with_forming(const char* second_close) {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::OPEN;
   Bar first;
   first.timestamp_ = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 300);
@@ -2656,7 +2656,7 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   const auto minutes = [](const char* second_close) {
     auto series = daily_with_forming(second_close);
-    series.interval_ = BarInterval::ONE_MINUTE;
+    series.interval_ = BarInterval{1, BarUnit::MINUTE};
     series.bars_[1].timestamp_ = series.bars_[0].timestamp_ + std::chrono::minutes(1);
     return series;
   };
@@ -2703,7 +2703,7 @@ std::chrono::system_clock::time_point kst_midnight(int day) {
 /** Two daily bars, stamped at 00:00 KST on the two days before `day`. */
 BarSeries kst_daily_before(int day) {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::OPEN;
   for (int back = 2; back >= 1; --back) {
     Bar bar;
@@ -2968,7 +2968,7 @@ TEST_CASE("an intraday bar of another session or phase is fed as history", "[pha
     return kst_midnight(trading_day) + std::chrono::minutes(minutes);
   };
   BarSeries series;
-  series.interval_ = BarInterval::ONE_MINUTE;
+  series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::OPEN;
   series.bars_ = {minute_bar(kst_midnight(trading_day - 1) + std::chrono::minutes(15 * 60 + 28))};
   FakeSession<WithCalendar> session;
@@ -3176,7 +3176,7 @@ TEST_CASE(
   // At 15:29:50 the 15:28 minute is read. A read that returns after 15:30 delivers it as history; a withdrawal
   // that returns after 15:30 leaves the rest of its pass unsent. Nothing of the session goes out after its close.
   BarSeries series;
-  series.interval_ = BarInterval::ONE_MINUTE;
+  series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::OPEN;
   series.bars_ = {minute_bar(kst_midnight(trading_day) + std::chrono::minutes(15 * 60 + 28))};
   runner::PollSchedule schedule;
@@ -3559,7 +3559,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
     calendar.days_.push_back(row);
   }
   BarSeries series;
-  series.interval_ = BarInterval::ONE_MINUTE;
+  series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::OPEN;
   series.bars_ = {minute_bar(day + std::chrono::minutes(14 * 60 + 59))};
   using Runner =
@@ -3598,7 +3598,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
     std::vector<strategy::MarketPhase>{strategy::MarketPhase::OPEN, strategy::MarketPhase::POST_CLOSE};
   FakeSession<WithStatedHours> late_session;
   BarSeries last;
-  last.interval_ = BarInterval::ONE_MINUTE;
+  last.interval_ = BarInterval{1, BarUnit::MINUTE};
   last.stamp_ = BarStamp::OPEN;
   last.bars_ = {minute_bar(day + std::chrono::minutes(24 * 60 + 59))};
   late_session.set_bars(last);
@@ -3926,7 +3926,7 @@ TEST_CASE("a bar arriving after its period was delivered is cached and not deliv
   REQUIRE(rig.live_runner.context().last_price(hynix()));
   CHECK(*rig.live_runner.context().last_price(hynix()) == Decimal64::parse("99999"));
   // Its own series is complete all the same.
-  const auto* series = rig.live_runner.context().bars(hynix(), BarInterval::ONE_DAY);
+  const auto* series = rig.live_runner.context().bars(hynix(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   CHECK(series->size() == 6);
 
@@ -3993,7 +3993,7 @@ TEST_CASE("a live strategy reading no bar history gets the same warm-up and send
   CHECK(dropped_slices.source.bars_fed_as_warmup() == kept_slices.source.bars_fed_as_warmup());
   CHECK(dropped_slices.source.bars_not_delivered() == 1);
   CHECK(dropped_slices.source.bars_not_delivered() == kept_slices.source.bars_not_delivered());
-  CHECK_THROWS_AS(dropped_slices.live_runner.context().bars(hynix(), BarInterval::ONE_DAY), std::logic_error);
+  CHECK_THROWS_AS(dropped_slices.live_runner.context().bars(hynix(), BarInterval{1, BarUnit::DAY}), std::logic_error);
 }
 
 namespace {
@@ -4012,7 +4012,7 @@ struct ThrowsOnFirstSlice {
 
 BarSeries no_bars() {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::CLOSE;
   return series;
 }
@@ -4026,7 +4026,7 @@ TEST_CASE("a bar poll for on_bars that throws stops the source instead of losing
   WarmupRig<BuysOnEverySlice> rig({samsung(), hynix()});
   rig.session.set_bars(history_bars(1));
   rig.live_runner.record(
-    strategy::make_bar_event(hynix(), BarInterval::ONE_DAY, BarStamp::CLOSE, history_bars(1).bars_.front())
+    strategy::make_bar_event(hynix(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, history_bars(1).bars_.front())
   );
   CHECK_THROWS_AS(rig.source.poll(runner::PollKind::BARS, rig.live_runner), std::invalid_argument);
   CHECK(rig.live_runner.strategy().seen_.empty());
@@ -4059,7 +4059,7 @@ TEST_CASE("a bar fed as history changes the strategy and no counter or reservati
   CHECK(dry.placements_at_broker() == 0);
   CHECK(dry.targets_retained() == 0);
   CHECK(dry.context().portfolio().working_.empty());
-  const auto* series = dry.context().bars(samsung(), BarInterval::ONE_DAY);
+  const auto* series = dry.context().bars(samsung(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   CHECK(series->size() == 5);
   // And the next ordinary bar sends as usual.
@@ -10251,7 +10251,7 @@ struct RecordsFlow {
 /** One one-minute bar stamped at its open, `minute` minutes into the day, with `volume`. */
 BarSeries minute_bar(std::chrono::system_clock::time_point day, int minute, std::int64_t volume) {
   BarSeries series;
-  series.interval_ = BarInterval::ONE_MINUTE;
+  series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::OPEN;
   Bar bar;
   bar.timestamp_ = day + std::chrono::minutes(minute);
@@ -10753,7 +10753,9 @@ TEST_CASE("a live bar takes the top published before its end on an acknowledged 
   // Fed directly, before any source said books come, a live bar is refused.
   CHECK_THROWS_AS(
     live_runner.feed(
-      strategy::make_bar_event(samsung(), BarInterval::ONE_MINUTE, BarStamp::OPEN, minute_bar(day, 0, 1).bars_.front())
+      strategy::make_bar_event(
+        samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, minute_bar(day, 0, 1).bars_.front()
+      )
     ),
     std::logic_error
   );

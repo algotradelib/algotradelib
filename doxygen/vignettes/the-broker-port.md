@@ -168,9 +168,10 @@ using Client = adapter::BasicBroker<MyOperations>;
 BlockingSession<Client> session(std::make_shared<Client>(MyOperations{}), adapter::BasicAccount{});
 ```
 
-The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; minute to daily bars.
+The profile: blocking; limit and market orders in the regular session, without a client order id; open orders listed; reference data; holdings whose sellable figure covers the whole holding; history asked by two dates, whole; bars.
 An optional `calendar`, with `has_calendar_range` or `has_calendar_sessions` set when it answers a span or fills the hours, gives it a calendar, as `BasicBroker::calendar` describes; without one, the caller proves the market day, as `live::TradedToday` does.
 An optional `demo_needs_real_market_data = true`, with `bool is_demo() const` saying whether the login is a demo's, reads a demo account's market data with a real login, as KIS does: `live::BrokerSessions` takes both clients.
+`static constexpr BarInterval served_intervals[] = {{1, BarUnit::MINUTE}, {1, BarUnit::DAY}};` lists the bars the broker serves, and `bars` is asked for no others; without it, `bars` may be asked for any interval up to a day and refuses the ones it does not serve.
 An operation returns a `BrokerError` for every outcome it knows, with `reached_broker_ = false` for one refused before sending; a reply it cannot read after sending is an unknown outcome, never a refusal.
 A listing returns every row or fails, each row under the reference `place` returned.
 `GOOD_TILL_CANCELLED` is taken only when `unique_order_references` is `true`.

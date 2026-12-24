@@ -33,6 +33,7 @@ namespace algotradelib {
  * |---|---|
  * | `Account`, `BrokerTag`, `Config`, `PlaceAck`, `Amendment`, `HistoryQuery`, `WorkingOrdersResult` | always |
  * | `name`, `blocking`, `data_only`, `has_trigger_price`, `supports_interval(BarInterval)` | always |
+ * | `served_intervals`, the list `supports_interval` reads, for tools that name a broker's bars | never |
  * | every other `BrokerCaps` constant (`true` or `false`), and `sellable_source`, except the two below | always; none has a default |
  * | `working_orders_state_terminal` | where `has_working_orders` |
  * | `sellable_inquiry_basis` | where `sellable_source` is `INQUIRY` |

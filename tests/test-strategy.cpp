@@ -244,17 +244,21 @@ TEST_CASE("a bar event states when its period ended, whichever edge it is stampe
   bar.volume_ = Decimal64::parse("1200000");
 
   // A close-stamped bar already carries the end of its period.
-  const auto closed = strategy::make_bar_event(samsung(), BarInterval::ONE_MINUTE, BarStamp::CLOSE, bar);
+  const auto closed = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, bar);
   REQUIRE(closed.period_end_ == bar.timestamp_);
 
   // An open-stamped bar ends one interval later. Getting this wrong is the off-by-one-bar
   // lookahead that BarStamp exists to prevent, which is why it is computed once here.
-  const auto opened = strategy::make_bar_event(samsung(), BarInterval::ONE_MINUTE, BarStamp::OPEN, bar);
+  const auto opened = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, bar);
   REQUIRE(opened.period_end_ == bar.timestamp_ + std::chrono::minutes(1));
 
-  const auto daily = strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::OPEN, bar);
+  // Only the source knows when a longer bar ended.
+  CHECK_THROWS_AS(
+    strategy::make_bar_event(samsung(), BarInterval{3, BarUnit::DAY}, BarStamp::OPEN, bar), std::invalid_argument
+  );
+  const auto daily = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::OPEN, bar);
   REQUIRE(daily.period_end_ == bar.timestamp_ + std::chrono::hours(24));
-  REQUIRE(daily.interval_ == BarInterval::ONE_DAY);
+  REQUIRE(daily.interval_ == BarInterval{1, BarUnit::DAY});
   REQUIRE(daily.stamp_ == BarStamp::OPEN);
   REQUIRE(daily.instrument_.symbol_ == "005930");
 }
@@ -280,29 +284,29 @@ TEST_CASE("session edges: the first and last bar of each session, whatever the i
   SECTION("minute bars stamped at their start: the 09:00 bar opens, the 15:29 bar closes, the 15:30 print does not") {
     strategy::SessionEdges edges;
     // 09:00 KST is 00:00 UTC.
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 0, 0)), krx), true, false, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 0, 1)), krx), false, false, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 6, 19)), krx), false, false, false)
-    );
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 0, 0)), krx), true, false, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 0, 1)), krx), false, false, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 6, 19)), krx), false, false, false
+    ));
     // The 15:29 bar's period, 15:29 to 15:30, holds the close; the 15:30 auction bar after it closes nothing more.
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 6, 29)), krx), false, true, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 6, 30)), krx), false, false, false)
-    );
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 6, 29)), krx), false, true, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 6, 30)), krx), false, false, false
+    ));
     // After-hours bars close nothing more; the next day's first bar, even a late one, opens.
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 10, 7, 0)), krx), false, false, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_MINUTE, BarStamp::OPEN, utc(2026, 3, 11, 0, 2)), krx), true, false, false)
-    );
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 10, 7, 0)), krx), false, false, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, utc(2026, 3, 11, 0, 2)), krx), true, false, false
+    ));
     // Two sessions opened, one closed; the 16:00 after-hours bar lay outside its session.
     CHECK(edges.opened() == 2);
     CHECK(edges.closed() == 1);
@@ -311,29 +315,32 @@ TEST_CASE("session edges: the first and last bar of each session, whatever the i
   SECTION("a bar ending at the open is before the session; a 30-minute bar ending at the close closes it") {
     strategy::SessionEdges edges;
     REQUIRE(same(
-      edges.next(at(BarInterval::THIRTY_MINUTES, BarStamp::CLOSE, utc(2026, 3, 10, 0, 0)), krx), false, false, false
+      edges.next(at(BarInterval{30, BarUnit::MINUTE}, BarStamp::CLOSE, utc(2026, 3, 10, 0, 0)), krx), false, false,
+      false
     ));
     REQUIRE(same(
-      edges.next(at(BarInterval::THIRTY_MINUTES, BarStamp::CLOSE, utc(2026, 3, 10, 0, 30)), krx), true, false, false
+      edges.next(at(BarInterval{30, BarUnit::MINUTE}, BarStamp::CLOSE, utc(2026, 3, 10, 0, 30)), krx), true, false,
+      false
     ));
     REQUIRE(same(
-      edges.next(at(BarInterval::THIRTY_MINUTES, BarStamp::CLOSE, utc(2026, 3, 10, 6, 30)), krx), false, true, false
+      edges.next(at(BarInterval{30, BarUnit::MINUTE}, BarStamp::CLOSE, utc(2026, 3, 10, 6, 30)), krx), false, true,
+      false
     ));
   }
   SECTION("a daily bar is both; a daily point at the open, then the day at the close, is one of each") {
     strategy::SessionEdges edges;
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_DAY, BarStamp::CLOSE, utc(2026, 3, 10, 6, 30)), krx), true, true, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_DAY, BarStamp::OPEN, utc(2026, 3, 10, 15, 0)), krx), true, true, false)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_DAY, BarStamp::CLOSE, utc(2026, 3, 12, 0, 0)), krx), true, false, true)
-    );
-    REQUIRE(
-      same(edges.next(at(BarInterval::ONE_DAY, BarStamp::CLOSE, utc(2026, 3, 12, 6, 30)), krx), false, true, false)
-    );
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, utc(2026, 3, 10, 6, 30)), krx), true, true, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::OPEN, utc(2026, 3, 10, 15, 0)), krx), true, true, false
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, utc(2026, 3, 12, 0, 0)), krx), true, false, true
+    ));
+    REQUIRE(same(
+      edges.next(at(BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, utc(2026, 3, 12, 6, 30)), krx), false, true, false
+    ));
   }
   SECTION("a replay hands its window to the strategy") {
     // `Context::session` is what generated code and a user's strategy read; the probe context has it too.
@@ -731,7 +738,7 @@ TEST_CASE("a probe context records what a strategy asked for") {
   bar.low_ = Decimal64::parse("69400");
   bar.close_ = Decimal64::parse("70000");
   bar.volume_ = Decimal64::parse("1200000");
-  const auto event = strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, bar);
+  const auto event = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar);
 
   strategy_instance.on_bar(ctx, event);
   strategy_instance.on_bar(ctx, event);
@@ -2490,19 +2497,19 @@ TEST_CASE("a delivered slice finds every bar as a scan does") {
     slice.bars_.front().instrument_ = slice.bars_.back().instrument_;
     require_as_scanned(slice, bars + 2);
     slice.bars_.erase(slice.bars_.begin());
-    slice.bars_.push_back(bar_of(bars + 2, BarInterval::ONE_HOUR));
+    slice.bars_.push_back(bar_of(bars + 2, BarInterval{1, BarUnit::HOUR}));
     require_as_scanned(slice, bars + 3);
     const auto size = slice.bars_.size();
     slice.bars_.clear();
     for (std::size_t k = 0; k < size; ++k) {
-      slice.bars_.push_back(bar_of(static_cast<int>(size - 1 - k) + 1000, BarInterval::ONE_HOUR));
+      slice.bars_.push_back(bar_of(static_cast<int>(size - 1 - k) + 1000, BarInterval{1, BarUnit::HOUR}));
     }
     require_as_scanned(slice, bars + 1100);
     slice.bars_.clear();
     slice.bars_.shrink_to_fit();
     slice.bars_.reserve(size);
     for (std::size_t k = 0; k < size; ++k) {
-      slice.bars_.push_back(bar_of(static_cast<int>(k) + 2000, BarInterval::ONE_HOUR));
+      slice.bars_.push_back(bar_of(static_cast<int>(k) + 2000, BarInterval{1, BarUnit::HOUR}));
     }
     require_as_scanned(slice, bars + 2100);
   };
@@ -2510,8 +2517,8 @@ TEST_CASE("a delivered slice finds every bar as a scan does") {
     INFO(bars << " bars");
     strategy::slice_detail::Bucket bucket;
     for (int k = 0; k < bars; ++k) {
-      bucket.add(bar_of(k, BarInterval::ONE_DAY));
-      bucket.add(bar_of(k, BarInterval::ONE_HOUR));
+      bucket.add(bar_of(k, BarInterval{1, BarUnit::DAY}));
+      bucket.add(bar_of(k, BarInterval{1, BarUnit::HOUR}));
     }
     const auto first = bucket.take_first();
     require_as_scanned(first, bars);
@@ -2528,7 +2535,7 @@ TEST_CASE("a delivered slice finds every bar as a scan does") {
     // A delivered slice assigned over drops its table too.
     strategy::slice_detail::Bucket again;
     for (int k = 0; k < bars; ++k) {
-      again.add(bar_of(k, BarInterval::ONE_DAY));
+      again.add(bar_of(k, BarInterval{1, BarUnit::DAY}));
     }
     auto delivered = again.take();
     delivered[0] = first;

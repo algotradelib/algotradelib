@@ -43,7 +43,7 @@ struct KisClientTestAccess {
   static BarSeries compose_bars(BarQuery query, std::vector<Bar> descending) {
     KisClient::BarOperation operation(std::move(query), KisClient::BarsHandler());
     // As `start_bars` sets it for a real request.
-    operation.minutes_ = operation.query_.interval_ == BarInterval::ONE_MINUTE;
+    operation.minutes_ = operation.query_.interval_ == BarInterval{1, BarUnit::MINUTE};
     operation.descending_ = std::move(descending);
     return KisClient::compose_bars(operation);
   }
@@ -500,8 +500,8 @@ TEST_CASE("KIS refuses the intraday intervals it publishes no chart for", "[core
   // Its minute chart is one minute only; a day or longer has its period chart.
   for (
     const auto interval :
-    {BarInterval::ONE_MINUTE, BarInterval::ONE_DAY, BarInterval::ONE_WEEK, BarInterval::ONE_MONTH,
-      BarInterval::ONE_YEAR}
+    {BarInterval{1, BarUnit::MINUTE}, BarInterval{1, BarUnit::DAY}, BarInterval{1, BarUnit::WEEK},
+      BarInterval{1, BarUnit::MONTH}, BarInterval{1, BarUnit::YEAR}}
   ) {
     INFO(bar_interval_name(interval));
     CHECK_FALSE(kis::unsupported_bar_interval(interval));
@@ -509,8 +509,9 @@ TEST_CASE("KIS refuses the intraday intervals it publishes no chart for", "[core
   }
   for (
     const auto interval :
-    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR,
-      BarInterval::THREE_MINUTES, BarInterval::TEN_MINUTES, BarInterval::FOUR_HOURS}
+    {BarInterval{5, BarUnit::MINUTE}, BarInterval{15, BarUnit::MINUTE}, BarInterval{30, BarUnit::MINUTE},
+      BarInterval{1, BarUnit::HOUR}, BarInterval{3, BarUnit::MINUTE}, BarInterval{10, BarUnit::MINUTE},
+      BarInterval{4, BarUnit::HOUR}}
   ) {
     INFO(bar_interval_name(interval));
     const auto refused = kis::unsupported_bar_interval(interval);
@@ -528,7 +529,8 @@ TEST_CASE("KIS refuses the intraday intervals it publishes no chart for", "[core
   auto client = std::make_shared<kis::KisClient>(ioc.get_executor(), context, kis::KisConfig{});
   for (
     const auto interval :
-    {BarInterval::FIVE_MINUTES, BarInterval::FIFTEEN_MINUTES, BarInterval::THIRTY_MINUTES, BarInterval::ONE_HOUR}
+    {BarInterval{5, BarUnit::MINUTE}, BarInterval{15, BarUnit::MINUTE}, BarInterval{30, BarUnit::MINUTE},
+      BarInterval{1, BarUnit::HOUR}}
   ) {
     INFO(bar_interval_name(interval));
     BarQuery query;
@@ -4578,7 +4580,7 @@ TEST_CASE("Toss candles normalize into ascending bars with its stamp convention"
   Currency currency;
 
   SECTION("a daily page is stamped at the open and reports its cursor") {
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     // The documented response example, newest first.
     const auto failure = tossinvest::TossClientTestAccess::parse_bars_page(
       json_response(
@@ -4608,7 +4610,7 @@ TEST_CASE("Toss candles normalize into ascending bars with its stamp convention"
   }
 
   SECTION("a minute page is stamped at the close") {
-    query.interval_ = BarInterval::ONE_MINUTE;
+    query.interval_ = BarInterval{1, BarUnit::MINUTE};
     const auto failure = tossinvest::TossClientTestAccess::parse_bars_page(
       json_response(
         R"({"result":{"candles":[)"
@@ -4626,7 +4628,7 @@ TEST_CASE("Toss candles normalize into ascending bars with its stamp convention"
   }
 
   SECTION("an empty page reports no cursor so paging cannot continue forever") {
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = tossinvest::TossClientTestAccess::parse_bars_page(
       json_response(R"({"result":{"candles":[],"nextBefore":"2026-03-24T00:00:00+09:00"}})"), query, bars, cursor,
       currency
@@ -4637,7 +4639,7 @@ TEST_CASE("Toss candles normalize into ascending bars with its stamp convention"
   }
 
   SECTION("a malformed candle is a protocol error") {
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = tossinvest::TossClientTestAccess::parse_bars_page(
       json_response(R"({"result":{"candles":[{"timestamp":"not-a-time"}]}})"), query, bars, cursor, currency
     );
@@ -4653,7 +4655,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
   std::vector<Bar> bars;
 
   SECTION("a period bar is stamped by its trading date") {
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(
         R"({"rt_cd":"0","msg_cd":"MCA00000","output2":[)"
@@ -4674,7 +4676,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
   SECTION("a trading day with no trade has no open, and that is not zero") {
     // KIS sets mod_yn when the day produced no execution, so there is no open price
     // to report. Substituting zero or the previous close would invent a bar.
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(
         R"({"rt_cd":"0","output2":[)"
@@ -4690,7 +4692,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
   }
 
   SECTION("a minute bar reads the execution time, price, and volume columns") {
-    query.interval_ = BarInterval::ONE_MINUTE;
+    query.interval_ = BarInterval{1, BarUnit::MINUTE};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(
         R"({"rt_cd":"0","output2":[)"
@@ -4710,14 +4712,14 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
     // The raw time is kept: 09:32:00 KST is 00:32:00 UTC.
     CHECK(format_iso8601_utc(series.bars_.front().timestamp_) == "2026-03-25T00:32:00Z");
     CHECK(
-      strategy::bar_period_end(series.bars_.front(), series.interval_, series.stamp_) ==
+      bar_period_end(series.bars_.front(), series.interval_, series.stamp_) ==
       series.bars_.front().timestamp_ + std::chrono::minutes(1)
     );
   }
 
   SECTION("blank padding rows are skipped rather than parsed") {
     // KIS pads a short page with empty rows instead of shortening the array.
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(
         R"({"rt_cd":"0","output2":[)"
@@ -4733,7 +4735,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
   }
 
   SECTION("a declared broker failure ends the page") {
-    query.interval_ = BarInterval::ONE_DAY;
+    query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(R"({"rt_cd":"1","msg_cd":"APBK0919","msg1":"no data"})"), query, false, bars
     );
@@ -4748,7 +4750,7 @@ TEST_CASE("a KIS minute page repeating the previous page's oldest bar adds it on
   // twice, identical. The runner's bar cache throws on a repeated timestamp, so the series must not carry one.
   BarQuery query;
   query.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
-  query.interval_ = BarInterval::ONE_MINUTE;
+  query.interval_ = BarInterval{1, BarUnit::MINUTE};
   const auto row = [](const char* time, const char* close) {
     return std::string(R"({"stck_bsop_date":"20260901","stck_cntg_hour":")") + time + R"(","stck_prpr":")" + close +
       R"(","stck_oprc":")" + close + R"(","stck_hgpr":")" + close + R"(","stck_lwpr":")" + close +
@@ -4798,15 +4800,15 @@ TEST_CASE("a KIS period page spans enough calendar days to hold a page of bars",
   // hundred monthly bars would need thirty pages and a hundred yearly bars would
   // exhaust the page budget, returning a fraction of the request silently.
   using kis::KisClientTestAccess;
-  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_DAY) == 1);
-  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_WEEK) == 7);
-  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_MONTH) == 28);
-  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_YEAR) == 365);
+  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::DAY}) == 1);
+  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::WEEK}) == 7);
+  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::MONTH}) == 28);
+  REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::YEAR}) == 365);
 
   // The multiplier is the shortest a bar of that interval can be, so one page's
   // range can never hold more than the hundred rows KIS returns.
-  REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_WEEK) == 700);
-  REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval::ONE_YEAR) == 36500);
+  REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::WEEK}) == 700);
+  REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::YEAR}) == 36500);
 }
 
 TEST_CASE("an order book is ordered best first whatever order the broker sent", "[broker][depth]") {

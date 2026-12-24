@@ -29,6 +29,7 @@ namespace runner = algotradelib::runner;
 using algotradelib::Bar;
 using algotradelib::BarInterval;
 using algotradelib::BarStamp;
+using algotradelib::BarUnit;
 using algotradelib::Country;
 using algotradelib::Currency;
 using algotradelib::Decimal64;
@@ -204,7 +205,7 @@ strategy::BarEvent bar(std::size_t index) {
   value.low_ = Decimal64::parse(closes()[index]);
   value.close_ = Decimal64::parse(closes()[index]);
   value.volume_ = Decimal64::parse("1200000");
-  return strategy::make_bar_event(samsung(), BarInterval::ONE_DAY, BarStamp::CLOSE, value);
+  return strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, value);
 }
 
 /** @brief Prints one decision line, or nothing when the strategy was quiet. */

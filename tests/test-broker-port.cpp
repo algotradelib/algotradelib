@@ -1004,20 +1004,20 @@ TEST_CASE("a basic broker on a demo reads market data with a real login that can
 TEST_CASE("bar intervals are a per-interval capability, not one flag") {
   // Both brokers publish minute and daily bars; only KIS publishes the longer
   // periods, so a strategy wanting weekly bars knowingly binds itself to KIS.
-  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval::ONE_MINUTE));
-  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval::ONE_DAY));
-  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval::ONE_WEEK));
-  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval::ONE_YEAR));
+  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::MINUTE}));
+  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::DAY}));
+  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::WEEK}));
+  static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::YEAR}));
 
-  static_assert(BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval::ONE_MINUTE));
-  static_assert(BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval::ONE_DAY));
-  static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval::ONE_WEEK));
-  static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval::ONE_MONTH));
+  static_assert(BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::MINUTE}));
+  static_assert(BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::DAY}));
+  static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::WEEK}));
+  static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::MONTH}));
 
   // A blocking facade answers as its asynchronous client does.
   static_assert(
-    BrokerCaps<tossinvest::TossBlockingClient>::supports_interval(BarInterval::ONE_WEEK) ==
-    BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval::ONE_WEEK)
+    BrokerCaps<tossinvest::TossBlockingClient>::supports_interval(BarInterval{1, BarUnit::WEEK}) ==
+    BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::WEEK})
   );
   SUCCEED("interval support is a compile-time predicate");
 }
@@ -1034,7 +1034,7 @@ TEST_CASE("an interval a broker does not publish is refused before any request")
 
   BarQuery weekly;
   weekly.instrument_ = samsung();
-  weekly.interval_ = BarInterval::ONE_WEEK;
+  weekly.interval_ = BarInterval{1, BarUnit::WEEK};
 
   bool completed = false;
   session.async_bars(weekly, net::bind_executor(strand, [&](Result<BarSeries> result) {

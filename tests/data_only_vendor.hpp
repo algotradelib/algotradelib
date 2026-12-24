@@ -29,7 +29,7 @@ struct Config {};
 inline BarSeries scripted_bars(const InstrumentId& instrument) {
   BarSeries series;
   series.instrument_ = instrument;
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::OPEN;
   for (int day = 0; day < 3; ++day) {
     Bar bar;
@@ -105,7 +105,7 @@ struct algotradelib::BrokerTraits<vendor::BlockingClient> : algotradelib::DataOn
 
   /** Daily bars only. */
   static constexpr bool supports_interval(BarInterval interval) {
-    return interval == BarInterval::ONE_DAY;
+    return interval == BarInterval{1, BarUnit::DAY};
   }
 
   /** Refuses an interval it does not serve. */
@@ -145,7 +145,7 @@ struct algotradelib::BrokerTraits<vendor::AsyncClient> : algotradelib::DataOnlyT
 
   /** Daily bars only. */
   static constexpr bool supports_interval(BarInterval interval) {
-    return interval == BarInterval::ONE_DAY;
+    return interval == BarInterval{1, BarUnit::DAY};
   }
 
   /** Refuses an interval it does not serve. */

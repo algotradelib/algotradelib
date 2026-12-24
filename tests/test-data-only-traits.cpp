@@ -82,7 +82,7 @@ TEST_CASE("a blocking data-only session serves bars and quotes", "[data-only]") 
   CHECK(client->bar_calls_ == 1);
   CHECK(session.quote(kInstrument).value().last_price_ == Decimal64::parse("100.5"));
   CHECK(session.rate_limit_stats() == nullptr);
-  query.interval_ = BarInterval::ONE_MINUTE;
+  query.interval_ = BarInterval{1, BarUnit::MINUTE};
   check_refused_locally(session.bars(query).error());
   CHECK(client->bar_calls_ == 1);
 }

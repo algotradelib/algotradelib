@@ -3,136 +3,159 @@
 #include "./types.hpp"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace algotradelib {
 
+/** @brief The unit a `BarInterval` counts. */
+enum class BarUnit {
+  SECOND,
+  MINUTE,
+  HOUR,
+  /** @brief A trading day, which is not 24 hours. */
+  DAY,
+  WEEK,
+  MONTH,
+  YEAR,
+};
+
 /**
- * @brief The period one bar covers.
+ * @brief The period one bar covers: a number and a unit, such as `BarInterval{5, BarUnit::MINUTE}`.
  *
- * Only periods a broker publishes; an interval a broker does not publish is refused, not built by
- * aggregating shorter bars.
+ * Which ones exist is each broker's: one it does not publish is refused, not built by aggregating shorter bars.
+ * `60 MINUTE` and `1 HOUR` are different intervals of the same length.
  */
-enum class BarInterval {
-  ONE_MINUTE,
-  ONE_DAY,
-  ONE_WEEK,
-  ONE_MONTH,
-  ONE_YEAR,
-  /** @brief Five minutes. */
-  FIVE_MINUTES,
-  /** @brief Fifteen minutes. */
-  FIFTEEN_MINUTES,
-  /** @brief Thirty minutes. */
-  THIRTY_MINUTES,
-  /** @brief Sixty minutes. */
-  ONE_HOUR,
-  /** @brief Three minutes. */
-  THREE_MINUTES,
-  /** @brief Ten minutes. */
-  TEN_MINUTES,
-  /** @brief Four hours. */
-  FOUR_HOURS,
+class BarInterval {
+public:
+  /**
+   * @brief Makes an interval.
+   * @param count How many units.
+   * @param unit The unit.
+   * @throws std::invalid_argument for a count below 1 or above 999999; in a `constexpr` it does not compile.
+   */
+  constexpr BarInterval(int count, BarUnit unit) : count_(count), unit_(unit) {
+    // Any longer, and a bar's end could pass the clock's.
+    if (count < 1 || count > 999999) {
+      throw std::invalid_argument("a bar interval counts 1 to 999999 units");
+    }
+  }
+
+  /** @brief Returns the number of units. @return 1 to 999999. */
+  constexpr int count() const noexcept {
+    return count_;
+  }
+
+  /** @brief Returns the unit. @return What the number counts. */
+  constexpr BarUnit unit() const noexcept {
+    return unit_;
+  }
+
+  /** @brief Whether two intervals have the same number and unit. */
+  friend constexpr bool operator==(BarInterval lhs, BarInterval rhs) noexcept {
+    return lhs.count_ == rhs.count_ && lhs.unit_ == rhs.unit_;
+  }
+
+  /** @brief Whether two intervals differ in number or unit. */
+  friend constexpr bool operator!=(BarInterval lhs, BarInterval rhs) noexcept {
+    return !(lhs == rhs);
+  }
+
+private:
+  int count_;
+  BarUnit unit_;
 };
 
-/** @brief Every `BarInterval`, in declaration order. */
-inline constexpr std::array<BarInterval, 12> all_bar_intervals{
-  BarInterval::ONE_MINUTE,
-  BarInterval::ONE_DAY,
-  BarInterval::ONE_WEEK,
-  BarInterval::ONE_MONTH,
-  BarInterval::ONE_YEAR,
-  BarInterval::FIVE_MINUTES,
-  BarInterval::FIFTEEN_MINUTES,
-  BarInterval::THIRTY_MINUTES,
-  BarInterval::ONE_HOUR,
-  BarInterval::THREE_MINUTES,
-  BarInterval::TEN_MINUTES,
-  BarInterval::FOUR_HOURS,
-};
+/** @brief The units' names, in `BarUnit` order. */
+inline constexpr std::string_view bar_unit_names[] = {"s", "m", "h", "d", "w", "mo", "y"};
 
 /**
- * @brief Returns a short name for an interval, such as `"1m"`, `"5m"`, `"1h"` or `"1d"`.
+ * @brief Returns an interval's name, such as `"45m"`, `"1d"` or `"1mo"`.
  * @param interval The interval.
- * @return The name; empty for a value that is not a `BarInterval`.
+ * @return The number, then the unit's name.
  */
-inline constexpr std::string_view bar_interval_name(BarInterval interval) noexcept {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return "1m";
-    case BarInterval::ONE_DAY:
-      return "1d";
-    case BarInterval::ONE_WEEK:
-      return "1w";
-    case BarInterval::ONE_MONTH:
-      return "1mo";
-    case BarInterval::ONE_YEAR:
-      return "1y";
-    case BarInterval::FIVE_MINUTES:
-      return "5m";
-    case BarInterval::FIFTEEN_MINUTES:
-      return "15m";
-    case BarInterval::THIRTY_MINUTES:
-      return "30m";
-    case BarInterval::ONE_HOUR:
-      return "1h";
-    case BarInterval::THREE_MINUTES:
-      return "3m";
-    case BarInterval::TEN_MINUTES:
-      return "10m";
-    case BarInterval::FOUR_HOURS:
-      return "4h";
-  }
-  return "";
+inline std::string bar_interval_name(BarInterval interval) {
+  return std::to_string(interval.count()).append(bar_unit_names[static_cast<std::size_t>(interval.unit())]);
 }
 
 /**
- * @brief Returns an interval's fixed length, for an intraday interval.
- * @param interval The interval.
- * @return 60, 180, 300, 600, 900, 1800, 3600 or 14400 seconds; `std::nullopt` for a day or longer, which has no fixed
- *   trading length (a trading day is not 24 hours, and a month has no fixed length).
+ * @brief Reads an interval's name, the inverse of `bar_interval_name`.
+ * @param text The name.
+ * @return The interval; `std::nullopt` for other text, a number that starts with 0, or one of more than six digits.
  */
-inline constexpr std::optional<std::chrono::seconds> bar_interval_length(BarInterval interval) noexcept {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return std::chrono::seconds(60);
-    case BarInterval::FIVE_MINUTES:
-      return std::chrono::seconds(300);
-    case BarInterval::FIFTEEN_MINUTES:
-      return std::chrono::seconds(900);
-    case BarInterval::THIRTY_MINUTES:
-      return std::chrono::seconds(1800);
-    case BarInterval::ONE_HOUR:
-      return std::chrono::seconds(3600);
-    case BarInterval::THREE_MINUTES:
-      return std::chrono::seconds(180);
-    case BarInterval::TEN_MINUTES:
-      return std::chrono::seconds(600);
-    case BarInterval::FOUR_HOURS:
-      return std::chrono::seconds(14400);
-    case BarInterval::ONE_DAY:
-    case BarInterval::ONE_WEEK:
-    case BarInterval::ONE_MONTH:
-    case BarInterval::ONE_YEAR:
-      return std::nullopt;
+inline constexpr std::optional<BarInterval> bar_interval_named(std::string_view text) {
+  std::size_t digits = 0;
+  int count = 0;
+  while (digits < text.size() && digits < 6 && text[digits] >= '0' && text[digits] <= '9') {
+    count = count * 10 + (text[digits++] - '0');
+  }
+  if (count == 0 || text[0] == '0') {
+    return std::nullopt;
+  }
+  for (std::size_t n = 0; n < std::size(bar_unit_names); ++n) {
+    if (text.substr(digits) == bar_unit_names[n]) {
+      return BarInterval(count, static_cast<BarUnit>(n));
+    }
   }
   return std::nullopt;
 }
 
-static_assert(
-  lists_every_value(
-    all_bar_intervals,
-    [](BarInterval interval) {
-      return !bar_interval_name(interval).empty();
+/**
+ * @brief Returns an interval's fixed length: of seconds, minutes and hours.
+ * @param interval The interval.
+ * @return Its length; `std::nullopt` for days and longer units, which have no fixed trading length (a trading day is
+ *   not 24 hours, and a month has no fixed length).
+ */
+inline constexpr std::optional<std::chrono::seconds> bar_interval_length(BarInterval interval) noexcept {
+  switch (interval.unit()) {
+    case BarUnit::SECOND:
+      return std::chrono::seconds(interval.count());
+    case BarUnit::MINUTE:
+      return std::chrono::minutes(interval.count());
+    case BarUnit::HOUR:
+      return std::chrono::hours(interval.count());
+    case BarUnit::DAY:
+    case BarUnit::WEEK:
+    case BarUnit::MONTH:
+    case BarUnit::YEAR:
+      break;
+  }
+  return std::nullopt;
+}
+
+/**
+ * @brief Whether a bar of an interval covers one trading day or less.
+ * @param interval The interval.
+ * @return `true` for one day, and for up to 24 hours of a shorter unit.
+ */
+inline constexpr bool within_a_day(BarInterval interval) noexcept {
+  const auto length = bar_interval_length(interval);
+  return length ? *length <= std::chrono::hours(24) : interval == BarInterval{1, BarUnit::DAY};
+}
+
+/**
+ * @brief Whether a broker's list of the intervals it serves holds one.
+ * @tparam N The list's length.
+ * @param served The list.
+ * @param interval The interval.
+ * @return Whether it is listed.
+ */
+template <std::size_t N>
+constexpr bool interval_served(const BarInterval (&served)[N], BarInterval interval) noexcept {
+  for (const auto one : served) {
+    if (one == interval) {
+      return true;
     }
-  ),
-  "all_bar_intervals must list every BarInterval"
-);
+  }
+  return false;
+}
 
 /**
  * @brief Which edge of its period a bar's timestamp marks.
@@ -172,6 +195,36 @@ struct Bar {
 };
 
 /**
+ * @brief Computes the instant a bar's period ended.
+ *
+ * @param bar The bar.
+ * @param interval The period length the bar covers.
+ * @param stamp Whether `bar.timestamp_` marks the period's open or close.
+ * @return `bar.timestamp_` for a `CLOSE`-stamped bar; for an `OPEN`-stamped bar, the timestamp
+ *   plus one interval. A month counts as 31 days and a year as 366, so for those intervals the
+ *   result is an upper bound, not the exact end. So is an intraday bar cut short by the session's
+ *   close (KRX's 15:00 hourly bar ends at 15:30, not 16:00): late, never early.
+ * @throws std::invalid_argument for an `OPEN`-stamped bar of several days, weeks, months or years: only its source
+ *   knows when it ended (three trading days can span a weekend).
+ */
+inline std::chrono::system_clock::time_point bar_period_end(const Bar& bar, BarInterval interval, BarStamp stamp) {
+  if (stamp == BarStamp::CLOSE) {
+    return bar.timestamp_;
+  }
+  if (const auto length = bar_interval_length(interval)) {
+    return bar.timestamp_ + *length;
+  }
+  if (interval.count() > 1) {
+    throw std::invalid_argument(
+      "bars of several days or longer are stamped at their close: " + bar_interval_name(interval)
+    );
+  }
+  constexpr int days[] = {1, 7, 31, 366};
+  return bar.timestamp_ +
+    std::chrono::hours(24 * days[static_cast<int>(interval.unit()) - static_cast<int>(BarUnit::DAY)]);
+}
+
+/**
  * @brief The bars of one instrument and interval, oldest first.
  *
  * Adapters reverse the brokers' newest-first order, so bars are ascending in time.
@@ -180,7 +233,7 @@ struct BarSeries {
   /** @brief The instrument. */
   InstrumentId instrument_;
   /** @brief The period each bar covers. */
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /** @brief Which edge of its period each bar's timestamp marks. */
   BarStamp stamp_{BarStamp::CLOSE};
   /** @brief The currency of the prices. */
@@ -390,7 +443,7 @@ struct BarQuery {
   /** @brief The instrument. */
   InstrumentId instrument_;
   /** @brief The period of each bar; an interval the broker does not publish is refused. */
-  BarInterval interval_{BarInterval::ONE_DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /**
    * @brief The most bars to return: with `page_through_` all of them that exist, within the adapter's paging limits;
    *   otherwise as many as the adapter's own paging gives (one request for an adapter that does not page by default).

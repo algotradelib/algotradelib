@@ -43,7 +43,7 @@ std::chrono::system_clock::time_point first_close() {
 BarSeries five_days() {
   BarSeries series;
   series.instrument_ = samsung();
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::CLOSE;
   series.currency_ = Currency::krw();
   for (int day = 0; day < 5; ++day) {

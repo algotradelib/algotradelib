@@ -569,45 +569,32 @@ inline std::chrono::system_clock::time_point utc_midnight(const Date& date) {
   return std::chrono::system_clock::time_point(std::chrono::hours(24 * days_from_civil(date)));
 }
 
-/**
- * @brief Upbit's minute unit for an interval.
- * @param interval The interval.
- * @return 1, 3, 5, 10, 15, 30, 60 or 240; 0 for one Upbit serves otherwise or not at all.
- */
-inline constexpr int minute_unit(BarInterval interval) {
-  switch (interval) {
-    case BarInterval::ONE_MINUTE:
-      return 1;
-    case BarInterval::THREE_MINUTES:
-      return 3;
-    case BarInterval::FIVE_MINUTES:
-      return 5;
-    case BarInterval::TEN_MINUTES:
-      return 10;
-    case BarInterval::FIFTEEN_MINUTES:
-      return 15;
-    case BarInterval::THIRTY_MINUTES:
-      return 30;
-    case BarInterval::ONE_HOUR:
-      return 60;
-    case BarInterval::FOUR_HOURS:
-      return 240;
-    case BarInterval::ONE_DAY:
-    case BarInterval::ONE_WEEK:
-    case BarInterval::ONE_MONTH:
-    case BarInterval::ONE_YEAR:
-      return 0;
-  }
-  return 0;
-}
+/** @brief The intervals the adapter serves. */
+inline constexpr BarInterval served_intervals[] = {
+  {1, BarUnit::MINUTE},
+  {3, BarUnit::MINUTE},
+  {5, BarUnit::MINUTE},
+  {10, BarUnit::MINUTE},
+  {15, BarUnit::MINUTE},
+  {30, BarUnit::MINUTE},
+  {1, BarUnit::HOUR},
+  {4, BarUnit::HOUR},
+  {1, BarUnit::DAY},
+};
 
 /**
- * @brief Whether the adapter serves an interval.
- * @param interval The interval.
- * @return `true` for the eight minute units and one day.
+ * @brief The path of an interval's candles.
+ * @param interval One the adapter serves.
+ * @return `/v1/candles/seconds`, `/v1/candles/days`, or `/v1/candles/minutes/` and the length in minutes.
  */
-inline constexpr bool serves_interval(BarInterval interval) {
-  return minute_unit(interval) != 0 || interval == BarInterval::ONE_DAY;
+inline std::string candle_path(BarInterval interval) {
+  const auto length = bar_interval_length(interval);
+  if (!length) {
+    return "/v1/candles/days";
+  }
+  return interval.unit() == BarUnit::SECOND ?
+    "/v1/candles/seconds" :
+    "/v1/candles/minutes/" + std::to_string(length->count() / 60);
 }
 
 /**
@@ -616,7 +603,7 @@ inline constexpr bool serves_interval(BarInterval interval) {
  * @return The refusal, or none.
  */
 inline std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
-  if (!serves_interval(query.interval_)) {
+  if (!interval_served(served_intervals, query.interval_)) {
     return refusal("unsupported_interval", "the adapter serves 1m, 3m, 5m, 10m, 15m, 30m, 1h, 4h and 1d candles");
   }
   if (query.count_ <= 0) {
@@ -1196,10 +1183,10 @@ public:
   }
 
   /**
-   * @brief Returns candles, oldest first, open-stamped (`/v1/candles/minutes/{unit}`, `/v1/candles/days`).
+   * @brief Returns candles, oldest first, open-stamped (`detail::candle_path`).
    *
-   * One request of up to 200 unless `page_through_`; a candle whose period has not ended is left out. Minutes
-   * without a trade are absent, as Upbit omits them.
+   * One request of up to 200 unless `page_through_`; a candle whose period has not ended is left out. Seconds
+   * and minutes without a trade are absent, as Upbit omits them, and it keeps seconds for three months.
    *
    * @param query The query.
    * @return The candles, or an error.
@@ -1210,9 +1197,8 @@ public:
     }
     return attempt<BarSeries>([&] {
       const auto now = clock_();
-      const int unit = detail::minute_unit(query.interval_);
-      const std::string path = unit != 0 ? "/v1/candles/minutes/" + std::to_string(unit) : "/v1/candles/days";
-      const auto length = unit != 0 ? std::chrono::seconds(unit * 60) : std::chrono::seconds(86400);
+      const auto path = detail::candle_path(query.interval_);
+      const auto length = bar_interval_length(query.interval_).value_or(std::chrono::hours(24));
       BarSeries series;
       series.instrument_ = query.instrument_;
       series.interval_ = query.interval_;

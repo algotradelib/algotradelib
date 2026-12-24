@@ -40,6 +40,7 @@ namespace net = boost::asio;
 using algotradelib::BarInterval;
 using algotradelib::BarQuery;
 using algotradelib::BarSeries;
+using algotradelib::BarUnit;
 using algotradelib::BrokerError;
 using algotradelib::Decimal64;
 using algotradelib::ErrorCategory;
@@ -385,7 +386,7 @@ struct Normalizers {
    * refuses the longer periods only KIS has.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return interval == BarInterval::ONE_MINUTE || interval == BarInterval::ONE_DAY;
+    return interval == BarInterval{1, BarUnit::MINUTE} || interval == BarInterval{1, BarUnit::DAY};
   }
 
   /** Refuses a bar request this broker cannot answer, before any I/O. */

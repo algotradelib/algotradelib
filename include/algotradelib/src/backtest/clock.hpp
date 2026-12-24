@@ -41,7 +41,7 @@ inline std::optional<std::chrono::seconds> interval_duration(BarInterval interva
  * @param interval The bar interval.
  * @param session The session window (used for intraday bars).
  * @param trading_days Trading days per year, such as about 245 for KRX or 252 for US markets.
- * @return The count, or `std::nullopt` for weekly, monthly or yearly bars, a non-positive
+ * @return The count, or `std::nullopt` for bars longer than a day, a non-positive
  *   `trading_days`, or (for intraday bars) a session whose close is not after its open.
  */
 inline std::optional<math::Scalar> periods_per_year(
@@ -50,11 +50,11 @@ inline std::optional<math::Scalar> periods_per_year(
   if (!(trading_days > math::Scalar{0})) {
     return std::nullopt;
   }
-  if (interval == BarInterval::ONE_DAY) {
+  if (interval == BarInterval{1, BarUnit::DAY}) {
     return trading_days;
   }
   const auto duration = interval_duration(interval);
-  if (!duration) {
+  if (!duration || !within_a_day(interval)) {
     return std::nullopt;
   }
   const auto session_seconds = std::chrono::duration_cast<std::chrono::seconds>(session.close_ - session.open_).count();

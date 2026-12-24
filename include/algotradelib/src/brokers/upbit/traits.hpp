@@ -124,13 +124,16 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   /** @brief `true`: each day's session is the whole UTC day, so a live loop stays open across midnight. */
   static constexpr bool has_calendar_sessions = true;
 
+  /** @brief The intervals this adapter serves bars at. */
+  static constexpr const auto& served_intervals = upbit::detail::served_intervals;
+
   /**
    * @brief Tests whether this adapter serves bars at an interval.
    * @param interval The interval.
-   * @return `true` for 1, 3, 5, 10, 15 and 30 minutes, 1 and 4 hours, and a day.
+   * @return Whether `served_intervals` lists it.
    */
   static constexpr bool supports_interval(BarInterval interval) {
-    return upbit::detail::serves_interval(interval);
+    return interval_served(served_intervals, interval);
   }
 
   /**

@@ -585,3 +585,21 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(std::string(buckets.reason()) == "refused");
   }
 }
+
+TEST_CASE("a bar interval is any number of a unit, and its name reads back") {
+  for (const char* name : {"1s", "45m", "90m", "24h", "3d", "2w", "6mo", "1y", "999999s"}) {
+    const auto interval = bar_interval_named(name);
+    REQUIRE(interval);
+    CHECK(bar_interval_name(*interval) == name);
+  }
+  for (const char* text : {"", "m", "0m", "05m", "+5m", "5", "5M", "5 m", "5mi", "1000000s"}) {
+    CHECK_FALSE(bar_interval_named(text));
+  }
+  CHECK_THROWS_AS(BarInterval(0, BarUnit::DAY), std::invalid_argument);
+  CHECK_THROWS_AS(BarInterval(1000000, BarUnit::SECOND), std::invalid_argument);
+  STATIC_REQUIRE(BarInterval{60, BarUnit::MINUTE} != BarInterval{1, BarUnit::HOUR});
+  STATIC_REQUIRE(bar_interval_length({60, BarUnit::MINUTE}) == bar_interval_length({1, BarUnit::HOUR}));
+  STATIC_REQUIRE(within_a_day({24, BarUnit::HOUR}));
+  STATIC_REQUIRE_FALSE(within_a_day({25, BarUnit::HOUR}));
+  STATIC_REQUIRE_FALSE(within_a_day({2, BarUnit::DAY}));
+}

@@ -1020,7 +1020,7 @@ struct ReplayConfig {
  * @code
  * backtest::Backtester<MyStrategy> replay(MyStrategy{}, config);
  * for (const auto& bar : bars) {
- *   replay.feed(strategy::make_bar_event(id, BarInterval::ONE_DAY, BarStamp::CLOSE, bar));
+ *   replay.feed(strategy::make_bar_event(id, BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, bar));
  * }
  * replay.finish();
  * const auto report = backtest::summarize(replay.result(), replay.fills());
@@ -1956,7 +1956,7 @@ private:
     /** @brief What is kept per interval of the instrument. */
     struct ByInterval {
       /** @brief The interval. */
-      BarInterval interval_{BarInterval::ONE_DAY};
+      BarInterval interval_{1, BarUnit::DAY};
       /** @brief The period end of its bar in the period being collected, if it has one there. */
       std::optional<std::chrono::system_clock::time_point> pending_;
       /** @brief The context's series of it, once found. */

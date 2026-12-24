@@ -7,7 +7,7 @@ way whichever broker is bound.
 ```cpp
 BarQuery query;
 query.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
-query.interval_ = BarInterval::ONE_DAY;
+query.interval_ = BarInterval{1, BarUnit::DAY};
 query.count_ = 250; // how many bars you want, not how many a page holds
 
 auto bars = session.bars(query);
@@ -46,7 +46,7 @@ today, and the broker includes today's row while the market is open: KIS documen
 "the current business day", and Kiwoom's daily close field is `cur_prc`, the current price. That
 row's close is the price so far. A `BarSeries` read directly therefore can end in a bar that is
 not finished; `live::SessionSource` holds such a bar back until its period end
-(`strategy::bar_period_end`) has passed the instant the loop reported, so a strategy is shown only
+(`bar_period_end`) has passed the instant the loop reported, so a strategy is shown only
 finished bars and each exactly once, with its final close. For a daily bar stamped at local midnight
 that is the following midnight.
 A minute query ends the same way: KIS and Kiwoom answer the minute in progress, stamped with its

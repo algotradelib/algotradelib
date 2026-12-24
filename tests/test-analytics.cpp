@@ -150,7 +150,7 @@ Bar day_bar(int day, const char* close) {
 BarSeries series_for(const char* symbol, std::vector<std::pair<int, const char*>> closes) {
   BarSeries series;
   series.instrument_ = InstrumentId{Country::KR, Venue::KRX, symbol};
-  series.interval_ = BarInterval::ONE_DAY;
+  series.interval_ = BarInterval{1, BarUnit::DAY};
   series.stamp_ = BarStamp::OPEN;
   series.currency_ = Currency::krw();
   for (const auto& entry : closes) {
