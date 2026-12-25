@@ -24,6 +24,12 @@ add_subdirectory(libs/algotradelib)
 target_link_libraries(my_alpha PRIVATE algotradelib::algotradelib)
 ```
 
+Or install it, for `find_package(algotradelib)`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/algotradelib/install/main/install.sh | sh -s -- algotradelib
+```
+
 The [main page](doxygen/index.md#install) has the versions, the installed package and the build options.
 
 ## Using it
