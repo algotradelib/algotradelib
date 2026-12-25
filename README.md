@@ -21,7 +21,8 @@ A strategy is a plain struct that names no broker, so one source is backtested, 
 curl -fsSL https://raw.githubusercontent.com/algotradelib/install/main/install.sh | sh -s -- algotradelib
 ```
 
-Requires C++17, CMake, Boost (`json`) and OpenSSL.
+The [installer](https://github.com/algotradelib/install) has the supported systems and the options.
+The library requires C++17, CMake, Boost (`json`) and OpenSSL.
 The [main page](doxygen/index.md#install) has the versions, the CMake lines, adding it as a submodule and the build options.
 
 ## Using it
