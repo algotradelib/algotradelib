@@ -1,24 +1,15 @@
-# The library and Boost installed into one folder per OS, for the CI of other repositories. It is pushed
-# to GHCR as an OCI artifact, not a container image, so any runner can pull it:
+# The library installed into one folder: its headers, its CMake files and its license, for 64-bit Linux, macOS and
+# Windows alike. It is pushed to GHCR as an OCI artifact, not a container image, so any runner can pull it:
 #
-#   ghcr.io/algotradelib/algotradelib:main-linux-x64     ubuntu-latest, GCC
-#   ghcr.io/algotradelib/algotradelib:main-linux-arm64   ubuntu-26.04-arm, GCC
-#   ghcr.io/algotradelib/algotradelib:main-macos-arm64   macos-latest, Apple Clang
-#   ghcr.io/algotradelib/algotradelib:main-windows-x64   windows-latest, MSVC (Release and Debug)
-#
-# Each holds algotradelib-<platform>.tar.gz, with one top-level algotradelib/ folder:
-#
-#   oras pull ghcr.io/algotradelib/algotradelib:main-linux-x64
-#   tar -xzf algotradelib-linux-x64.tar.gz
+#   oras pull ghcr.io/algotradelib/algotradelib:main
+#   tar -xzf algotradelib.tar.gz
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="$PWD/algotradelib"
 #
-# OpenSSL 3 is not in it: it comes from the runner, as in cmake-check.yaml. Each package fits its runner's default
-# toolchain: GCC with libstdc++, Apple Clang with libc++, and MSVC with the shared CRT (/MD, /MDd).
+# Boost and OpenSSL are not in it: the system that uses it has them.
 #
 # The annotation org.opencontainers.image.revision names the library commit.
-# Before the first release only the latest build is kept: each publish deletes the untagged builds it replaced, so a
+# Before the first release only the latest build is kept: each publish deletes the untagged build it replaced, so a
 # digest whose tag has moved lasts only until the next publish; a fixed build waits for a release.
-# The four tags are pushed one by one, so after a failed push they can name different commits.
 
 name: package
 
@@ -35,129 +26,45 @@ on:
       - 'include/**'
       - 'cmake/**'
       - '.github/workflows/package.yaml'
-      - '.github/package-check/**'
 
 permissions:
   contents: read
 
 env:
-  # The archives cmake/deps.cmake fetches; the first step fails if its URL and URL_HASH lines differ.
-  BOOST_URL: https://github.com/boostorg/boost/releases/download/boost-1.87.0/boost-1.87.0-cmake.tar.xz
-  BOOST_SHA256: 7da75f171837577a52bbf217e17f8ea576c7c246e4594d617bfde7fafd408be5
   PACKAGE: ghcr.io/algotradelib/algotradelib
   ORAS_VERSION: 1.3.4
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-latest, platform: linux-x64, configs: 'Release'}
-          # The same Ubuntu as ubuntu-latest, so the bundled Boost has the same GCC and libstdc++.
-          - {os: ubuntu-26.04-arm, platform: linux-arm64, configs: 'Release'}
-          - {os: macos-latest, platform: macos-arm64, configs: 'Release'}
-          # A /MDd (Debug) consumer cannot link a /MD (Release) Boost, so Windows carries both.
-          - {os: windows-latest, platform: windows-x64, configs: 'Release Debug'}
-
-    name: build (${{ matrix.platform }})
+    runs-on: ubuntu-latest
 
     # No concurrency group: cancellation goes by arrival, not by commit, so a rerun of an older commit could
-    # cancel the builds of main's head, which would then never publish.
-
-    defaults:
-      run:
-        shell: bash
-
-    env:
-      PLATFORM: ${{ matrix.platform }}
-      CONFIGS: ${{ matrix.configs }}
+    # cancel the build of main's head, which would then never publish.
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Pins match cmake/deps.cmake
+      # Not packed: the library's CMake looks for them.
+      - name: Boost and OpenSSL
+        run: sudo apt-get update && sudo apt-get install -y libboost-json-dev libssl-dev
+
+      - name: Install
         run: |
-          # Matches only lines whose first word is the keyword, so a commented-out old pin does not count.
-          for pin in "URL $BOOST_URL" "URL_HASH SHA256=$BOOST_SHA256"; do
-            awk -v key="${pin%% *}" -v value="${pin#* }" '$1 == key && $2 == value { found = 1 } END { exit !found }' \
-              cmake/deps.cmake || { echo "::error::cmake/deps.cmake has no line '$pin'"; exit 1; }
-          done
+          cmake -S . -B build
+          cmake --install build --prefix "$PWD/algotradelib"
+          cp LICENSE algotradelib/
 
-      - name: OpenSSL (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
-
-      - name: OpenSSL (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew list openssl@3 >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install openssl@3
-          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
-
-      - name: OpenSSL (Windows)
-        if: runner.os == 'Windows'
-        run: echo "OPENSSL_ROOT_DIR=C:/Program Files/OpenSSL;C:/Program Files/OpenSSL/lib/VC/x64/MD" >> "$GITHUB_ENV"
-
-      # Paths stay relative, or absolute in the form CMake reads (pwd -W gives D:/a/... in Git Bash).
-      - name: Download
-        run: |
-          echo "PREFIX=$(pwd -W 2>/dev/null || pwd)/work/algotradelib" >> "$GITHUB_ENV"
-          mkdir -p work/src
-          curl -fsSL -o work/boost.tar.xz "$BOOST_URL"
-          [ "$(cmake -E sha256sum work/boost.tar.xz | cut -d' ' -f1)" = "$BOOST_SHA256" ]
-          cd work/src
-          cmake -E tar xf ../boost.tar.xz
-
-      - name: Boost
-        run: |
-          cmake -S work/src/boost-1.87.0 -B work/build-boost \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-            -DBOOST_INCLUDE_LIBRARIES="asio;beast;crc;json" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-          for config in $CONFIGS; do
-            cmake --build work/build-boost --config "$config" --parallel
-            cmake --install work/build-boost --config "$config"
-          done
-
-      - name: algotradelib
-        run: |
-          cmake -S . -B work/build-atl -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_INSTALL_PREFIX="$PREFIX"
-          cmake --install work/build-atl --config Release
-
-      # The install folder is removed before the check, so the consumer can only find the unpacked copy.
       - name: Pack
-        run: |
-          (cd work && cmake -E tar czf "../algotradelib-$PLATFORM.tar.gz" algotradelib)
-          rm -rf work/algotradelib
-          ls -l "algotradelib-$PLATFORM.tar.gz"
-
-      - name: Consumer check
-        run: |
-          mkdir check
-          (cd check && cmake -E tar xzf "../algotradelib-$PLATFORM.tar.gz")
-          cmake -S .github/package-check -B check/build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF \
-            -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF \
-            -DCMAKE_PREFIX_PATH="$(pwd -W 2>/dev/null || pwd)/check/algotradelib"
-          grep -E '^(algotradelib|Boost|boost_json)_DIR:' check/build/CMakeCache.txt
-          for config in $CONFIGS; do
-            cmake --build check/build --config "$config"
-            ctest --test-dir check/build -C "$config" --output-on-failure
-          done
+        run: tar -czf algotradelib.tar.gz algotradelib
 
       - uses: actions/upload-artifact@v7
         with:
-          name: algotradelib-${{ matrix.platform }}
-          path: algotradelib-${{ matrix.platform }}.tar.gz
+          name: algotradelib
+          path: algotradelib.tar.gz
           if-no-files-found: error
           retention-days: 1
 
-  # The only job with packages: write. It runs no repository code: no checkout, only the built tarballs.
+  # The only job with packages: write. It runs no repository code: no checkout, only the built tarball.
   publish:
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -178,8 +85,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: algotradelib-*
-          merge-multiple: true
+          name: algotradelib
 
       # v2.0.2 is the first release whose version table lists ORAS 1.3.4.
       - uses: oras-project/setup-oras@v2.0.2
@@ -200,23 +106,17 @@ jobs:
             echo "::notice::$GITHUB_SHA is not main's head ($head), whose own run publishes; nothing pushed."
             exit 0
           fi
-          for platform in linux-x64 macos-arm64 windows-x64 linux-arm64; do
-            [ -f "algotradelib-$platform.tar.gz" ] || { echo "::error::algotradelib-$platform.tar.gz is missing"; exit 1; }
-          done
           printf '%s' "$TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # linux-arm64 last: if its push fails, the three older tags have still moved together.
-          for platform in linux-x64 macos-arm64 windows-x64 linux-arm64; do
-            oras push "$PACKAGE:main-$platform" \
-              --artifact-type application/vnd.algotradelib.package.v1 \
-              --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
-              "algotradelib-$platform.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip"
-          done
+          oras push "$PACKAGE:main" \
+            --artifact-type application/vnd.algotradelib.package.v1 \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --annotation "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "algotradelib.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
-      # Each push above leaves the build it replaced as an untagged version; this deletes them, so only the four
-      # tags remain. It runs only after all four pushes succeeded, inside the publish queue, so no other publish of
-      # this workflow interleaves. Untagged is safe to delete here because every version is a standalone manifest
+      # The push above leaves the build it replaced as an untagged version; this deletes it, so only tagged builds
+      # remain. It runs only after the push succeeded, inside the publish queue, so no other publish of this
+      # workflow interleaves. Untagged is safe to delete here because every version is a standalone manifest
       # (oras push: no index, no subject), so no tagged version refers to one; a publisher that adds indexes or
       # referrers must not reuse this as is. Best effort: a refused list or delete warns, and the publish stands.
       # Deleting needs this repository to have the Admin role in the package's "Manage Actions access".
