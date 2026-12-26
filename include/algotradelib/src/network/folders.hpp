@@ -127,11 +127,11 @@ inline const char* private_fault(const std::filesystem::path& path, std::filesys
   if (found == file_type::symlink) {
     return "is a symbolic link";
   }
-  if (found == file_type::none || (type == file_type::directory && found != type)) {
-    return "could not be opened";
-  }
   if (found == file_type::not_found || owned_privately(path, type)) {
     return nullptr;
+  }
+  if (found == file_type::none || (type == file_type::directory && found != type)) {
+    return "could not be opened";
   }
   return type == file_type::directory ?
     "is not private (owner or permissions)" :
