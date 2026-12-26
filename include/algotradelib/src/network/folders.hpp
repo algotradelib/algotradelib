@@ -21,30 +21,40 @@ namespace algotradelib {
 namespace network {
 
 /**
- * @brief A folder in the user's cache: `$XDG_CACHE_HOME/<relative>` when that is absolute, else `$HOME/.cache/<relative>`
- *   (`$LOCALAPPDATA/<relative>` on Windows).
+ * @brief A user's folder for one kind of file: `$<variable>/<relative>` when that is absolute, else
+ *   `$HOME/<below_home>/<relative>` (`$LOCALAPPDATA/<relative>` on Windows).
+ * @param variable The variable, such as `XDG_CACHE_HOME`.
+ * @param below_home The folder in the user's home, such as `.cache`.
+ * @param relative The folder's path in it.
+ * @return The folder, or none when neither variable is absolute.
+ */
+inline std::optional<std::string> user_folder(
+  const char* variable, [[maybe_unused]] const std::filesystem::path& below_home, const std::filesystem::path& relative
+) {
+  const std::pair<const char*, std::filesystem::path> places[] = {
+    {variable, {}},
+#if defined(_WIN32)
+    {"LOCALAPPDATA", {}},
+#else
+    {"HOME", below_home},
+#endif
+  };
+  for (const auto& [name, below] : places) {
+    const char* value = std::getenv(name);
+    if (value != nullptr && std::filesystem::path(value).is_absolute()) {
+      return (std::filesystem::path(value) / below / relative).lexically_normal().string();
+    }
+  }
+  return std::nullopt;
+}
+
+/**
+ * @brief A folder in the user's cache: `user_folder` with `XDG_CACHE_HOME` and `.cache`.
  * @param relative The folder's path in the cache, such as `cmdatl/tokens`.
  * @return The folder, or none when neither variable is absolute.
  */
 inline std::optional<std::string> cache_folder(const std::filesystem::path& relative) {
-#if defined(_WIN32)
-  for (const char* name : {"XDG_CACHE_HOME", "LOCALAPPDATA"}) {
-    const char* value = std::getenv(name);
-    if (value != nullptr && std::filesystem::path(value).is_absolute()) {
-      return (std::filesystem::path(value) / relative).lexically_normal().string();
-    }
-  }
-#else
-  const char* xdg = std::getenv("XDG_CACHE_HOME");
-  if (xdg != nullptr && *xdg == '/') {
-    return (std::filesystem::path(xdg) / relative).lexically_normal().string();
-  }
-  const char* home = std::getenv("HOME");
-  if (home != nullptr && *home == '/') {
-    return (std::filesystem::path(home) / ".cache" / relative).lexically_normal().string();
-  }
-#endif
-  return std::nullopt;
+  return user_folder("XDG_CACHE_HOME", ".cache", relative);
 }
 
 /**
