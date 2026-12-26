@@ -26,6 +26,11 @@ struct ClientStores {
 inline std::unique_ptr<ssl::context> verified_tls() {
   auto tls = std::make_unique<ssl::context>(ssl::context::tls_client);
   tls->set_default_verify_paths();
+#if defined(_WIN32)
+  if (::SSL_CTX_load_verify_store(tls->native_handle(), "org.openssl.winstore:") != 1) {
+    throw beast::system_error(beast::error_code(static_cast<int>(::ERR_get_error()), net::error::get_ssl_category()));
+  }
+#endif
   tls->set_verify_mode(ssl::verify_peer);
   return tls;
 }

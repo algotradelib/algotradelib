@@ -48,7 +48,12 @@ if ((APPLE OR WIN32) AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(Boost 1.87.0 REQUIRED COMPONENTS json)
-find_package(OpenSSL 3.0 REQUIRED)
+# Windows' certificate store needs 3.2.
+if(WIN32)
+    find_package(OpenSSL 3.2 REQUIRED)
+else()
+    find_package(OpenSSL 3.0 REQUIRED)
+endif()
 find_package(Threads REQUIRED)
 
 # Header-only library

@@ -36,7 +36,7 @@ underneath it, and what that compile-time claim does and does not cover.
 | A C++17 compiler | — | everything |
 | CMake | 3.10 for the library, **3.16** for the consumer example below, 3.19 for the tests | everything |
 | Boost | 1.87, component `json` | everything (see below for where to get it) |
-| OpenSSL | 3.0 | everything (see below) |
+| OpenSSL | 3.0; 3.2 on Windows | everything (see below) |
 
 Three of those floors are worth a sentence each.
 
@@ -49,8 +49,9 @@ The commands on this page use `cmake -S . -B build`, which needs 3.13, and `ctes
 3.20; on an older CMake, configure from inside the build directory and run `ctest` there.
 
 **OpenSSL's floor is an API minimum, not a recommendation.** The headers call OpenSSL directly only
-to set the TLS server name, which OpenSSL has offered since long before 3.0; everything else goes
-through Boost.Asio's `ssl` layer. So the build accepts 3.0. But upstream support for 3.0 ended in
+to set the TLS server name, which OpenSSL has offered since long before 3.0, and on Windows to read the
+system's certificates, which needs 3.2; everything else goes through Boost.Asio's `ssl` layer.
+So the build accepts 3.0, and 3.2 on Windows. But upstream support for 3.0 ended in
 September 2026: for anything that trades, use 3.5, the long-term support line (supported until April
 2030), or a distribution package that still receives security fixes. The tests have been built against
 3.6 and 4.0 (Homebrew), and the coverage workflow builds them against Ubuntu 24.04's 3.0 package.
