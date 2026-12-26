@@ -76,7 +76,7 @@ namespace network {
 /**
  * @brief A `CalendarCache` in a private folder: one file per name. POSIX only; not provided on Windows.
  *
- * The folder is created (mode `0700`) if it does not exist; its parent must.
+ * The folder and its missing parents are created (mode `0700`).
  * For name `N` the cache keeps `N.calendar`: JSON with the format (`1`), the country, `received_at_ns` (nanoseconds since the epoch), `unreadable_days` and the days as `[YYYYMMDD, open]` pairs in their order.
  * Session hours (`TradingDay::regular_`, `extended_`) are not stored: a calendar read back has none.
  * The folder and the file must be owned by the user running the program and give no permission to group or others;

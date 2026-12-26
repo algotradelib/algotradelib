@@ -129,19 +129,14 @@ inline const char* private_fault(const std::filesystem::path& path, std::filesys
 }
 
 /**
- * @brief Creates a store's folder, `0700`, if it does not exist, and checks it; its parent must exist.
+ * @brief Creates a store's folder with `make_private_folders` and checks it.
  * @param folder The folder.
  * @return What is wrong, to follow "the folder", or null.
  */
 inline const char* prepare_private_folder(const std::filesystem::path& folder) {
-#if defined(_WIN32)
-  std::error_code ec;
-  std::filesystem::create_directory(folder, ec);
-  const bool failed = static_cast<bool>(ec);
-#else
-  const bool failed = ::mkdir(folder.c_str(), 0700) != 0 && errno != EEXIST;
-#endif
-  return failed ? "could not be created" : private_fault(folder, std::filesystem::file_type::directory);
+  const bool created = make_private_folders(folder) == 0;
+  const char* fault = private_fault(folder, std::filesystem::file_type::directory);
+  return fault != nullptr || created ? fault : "could not be created";
 }
 
 /**

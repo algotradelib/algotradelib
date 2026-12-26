@@ -25,7 +25,7 @@ namespace network {
  * @brief A `TokenStore` in a private folder: one token file and one lock file per identity. POSIX only; not
  *   provided on Windows.
  *
- * The folder is created (mode `0700`) if it does not exist; its parent must. For identity `ID` the store
+ * The folder and its missing parents are created (mode `0700`). For identity `ID` the store
  * keeps `ID.token` (JSON: the token and its expiry in nanoseconds since the epoch, replaced by writing
  * `ID.tmp`, flushing it and renaming it) and `ID.lock` (an `flock` lock, never removed). The folder and every
  * file must be owned by the user running the program and give no permission to group or others; a store
