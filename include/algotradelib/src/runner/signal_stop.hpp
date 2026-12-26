@@ -5,6 +5,11 @@
 #include <atomic>
 #include <csignal>
 
+#ifdef SIGBREAK
+#include <chrono>
+#include <thread>
+#endif
+
 namespace algotradelib {
 namespace runner {
 
@@ -22,6 +27,7 @@ namespace runner {
  * | `kill -TERM <pid>` | `SIGTERM` |
  * | host reboot under `systemd` | `SIGTERM`, then `SIGKILL` after `TimeoutStopSec` |
  * | `docker stop` | `SIGTERM`, then `SIGKILL` after ten seconds |
+ * | Ctrl-Break or a closed console window (Windows) | `SIGBREAK`; a closed window ends the process in five seconds |
  *
  * @warning A supervisor's grace period must exceed one loop iteration plus one request timeout.
  *   Otherwise its `SIGKILL` can kill the process mid-request, leaving an order of unknown outcome
@@ -41,6 +47,9 @@ public:
     slot().store(&source, std::memory_order_release);
     std::signal(SIGINT, &SignalStop::handle);
     std::signal(SIGTERM, &SignalStop::handle);
+#ifdef SIGBREAK
+    std::signal(SIGBREAK, &SignalStop::handle);
+#endif
 #ifdef SIGHUP
     // Ignored: SIGHUP's default disposition would terminate the process.
     std::signal(SIGHUP, SIG_IGN);
@@ -51,6 +60,9 @@ public:
   static void uninstall() noexcept {
     std::signal(SIGINT, SIG_DFL);
     std::signal(SIGTERM, SIG_DFL);
+#ifdef SIGBREAK
+    std::signal(SIGBREAK, SIG_DFL);
+#endif
 #ifdef SIGHUP
     std::signal(SIGHUP, SIG_DFL);
 #endif
@@ -71,9 +83,17 @@ private:
   // Everything async-signal-unsafe is absent by construction: no allocation, no locking, no I/O, no
   // `errno` use. It loads a pointer from a lock-free atomic and calls `StopSource::request`, which
   // is itself nothing but a compare-exchange on a lock-free atomic.
-  static void handle(int) noexcept {
+  static void handle([[maybe_unused]] int signal) noexcept {
     if (StopSource* source = slot().load(std::memory_order_acquire)) {
       source->request(StopIntent::QUIESCE);
+#ifdef SIGBREAK
+      // Windows forgets a handler each time it calls it.
+      std::signal(signal, &SignalStop::handle);
+      if (signal == SIGBREAK) {
+        // After a closed window, Windows ends the process when this returns.
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+      }
+#endif
     }
   }
 
