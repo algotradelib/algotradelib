@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../runner/disk_flush.hpp"
 #include "./market.hpp"
 
 #include <boost/json.hpp>
@@ -489,11 +490,7 @@ private:
 
   // Asks the system to put the file's bytes on the disk.
   bool sync() {
-#if defined(_WIN32)
-    return ::_commit(::_fileno(handle_.get())) == 0;
-#else
-    return ::fsync(::fileno(handle_.get())) == 0;
-#endif
+    return runner::journal_detail::sync_to_disk(handle_.get());
   }
 
   // Puts a new file's name on the disk, so a crash cannot lose the file; Windows has no such call.
