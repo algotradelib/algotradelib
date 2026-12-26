@@ -17,7 +17,11 @@
 #include <vector>
 
 #if defined(_WIN32)
+#include <cstdlib>
+
 #include <io.h>
+#include <share.h>
+#include <winerror.h>
 #else
 #include <cerrno>
 
@@ -58,10 +62,9 @@ namespace mock {
  * order) change nothing and are not recorded. The file is replayed whole each time it is opened, so opening
  * takes longer as its history grows. The client's scripted faults (`MockClient::fail_next`) are not kept.
  *
- * On POSIX the file is locked (`flock`) while it is open, so a second `MarketFile` on it, in any process, is
- * refused; a process that forks without `exec` shares the lock with its child. Keep it on a local disk. Windows
- * takes no lock and does not flush the file's folder. A file is opened only where the system clock counts in
- * the unit it was written with.
+ * The file is locked while it is open, so a second `MarketFile` on it, in any process, is refused; a process that
+ * forks without `exec` shares the lock with its child. Keep it on a local disk. Windows does not flush the file's
+ * folder. A file is opened only where the system clock counts in the unit it was written with.
  *
  * Not copyable or movable: the market stays at one address while the file is open.
  */
@@ -376,8 +379,13 @@ private:
       rejection_ = "a mock market whose market orders a caller's own function prices cannot be kept in a file";
       return;
     }
+    constexpr auto open_elsewhere = "the mock market's state file is open in another market (one at a time)";
 #if defined(_WIN32)
-    handle_.reset(std::fopen(path_.c_str(), "a+b"));
+    handle_.reset(::_fsopen(path_.c_str(), "a+bN", _SH_DENYWR));
+    if (handle_ == nullptr && _doserrno == ERROR_SHARING_VIOLATION) {
+      rejection_ = open_elsewhere;
+      return;
+    }
 #else
     const int descriptor = ::open(path_.c_str(), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
     if (descriptor < 0) {
@@ -388,9 +396,7 @@ private:
       // Closed before the reason is stored, which may allocate and throw.
       const bool held_elsewhere = errno == EWOULDBLOCK;
       ::close(descriptor);
-      rejection_ = held_elsewhere ?
-        "the mock market's state file is open in another market (one at a time)" :
-        "the mock market's state file could not be locked";
+      rejection_ = held_elsewhere ? open_elsewhere : "the mock market's state file could not be locked";
       return;
     }
     handle_.reset(::fdopen(descriptor, "a+b"));

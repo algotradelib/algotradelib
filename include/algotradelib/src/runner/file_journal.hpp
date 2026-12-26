@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,13 +20,16 @@
 #include <utility>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <cstdlib>
+
+#include <share.h>
+#include <winerror.h>
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#include <cstring>
 #endif
 
 namespace algotradelib {
@@ -1543,14 +1547,14 @@ inline JournalReplay read_journal_file(const std::string& path) {
  * `tail`. The file starts with a header naming its broker and account; opening a file that belongs
  * to another account is refused.
  *
- * On POSIX, opening takes an exclusive `flock` on the file, so a second journal on the same file (in
+ * Opening takes an exclusive lock on the file, so a second journal on the same file (in
  * any process) is refused and a program built on it starts nothing. The lock is on the open file,
  * not the path: deleting or renaming the file while it is open lets another journal create and lock
  * a new file at the same path, so do not rotate an active journal. It ends when the process exits,
  * unless a forked child still holds the descriptor (it is closed on `exec`, not on `fork`).
- * Keep the journal on a local disk (`flock` and `fsync` over NFS are unreliable). Windows takes no
- * lock. A flushed line survives a killed process everywhere; on macOS `fsync` does not guarantee it
- * survives a power loss. Two journals at different paths for one account are not detected.
+ * Keep the journal on a local disk (`flock` and `fsync` over NFS are unreliable). A flushed line
+ * survives a killed process everywhere; on macOS `fsync` does not guarantee it survives a power loss.
+ * Two journals at different paths for one account are not detected.
  *
  * `replay()` keeps what it read, so the parsed journal stays in memory while the journal is open. On
  * POSIX a later call reads only the lines appended since, when the file's device, inode, size and
@@ -1583,11 +1587,20 @@ public:
       return;
     }
 #if defined(_WIN32)
+    decltype(handle_) opened(::_fsopen(path_.c_str(), "abN", _SH_DENYWR), &closer);
+    if (opened == nullptr) {
+      const bool held_elsewhere = _doserrno == ERROR_SHARING_VIOLATION;
+      const int error = errno;
+      rejection_ = held_elsewhere ?
+        already_open() :
+        "the journal at " + path_ + " could not be opened (" + std::strerror(error) + ")";
+      return;
+    }
     if (!claim_file()) {
       return;
     }
     repair_torn_tail();
-    handle_.reset(std::fopen(path_.c_str(), "ab"));
+    handle_ = std::move(opened);
 #else
     // Locked before anything reads or repairs the file, and on the descriptor that becomes the
     // write handle: the lock lives exactly as long as `open()` is true, and moving the journal moves
@@ -1662,7 +1675,7 @@ public:
    * @brief Returns why the journal refused to open.
    *
    * The file holds another account's records, has no header, or cannot be read; another writer
-   * holds its lock (POSIX); the lock could not be taken; the file could not be opened; a torn last
+   * holds its lock; the lock could not be taken; the file could not be opened; a torn last
    * line could not be repaired; or the scope is empty.
    *
    * @return The reason, or empty if it opened.
@@ -1950,6 +1963,11 @@ private:
     pending_repair_.clear();
   }
 
+  std::string already_open() const {
+    return "the journal at " + path_ +
+      " is already open for writing, in another process or another FileJournal (one journal, one writer)";
+  }
+
 #if !defined(_WIN32)
   // Takes the writer's lock on `descriptor`, or says in `rejection_` why it could not.
   bool lock(int descriptor) {
@@ -1958,9 +1976,7 @@ private:
     }
     const int error = errno;
     rejection_ = error == EWOULDBLOCK ?
-      "the journal at " + path_ +
-        " is already open for writing, in another process or another "
-        "FileJournal (one journal, one writer)" :
+      already_open() :
       "the journal at " + path_ + " could not be locked (" + std::strerror(error) +
         "), so a second writer could not be refused";
     return false;

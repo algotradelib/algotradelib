@@ -900,6 +900,8 @@ TEST_CASE("a mock market line written but not flushed may be carried out on reop
   }
 }
 
+#endif
+
 TEST_CASE("a mock market file another market holds is refused", "[mock][file]") {
   const TempFile file("locked");
   const auto text = started(file);
@@ -909,6 +911,7 @@ TEST_CASE("a mock market file another market holds is refused", "[mock][file]") 
     CHECK_FALSE(second.open());
     CHECK(second.rejection().find("open in another market") != std::string::npos);
   }
+#if !defined(_WIN32)
   SECTION("in another process") {
     int ready[2];
     int release[2];
@@ -958,8 +961,10 @@ TEST_CASE("a mock market file another market holds is refused", "[mock][file]") 
     // The child is gone, and its lock with it.
     CHECK(kept(file)->open());
   }
+#endif
 }
 
+#if !defined(_WIN32)
 TEST_CASE("a mock market file is flushed with its folder before it is opened", "[mock][file]") {
   const SyncRestored restored;
   SECTION("a folder that cannot be flushed, from the first open on") {
