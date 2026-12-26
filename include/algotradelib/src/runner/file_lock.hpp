@@ -6,19 +6,25 @@
 #include <thread>
 #include <utility>
 
-#if !defined(_WIN32)
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <cstdlib>
+
+#include <io.h>
+#include <share.h>
+#include <winerror.h>
+#else
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
 namespace algotradelib {
 namespace runner {
 
-#if !defined(_WIN32)
 /** @brief The calls a `FileLock` makes: `::open` and `::fstat`. */
 struct PosixLockCalls {
+#if !defined(_WIN32)
   /** @brief `open(2)`. @param path The path. @param flags The flags. @param mode The mode. @return As `open`. */
   static int open(const char* path, int flags, mode_t mode) {
     return ::open(path, flags, mode);
@@ -27,30 +33,37 @@ struct PosixLockCalls {
   static int fstat(int fd, struct stat* info) {
     return ::fstat(fd, info);
   }
+#endif
 };
 
 /** @brief The file a held lock is on, by device and inode, so a check needs no descriptor of its own. */
 struct LockIdentity {
   /** @brief The lock's path. */
   std::string path_;
+#if !defined(_WIN32)
   /** @brief Its device. */
   dev_t dev_{0};
   /** @brief Its inode. */
   ino_t ino_{0};
+#endif
 
   /**
    * @brief Whether the file at the lock's path is still the one that was locked.
    * @return Whether it is; false when the path cannot be read.
    */
   bool still_at_path() const {
+#if defined(_WIN32)
+    return !path_.empty();
+#else
     struct stat info{};
     return !path_.empty() && ::stat(path_.c_str(), &info) == 0 && info.st_dev == dev_ && info.st_ino == ino_;
+#endif
   }
 };
 
 /**
- * @brief An exclusive `flock` on a file, held until destroyed; the file stays.
- * @tparam Calls `open` and `fstat`, static (`PosixLockCalls`).
+ * @brief An exclusive lock on a file, held until destroyed; the file stays.
+ * @tparam Calls `open` and `fstat`, static (`PosixLockCalls`); not used on Windows.
  */
 template <typename Calls = PosixLockCalls>
 class FileLock {
@@ -88,7 +101,7 @@ public:
   }
 
   /**
-   * @brief Takes the lock, trying `flock` every `step`; a file replaced at the path meanwhile is opened again.
+   * @brief Takes the lock, trying every `step`; a file replaced at the path meanwhile is opened again.
    * @param timeout How long to wait for another holder.
    * @param step How long between tries.
    * @param interrupted Returns whether to give up; called on every pass.
@@ -103,6 +116,7 @@ public:
     bool told = false;
     while (true) {
       reset();
+#if !defined(_WIN32)
       fd_ = Calls::open(path_.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
       if (fd_ < 0) {
         return failed(Outcome::OPEN_FAILED);
@@ -117,7 +131,18 @@ public:
         return Outcome::NOT_SINGLE;
       }
       bool locked = false;
+#endif
       while (true) {
+#if defined(_WIN32)
+        const int flags = _O_RDWR | _O_CREAT | _O_NOINHERIT;
+        if (::_sopen_s(&fd_, path_.c_str(), flags, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0) {
+          identity_.path_ = path_;
+          return Outcome::HELD;
+        }
+        if (_doserrno != ERROR_SHARING_VIOLATION) {
+          return failed(Outcome::OPEN_FAILED);
+        }
+#else
         if (::flock(fd_, LOCK_EX | LOCK_NB) == 0) {
           locked = true;
           break;
@@ -125,6 +150,7 @@ public:
         if (errno != EWOULDBLOCK && errno != EINTR) {
           return failed(Outcome::LOCK_FAILED);
         }
+#endif
         if (interrupted()) {
           reset();
           return Outcome::INTERRUPTED;
@@ -141,10 +167,13 @@ public:
           return Outcome::BUSY;
         }
         std::this_thread::sleep_for(step);
+#if !defined(_WIN32)
         if (!same_file()) {
           break;
         }
+#endif
       }
+#if !defined(_WIN32)
       struct stat by_fd{};
       if (locked && Calls::fstat(fd_, &by_fd) == 0 && same_file()) {
         identity_ = LockIdentity{path_, by_fd.st_dev, by_fd.st_ino};
@@ -157,6 +186,7 @@ public:
       if (std::chrono::steady_clock::now() >= until) {
         return Outcome::BUSY;
       }
+#endif
     }
   }
 
@@ -192,6 +222,7 @@ private:
     return outcome;
   }
 
+#if !defined(_WIN32)
   // Whether the open descriptor is the file now at the path.
   bool same_file() const {
     struct stat by_fd{};
@@ -199,10 +230,15 @@ private:
     return Calls::fstat(fd_, &by_fd) == 0 && ::stat(path_.c_str(), &by_path) == 0 && by_fd.st_dev == by_path.st_dev &&
       by_fd.st_ino == by_path.st_ino;
   }
+#endif
 
   void reset() noexcept {
     if (fd_ >= 0) {
+#if defined(_WIN32)
+      ::_close(fd_);
+#else
       ::close(fd_);
+#endif
     }
     fd_ = -1;
     identity_ = LockIdentity{};
@@ -213,7 +249,6 @@ private:
   LockIdentity identity_;
   int error_{0};
 };
-#endif
 
 } // namespace runner
 } // namespace algotradelib

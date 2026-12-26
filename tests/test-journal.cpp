@@ -2029,7 +2029,6 @@ TEST_CASE("a moved journal's replay reads as a whole read does, from either obje
 }
 #endif
 
-#if !defined(_WIN32)
 TEST_CASE("a file lock is held by one owner, refuses a file with two names and sees its file replaced") {
   using Lock = runner::FileLock<>;
   const TempJournal path("lock");
@@ -2053,6 +2052,7 @@ TEST_CASE("a file lock is held by one owner, refuses a file with two names and s
     other.acquire(std::chrono::milliseconds(50), std::chrono::milliseconds(1), never, never) == Lock::Outcome::BUSY
   );
   CHECK(!other.held());
+#if !defined(_WIN32)
   const TempJournal link("lock-link");
   REQUIRE(::link(path.str().c_str(), link.str().c_str()) == 0);
   CHECK(
@@ -2061,5 +2061,5 @@ TEST_CASE("a file lock is held by one owner, refuses a file with two names and s
   REQUIRE(std::remove(link.str().c_str()) == 0);
   REQUIRE(std::remove(path.str().c_str()) == 0);
   CHECK(!held.still_at_path());
-}
 #endif
+}
