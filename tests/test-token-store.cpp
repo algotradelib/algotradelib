@@ -412,6 +412,20 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("a token file that cannot be opened is an error and not an absent token", "[network][token]") {
+  if (::geteuid() == 0) {
+    SKIP("root opens a file of any mode");
+  }
+  const TempFolder folder;
+  network::FileTokenStore store(folder.tokens());
+  REQUIRE(store.lock(ID));
+  REQUIRE_FALSE(store.publish(ID, stored("LEAK-token", hours(1))));
+  REQUIRE(::chmod(folder.file(std::string(ID) + ".token").c_str(), 0) == 0);
+  const auto loaded = store.load(ID);
+  REQUIRE_FALSE(loaded);
+  check_store_error(loaded.error(), "token store: a file could not be opened");
+}
+
 TEST_CASE("each lock is its own open of the lock file and is closed on exec", "[network][token]") {
   const TempFolder folder;
   network::FileTokenStore store(folder.tokens(), milliseconds(150));
