@@ -43,10 +43,10 @@
  *
  * Toss reads its environment variables, so `--credentials` given to it is refused rather than ignored.
  *
- * **Access tokens** are shared through files in `--tokens DIR` (default `atl-tokens`, created private),
- * one per broker, environment and key, so a restart or a second program on the same key uses the token
- * already issued: KIS issues one a minute per key, and a new Toss token revokes the one before it. Keep
- * the folder as private as the credentials.
+ * **Access tokens** are shared through files in `--tokens DIR` (default `atl-tokens`, created private;
+ * on Windows, as private as the folder it is in), one per broker, environment and key, so a restart or a
+ * second program on the same key uses the token already issued: KIS issues one a minute per key, and a
+ * new Toss token revokes the one before it. Keep the folder as private as the credentials.
  * KIS's trading calendar is shared the same way, for the day, through `atl-calendars` in the folder that holds the token folder (inside `DIR` when it is given as `DIR/`).
  *
  * The broker-free part -- the order of journal, recovery, loop and report -- is `live_program.hpp`,

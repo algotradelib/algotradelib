@@ -190,7 +190,7 @@ algotradelib::kis::KisBlockingClient client(*tls, config, options, tokens);
 Before a call, a client without a valid token takes the key's lock, uses the stored token if it is valid, and otherwise requests one and stores it before sending anything else.
 It requests no token during a call: a call whose token stops being usable while it runs (between two pages of a Kiwoom listing, for example) returns `token_unusable`, and the next call prepares one.
 When the broker refuses the token a call carried, the client removes it from the store, if the store still holds it, and the next call requests a new one.
-A store that cannot be used (a folder others can read, a lock not obtained in time, a failed write) fails the call with `token_store`; nothing is sent.
+A store that cannot be used (a folder others can read, which Windows does not check, a lock not obtained in time, a failed write) fails the call with `token_store`; nothing is sent.
 Both errors are `AUTHENTICATION` failures that did not reach the broker.
 
 Two limits remain.
