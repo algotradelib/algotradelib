@@ -128,6 +128,7 @@ endif()
 target_link_libraries(algotradelib INTERFACE
     OpenSSL::SSL
     OpenSSL::Crypto
+    $<$<PLATFORM_ID:Windows>:crypt32> # for a static OpenSSL
     Threads::Threads
 )
 
