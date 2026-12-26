@@ -1,10 +1,10 @@
 #include "kiwoom_credentials.hpp"
 
 #include <algotradelib/kiwoom>
+#include <algotradelib/network>
 #include <iostream>
 
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 int main(int argc, char** argv) {
   // Credentials from one file per key (kiwoom_credentials.hpp):
@@ -28,10 +28,8 @@ int main(int argc, char** argv) {
   std::cout << "REST     : " << cfg.rest_host() << "\n";
 
   net::io_context ioc;
-  ssl::context ctx(ssl::context::tlsv12_client); // TLS 1.2 or 1.3
-  ctx.set_default_verify_paths();
-  ctx.set_verify_mode(ssl::verify_peer);
-  algotradelib::kiwoom::KiwoomAuth auth(ioc, ctx, cfg);
+  const auto tls = algotradelib::network::verified_tls();
+  algotradelib::kiwoom::KiwoomAuth auth(ioc, *tls, cfg);
 
   std::cout << "Fetching access token ...";
   try {

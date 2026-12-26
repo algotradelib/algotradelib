@@ -1,9 +1,9 @@
 #include "env_credentials.hpp"
 
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/ssl/context.hpp>
 
 #include <exception>
 #include <iostream>
@@ -12,7 +12,6 @@
 #include <utility>
 
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 int main(int argc, char* argv[]) {
   const std::string symbol = argc > 1 ? argv[1] : "005930";
@@ -25,11 +24,9 @@ int main(int argc, char* argv[]) {
     std::cout << "symbol: " << symbol << '\n';
 
     net::io_context ioc;
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
-    auto client = std::make_shared<algotradelib::tossinvest::TossClient>(ioc.get_executor(), tls, std::move(config));
+    auto client = std::make_shared<algotradelib::tossinvest::TossClient>(ioc.get_executor(), *tls, std::move(config));
     int exit_code = 1;
     client->async_quote(
       {algotradelib::Country::KR, algotradelib::Venue::COMBINED, symbol},

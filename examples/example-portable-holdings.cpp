@@ -20,6 +20,7 @@
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/ssl/context.hpp>
@@ -195,14 +196,12 @@ int main(int argc, char** argv) {
   }
 
   try {
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
     if (broker == "kis") {
-      return report_kis(tls);
+      return report_kis(*tls);
     }
-    return report_tossinvest(tls, argc > 2 ? argv[2] : nullptr);
+    return report_tossinvest(*tls, argc > 2 ? argv[2] : nullptr);
   } catch (const std::exception& exception) {
     std::cerr << "example failed: " << exception.what() << '\n';
     return 1;

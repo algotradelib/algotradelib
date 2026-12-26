@@ -19,19 +19,17 @@ supported instrument scope is Korean equities.
 
 ```cpp
 #include <algotradelib/kis>
+#include <algotradelib/network>
 
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 net::io_context ioc;
-ssl::context tls(ssl::context::tls_client);
-tls.set_default_verify_paths();
-tls.set_verify_mode(ssl::verify_peer);
+const auto tls = algotradelib::network::verified_tls();
 
 algotradelib::kis::KisConfig config;
 config.from_json("kis-demo.json"); // {"app_key": ..., "app_secret": ..., "demo": true}
 auto client = std::make_shared<algotradelib::kis::KisClient>(
-  ioc.get_executor(), tls, config);
+  ioc.get_executor(), *tls, config);
 
 client->async_quote(
   {algotradelib::Country::KR, algotradelib::Venue::COMBINED, "005930"},
@@ -185,7 +183,7 @@ Give their blocking clients one token store, `network::TokenStore`, as the const
 
 ```cpp
 auto tokens = std::make_shared<algotradelib::network::FileTokenStore>("atl-tokens");
-algotradelib::kis::KisBlockingClient client(tls, config, options, tokens);
+algotradelib::kis::KisBlockingClient client(*tls, config, options, tokens);
 ```
 
 `network::FileTokenStore` keeps one token file and one lock file per broker, environment and key, in a folder only the user can read (on Windows, as private as the folder it is in).
@@ -209,7 +207,7 @@ A KIS client keeps the calendar for its life; to share it with later programs on
 
 ```cpp
 auto calendars = std::make_shared<algotradelib::network::FileCalendarCache>("atl-calendars");
-algotradelib::kis::KisBlockingClient client(tls, config, options, tokens, calendars);
+algotradelib::kis::KisBlockingClient client(*tls, config, options, tokens, calendars);
 ```
 
 `network::FileCalendarCache` keeps one file, `kis-kr.calendar`, for every key and environment, in a folder only the user can read (on Windows, as private as the folder it is in).
@@ -225,7 +223,7 @@ It sends nothing.
 
 ```cpp
 const algotradelib::network::ClientStores stores{tokens, calendars};
-auto client = algotradelib::network::make_client<algotradelib::kis::KisBlockingClient>(tls, config, options, stores);
+auto client = algotradelib::network::make_client<algotradelib::kis::KisBlockingClient>(*tls, config, options, stores);
 ```
 
 It accepts a client constructible as `Client(ssl::context&, Config, HttpClientOptions, std::shared_ptr<TokenStore>)`, optionally with a trailing `std::shared_ptr<CalendarCache>`; a client of another shape is constructed by hand.

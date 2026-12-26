@@ -1,15 +1,12 @@
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
-
-#include <boost/asio/ssl/context.hpp>
+#include <algotradelib/network>
 
 #include <exception>
 #include <iostream>
 #include <string_view>
 #include <utility>
-
-namespace ssl = boost::asio::ssl;
 
 namespace {
 
@@ -64,11 +61,9 @@ int main(int argc, char* argv[]) {
 
     std::cout << "environment: " << (config.is_demo_ ? "demo" : "live") << '\n';
 
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
-    algotradelib::kis::KisBlockingClient client(tls, std::move(config), kis_credentials::paced_options());
+    algotradelib::kis::KisBlockingClient client(*tls, std::move(config), kis_credentials::paced_options());
     auto result = client.holdings(std::move(account));
     if (!result) {
       print_error("holdings request", result.error());

@@ -1,5 +1,6 @@
 #include "env_credentials.hpp"
 
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 #include <iostream>
 #include <string>
@@ -7,7 +8,6 @@
 namespace beast = boost::beast;
 namespace http = boost::beast::http;
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 int main() {
   // Load credentials from environment variables:
@@ -22,10 +22,8 @@ int main() {
   }
 
   net::io_context ioc;
-  ssl::context ctx(ssl::context::tlsv12_client); // TLS 1.2 or 1.3
-  ctx.set_default_verify_paths();
-  ctx.set_verify_mode(ssl::verify_peer);
-  algotradelib::tossinvest::TossAuth auth(ioc, ctx, cfg);
+  const auto tls = algotradelib::network::verified_tls();
+  algotradelib::tossinvest::TossAuth auth(ioc, *tls, cfg);
 
   std::cout << "Fetching access token ...";
   try {

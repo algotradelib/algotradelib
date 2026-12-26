@@ -37,6 +37,7 @@
 #include <algotradelib/kis>
 #include <algotradelib/krx>
 #include <algotradelib/live>
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
 
 #include <boost/asio/ssl/context.hpp>
@@ -429,14 +430,12 @@ int main(int argc, char** argv) {
   }
 
   try {
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
     if (broker == "kis") {
-      return trade_kis(tls, symbol, mode);
+      return trade_kis(*tls, symbol, mode);
     }
-    return trade_tossinvest(tls, symbol, positional.size() > 2 ? positional[2].c_str() : nullptr, mode);
+    return trade_tossinvest(*tls, symbol, positional.size() > 2 ? positional[2].c_str() : nullptr, mode);
   } catch (const std::exception& exception) {
     std::cerr << "example failed: " << exception.what() << '\n';
     return 1;

@@ -7,8 +7,7 @@
 #include "kiwoom_credentials.hpp"
 
 #include <algotradelib/kiwoom>
-
-#include <boost/asio/ssl/context.hpp>
+#include <algotradelib/network>
 
 #include <exception>
 #include <iostream>
@@ -16,9 +15,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-
-namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 namespace {
 
@@ -54,12 +50,10 @@ int main(int argc, char** argv) {
     // program asserts them once it has measured what its account returns -- and an assertion is not
     // a measurement.
 
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
     BlockingSession<KiwoomBlockingClient> session(
-      std::make_shared<KiwoomBlockingClient>(tls, std::move(config), kiwoom_credentials::paced_options()),
+      std::make_shared<KiwoomBlockingClient>(*tls, std::move(config), kiwoom_credentials::paced_options()),
       algotradelib::kiwoom::KiwoomAccount{}
     );
 

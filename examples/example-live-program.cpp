@@ -526,17 +526,15 @@ int main(int argc, char** argv) {
   }
 
   try {
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = atl::network::verified_tls();
 
     if (arguments->broker_ == "kis") {
-      return run_kis(tls, *arguments);
+      return run_kis(*tls, *arguments);
     }
     if (arguments->broker_ == "kiwoom") {
-      return run_kiwoom(tls, *arguments);
+      return run_kiwoom(*tls, *arguments);
     }
-    return run_toss(tls, *arguments);
+    return run_toss(*tls, *arguments);
   } catch (const std::exception& exception) {
     std::cerr << "example-live-program: " << exception.what() << '\n';
     return 70;

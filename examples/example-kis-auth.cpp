@@ -1,13 +1,13 @@
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
+#include <algotradelib/network>
 #include <iostream>
 #include <string>
 
 namespace beast = boost::beast;
 namespace http = boost::beast::http;
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 int main(int argc, char* argv[]) {
   // Credentials from `--credentials DIR` or ATL_CREDENTIALS_DIR (kis_credentials.hpp), else from
@@ -28,10 +28,8 @@ int main(int argc, char* argv[]) {
   std::cout << "WS       : " << cfg.ws_host() << ":" << cfg.ws_port() << "\n\n";
 
   net::io_context ioc;
-  ssl::context ctx(ssl::context::tlsv12_client); // TLS 1.2 or 1.3
-  ctx.set_default_verify_paths();
-  ctx.set_verify_mode(ssl::verify_peer);
-  algotradelib::kis::KisAuth auth(ioc, ctx, cfg);
+  const auto tls = algotradelib::network::verified_tls();
+  algotradelib::kis::KisAuth auth(ioc, *tls, cfg);
 
   std::cout << "Fetching access token ...";
   try {

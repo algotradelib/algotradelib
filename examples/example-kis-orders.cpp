@@ -1,8 +1,7 @@
 #include "kis_credentials.hpp"
 
 #include <algotradelib/kis>
-
-#include <boost/asio/ssl/context.hpp>
+#include <algotradelib/network>
 
 #include <chrono>
 #include <cstdlib>
@@ -13,7 +12,6 @@
 #include <string_view>
 #include <utility>
 
-namespace ssl = boost::asio::ssl;
 namespace atl = algotradelib;
 
 namespace {
@@ -109,11 +107,9 @@ int main(int argc, char* argv[]) {
 
     std::cout << "environment: " << (demo ? "demo" : "live") << '\n';
 
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = atl::network::verified_tls();
 
-    atl::kis::KisBlockingClient client(tls, std::move(config), kis_credentials::paced_options());
+    atl::kis::KisBlockingClient client(*tls, std::move(config), kis_credentials::paced_options());
 
     // On demo KIS has no modifiable-order inquiry, and the client answers this read from today's
     // order history instead.

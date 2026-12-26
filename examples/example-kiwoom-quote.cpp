@@ -5,9 +5,9 @@
 #include "kiwoom_credentials.hpp"
 
 #include <algotradelib/kiwoom>
+#include <algotradelib/network>
 
 #include <boost/asio/io_context.hpp>
-#include <boost/asio/ssl/context.hpp>
 
 #include <exception>
 #include <iostream>
@@ -16,7 +16,6 @@
 #include <utility>
 
 namespace net = boost::asio;
-namespace ssl = net::ssl;
 
 int main(int argc, char* argv[]) {
   try {
@@ -34,11 +33,9 @@ int main(int argc, char* argv[]) {
     std::cout << "tape suffix: '" << algotradelib::kiwoom::tape_suffix(config.market_tape_) << "'\n";
 
     net::io_context ioc;
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = algotradelib::network::verified_tls();
 
-    auto client = std::make_shared<algotradelib::kiwoom::KiwoomClient>(ioc.get_executor(), tls, std::move(config));
+    auto client = std::make_shared<algotradelib::kiwoom::KiwoomClient>(ioc.get_executor(), *tls, std::move(config));
     int exit_code = 1;
     client->async_quote(
       {algotradelib::Country::KR, algotradelib::Venue::COMBINED, symbol},

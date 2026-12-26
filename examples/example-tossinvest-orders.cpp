@@ -1,8 +1,7 @@
 #include "env_credentials.hpp"
 
+#include <algotradelib/network>
 #include <algotradelib/tossinvest>
-
-#include <boost/asio/ssl/context.hpp>
 
 #include <cstdint>
 #include <exception>
@@ -12,7 +11,6 @@
 #include <string_view>
 #include <utility>
 
-namespace ssl = boost::asio::ssl;
 namespace atl = algotradelib;
 
 namespace {
@@ -100,11 +98,9 @@ int main(int argc, char* argv[]) {
     atl::tossinvest::TossConfig config;
     env_credentials::load_toss(config);
 
-    ssl::context tls(ssl::context::tls_client);
-    tls.set_default_verify_paths();
-    tls.set_verify_mode(ssl::verify_peer);
+    const auto tls = atl::network::verified_tls();
 
-    atl::tossinvest::TossBlockingClient client(tls, std::move(config));
+    atl::tossinvest::TossBlockingClient client(*tls, std::move(config));
 
     std::int64_t sequence = 0;
     if (argc > 1) {
