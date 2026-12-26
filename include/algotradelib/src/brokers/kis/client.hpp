@@ -195,15 +195,7 @@ struct KisHistoryRange {
  * @return The date.
  */
 inline Date today_in_seoul() {
-  const auto seoul = std::chrono::system_clock::now() + std::chrono::hours(9);
-  const std::time_t raw =
-    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(seoul));
-  std::tm parts{};
-#ifdef _WIN32
-  gmtime_s(&parts, &raw);
-#else
-  gmtime_r(&raw, &parts);
-#endif
+  const auto parts = utc_parts(std::chrono::system_clock::now() + std::chrono::hours(9));
   return Date{
     parts.tm_year + 1900,
     static_cast<unsigned>(parts.tm_mon + 1),
@@ -295,15 +287,7 @@ namespace detail {
  * @param time Set to its time of day in Seoul, `HHMMSS`.
  */
 inline void korea_calendar(std::chrono::system_clock::time_point value, Date& date, std::string& time) {
-  const auto seoul = value + std::chrono::hours(9);
-  const std::time_t raw =
-    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(seoul));
-  std::tm parts{};
-#ifdef _WIN32
-  gmtime_s(&parts, &raw);
-#else
-  gmtime_r(&raw, &parts);
-#endif
+  const auto parts = utc_parts(value + std::chrono::hours(9));
   date.year_ = parts.tm_year + 1900;
   date.month_ = static_cast<unsigned>(parts.tm_mon + 1);
   date.day_ = static_cast<unsigned>(parts.tm_mday);

@@ -1167,14 +1167,7 @@ inline void merge_rows(std::vector<OrderSnapshot>& into, const std::vector<Order
  * @return The date.
  */
 inline Date date_of(std::chrono::system_clock::time_point at) {
-  const auto seconds = std::chrono::time_point_cast<std::chrono::seconds>(at);
-  const std::time_t raw = std::chrono::system_clock::to_time_t(seconds);
-  std::tm utc{};
-#ifdef _WIN32
-  gmtime_s(&utc, &raw);
-#else
-  gmtime_r(&raw, &utc);
-#endif
+  const auto utc = utc_parts(at);
   Date date;
   date.year_ = utc.tm_year + 1900;
   date.month_ = static_cast<unsigned>(utc.tm_mon + 1);

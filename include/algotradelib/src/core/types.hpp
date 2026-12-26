@@ -2769,19 +2769,29 @@ inline AmendInstruction reprice(
 }
 
 /**
+ * @brief Splits an instant into its calendar date and time of day in UTC.
+ * @param value The instant; fractions of a second are dropped.
+ * @return The parts.
+ */
+inline std::tm utc_parts(std::chrono::system_clock::time_point value) {
+  const std::time_t raw =
+    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(value));
+  std::tm parts{};
+#ifdef _WIN32
+  gmtime_s(&parts, &raw);
+#else
+  gmtime_r(&raw, &parts);
+#endif
+  return parts;
+}
+
+/**
  * @brief Formats an instant as an ISO 8601 timestamp in UTC, such as `2026-10-06T00:30:00Z`.
  * @param value The instant; fractions of a second are dropped.
  * @return The text.
  */
 inline std::string format_iso8601_utc(std::chrono::system_clock::time_point value) {
-  const auto seconds = std::chrono::time_point_cast<std::chrono::seconds>(value);
-  const std::time_t raw = std::chrono::system_clock::to_time_t(seconds);
-  std::tm utc{};
-#ifdef _WIN32
-  gmtime_s(&utc, &raw);
-#else
-  gmtime_r(&raw, &utc);
-#endif
+  const auto utc = utc_parts(value);
   char buffer[32];
   const auto written = std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &utc);
   return std::string(buffer, written);

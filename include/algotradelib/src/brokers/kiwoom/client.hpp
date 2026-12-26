@@ -155,15 +155,7 @@ struct KiwoomHistoryQuery {
  * @return The date.
  */
 inline Date today_in_seoul() {
-  const auto seoul = std::chrono::system_clock::now() + std::chrono::hours(9);
-  const std::time_t raw =
-    std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(seoul));
-  std::tm parts{};
-#ifdef _WIN32
-  gmtime_s(&parts, &raw);
-#else
-  gmtime_r(&raw, &parts);
-#endif
+  const auto parts = utc_parts(std::chrono::system_clock::now() + std::chrono::hours(9));
   Date date;
   date.year_ = parts.tm_year + 1900;
   date.month_ = parts.tm_mon + 1;
@@ -2315,15 +2307,7 @@ private:
 
   // Returns the KST calendar date an instant falls on.
   static Date seoul_date_of(std::chrono::system_clock::time_point instant) {
-    const std::time_t raw = std::chrono::system_clock::to_time_t(
-      std::chrono::time_point_cast<std::chrono::seconds>(instant + std::chrono::hours(9))
-    );
-    std::tm parts{};
-#ifdef _WIN32
-    gmtime_s(&parts, &raw);
-#else
-    gmtime_r(&raw, &parts);
-#endif
+    const auto parts = utc_parts(instant + std::chrono::hours(9));
     Date date;
     date.year_ = parts.tm_year + 1900;
     date.month_ = parts.tm_mon + 1;
