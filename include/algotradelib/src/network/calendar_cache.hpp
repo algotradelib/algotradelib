@@ -3,9 +3,18 @@
 #include "../core/calendar.hpp"
 #include "./folders.hpp"
 
+#include <boost/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace algotradelib {
 namespace network {
@@ -55,32 +64,15 @@ inline BrokerError calendar_cache_error(std::string_view reason) {
   return error;
 }
 
-} // namespace network
-} // namespace algotradelib
-
-#if !defined(_WIN32)
-
-#include <boost/json.hpp>
-
-#include <algorithm>
-#include <chrono>
-#include <cstdint>
-#include <filesystem>
-#include <random>
-#include <system_error>
-#include <utility>
-
-namespace algotradelib {
-namespace network {
-
 /**
- * @brief A `CalendarCache` in a private folder: one file per name. POSIX only; not provided on Windows.
+ * @brief A `CalendarCache` in a private folder: one file per name.
  *
  * The folder and its missing parents are created (mode `0700`).
  * For name `N` the cache keeps `N.calendar`: JSON with the format (`1`), the country, `received_at_ns` (nanoseconds since the epoch), `unreadable_days` and the days as `[YYYYMMDD, open]` pairs in their order.
  * Session hours (`TradingDay::regular_`, `extended_`) are not stored: a calendar read back has none.
  * The folder and the file must be owned by the user running the program and give no permission to group or others;
  * a cache that finds otherwise returns its error and leaves them as they were.
+ * Windows checks neither the owner nor the permissions.
  * A symbolic link at the file's name is refused, and so is one at the folder's own name when the folder is given without a trailing separator.
  * A link earlier in the folder's path, or one reached through a trailing separator, is followed: avoiding both is the caller's part, and the folder and file opened must still be the user's alone.
  * A file over 256 KiB, or one that is not well formed, reads as no calendar.
@@ -268,5 +260,3 @@ private:
 
 } // namespace network
 } // namespace algotradelib
-
-#endif

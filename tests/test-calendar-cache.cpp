@@ -13,13 +13,10 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <utility>
-
-#if !defined(_WIN32)
-#include <stdlib.h>
-#endif
 
 using namespace algotradelib;
 
@@ -136,8 +133,6 @@ TEST_CASE("an adopted calendar answers without a request and a refused one chang
   CHECK(server.tokens() == 0);
 }
 
-#if !defined(_WIN32)
-
 namespace algotradelib::network {
 struct FileCalendarCacheTestAccess {
   /** Leaves the temporary file of a publication that has not renamed it yet; its name. */
@@ -156,10 +151,9 @@ namespace {
 class TempFolder {
 public:
   TempFolder() {
-    std::string pattern = (std::filesystem::temp_directory_path() / "atl-calendar-cache-XXXXXX").string();
-    if (::mkdtemp(pattern.data()) != nullptr) {
-      path_ = pattern;
-    }
+    const auto name = "atl-calendar-cache-" + std::to_string(std::random_device()());
+    path_ = (std::filesystem::temp_directory_path() / name).string();
+    REQUIRE(network::make_private_folders(path_) == 0);
   }
 
   ~TempFolder() {
@@ -508,5 +502,3 @@ TEST_CASE("without a cache a calendar call makes the same requests as before", "
   CHECK(server.tokens() == 5);
   CHECK(server.inquiries() == 3);
 }
-
-#endif

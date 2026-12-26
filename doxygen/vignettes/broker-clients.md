@@ -188,7 +188,7 @@ auto tokens = std::make_shared<algotradelib::network::FileTokenStore>("atl-token
 algotradelib::kis::KisBlockingClient client(tls, config, options, tokens);
 ```
 
-`network::FileTokenStore` keeps one token file and one lock file per broker, environment and key, in a folder only the user can read; it is POSIX only and not provided on Windows.
+`network::FileTokenStore` keeps one token file and one lock file per broker, environment and key, in a folder only the user can read (on Windows, as private as the folder it is in).
 Before a call, a client without a valid token takes the key's lock, uses the stored token if it is valid, and otherwise requests one and stores it before sending anything else.
 It requests no token during a call: a call whose token stops being usable while it runs (between two pages of a Kiwoom listing, for example) returns `token_unusable`, and the next call prepares one.
 When the broker refuses the token a call carried, the client removes it from the store, if the store still holds it, and the next call requests a new one.
@@ -212,7 +212,7 @@ auto calendars = std::make_shared<algotradelib::network::FileCalendarCache>("atl
 algotradelib::kis::KisBlockingClient client(tls, config, options, tokens, calendars);
 ```
 
-`network::FileCalendarCache` keeps one file, `kis-kr.calendar`, for every key and environment, in a folder only the user can read; it is POSIX only and not provided on Windows.
+`network::FileCalendarCache` keeps one file, `kis-kr.calendar`, for every key and environment, in a folder only the user can read (on Windows, as private as the folder it is in).
 A client uses a stored calendar that was received on today's date in Seoul and covers the date asked, with no request and no token; otherwise it asks KIS and stores the answer, unless the inquiry ran across midnight in Seoul.
 A cache that cannot be read or written fails nothing (an allocation can still throw): the client asks KIS, or returns what KIS answered.
 It is not a promise of one inquiry a day: programs that start together each ask, and so does `calendar(from, true)`, which is also the only way to see a correction KIS makes during the day.

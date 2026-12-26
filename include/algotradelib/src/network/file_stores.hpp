@@ -4,8 +4,6 @@
 #include "./client_stores.hpp"
 #include "./file_token_store.hpp"
 
-#if !defined(_WIN32)
-
 #include <memory>
 #include <string>
 
@@ -24,5 +22,3 @@ inline ClientStores file_stores(const std::string& tokens, const std::string& ca
 
 } // namespace network
 } // namespace algotradelib
-
-#endif

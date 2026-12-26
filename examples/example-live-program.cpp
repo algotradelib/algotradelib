@@ -46,8 +46,7 @@
  * **Access tokens** are shared through files in `--tokens DIR` (default `atl-tokens`, created private),
  * one per broker, environment and key, so a restart or a second program on the same key uses the token
  * already issued: KIS issues one a minute per key, and a new Toss token revokes the one before it. Keep
- * the folder as private as the credentials. On Windows the library has no file token store, and each
- * client requests its own.
+ * the folder as private as the credentials.
  * KIS's trading calendar is shared the same way, for the day, through `atl-calendars` in the folder that holds the token folder (inside `DIR` when it is given as `DIR/`).
  *
  * The broker-free part -- the order of journal, recovery, loop and report -- is `live_program.hpp`,
@@ -221,25 +220,15 @@ void announce(
   }
 }
 
-/** @brief The store every client of this run shares its access token through, or null on Windows. */
+/** @brief The store every client of this run shares its access token through. */
 std::shared_ptr<atl::network::TokenStore> token_store(const Arguments& arguments) {
-#if defined(_WIN32)
-  (void)arguments;
-  return nullptr;
-#else
   return std::make_shared<atl::network::FileTokenStore>(arguments.tokens_ ? *arguments.tokens_ : "atl-tokens");
-#endif
 }
 
-/** @brief The cache every KIS client of this run shares the trading calendar through, or null on Windows. */
+/** @brief The cache every KIS client of this run shares the trading calendar through. */
 std::shared_ptr<atl::network::CalendarCache> calendar_cache(const Arguments& arguments) {
-#if defined(_WIN32)
-  (void)arguments;
-  return nullptr;
-#else
   const std::filesystem::path tokens = arguments.tokens_ ? *arguments.tokens_ : "atl-tokens";
   return std::make_shared<atl::network::FileCalendarCache>((tokens.parent_path() / "atl-calendars").string());
-#endif
 }
 
 /** @brief Runs the chosen mode, installing the signal stop for the run's duration. */

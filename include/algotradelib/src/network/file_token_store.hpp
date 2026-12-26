@@ -4,8 +4,6 @@
 #include "./folders.hpp"
 #include "./token_store.hpp"
 
-#if !defined(_WIN32)
-
 #include <boost/json.hpp>
 
 #include <cerrno>
@@ -22,8 +20,7 @@ namespace algotradelib {
 namespace network {
 
 /**
- * @brief A `TokenStore` in a private folder: one token file and one lock file per identity. POSIX only; not
- *   provided on Windows.
+ * @brief A `TokenStore` in a private folder: one token file and one lock file per identity.
  *
  * The folder and its missing parents are created (mode `0700`). For identity `ID` the store
  * keeps `ID.token` (JSON: the token and its expiry in nanoseconds since the epoch, replaced by writing
@@ -32,6 +29,7 @@ namespace network {
  * that finds otherwise refuses and leaves the file as it was. A symbolic link at the folder's path or at a
  * file's is not followed. The lock is closed on `exec`. A token file that is not well formed reads as no
  * token.
+ * Windows checks neither the owner nor the permissions.
  *
  * Keep the folder on a local disk: `flock` over a network file system is unreliable. A lock held when the
  * process forks without `exec` is held by the child too, until the child closes the descriptor or exits.
@@ -240,5 +238,3 @@ private:
 
 } // namespace network
 } // namespace algotradelib
-
-#endif

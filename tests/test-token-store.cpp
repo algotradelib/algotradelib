@@ -22,6 +22,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -146,8 +147,6 @@ TEST_CASE("a token identity names the broker and the environment and hides the k
   CHECK(real.token_identity().find("KEY-ONE") == std::string::npos);
 }
 
-#if !defined(_WIN32)
-
 namespace {
 
 using std::chrono::hours;
@@ -159,10 +158,9 @@ using Clock = std::chrono::system_clock;
 class TempFolder {
 public:
   TempFolder() {
-    std::string pattern = (std::filesystem::temp_directory_path() / "atl-token-store-XXXXXX").string();
-    if (::mkdtemp(pattern.data()) != nullptr) {
-      path_ = pattern;
-    }
+    const auto name = "atl-token-store-" + std::to_string(std::random_device()());
+    path_ = (std::filesystem::temp_directory_path() / name).string();
+    REQUIRE(network::make_private_folders(path_) == 0);
   }
 
   ~TempFolder() {
@@ -196,6 +194,7 @@ network::StoredToken stored(const std::string& token, Clock::duration lifetime) 
   return network::StoredToken{token, Clock::now() + lifetime};
 }
 
+#if !defined(_WIN32)
 /** A file's permission bits. */
 mode_t mode_of(const std::string& path) {
   struct stat status{};
@@ -208,6 +207,7 @@ std::string contents_of(const std::string& path) {
   std::ifstream in(path);
   return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
+#endif
 
 /** Writes a file, private to the user. */
 void write_file(const std::string& path, const std::string& text) {
@@ -215,7 +215,7 @@ void write_file(const std::string& path, const std::string& text) {
     std::ofstream out(path);
     out << text;
   }
-  ::chmod(path.c_str(), 0600);
+  std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
 }
 
 /** Checks an error is the store's, with the given fixed message and nothing from a token. */
@@ -253,9 +253,11 @@ TEST_CASE("a file store keeps one token per identity and a newer one wins", "[ne
     CHECK_FALSE(store.publish(ID, stored("latest", hours(3))));
     CHECK(store.load(ID).value()->access_token_ == "latest");
   }
+#if !defined(_WIN32)
   CHECK((mode_of(folder.tokens()) & 077) == 0);
   CHECK((mode_of(folder.file(std::string(ID) + ".token")) & 077) == 0);
   CHECK((mode_of(folder.file(std::string(ID) + ".lock")) & 077) == 0);
+#endif
 
   // Another identity sees nothing of it.
   auto other_lock = store.lock("kis-demo-0123abcd");
@@ -291,6 +293,7 @@ TEST_CASE("a file store keeps one token per identity and a newer one wins", "[ne
   }
 }
 
+#if !defined(_WIN32)
 TEST_CASE("a file store refuses a folder or file that is not private and leaves it as it was", "[network][token]") {
   for (const mode_t bit : {0040, 0020, 0010, 0004, 0002, 0001}) {
     CAPTURE(bit);
@@ -370,6 +373,7 @@ TEST_CASE("a file store follows no link at the folder or a file", "[network][tok
   check_store_error(locked.error(), "token store: a file is a symbolic link");
   CHECK(contents_of(target) == written);
 }
+#endif
 
 TEST_CASE(
   "a file store keeps the old token when a write fails and reads a malformed file as none", "[network][token]"
@@ -380,12 +384,12 @@ TEST_CASE(
   REQUIRE_FALSE(store.publish(ID, stored("old", hours(1))));
 
   // A directory where the temporary file goes: the write fails, the token file stays.
-  REQUIRE(::mkdir(folder.file(std::string(ID) + ".tmp").c_str(), 0700) == 0);
+  REQUIRE(std::filesystem::create_directory(folder.file(std::string(ID) + ".tmp")));
   const auto failed = store.publish(ID, stored("LEAK-new", hours(2)));
   REQUIRE(failed);
   check_store_error(*failed, "token store: the token file could not be written");
   CHECK(store.load(ID).value()->access_token_ == "old");
-  REQUIRE(::rmdir(folder.file(std::string(ID) + ".tmp").c_str()) == 0);
+  REQUIRE(std::filesystem::remove(folder.file(std::string(ID) + ".tmp")));
 
   // A temporary file a killed writer left is replaced.
   write_file(folder.file(std::string(ID) + ".tmp"), "partial");
@@ -412,6 +416,7 @@ TEST_CASE(
   }
 }
 
+#if !defined(_WIN32)
 TEST_CASE("a token file that cannot be opened is an error and not an absent token", "[network][token]") {
   if (::geteuid() == 0) {
     SKIP("root opens a file of any mode");
@@ -425,6 +430,7 @@ TEST_CASE("a token file that cannot be opened is an error and not an absent toke
   REQUIRE_FALSE(loaded);
   check_store_error(loaded.error(), "token store: a file could not be opened");
 }
+#endif
 
 TEST_CASE("each lock is its own open of the lock file and is closed on exec", "[network][token]") {
   const TempFolder folder;
@@ -438,6 +444,7 @@ TEST_CASE("each lock is its own open of the lock file and is closed on exec", "[
   // Another identity is not held up.
   CHECK(store.lock("kis-demo-0123abcd"));
 
+#if !defined(_WIN32)
   // A program started while the lock is held does not inherit it.
   pid_t child = 0;
   char program[] = "/bin/sleep";
@@ -450,8 +457,10 @@ TEST_CASE("each lock is its own open of the lock file and is closed on exec", "[
   ::kill(child, SIGKILL);
   int status = 0;
   ::waitpid(child, &status, 0);
+#endif
 }
 
+#if !defined(_WIN32)
 TEST_CASE("a lock held by another process makes the wait end with the store's error", "[network][token]") {
   const TempFolder folder;
   int ready[2];
@@ -496,14 +505,13 @@ TEST_CASE("a lock held by another process makes the wait end with the store's er
   // The child is gone, and its lock with it.
   CHECK(store.lock(ID));
 }
+#endif
 
 namespace {
 
 /** Korean time `lifetime` from now, as Kiwoom's `expires_dt` states it (`yyyyMMddHHmmss`). */
 std::string kiwoom_expiry(Clock::duration lifetime) {
-  const std::time_t seconds_since_epoch = Clock::to_time_t(Clock::now() + lifetime) + 9 * 3600;
-  std::tm parts{};
-  ::gmtime_r(&seconds_since_epoch, &parts);
+  const auto parts = utc_parts(Clock::now() + lifetime + hours(9));
   char text[16];
   std::strftime(text, sizeof(text), "%Y%m%d%H%M%S", &parts);
   return text;
@@ -868,7 +876,7 @@ TEST_CASE("a failed token request stores nothing and a failed publish sends noth
   CHECK(impatient.lock(identity));
 
   // The token is issued and cannot be stored: nothing is sent, and the token is not kept.
-  REQUIRE(::mkdir(fixture.folder_.file(identity + ".tmp").c_str(), 0700) == 0);
+  REQUIRE(std::filesystem::create_directory(fixture.folder_.file(identity + ".tmp")));
   const auto unpublished = KisBroker::read(*client);
   REQUIRE_FALSE(unpublished);
   check_store_error(unpublished.error(), "token store: the token file could not be written");
@@ -878,7 +886,7 @@ TEST_CASE("a failed token request stores nothing and a failed publish sends noth
   CHECK(fixture.server_.scriptedCount(KisBroker::READ) == 0);
 
   // The next call starts again from the lock.
-  REQUIRE(::rmdir(fixture.folder_.file(identity + ".tmp").c_str()) == 0);
+  REQUIRE(std::filesystem::remove(fixture.folder_.file(identity + ".tmp")));
   REQUIRE(KisBroker::read(*client));
   CHECK(fixture.server_.scriptedCount(KisBroker::TOKEN) == 3);
   CHECK(fixture.server_.lastHeader(KisBroker::READ, "authorization") == "Bearer published");
@@ -966,6 +974,7 @@ TEST_CASE("two threads on one identity sharing one store request one token", "[n
   }
 }
 
+#if !defined(_WIN32)
 TEST_CASE("the cache's folders are found from the environment and made private", "[network]") {
   TempFolder folder;
   const auto restore = [](const char* name, const char* was) {
