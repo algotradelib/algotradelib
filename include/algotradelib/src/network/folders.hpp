@@ -15,11 +15,20 @@ namespace algotradelib {
 namespace network {
 
 /**
- * @brief A folder in the user's cache: `$XDG_CACHE_HOME/<relative>` when that is absolute, else `$HOME/.cache/<relative>`.
+ * @brief A folder in the user's cache: `$XDG_CACHE_HOME/<relative>` when that is absolute, else `$HOME/.cache/<relative>`
+ *   (`$LOCALAPPDATA/<relative>` on Windows).
  * @param relative The folder's path in the cache, such as `cmdatl/tokens`.
  * @return The folder, or none when neither variable is absolute.
  */
 inline std::optional<std::string> cache_folder(const std::filesystem::path& relative) {
+#if defined(_WIN32)
+  for (const char* name : {"XDG_CACHE_HOME", "LOCALAPPDATA"}) {
+    const char* value = std::getenv(name);
+    if (value != nullptr && std::filesystem::path(value).is_absolute()) {
+      return (std::filesystem::path(value) / relative).lexically_normal().string();
+    }
+  }
+#else
   const char* xdg = std::getenv("XDG_CACHE_HOME");
   if (xdg != nullptr && *xdg == '/') {
     return (std::filesystem::path(xdg) / relative).lexically_normal().string();
@@ -28,6 +37,7 @@ inline std::optional<std::string> cache_folder(const std::filesystem::path& rela
   if (home != nullptr && *home == '/') {
     return (std::filesystem::path(home) / ".cache" / relative).lexically_normal().string();
   }
+#endif
   return std::nullopt;
 }
 
