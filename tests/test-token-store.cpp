@@ -992,6 +992,8 @@ TEST_CASE("the cache's folders are found from the environment and made private",
   const auto stores = network::file_stores(folder.path() + "/a/tokens", folder.path() + "/a/calendars");
   REQUIRE(stores.tokens_);
   REQUIRE(stores.calendars_);
+  REQUIRE(stores.tokens_->load(ID));
+  REQUIRE(stores.calendars_->load("kis-kr"));
   for (const auto* made : {"/a", "/a/tokens", "/a/calendars"}) {
     CHECK(
       (std::filesystem::status(folder.path() + made).permissions() & std::filesystem::perms::all) ==
