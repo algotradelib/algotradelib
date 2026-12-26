@@ -63,15 +63,12 @@ inline BrokerError calendar_cache_error(std::string_view reason) {
 #include <boost/json.hpp>
 
 #include <algorithm>
-#include <atomic>
-#include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <random>
+#include <system_error>
 #include <utility>
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace algotradelib {
 namespace network {
@@ -86,12 +83,11 @@ namespace network {
  * a cache that finds otherwise returns its error and leaves them as they were.
  * A symbolic link at the file's name is refused, and so is one at the folder's own name when the folder is given without a trailing separator.
  * A link earlier in the folder's path, or one reached through a trailing separator, is followed: avoiding both is the caller's part, and the folder and file opened must still be the user's alone.
- * Descriptors are closed on `exec`.
  * A file over 256 KiB, or one that is not well formed, reads as no calendar.
  * `publish` refuses a calendar received outside what signed 64-bit nanoseconds since the epoch hold, less a day at each end (about the years 1677 to 2262).
  * A count of unreadable days larger than a signed 64-bit integer holds is stored but reads as no calendar.
  *
- * Writers take no lock: each writes a temporary file of its own, `N.calendar.<process>-<count>.tmp`, flushes it and renames it over `N.calendar`, so a reader sees a whole file and the last writer's calendar stays.
+ * Writers take no lock: each writes a temporary file of its own, `N.calendar.<random number>.tmp`, flushes it and renames it over `N.calendar`, so a reader sees a whole file and the last writer's calendar stays.
  * A writer stopped before its rename can leave its temporary file; it is never read and may be removed.
  */
 class FileCalendarCache : public CalendarCache {
@@ -108,32 +104,14 @@ public:
    * @return The calendar; nothing if there is no file or it is not well formed; or the cache's error.
    */
   Result<std::optional<TradingCalendar>> load(const std::string& name) override {
-    Descriptor folder;
-    if (auto error = open_folder(name, folder)) {
+    if (auto error = check_folder(name)) {
       return *error;
     }
-    Descriptor file;
-    if (auto error = open_file(folder, name, file)) {
-      return *error;
+    std::optional<std::string> text;
+    if (const char* fault = read_private_file(file(name), MAXIMUM_FILE, text)) {
+      return calendar_cache_error(std::string("calendar cache: the file ") + fault);
     }
-    if (file.get() < 0) {
-      return std::optional<TradingCalendar>();
-    }
-    std::string text;
-    char buffer[4096];
-    while (text.size() <= MAXIMUM_FILE) {
-      const auto count = ::read(file.get(), buffer, sizeof(buffer));
-      if (count == 0) {
-        return parse(text);
-      }
-      if (count < 0 && errno != EINTR) {
-        return calendar_cache_error("calendar cache: the file could not be read");
-      }
-      if (count > 0) {
-        text.append(buffer, static_cast<std::size_t>(count));
-      }
-    }
-    return std::optional<TradingCalendar>();
+    return text ? parse(*text) : std::nullopt;
   }
 
   /**
@@ -148,100 +126,47 @@ public:
     if (received < -latest || latest < received) {
       return calendar_cache_error("calendar cache: the receipt time is outside the range the file holds");
     }
-    Descriptor folder;
-    if (auto error = open_folder(name, folder)) {
+    if (auto error = check_folder(name)) {
       return error;
     }
-    Descriptor existing;
-    if (auto error = open_file(folder, name, existing)) {
-      return error;
+    if (const char* fault = private_fault(file(name), std::filesystem::file_type::regular)) {
+      return calendar_cache_error(std::string("calendar cache: the file ") + fault);
     }
-    auto temporary = write_temporary(folder, name, serialize(calendar));
-    if (!temporary) {
-      return std::move(temporary.error());
+    const auto temporary = temporary_file(name);
+    if (write_private_file(temporary, serialize(calendar)) == 0) {
+      std::error_code ec;
+      std::filesystem::rename(temporary, file(name), ec);
+      if (!ec) {
+        return std::nullopt;
+      }
+      std::filesystem::remove(temporary, ec);
     }
-    return rename_temporary(folder, name, temporary.value());
+    return calendar_cache_error("calendar cache: the calendar file could not be written");
   }
 
 private:
   friend struct FileCalendarCacheTestAccess;
 
-  // Opened without following a link, closed on exec, and never blocking on a special file.
-  static constexpr int FILE_FLAGS = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
   // Larger calendar files are not well formed.
-  static constexpr std::size_t MAXIMUM_FILE = 256 * 1024;
+  static constexpr std::streamoff MAXIMUM_FILE = 256 * 1024;
   // The receipt times the file holds, either side of the epoch: a day of margin keeps their date in Seoul within the clock's range.
   static constexpr auto LATEST_RECEIPT = std::chrono::nanoseconds::max() - std::chrono::hours(24);
 
-  // Owns a descriptor; negative for none.
-  class Descriptor {
-  public:
-    explicit Descriptor(int descriptor = -1) noexcept : descriptor_(descriptor) {}
-
-    ~Descriptor() {
-      if (descriptor_ >= 0) {
-        ::close(descriptor_);
-      }
-    }
-
-    Descriptor(const Descriptor&) = delete;
-    Descriptor& operator=(const Descriptor&) = delete;
-
-    int get() const noexcept {
-      return descriptor_;
-    }
-
-    void reset(int descriptor) noexcept {
-      if (descriptor_ >= 0) {
-        ::close(descriptor_);
-      }
-      descriptor_ = descriptor;
-    }
-
-  private:
-    int descriptor_;
-  };
-
-  // Checks the name can name a file (letters, digits, `-` and `_`, at most 200), then creates the folder if it does not exist and opens it, checked.
-  std::optional<BrokerError> open_folder(const std::string& name, Descriptor& folder) const {
-    bool safe = !name.empty() && name.size() <= 200;
-    for (const char ch : name) {
-      safe = safe &&
-        ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_');
-    }
-    if (!safe) {
-      return calendar_cache_error("calendar cache: the name cannot name a file");
-    }
-    if (::mkdir(folder_.c_str(), 0700) != 0 && errno != EEXIST) {
-      return calendar_cache_error("calendar cache: the folder could not be created");
-    }
-    folder.reset(::open(folder_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
-    if (folder.get() < 0) {
-      struct stat status{};
-      const bool link = ::lstat(folder_.c_str(), &status) == 0 && S_ISLNK(status.st_mode);
-      return calendar_cache_error(
-        link ? "calendar cache: the folder is a symbolic link" : "calendar cache: the folder could not be opened"
-      );
-    }
-    if (!owned_privately(folder.get(), S_IFDIR)) {
-      return calendar_cache_error("calendar cache: the folder is not private (owner or permissions)");
-    }
-    return std::nullopt;
+  std::filesystem::path file(const std::string& name) const {
+    return std::filesystem::path(folder_) / (name + ".calendar");
   }
 
-  // Opens the name's calendar file, checked; leaves `file` closed when there is none.
-  static std::optional<BrokerError> open_file(const Descriptor& folder, const std::string& name, Descriptor& file) {
-    file.reset(::openat(folder.get(), (name + ".calendar").c_str(), FILE_FLAGS | O_RDONLY));
-    if (file.get() < 0 && errno == ENOENT) {
-      return std::nullopt;
+  // Writers take no lock, so each has a name of its own.
+  std::filesystem::path temporary_file(const std::string& name) const {
+    return std::filesystem::path(folder_) / (name + ".calendar." + std::to_string(std::random_device()()) + ".tmp");
+  }
+
+  std::optional<BrokerError> check_folder(const std::string& name) const {
+    if (!names_private_file(name)) {
+      return calendar_cache_error("calendar cache: the name cannot name a file");
     }
-    if (file.get() < 0) {
-      return calendar_cache_error(
-        errno == ELOOP ? "calendar cache: the file is a symbolic link" : "calendar cache: the file could not be opened"
-      );
-    }
-    if (!owned_privately(file.get(), S_IFREG)) {
-      return calendar_cache_error("calendar cache: the file is not private (owner, permissions or type)");
+    if (const char* fault = prepare_private_folder(folder_)) {
+      return calendar_cache_error(std::string("calendar cache: the folder ") + fault);
     }
     return std::nullopt;
   }
@@ -336,50 +261,6 @@ private:
       calendar.days_.push_back(TradingDay{date, row.as_array()[1].as_bool()});
     }
     return calendar;
-  }
-
-  // Creates a temporary file of the caller's own (a name taken by another is not opened), writes `text` to it and flushes it; returns its name.
-  static Result<std::string> write_temporary(
-    const Descriptor& folder, const std::string& name, const std::string& text
-  ) {
-    static std::atomic<unsigned long> counter{0};
-    std::string temporary;
-    Descriptor file;
-    for (int attempt = 0; attempt < 100 && file.get() < 0; ++attempt) {
-      temporary = name + ".calendar." + std::to_string(::getpid()) + '-' + std::to_string(counter++) + ".tmp";
-      file.reset(::openat(folder.get(), temporary.c_str(), FILE_FLAGS | O_WRONLY | O_CREAT | O_EXCL, 0600));
-      if (file.get() < 0 && errno != EEXIST) {
-        break;
-      }
-    }
-    if (file.get() < 0) {
-      return calendar_cache_error("calendar cache: a temporary file could not be created");
-    }
-    bool written = true;
-    for (std::size_t offset = 0; written && offset < text.size();) {
-      const auto count = ::write(file.get(), text.data() + offset, text.size() - offset);
-      if (count > 0) {
-        offset += static_cast<std::size_t>(count);
-      } else if (count == 0 || errno != EINTR) {
-        written = false;
-      }
-    }
-    if (!written || ::fsync(file.get()) != 0) {
-      ::unlinkat(folder.get(), temporary.c_str(), 0);
-      return calendar_cache_error("calendar cache: the calendar file could not be written");
-    }
-    return temporary;
-  }
-
-  // Renames the caller's own temporary file over the calendar file; removes it if the rename fails.
-  static std::optional<BrokerError> rename_temporary(
-    const Descriptor& folder, const std::string& name, const std::string& temporary
-  ) {
-    if (::renameat(folder.get(), temporary.c_str(), folder.get(), (name + ".calendar").c_str()) != 0) {
-      ::unlinkat(folder.get(), temporary.c_str(), 0);
-      return calendar_cache_error("calendar cache: the calendar file could not be written");
-    }
-    return std::nullopt;
   }
 
   std::string folder_;

@@ -140,20 +140,12 @@ TEST_CASE("an adopted calendar answers without a request and a refused one chang
 
 namespace algotradelib::network {
 struct FileCalendarCacheTestAccess {
-  /** Writes a temporary file of a publication without renaming it; its name. */
+  /** Leaves the temporary file of a publication that has not renamed it yet; its name. */
   static std::string write(FileCalendarCache& cache, const TradingCalendar& calendar) {
-    FileCalendarCache::Descriptor folder;
-    REQUIRE_FALSE(cache.open_folder("kis-kr", folder));
-    auto temporary = FileCalendarCache::write_temporary(folder, "kis-kr", FileCalendarCache::serialize(calendar));
-    REQUIRE(temporary);
-    return temporary.value();
-  }
-
-  /** Renames a publication's temporary file over the calendar file. */
-  static void rename(FileCalendarCache& cache, const std::string& temporary) {
-    FileCalendarCache::Descriptor folder;
-    REQUIRE_FALSE(cache.open_folder("kis-kr", folder));
-    REQUIRE_FALSE(FileCalendarCache::rename_temporary(folder, "kis-kr", temporary));
+    REQUIRE_FALSE(cache.check_folder("kis-kr"));
+    const auto temporary = cache.temporary_file("kis-kr");
+    REQUIRE(write_private_file(temporary, FileCalendarCache::serialize(calendar)) == 0);
+    return temporary.filename().string();
   }
 };
 } // namespace algotradelib::network
@@ -458,18 +450,16 @@ TEST_CASE("interleaved publications each rename a whole file of their own", "[ne
   auto second = covering();
   second.days_.push_back({Date{2026, 9, 3}, true});
 
-  // A writes; B writes and renames; A renames.
+  // A writes; B publishes; A renames.
   const auto a = network::FileCalendarCacheTestAccess::write(cache, first);
-  const auto b = network::FileCalendarCacheTestAccess::write(cache, second);
-  CHECK(a != b);
-  network::FileCalendarCacheTestAccess::rename(cache, b);
+  REQUIRE_FALSE(cache.publish("kis-kr", second));
   CHECK(std::filesystem::exists(folder.at("calendars/" + a)));
   CHECK(cache.load("kis-kr").value()->days_.size() == 3);
-  network::FileCalendarCacheTestAccess::rename(cache, a);
+  std::filesystem::rename(folder.at("calendars/" + a), folder.at("calendars/kis-kr.calendar"));
   CHECK(cache.load("kis-kr").value()->days_.size() == 2);
-  CHECK(std::filesystem::exists(folder.at("calendars/kis-kr.calendar")));
-  CHECK_FALSE(std::filesystem::exists(folder.at("calendars/" + a)));
-  CHECK_FALSE(std::filesystem::exists(folder.at("calendars/" + b)));
+  // No temporary file is left.
+  const std::filesystem::directory_iterator files(folder.at("calendars"));
+  CHECK(std::distance(begin(files), end(files)) == 1);
 }
 
 TEST_CASE("without a cache a calendar call makes the same requests as before", "[network][calendar]") {

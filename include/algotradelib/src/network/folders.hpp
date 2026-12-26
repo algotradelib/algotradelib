@@ -76,20 +76,6 @@ inline int make_private_folders(const std::filesystem::path& folder) {
 #endif
 }
 
-#if !defined(_WIN32)
-/**
- * @brief Whether an open file is of `type`, the user's own, and closed to group and others.
- * @param descriptor The open file.
- * @param type `S_IFDIR` or `S_IFREG`.
- * @return Whether it is.
- */
-inline bool owned_privately(int descriptor, mode_t type) noexcept {
-  struct stat status{};
-  return ::fstat(descriptor, &status) == 0 && (status.st_mode & S_IFMT) == type && status.st_uid == ::geteuid() &&
-    (status.st_mode & 077) == 0;
-}
-#endif
-
 /**
  * @brief Whether a path, no link followed, is of `type`, the user's own, and closed to group and others.
  * @param path The path.
