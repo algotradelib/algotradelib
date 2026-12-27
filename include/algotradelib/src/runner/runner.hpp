@@ -183,10 +183,14 @@ struct records_settlement<
 // elsewhere, so an order is laid out as without it.
 template <bool BaseFee>
 struct BaseFeeState {
-  // What holdings must show of a buy whose history row stated a fee in the coin.
-  std::optional<Decimal64> net_;
-  // What the row that settled it said.
-  std::optional<OrderSettlement> settlement_;
+  struct Settled {
+    // What the row that settled it said.
+    OrderSettlement row_;
+    // What holdings must show of a buy whose fee was in the coin.
+    std::optional<Decimal64> net_;
+  };
+  // Made when a row settles the order, so an order in flight carries a pointer.
+  std::shared_ptr<const Settled> settled_by_;
   // Whether the history is asked for it at once, and how often it was.
   bool early_read_{false};
   int early_reads_{0};
@@ -196,21 +200,23 @@ struct BaseFeeState {
   bool settle(const OrderSnapshot& row, std::string_view base, std::string& why) {
     const auto& filled = row.execution_.filled_quantity_;
     const auto& fee = row.execution_.commission_;
+    std::optional<Decimal64> net;
     if (row.side_ == OrderSide::BUY && filled.coefficient() != 0) {
       if (!fee) {
         return false;
       }
       if (fee->currency_.str() == base) {
-        const auto net = decimal_subtract(filled, fee->amount_);
+        net = decimal_subtract(filled, fee->amount_);
         if (!net || net->coefficient() < 0 || fee->amount_.coefficient() < 0) {
           why = "its history row reports a fee of " + fee->amount_.str() + " " + fee->currency_.str() + " on " +
             filled.str() + " bought";
           return false;
         }
-        net_ = *net;
       }
     }
-    settlement_ = OrderSettlement{filled, row.execution_.filled_amount_, fee};
+    settled_by_ = std::make_shared<const Settled>(
+      Settled{OrderSettlement{filled, row.execution_.filled_amount_, fee}, net}
+    );
     return true;
   }
 };
@@ -222,8 +228,8 @@ struct BaseFeeState<false> {};
 template <typename Entry>
 const Decimal64& expected_in_holdings(const Entry& entry) {
   if constexpr (std::is_base_of_v<BaseFeeState<true>, Entry>) {
-    if (entry.net_) {
-      return *entry.net_;
+    if (entry.settled_by_ && entry.settled_by_->net_) {
+      return *entry.settled_by_->net_;
     }
   }
   return entry.expected_;
@@ -3686,7 +3692,7 @@ private:
     }
     bool recorded = false;
     if constexpr (runner_detail::records_settlement<Executor>::value) {
-      recorded = entry.settlement_ ? executor_.record(line, *entry.settlement_) : executor_.record(line);
+      recorded = entry.settled_by_ ? executor_.record(line, entry.settled_by_->row_) : executor_.record(line);
     } else {
       recorded = executor_.record(line);
     }
@@ -3715,8 +3721,8 @@ private:
       }
       auto line = closing_line(entry, JournalOutcome::CONFIRMED, std::move(holding), std::move(detail));
       if constexpr (has_base_fee) {
-        if (entry.net_) {
-          line.detail_ += ", less its fee of " + entry.settlement_->fee_->amount_.str();
+        if (entry.settled_by_ && entry.settled_by_->net_) {
+          line.detail_ += ", less its fee of " + entry.settled_by_->row_.fee_->amount_.str();
         }
       }
       if (booked) {
