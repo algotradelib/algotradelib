@@ -767,7 +767,7 @@ inline std::optional<Money> commission_of(const TradeSum& sum) {
 } // namespace detail
 
 /**
- * @brief A blocking client for Binance Spot's USDT markets on the Spot testnet.
+ * @brief A blocking client for Binance Spot's USDT markets, on the Spot testnet or a real account.
  *
  * One `network::AsyncHttpClient` to `Config::host()`, driven per call on a private event loop; not thread-safe.
  * Account and order requests carry an Ed25519 signature; market data is unsigned. Orders and cancellations are sent
@@ -786,14 +786,13 @@ public:
    * @param config The credentials.
    * @param options HTTP options; an empty `rate_limit_` gets the default pacing.
    * @param store Ignored: Binance has no token to keep. Accepted so `network::make_client` can build the client.
-   * @throws std::invalid_argument if `config.is_demo_` is `false`; std::runtime_error if `config` holds no key, as a
-   *   default `Config` does.
+   * @throws std::runtime_error if `config` holds no key, as a default `Config` does.
    */
   Client(
     ssl::context& context, Config config, network::HttpClientOptions options = {},
     std::shared_ptr<network::TokenStore> store = nullptr
   )
-  : config_(std::move(config)), signer_(load(config_)) {
+  : config_(std::move(config)), signer_(detail::Signer::from_pem(config_.secret_key())) {
     static_cast<void>(store);
     if (!options.rate_limit_) {
       options.rate_limit_ = default_rate_limit();
@@ -1409,14 +1408,6 @@ private:
     /** @brief The error. */
     BrokerError error_;
   };
-
-  // Refuses a real account, then loads the key; a member initializer, so the key is loaded before the transport.
-  static detail::Signer load(const Config& config) {
-    if (!config.is_demo_) {
-      throw std::invalid_argument("Binance: the library serves the Spot testnet only; is_demo_ must be true");
-    }
-    return detail::Signer::from_pem(config.secret_key());
-  }
 
   // A listing that would not end.
   static BrokerError incomplete(std::string message) {

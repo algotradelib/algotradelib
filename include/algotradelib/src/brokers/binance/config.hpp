@@ -17,16 +17,15 @@ namespace json = boost::json;
 namespace binance {
 
 /**
- * @brief Binance Spot testnet credentials: the API key and its Ed25519 private key.
+ * @brief Binance Spot credentials: the API key and its Ed25519 private key.
  *
  * Load them with `from_json(filename)` or `from_json_text(text, origin)`:
  * `{"api_key": "...", "secret_key": "..."}`, the secret key being the key's PEM text or its base64 body on one line.
  * Both load the key and refuse one that does not load.
- * The library speaks to the Spot testnet only, which is its demo environment: `"demo": false` is refused here, and
- * `is_demo_ = false` by the client.
+ * Demo is the Spot testnet, the default; `"demo": false` is a real account.
  */
 struct Config {
-  /** @brief Whether this is the testnet, the only environment the library serves; `true` unless set otherwise. */
+  /** @brief Whether this is the testnet; `true` unless set otherwise. */
   bool is_demo_ = true;
 
   /**
@@ -44,7 +43,7 @@ struct Config {
    * @param text The JSON document.
    * @param origin What error messages call the source; not a secret.
    * @throws std::runtime_error if the text is not a JSON object, a key is missing or not a string, the API key is
-   *   empty, the secret key does not load as an unencrypted Ed25519 key, or `"demo"` is not `true` when present; no
+   *   empty, the secret key does not load as an unencrypted Ed25519 key, or `"demo"` is not `true` or `false`; no
    *   message carries the secret key.
    */
   void from_json_text(std::string_view text, const std::string& origin) {
@@ -54,12 +53,9 @@ struct Config {
       throw std::runtime_error("Failed to parse Binance credential " + origin + ": not a JSON object");
     }
     const auto& doc = value.as_object();
-    if (const auto* demo = doc.if_contains("demo")) {
-      if (!demo->is_bool() || !demo->get_bool()) {
-        throw std::runtime_error(
-          "Binance credential " + origin + " has a \"demo\" that is not true: the library serves the Spot testnet only"
-        );
-      }
+    const auto* demo = doc.if_contains("demo");
+    if (demo != nullptr && !demo->is_bool()) {
+      throw std::runtime_error("Binance credential " + origin + " has a \"demo\" that is not true or false");
     }
     const auto* key = doc.if_contains(api_key_field());
     const auto* secret = doc.if_contains(secret_key_field());
@@ -77,7 +73,7 @@ struct Config {
     }
     api_key_ = key->get_string().c_str();
     secret_key_ = std::string(secret_text);
-    is_demo_ = true;
+    is_demo_ = demo == nullptr || demo->get_bool();
   }
 
   /**
@@ -113,19 +109,19 @@ struct Config {
   }
 
   /**
-   * @brief The Spot testnet's REST host; the library has no other.
-   * @return `"testnet.binance.vision"`.
+   * @brief The REST host.
+   * @return `"testnet.binance.vision"`, or `"api.binance.com"` for a real account.
    */
   const char* host() const noexcept {
-    return "testnet.binance.vision";
+    return is_demo_ ? "testnet.binance.vision" : "api.binance.com";
   }
 
   /**
-   * @brief The Spot testnet's WebSocket API host, which carries the user data stream; the library has no other.
-   * @return `"ws-api.testnet.binance.vision"`.
+   * @brief The WebSocket API host, which carries the user data stream.
+   * @return `"ws-api.testnet.binance.vision"`, or `"ws-api.binance.com"` for a real account.
    */
   const char* ws_api_host() const noexcept {
-    return "ws-api.testnet.binance.vision";
+    return is_demo_ ? "ws-api.testnet.binance.vision" : "ws-api.binance.com";
   }
 
   /**

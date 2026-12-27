@@ -13,7 +13,7 @@
  * | Toss | `TOSS_API_KEY` (the client ID), `TOSS_SECRET_KEY` | none |
  * | Alpaca | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | `ALPACA_DEMO_API_KEY`, `ALPACA_DEMO_SECRET_KEY` (paper) |
  * | Upbit | `UPBIT_API_KEY` (the access key), `UPBIT_SECRET_KEY` | none |
- * | Binance | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` (its config refuses a real login) | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` (testnet; the private key's PEM text) |
+ * | Binance | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` (the private key's PEM text) | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` (testnet) |
  */
 
 #include "../core/broker_traits.hpp"

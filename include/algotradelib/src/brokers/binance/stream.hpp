@@ -174,7 +174,7 @@ private:
 } // namespace detail
 
 /**
- * @brief Binance's order stream (the user data stream on the Spot testnet's WebSocket API): an `executionReport`
+ * @brief Binance's order stream (the user data stream on the WebSocket API): an `executionReport`
  *   tells the live loop to read the account now. It carries nothing else; see `order_stream_t`.
  *
  * `start()`, on the loop's thread, loads its own copy of the client's Ed25519 key.
