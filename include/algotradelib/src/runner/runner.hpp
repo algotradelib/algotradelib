@@ -4819,7 +4819,7 @@ private:
           run_ids_.insert(entry.id_);
         }
       }
-      auto folded = RunLedger::fold(run_detail::lines_to_fold<settles_base_fee>(replay));
+      auto folded = RunLedger::fold<settles_base_fee>(replay);
       if (!folded.failure_.empty()) {
         return refuse_run(summary, RunRefusal::LEDGER, folded.failure_, reconcile);
       }

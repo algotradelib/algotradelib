@@ -221,6 +221,8 @@ private:
   RunLedger(std::string id, Money opening) : id_(std::move(id)), cash_(std::move(opening)) {}
 
   // Reads a journal's run: its latest `RunRecordKind::OPEN` record and every line of that run after it.
+  // `BaseFee`: whether a line's fee can be in the coin a buy bought (`run_detail::as_booked`).
+  template <bool BaseFee>
   static run_detail::Fold fold(const JournalReplay& replay);
 
   // Tests whether every placement of the run is booked or still owed: none held or released unbooked.
@@ -488,32 +490,10 @@ decltype(auto) as_booked(const RunRecord& record, [[maybe_unused]] OrderSide sid
   }
 }
 
-// The journal `RunLedger::fold` reads: itself, or, where a fee can be in the coin, the runs' lines `as_booked`.
-template <bool BaseFee>
-decltype(auto) lines_to_fold(const JournalReplay& replay) {
-  if constexpr (BaseFee) {
-    JournalReplay lines;
-    for (const auto& entry : replay.entries_) {
-      if (entry.run_) {
-        lines.entries_.push_back(entry);
-        if (entry.run_->fee_in_base_ && entry.run_->filled_ && entry.run_->fee_) {
-          const auto figures = as_booked<true>(*entry.run_, entry.side_);
-          auto record = std::make_shared<RunRecord>(*entry.run_);
-          record->filled_ = figures.filled_;
-          record->fee_ = figures.fee_;
-          lines.entries_.back().run_ = std::move(record);
-        }
-      }
-    }
-    return lines;
-  } else {
-    return (replay);
-  }
-}
-
 } // namespace run_detail
 
-inline run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
+template <bool BaseFee>
+run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
   run_detail::Fold folded;
   const auto opened = latest_run_opening(replay);
   if (!opened) {
@@ -573,12 +553,11 @@ inline run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
         return fail(entry, "holds a placement already booked");
       }
     } else if (entry.outcome_ == JournalOutcome::CONFIRMED) {
-      const bool booked = record.filled_.has_value();
-      if (
-        booked ?
-          !run.book_placement(placement, *record.filled_, *record.amount_, *record.fee_) :
-          !run.release(placement)
-      ) {
+      const auto book = [&] {
+        const auto& taken = run_detail::as_booked<BaseFee>(record, entry.side_);
+        return run.book_placement(placement, *taken.filled_, *record.amount_, *taken.fee_);
+      };
+      if (!(record.filled_ ? book() : run.release(placement))) {
         return fail(entry, "accounts for a placement twice, or books a fill the run cannot take");
       }
     }
