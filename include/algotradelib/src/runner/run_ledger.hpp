@@ -5,6 +5,7 @@
 #include <algotradelib/core>
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -464,6 +465,43 @@ struct Fold {
   // Why the run's records do not add up; empty when they do. Recovery then halts.
   std::string failure_;
 };
+
+// A booking as `RunLedger` takes it: a fee in the coin a buy bought comes off the shares and takes no cash. One that
+// cannot be (a sell's, more than the fill) becomes a figure the ledger refuses.
+template <bool BaseFee>
+decltype(auto) as_booked(const RunRecord& record, [[maybe_unused]] OrderSide side) {
+  if constexpr (BaseFee) {
+    RunRecord taken = record;
+    if (record.fee_in_base_) {
+      const auto net =
+        side == OrderSide::BUY ? decimal_subtract(*record.filled_, *record.fee_) : std::optional<Decimal64>();
+      taken.filled_ = net.value_or(Decimal64(-1, 0));
+      taken.fee_ = Decimal64(0, 0);
+    }
+    return taken;
+  } else {
+    return (record);
+  }
+}
+
+// The journal `RunLedger::fold` reads: itself, or, where a fee can be in the coin, the runs' lines `as_booked`.
+template <bool BaseFee>
+decltype(auto) lines_to_fold(const JournalReplay& replay) {
+  if constexpr (BaseFee) {
+    JournalReplay lines;
+    for (const auto& entry : replay.entries_) {
+      if (entry.run_) {
+        lines.entries_.push_back(entry);
+        if (entry.run_->fee_in_base_ && entry.run_->filled_ && entry.run_->fee_) {
+          lines.entries_.back().run_ = std::make_shared<const RunRecord>(as_booked<true>(*entry.run_, entry.side_));
+        }
+      }
+    }
+    return lines;
+  } else {
+    return (replay);
+  }
+}
 
 } // namespace run_detail
 

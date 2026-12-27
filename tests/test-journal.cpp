@@ -1551,6 +1551,10 @@ TEST_CASE(
     edited(booked_line, R"("side":"SELL")", R"("side":"SEL?")"),
     edited(booked_line, R"("fee_estimated":true)", R"("fee_estimated":"yes")"),
     edited(booked_line, R"("filled":"10")", R"("filled":"-10")"),
+    // A fee out of the shares: another token, more than the fill, or on a ledger record.
+    edited(booked_line, R"("fee":"1368")", R"("fee":"1","fee_in":"quote")"),
+    edited(booked_line, R"("fee":"1368")", R"("fee":"1368","fee_in":"base")"),
+    edited(runner::journal_entry_to_line(filling), R"("fee":"1368")", R"("fee":"1","fee_in":"base")"),
     edited(opening_line, R"("at":)", R"("symbol":"005930","at":)"),
     edited(opening_line, R"("ledger":"open")", R"("ledger":"opened")"),
     // An opening names no operator's id: the library labels runs itself.

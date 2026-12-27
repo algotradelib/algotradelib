@@ -160,6 +160,75 @@ struct can_journal_run<
   >
 > : std::true_type {};
 
+// `Caps::has_base_fee` (`BrokerCaps`), false for a capability set that does not declare it.
+template <typename Caps, typename = void>
+struct takes_base_fee : std::false_type {};
+
+template <typename Caps>
+struct takes_base_fee<Caps, std::void_t<decltype(Caps::has_base_fee)>> : std::bool_constant<Caps::has_base_fee> {};
+
+// Whether `Executor` takes an order's settlement with its closing line (`JournalingExecutor::record`).
+template <typename Executor, typename = void>
+struct records_settlement : std::false_type {};
+
+template <typename Executor>
+struct records_settlement<
+  Executor,
+  std::void_t<decltype(std::declval<Executor&>().record(
+    std::declval<JournalEntry&>(), std::declval<const OrderSettlement&>()
+  ))>
+> : std::true_type {};
+
+// What an owed order keeps where a buy's fee can come out of what it bought (`BrokerCaps::has_base_fee`); empty
+// elsewhere, so an order is laid out as without it.
+template <bool BaseFee>
+struct BaseFeeState {
+  // What holdings must show of a buy whose history row stated a fee in the coin.
+  std::optional<Decimal64> net_;
+  // What the row that settled it said.
+  std::optional<OrderSettlement> settlement_;
+  // Whether the history is asked for it at once, and how often it was.
+  bool early_read_{false};
+  int early_reads_{0};
+
+  // Takes what an ended row said. `false`, changing nothing, for a buy's fill whose fee is not stated yet or, with
+  // `why` set, cannot be right.
+  bool settle(const OrderSnapshot& row, std::string_view base, std::string& why) {
+    const auto& filled = row.execution_.filled_quantity_;
+    const auto& fee = row.execution_.commission_;
+    if (row.side_ == OrderSide::BUY && filled.coefficient() != 0) {
+      if (!fee) {
+        return false;
+      }
+      if (fee->currency_.str() == base) {
+        const auto net = decimal_subtract(filled, fee->amount_);
+        if (!net || net->coefficient() < 0 || fee->amount_.coefficient() < 0) {
+          why = "its history row reports a fee of " + fee->amount_.str() + " " + fee->currency_.str() + " on " +
+            filled.str() + " bought";
+          return false;
+        }
+        net_ = *net;
+      }
+    }
+    settlement_ = OrderSettlement{filled, row.execution_.filled_amount_, fee};
+    return true;
+  }
+};
+
+template <>
+struct BaseFeeState<false> {};
+
+// What holdings must show of an order: what it is expected to fill, less a fee taken from it.
+template <typename Entry>
+const Decimal64& expected_in_holdings(const Entry& entry) {
+  if constexpr (std::is_base_of_v<BaseFeeState<true>, Entry>) {
+    if (entry.net_) {
+      return *entry.net_;
+    }
+  }
+  return entry.expected_;
+}
+
 // How a replay books its executions in a budgeted runner's run (`RunLedger`); defined after `Runner`.
 struct ReplayAccess;
 
@@ -368,6 +437,13 @@ public:
    */
   static constexpr bool journals_to_a_broker =
     runner_detail::sends_to_a_broker<Executor>::value && runner_detail::journals<Executor>::value;
+
+  /**
+   * @brief `true` when a buy's fee can be taken from what it bought (`BrokerCaps::has_base_fee`; `false` for a
+   *   capability set without it). A serialized runner then accounts for such a buy by what it filled less the fee
+   *   its history row states; an overlapping one leaves it owed.
+   */
+  static constexpr bool has_base_fee = runner_detail::takes_base_fee<CapsType>::value;
 
   /**
    * @brief Constructs a runner.
@@ -1455,7 +1531,8 @@ public:
    * An order needs it when part of it is unexplained and either it passed the confirmation timeout
    * (listed or not), or no listing carries it and it was listed before, its cancellation was accepted,
    * or it was restored at startup. In a serialized runner, an order a sweep named and no dated row has
-   * confirmed always needs it. Excluded: an order the history already settled; one whose history had
+   * confirmed always needs it, and with `has_base_fee` a buy off the book that holdings show in part, three
+   * times at most. Excluded: an order the history already settled; one whose history had
    * no answer after the timeout (until a later listing or holdings explain it again); an order held
    * for an operator; in a serialized runner, an order with no name; and, overlapping, an order of
    * unknown outcome with no reference while its instrument is in the ledger.
@@ -1468,7 +1545,12 @@ public:
     confirm_reservations();
     std::optional<std::chrono::system_clock::time_point> earliest;
     const auto now = freshness_instant();
-    for (const auto& entry : unconfirmed_) {
+    for (auto& entry : unconfirmed_) {
+      if constexpr (has_base_fee) {
+        entry.early_read_ = entry.early_reads_ < 3 && entry.side_ == OrderSide::BUY && !entry.listed_now_ &&
+          entry.residual_.coefficient() != 0 && decimal_less(entry.residual_, entry.expected_);
+        entry.early_reads_ += entry.early_read_ ? 1 : 0;
+      }
       if (!awaits_evidence(entry, now)) {
         continue;
       }
@@ -3034,12 +3116,12 @@ private:
 
   // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
   // shown in full; see `unconfirmed_orders`.
-  struct Unconfirmed {
+  struct Unconfirmed : runner_detail::BaseFeeState<has_base_fee> {
     // Empty while the order's outcome is unknown; see `resolve_indeterminate_placement`.
     OrderRef<Tag> ref_;
     InstrumentId instrument_;
     OrderSide side_{OrderSide::BUY};
-    // What holdings must still show: the order's quantity, or less once its history says so.
+    // What it fills: the order's quantity, or less once its history says so (see `expected_in_holdings`).
     Decimal64 expected_;
     // The instrument's net holding when it was sent.
     Decimal64 baseline_;
@@ -3200,14 +3282,15 @@ private:
       if (!entry.operator_only_ && is_named && entry.identified_ && !entry.listed_now_) {
         // A run's order is accounted for only with what it cost, prepared here once: until a history row
         // books it, it stays owed.
-        const bool ending = entry.expected_.coefficient() == 0 || (moved && equal(*moved, entry.expected_));
+        const bool ending =
+          entry.expected_.coefficient() == 0 || (moved && equal(*moved, runner_detail::expected_in_holdings(entry)));
         const auto booked = ending && run_ && entry.run_order_ ? run_booking_of(entry) : std::nullopt;
         if (entry.expected_.coefficient() == 0) {
           if (discharge(entry, std::nullopt, "its own history row shows it ended with nothing filled", booked)) {
             at = unconfirmed_.erase(at);
             continue;
           }
-        } else if (moved && equal(*moved, entry.expected_)) {
+        } else if (moved && equal(*moved, runner_detail::expected_in_holdings(entry))) {
           if (run_ && entry.run_order_ && !booked) {
             entry.awaiting_booking_ = true;
           } else if (
@@ -3222,22 +3305,23 @@ private:
             at = unconfirmed_.erase(at);
             continue;
           }
-        } else if (moved && decimal_less(entry.expected_, *moved)) {
+        } else if (moved && decimal_less(runner_detail::expected_in_holdings(entry), *moved)) {
           hold_for_operator(
             entry,
             "holdings moved " + moved->str() + " from the baseline " + entry.baseline_.str() + ", more than the " +
-              entry.expected_.str() + " an order this runner sent" + named(entry) + " can explain"
+              runner_detail::expected_in_holdings(entry).str() + " an order this runner sent" + named(entry) +
+              " can explain"
           );
         }
       }
 
       // What nothing explains yet: what it expects, less what holdings show of it, less what is listed.
       Decimal64 covered = zero;
-      const auto fillable = decimal_subtract(entry.expected_, listed).value_or(zero);
+      const auto fillable = decimal_subtract(runner_detail::expected_in_holdings(entry), listed).value_or(zero);
       if (!entry.operator_only_ && moved && decimal_less(zero, *moved) && decimal_less(zero, fillable)) {
         covered = decimal_less(*moved, fillable) ? *moved : fillable;
       }
-      auto residual = decimal_subtract(fillable, covered).value_or(entry.expected_);
+      auto residual = decimal_subtract(fillable, covered).value_or(runner_detail::expected_in_holdings(entry));
       const bool explained = !decimal_less(zero, residual);
       // Waiting for its booking, it is not explained: its clock runs and its timeout is counted below.
       if (explained && !entry.awaiting_booking_) {
@@ -3249,6 +3333,12 @@ private:
       // Not from the epoch: a restored order's clock starts with the first real instant.
       if (!entry.unexplained_since_ && now != epoch) {
         entry.unexplained_since_ = now;
+      }
+      if constexpr (has_base_fee) {
+        // The gap may be the fee of what it filled so far, which the history states once it ends.
+        if (entry.side_ == OrderSide::BUY && entry.listed_now_) {
+          entry.unexplained_since_.reset();
+        }
       }
       if (
         !entry.noticed_ && !entry.operator_only_ && (entry.settled_ || entry.history_missed_ || !is_named) &&
@@ -3479,7 +3569,17 @@ private:
         continue;
       }
       if (!entry.settled_ && broker_row_for(context_.portfolio(), entry) == nullptr) {
-        if (const auto* row = ended_row_for(evidence, entry)) {
+        const auto* row = ended_row_for(evidence, entry);
+        if constexpr (has_base_fee) {
+          if (std::string why; row != nullptr && !entry.settle(*row, CapsType::base_currency(entry.instrument_), why)) {
+            if (!why.empty()) {
+              hold_for_operator(entry, "an order this runner sent" + named(entry) + ": " + why);
+              continue;
+            }
+            row = nullptr;
+          }
+        }
+        if (row != nullptr) {
           entry.expected_ = row->execution_.filled_quantity_;
           entry.settled_ = true;
           entry.booking_.reset();
@@ -3537,6 +3637,11 @@ private:
     if (timed_out(entry, now)) {
       return true;
     }
+    if constexpr (has_base_fee) {
+      if (entry.early_read_) {
+        return true;
+      }
+    }
     // A restored order may have left every listing while no process was running.
     return !entry.listed_now_ && (entry.listed_ || entry.withdrawn_ || entry.restored_);
   }
@@ -3571,6 +3676,32 @@ private:
     return false;
   }
 
+  // The end of `discharge` with `has_base_fee`: hands the history row's settlement to a journal that takes it, and
+  // books the run's shares less a fee taken from them. A template, so no other runner has the function.
+  template <typename Entry>
+  bool discharge_settled(JournalEntry& line, const Entry& entry, const std::optional<RunBooked>& booked) {
+    // As `run_record`, which hands the line alone.
+    if (run_journal_latched_ || run_writes_closed()) {
+      return false;
+    }
+    bool recorded = false;
+    if constexpr (runner_detail::records_settlement<Executor>::value) {
+      recorded = entry.settlement_ ? executor_.record(line, *entry.settlement_) : executor_.record(line);
+    } else {
+      recorded = executor_.record(line);
+    }
+    if (!recorded) {
+      note_run_journal_write_failed();
+      note_executor_failure(false);
+      return false;
+    }
+    if (booked) {
+      const auto& taken = run_detail::as_booked<true>(*booked->record_, entry.side_);
+      run_->book_placement(run_placement_of(entry), *taken.filled_, *taken.amount_, *taken.fee_);
+    }
+    return true;
+  }
+
   // Writes the line accounting for `entry`, with a run order's booking as confirmation prepared it; on failure
   // the runner stops sending and `entry` stays.
   bool discharge(
@@ -3583,9 +3714,17 @@ private:
         return false;
       }
       auto line = closing_line(entry, JournalOutcome::CONFIRMED, std::move(holding), std::move(detail));
+      if constexpr (has_base_fee) {
+        if (entry.net_) {
+          line.detail_ += ", less its fee of " + entry.settlement_->fee_->amount_.str();
+        }
+      }
       if (booked) {
         line.run_ = booked->record_;
         line.detail_ += booked->note_;
+      }
+      if constexpr (has_base_fee) {
+        return discharge_settled(line, entry, booked);
       }
       if (run_record(line)) {
         if (booked) {
@@ -4469,7 +4608,7 @@ private:
 
   // What a dated history row of a run's own order says it filled and cost, or nothing: an amount not above zero
   // (KIS writes zero on an unfilled row), an average price not above zero, an amount or a fee in another
-  // currency than the run's, or a fee below zero.
+  // currency than the run's (see `has_base_fee`), or a fee below zero.
   std::optional<RunBooking> run_booking_from(const OrderSnapshot& row, const Decimal64& filled) const {
     const auto zero = Decimal64::parse("0");
     const auto& execution = row.execution_;
@@ -4486,6 +4625,14 @@ private:
     }
     if (!amount || !(amount->currency_ == currency) || !decimal_less(zero, amount->amount_)) {
       return std::nullopt;
+    }
+    if constexpr (has_base_fee) {
+      // A fee outside the run's currency takes none of its cash: kept in the coin a buy bought, zero in any other.
+      const auto& fee = execution.commission_;
+      const bool in_base = fee && fee->currency_.str() == CapsType::base_currency(row.instrument_);
+      if (fee && !(fee->currency_ == currency) && !decimal_less(fee->amount_, zero) && !execution.tax_) {
+        return RunBooking{filled, *amount, in_base ? *fee : Money{zero, currency}, std::nullopt};
+      }
     }
     for (const auto* fee : {&execution.commission_, &execution.tax_}) {
       if (*fee && (!((*fee)->currency_ == currency) || decimal_less((*fee)->amount_, zero))) {
@@ -4563,16 +4710,22 @@ private:
       record->filled_ = booking.filled_;
       record->amount_ = booking.amount_;
       record->fee_ = *fee;
+      bool in_base = false;
+      if constexpr (has_base_fee) {
+        in_base = booking.commission_ && !(booking.commission_->currency_ == run_->currency());
+        record->fee_in_base_ = in_base;
+      }
       // Estimated where the schedule supplied a component this side bears: a buy bears no tax.
       record->fee_estimated_ = !booking.commission_ || (entry.side_ == OrderSide::SELL && !booking.tax_);
       // Booked exactly, never covered by a margin; the operator is told on the line.
       const auto estimate =
         estimated_commission && estimated_tax ? decimal_add(*estimated_commission, *estimated_tax) : std::nullopt;
-      if (estimate && decimal_less(*estimate, *fee)) {
+      if (!in_base && estimate && decimal_less(*estimate, *fee)) {
         booked.note_ = "; its fees " + fee->str() + " are above the " + estimate->str() + " run_fees_ estimates";
       }
     }
-    if (!run_->can_book_placement(run_placement_of(entry), *record->filled_, *record->amount_, *record->fee_)) {
+    const auto& taken = run_detail::as_booked<has_base_fee>(*record, entry.side_);
+    if (!run_->can_book_placement(run_placement_of(entry), *taken.filled_, *taken.amount_, *taken.fee_)) {
       return std::nullopt;
     }
     booked.record_ = std::move(record);
@@ -4655,7 +4808,7 @@ private:
           run_ids_.insert(entry.id_);
         }
       }
-      auto folded = RunLedger::fold(replay);
+      auto folded = RunLedger::fold(run_detail::lines_to_fold<has_base_fee>(replay));
       if (!folded.failure_.empty()) {
         return refuse_run(summary, RunRefusal::LEDGER, folded.failure_, reconcile);
       }

@@ -462,10 +462,12 @@ struct RunRecord {
   std::optional<Money> amount_;
   /** @brief A booked fill's quantity. */
   std::optional<Decimal64> filled_;
-  /** @brief A booked fill's commission and taxes together, in `amount_`'s currency. */
+  /** @brief A booked fill's commission and taxes together, in `amount_`'s currency unless `fee_in_base_`. */
   std::optional<Decimal64> fee_;
   /** @brief Whether part of `fee_` was estimated from `strategy::RiskLimits::run_fees_`. */
   bool fee_estimated_{false};
+  /** @brief Whether `fee_` was taken from what a buy bought (in its units), not from cash. */
+  bool fee_in_base_{false};
   /** @brief The operator's id of a transfer, which makes it apply once. */
   std::string given_;
   /** @brief The journal id of the placement a `RunRecordKind::FILL` books. */
@@ -549,6 +551,16 @@ struct JournalEntry {
    *   closing a restored order of a run, which keeps that order's run.
    */
   std::shared_ptr<const RunRecord> run_;
+};
+
+/** @brief What an order's own history row said when it settled the order. */
+struct OrderSettlement {
+  /** @brief The quantity it filled, before any fee. */
+  Decimal64 filled_;
+  /** @brief What it traded for, if stated. */
+  std::optional<Money> amount_;
+  /** @brief Its commission, in the currency it was charged in, if stated. */
+  std::optional<Money> fee_;
 };
 
 /**
@@ -834,6 +846,10 @@ private:
  * happened; the failure is recorded and the instruction will look unresolved to recovery.
  * A backtest does not use it.
  *
+ * A journal may also declare `bool append(const JournalEntry&, const OrderSettlement&)`: where the broker can take a
+ * fee from what a buy bought (`BrokerCaps::has_base_fee`), a closing line whose order a history row settled goes
+ * through it.
+ *
  * @tparam Inner The wrapped executor.
  * @tparam Journal The journal type (`MemoryJournal` or `FileJournal`).
  * @tparam Clock The clock lines are stamped with.
@@ -1006,6 +1022,24 @@ public:
   bool record(JournalEntry& entry) {
     entry.recorded_at_ = clock_.now();
     if (journal_->append(entry)) {
+      return true;
+    }
+    note_failure("the order journal could not record that a placement was accounted for");
+    return false;
+  }
+
+  /**
+   * @brief Appends a closing line with what the order's history row said, for a journal that takes both.
+   * @tparam J The journal type.
+   * @param entry The line, as for `record(entry)`.
+   * @param settlement What the row said.
+   * @return Whether it was written.
+   */
+  template <typename J = Journal>
+  auto record(JournalEntry& entry, const OrderSettlement& settlement)
+    -> decltype(std::declval<J&>().append(entry, settlement)) {
+    entry.recorded_at_ = clock_.now();
+    if (journal_->append(entry, settlement)) {
       return true;
     }
     note_failure("the order journal could not record that a placement was accounted for");

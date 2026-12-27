@@ -512,6 +512,7 @@ inline bool run_entry_key(std::string_view key) {
     "filled",
     "fee",
     "fee_estimated",
+    "fee_in",
     "given",
     "of",
   };
@@ -652,6 +653,9 @@ inline void write_run_keys(json::object& row, const RunRecord& record) {
   }
   if (record.fee_estimated_) {
     row["fee_estimated"] = true;
+  }
+  if (record.fee_in_base_) {
+    row["fee_in"] = "base";
   }
 }
 
@@ -797,16 +801,25 @@ inline RunKeys run_keys_from(const json::object& row) {
       keys.record_.fee_estimated_ = estimated->as_bool();
     }
   }
+  std::string fee_in;
+  if (text("fee_in", fee_in)) {
+    keys.record_.fee_in_base_ = fee_in == "base";
+    keys.unreadable_ = keys.unreadable_ || !keys.record_.fee_in_base_;
+  }
   return keys;
 }
 
-/** Whether a booking's figures are possible: none negative, and an amount exactly when something filled. */
+/**
+ * Whether a booking's figures are possible: none negative, an amount exactly when something filled, and no more fee
+ * than fill where the fee came out of it.
+ */
 inline bool booking_figures_hold(const RunRecord& record) {
   const auto zero = Decimal64::parse("0");
   const auto& filled = *record.filled_;
   const auto& amount = record.amount_->amount_;
   return !decimal_less(filled, zero) && !decimal_less(amount, zero) && !decimal_less(*record.fee_, zero) &&
-    decimal_less(zero, filled) == decimal_less(zero, amount);
+    decimal_less(zero, filled) == decimal_less(zero, amount) &&
+    !(record.fee_in_base_ && decimal_less(filled, *record.fee_));
 }
 
 /**
@@ -822,8 +835,8 @@ inline bool run_keys_fit_order_line(JournalAction action, JournalOutcome outcome
   ) {
     return false;
   }
-  const bool booking =
-    keys.has_amount_ || keys.has_currency_ || record.filled_ || record.fee_ || keys.has_fee_estimated_;
+  const bool booking = keys.has_amount_ || keys.has_currency_ || record.filled_ || record.fee_ ||
+    keys.has_fee_estimated_ || record.fee_in_base_;
   if (!booking) {
     return true;
   }
@@ -862,7 +875,7 @@ inline std::optional<JournalEntry> ledger_entry_from(
   const auto& record = keys.record_;
   if (
     outcome != JournalOutcome::RECORDED || marked || has_field(row, "requires_operator") || !id || !keys.has_run_ ||
-    !record.kind_ || !record.amount_
+    !record.kind_ || !record.amount_ || record.fee_in_base_
   ) {
     return std::nullopt;
   }

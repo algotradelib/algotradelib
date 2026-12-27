@@ -6949,6 +6949,12 @@ struct SwitchableJournal : runner::MemoryJournal {
     const auto attempt = attempts_++;
     return !fail_ && runner::MemoryJournal::append(entry) && attempt < written_but_failed_from_;
   }
+  // Used only over a broker whose fee can come out of what a buy bought.
+  std::vector<runner::OrderSettlement> settlements_;
+  bool append(const runner::JournalEntry& entry, const runner::OrderSettlement& settlement) {
+    settlements_.push_back(settlement);
+    return append(entry);
+  }
 };
 
 /** The journal's clock, moved by the rig with the bars it feeds, as one clock runs both live. */
@@ -7727,6 +7733,148 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
       CHECK(refused->journal.attempts_ == attempts);
     }
   }
+}
+
+namespace {
+
+/** A broker that takes a buy's fee from what it bought, the instrument's `SEC`. */
+struct WithBaseFee : WithWorkingOrders {
+  static constexpr bool has_base_fee = true;
+  static std::string_view base_currency(const InstrumentId&) {
+    return "SEC";
+  }
+};
+using CoinRig = SerialRigOf<WithBaseFee>;
+
+/** The row of buy `B`, whole at 70,000, which paid `fee` in `currency` (none stated if null). */
+OrderSnapshot coin_row(const CoinRig& rig, const char* fee, const char* currency = "SEC") {
+  auto row = filled_row("B", OrderSide::BUY, rig.runner_instance.context().now(), "70000");
+  row.execution_.filled_amount_ = Money{Decimal64::parse("700000"), Currency::krw()};
+  if (fee != nullptr) {
+    row.execution_.commission_ = Money{Decimal64::parse(fee), Currency(currency)};
+  }
+  return row;
+}
+
+/** Sends buy `B` of ten, which leaves the book unseen and shows `held` in holdings. */
+void buy_unseen(CoinRig& rig, const char* held) {
+  rig.runner_instance.set_confirmation_timeout(std::chrono::hours(2));
+  rig.session.order_ids_ = {"B"};
+  rig.bar(1, {limit_target("10", "70000")});
+  REQUIRE(rig.session.placed().size() == 1);
+  rig.show(polled(2, held, {}));
+}
+
+} // namespace
+
+TEST_CASE("a buy whose fee came out of the coin is accounted for by its own history row", "[serialized][base-fee]") {
+  CoinRig rig;
+  buy_unseen(rig, "9.99");
+  // Shown in part and off the book, it is asked for before the timeout.
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.runner_instance.confirm_from_history({coin_row(rig, "0.01")});
+  CHECK(rig.owed() == runner::ObligationState::NONE);
+  REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
+  const auto line = rig.lines(runner::JournalOutcome::CONFIRMED).front();
+  CHECK(line.detail_.find("the 10 it filled, less its fee of 0.01") != std::string::npos);
+  CHECK(line.run_ == nullptr);
+  REQUIRE(rig.journal.settlements_.size() == 1);
+  CHECK(rig.journal.settlements_.front().filled_.str() == "10");
+  CHECK(rig.journal.settlements_.front().amount_->amount_.str() == "700000");
+  CHECK(rig.journal.settlements_.front().fee_->currency_.str() == "SEC");
+}
+
+TEST_CASE("a run books a fee in the coin against its shares and reads it back", "[serialized][base-fee][run-budget]") {
+  CoinRig rig({}, true, budgeted());
+  buy_unseen(rig, "9.99");
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.runner_instance.confirm_from_history({coin_row(rig, "0.01")});
+  REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
+  const auto line = rig.lines(runner::JournalOutcome::CONFIRMED).front();
+  CHECK(line.run_->fee_in_base_);
+  CHECK_FALSE(line.run_->fee_estimated_);
+  CHECK(line.run_->filled_->str() == "10");
+  CHECK(line.detail_.find("run_fees_") == std::string::npos);
+  CHECK(rig.runner_instance.run_cash()->amount_.str() == "300000");
+  CHECK(rig.runner_instance.run_holding(samsung())->str() == "9.99");
+
+  std::vector<runner::JournalEntry> lines;
+  for (const auto& entry : rig.journal.records()) {
+    const auto read = runner::journal_entry_from_line(runner::journal_entry_to_line(entry));
+    REQUIRE(read.has_value());
+    lines.push_back(*read);
+  }
+  CoinRig resumed(lines, true, budgeted(), resume());
+  REQUIRE(resumed.runner_instance.run_cash().has_value());
+  CHECK(resumed.runner_instance.run_cash()->amount_.str() == "300000");
+  CHECK(resumed.runner_instance.run_holding(samsung())->str() == "9.99");
+}
+
+TEST_CASE("a fee in a third currency takes neither the run's cash nor its shares", "[serialized][base-fee]") {
+  CoinRig rig({}, true, budgeted());
+  buy_unseen(rig, "10");
+  rig.runner_instance.refresh_unconfirmed();
+  // Holdings show it whole, so only its booking is missing.
+  REQUIRE(rig.owed() == runner::ObligationState::NAMED);
+  rig.runner_instance.confirm_from_history({coin_row(rig, "0.0005", "BNB")});
+  CHECK(rig.owed() == runner::ObligationState::NONE);
+  REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
+  CHECK_FALSE(rig.lines(runner::JournalOutcome::CONFIRMED).front().run_->fee_estimated_);
+  CHECK(rig.runner_instance.run_cash()->amount_.str() == "300000");
+  CHECK(rig.runner_instance.run_holding(samsung())->str() == "10");
+  CHECK(rig.journal.settlements_.front().fee_->currency_.str() == "BNB");
+}
+
+TEST_CASE("a buy whose fee is not stated waits, and one that cannot be right is held", "[serialized][base-fee]") {
+  CoinRig rig;
+  buy_unseen(rig, "9.99");
+
+  SECTION("not stated: asked three times at once, then after the timeout, and counted") {
+    for (int read = 0; read < 3; ++read) {
+      REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+      rig.runner_instance.confirm_from_history({coin_row(rig, nullptr)});
+      CHECK(rig.owed() == runner::ObligationState::NAMED);
+    }
+    CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+    const auto unstated = coin_row(rig, nullptr);
+    rig.bar(4, {});
+    rig.show(polled(4, "9.99", {}));
+    REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+    rig.runner_instance.confirm_from_history({unstated});
+    CHECK(rig.runner_instance.orders_unconfirmed_timed_out() == 1);
+    CHECK(rig.owed() == runner::ObligationState::NAMED);
+  }
+
+  SECTION("more than it filled") {
+    rig.runner_instance.confirm_from_history({coin_row(rig, "11")});
+    CHECK(rig.owed() == runner::ObligationState::OPERATOR);
+    REQUIRE(rig.lines(runner::JournalOutcome::HELD).size() == 1);
+    CHECK(rig.lines(runner::JournalOutcome::HELD).front().detail_.find("a fee of 11 SEC") != std::string::npos);
+  }
+
+  SECTION("canceled with nothing filled: no fee to state") {
+    rig.show(polled(3, "0", {}));
+    rig.runner_instance.confirm_from_history({dated_row("B", rig.runner_instance.context().now(), "0")});
+    CHECK(rig.owed() == runner::ObligationState::NONE);
+  }
+}
+
+TEST_CASE("a buy filling in parts past the timeout keeps its history read for its end", "[serialized][base-fee]") {
+  CoinRig rig;
+  buy_unseen(rig, "0");
+  const auto row = coin_row(rig, "0.01");
+  for (int hour = 3; hour < 9; ++hour) {
+    rig.bar(hour, {});
+    rig.show(polled(hour, "4.995", {listed_row("B", OrderSide::BUY, "10", "5", OrderType::LIMIT)}));
+    CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+    // What holdings do not show stays counted, as for any order.
+    CHECK(rig.runner_instance.obligations_unexplained() == 1);
+  }
+  CHECK(rig.runner_instance.orders_unconfirmed_timed_out() == 0);
+  rig.show(polled(9, "9.99", {}));
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.runner_instance.confirm_from_history({row});
+  CHECK(rig.owed() == runner::ObligationState::NONE);
 }
 
 TEST_CASE("a restart restores every order the journal leaves unaccounted for", "[serialized]") {
