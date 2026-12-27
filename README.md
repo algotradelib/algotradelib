@@ -56,7 +56,7 @@ struct MyStrategy {
 | Toss | Korea | **none: real money** |
 | Alpaca | US equities | default |
 | Upbit | KRW crypto | **none: real money** |
-| Binance | USDT crypto | Spot testnet only |
+| Binance | USDT crypto | default |
 | Mock | bars you give | always: sends nothing |
 
 Each broker's limits are on the [main page](doxygen/index.md#brokers-and-accounts).

@@ -88,7 +88,7 @@ No client or config reads a variable by itself, and the caller says demo or real
 - Toss: the client ID is `TOSS_API_KEY` and the client secret `TOSS_SECRET_KEY`; there is no demo.
 - Alpaca: the key ID is `ALPACA_API_KEY` and the secret key `ALPACA_SECRET_KEY`; demo is the paper account.
 - Upbit: the access key is `UPBIT_API_KEY` and the secret key `UPBIT_SECRET_KEY`; there is no demo.
-- Binance: the API key is `BINANCE_DEMO_API_KEY` and the Ed25519 private key's PEM text `BINANCE_DEMO_SECRET_KEY`; only the testnet's login is accepted.
+- Binance: the API key is `BINANCE_API_KEY` and the Ed25519 private key's PEM text `BINANCE_SECRET_KEY`; demo is the Spot testnet.
 
 The KIS and Kiwoom examples read the demo login, and the real one with `--real`; `--live`, where an example has it, sends orders on whichever was chosen.
 

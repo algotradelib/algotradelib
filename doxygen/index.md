@@ -278,10 +278,10 @@ the fastest way to see each layer work: `example-strategy-dryrun`, `example-back
 | Toss | market data, calendar, reference data, holdings, buying power, orders (no stop-limit), order history | **none** |
 | Alpaca | market data (IEX), calendar with session hours, reference data, holdings, orders (limit and market, day, whole shares), order history; exchange-listed US equities only; **no buying power: buys can borrow on margin** | default (`"demo": false` for live) |
 | Upbit | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit resting, IOC or FOK; market sells), order history (7-day window); KRW markets only | **none** |
-| Binance | Spot testnet only: market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit GTC or IOC; market by quantity), order history (per symbol and UTC date); USDT markets only, no testnet commissions (opt-in) | always: the testnet |
+| Binance | market data, calendar (every UTC day open), reference data, holdings, buying power, orders (limit GTC or IOC; market by quantity), order history (per symbol and UTC date); USDT markets only | default, the Spot testnet (`"demo": false` for live) |
 | Mock | an in-memory market over bars you give: quotes, calendar, reference data, holdings, buying power, market and limit orders, order history | always: it reaches no broker |
 
-**KIS, Kiwoom and Alpaca are demo unless you say live.** Live — the one choice that moves real money — has
+**KIS, Kiwoom, Alpaca and Binance are demo unless you say live.** Live — the one choice that moves real money — has
 to be written down: `"demo": false` in the credential document, or `is_demo_ = false` in code. Anything
 unstated uses the broker's 모의투자 (paper-trading) endpoints, where live keys are refused, so a forgotten
 setting fails instead of trading. A `"demo"` that is not `true` or `false` refuses to load.
@@ -319,14 +319,17 @@ A 429 holds every request to the next second (or its `Retry-After`, if longer) a
 Its calendar is local: every UTC day is one open session, so a live loop stays open across midnight.
 Closed orders are read over at most 7 UTC dates, and a full page is marked as cut.
 
-**Binance: USDT markets on the Spot testnet only.**
-`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "secret_key"}` in a credential document: the API key, and its Ed25519 private key, as PEM text or the PEM's base64 body on one line; `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_SECRET_KEY` hold them as variables.
-The hosts are the testnet's: `"demo": false` is refused when the document is read, and `is_demo_ = false` when the client is built.
+**Binance: USDT markets, the Spot testnet unless you say live.**
+`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "secret_key"}` in a credential document: the API key, and its Ed25519 private key, as PEM text or the PEM's base64 body on one line; `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_SECRET_KEY` hold them as variables (`BINANCE_API_KEY` and `BINANCE_SECRET_KEY` for live).
 A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT; the lot and the price tick come from Binance's filters, which also judge each order.
 It sends limits good till cancelled or immediate or cancel, and market buys and sells by quantity; Binance has no day order, so a `DAY` limit is sent good till cancelled.
 -1000, -1001, -1006, -1007 and a 5xx leave an order call's outcome unknown, to be read back; another 4xx is a refusal; after a 418 or 429, every request is refused unsent until its `Retry-After` (or a second) has passed.
 With no `rate_limit_` set the client paces itself at `RateLimitBudget{10, 1, 2}` ([pacing](vignettes/transport-and-pacing.md)).
-Order history is asked per symbol and UTC date and returns the orders created on it, read by order id through all the market's orders; a live loop reads 20 pages per date and symbol, each up to 1,000 of Binance's rows and up to its limit of kept rows (100 by default), so a market with more orders than that fails the read; commissions come from the market's trades of the date, read in a few pages, or from an order's own trades when those do not add up; testnet commissions are opt-in: do not opt in, since a commission in another asset than USDT is not handled.
+Order history is asked per symbol and UTC date and returns the orders created on it, read by order id through all the market's orders; a live loop reads 20 pages per date and symbol, each up to 1,000 of Binance's rows and up to its limit of kept rows (100 by default), so a market with more orders than that fails the read; commissions come from the market's trades of the date, read in a few pages, or from an order's own trades when those do not add up.
+Binance takes a buy's commission from the coin bought, so holdings show less than was filled, unless the account pays it in BNB.
+A journaled runner (`live::bind_journaled`) accounts for such a buy once its history row states the commission; without a journal, or with overlapping orders allowed, the buy stays unaccounted for.
+A run budget books a commission in the coin against the run's holding (`fee_in` on the journal line, which an older library refuses to read) and one in BNB as zero.
+Do not trade BNB itself while commissions are paid in BNB: a sell then takes more BNB than it sold, and the runner holds it for an operator.
 
 **The mock broker reaches no broker.**
 `<algotradelib/mock>` (included by no other umbrella) is a broker client like the others, `mock::MockClient` behind a `BlockingSession`, over a `mock::Market`: bars you give, a clock you drive (`mock::MarketClock`, which a polling loop waits on), and one account's cash, holdings and orders.
