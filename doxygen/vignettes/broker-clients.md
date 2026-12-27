@@ -423,14 +423,27 @@ one, and `cancel_all` restates the resting trigger; Kiwoom alone refuses a
 cancellation that states a *different* trigger, because `kt10003` cannot change
 one on the way out.
 
+### Fractions at Toss
+
+Toss trades a fraction of a US stock at the market only, from the regular open until an hour before the close.
+
+- **A sale** states its quantity, to six decimal places.
+- **A buy** states the dollars to spend, `OrderRequest::notional_`, with no quantity: how many shares it bought is known when it fills.
+
+```cpp
+algotradelib::OrderRequest order;
+order.instrument_ = {algotradelib::Country::US, algotradelib::Venue::UNSPECIFIED, "AAPL"};
+order.side_ = algotradelib::OrderSide::BUY;
+order.type_ = algotradelib::OrderType::MARKET;
+order.notional_ = algotradelib::Decimal64::parse("100.5");
+```
+
+Until it fills, a listing shows such an order with its amount (`OrderSnapshot::order_amount_`) and no quantity, so a strategy trading the same stock does not count it: keep the two apart.
+
 ### Not supported yet
 
-Toss amount-based order *placement*, which is also how Toss buys a fraction — an
-amount-based order is read back with its amount (`OrderSnapshot::order_amount_`, rounded half to
-even to 18 significant digits when Toss states more than a `Decimal64` holds), and placing one is
-outstanding.
-A fractional quantity is placed only where Toss accepts one: a US market sell, to
-six decimal places, during the regular session until an hour before the close. Toss conditional
+A strategy's or a run's buy by amount at Toss: only a program that places the order itself can state
+one (see [Fractions at Toss](#fractions-at-toss)). Toss conditional
 orders. KIS credit, reserved and overseas orders. KIS's 시간외 단일가 (`07`):
 the inquiry publishes it, the order sheet does not. KIS history older than
 three months, and real-time execution notifications.

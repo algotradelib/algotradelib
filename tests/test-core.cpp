@@ -1863,6 +1863,15 @@ OrderRequest us_market_fractional_sell() {
   return order;
 }
 
+/** Builds a market buy of US shares by the dollars to spend. */
+OrderRequest us_market_amount_buy() {
+  auto order = us_market_fractional_sell();
+  order.side_ = OrderSide::BUY;
+  order.quantity_ = Decimal64::parse("0");
+  order.notional_ = Decimal64::parse("100.5");
+  return order;
+}
+
 } // namespace
 
 TEST_CASE("KIS refuses a client order id through the whole placement path", "[broker][kis][order][validation]") {
@@ -3351,6 +3360,18 @@ TEST_CASE("Toss order creation transmits the documented request shape", "[broker
     REQUIRE_FALSE(body.contains("price"));
   }
 
+  SECTION("a US market buy by amount states its dollars, with no quantity and no time in force") {
+    const auto order = us_market_amount_buy();
+    REQUIRE_FALSE(tossinvest::TossClientTestAccess::validate_order(order));
+    const auto body = json::parse(tossinvest::TossClientTestAccess::place_order_request(7, order).body_).as_object();
+    REQUIRE(body.at("orderAmount").as_string() == "100.5");
+    REQUIRE(body.at("side").as_string() == "BUY");
+    REQUIRE(body.at("orderType").as_string() == "MARKET");
+    REQUIRE_FALSE(body.contains("quantity"));
+    REQUIRE_FALSE(body.contains("timeInForce"));
+    REQUIRE_FALSE(body.contains("price"));
+  }
+
   SECTION("a US closing-auction limit order uses the documented wire code") {
     auto order = korean_limit_buy();
     order.instrument_ = InstrumentId{Country::US, Venue::UNSPECIFIED, "AAPL"};
@@ -3486,6 +3507,29 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
       order.quantity_ = quantity;
       expect_rejection(std::move(order), "invalid_quantity");
     }
+  }
+
+  SECTION("an amount is refused everywhere but on a US market buy with no quantity") {
+    auto sized = us_market_amount_buy();
+    sized.quantity_ = Decimal64::parse("5");
+    expect_rejection(std::move(sized), "invalid_notional");
+
+    auto sell = us_market_amount_buy();
+    sell.side_ = OrderSide::SELL;
+    expect_rejection(std::move(sell), "invalid_notional");
+
+    auto limit = us_market_amount_buy();
+    limit.type_ = OrderType::LIMIT;
+    limit.price_ = Decimal64::parse("400");
+    expect_rejection(std::move(limit), "invalid_notional");
+
+    auto korean = us_market_amount_buy();
+    korean.instrument_ = korean_limit_buy().instrument_;
+    expect_rejection(std::move(korean), "invalid_notional");
+
+    auto nothing = us_market_amount_buy();
+    nothing.notional_ = Decimal64::parse("0");
+    expect_rejection(std::move(nothing), "invalid_notional");
   }
 
   SECTION("an amendment quantity stays whole even for a US market order") {

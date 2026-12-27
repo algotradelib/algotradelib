@@ -589,7 +589,8 @@ public:
    * Refused before sending, among others: an instrument whose venue is not Toss's own (`COMBINED`
    * for Korea, `UNSPECIFIED` for the US); an `OrderRequest::venue_`; a trigger price; a type other
    * than limit or market; a condition other than `DAY`; an unsupported session; a fractional
-   * quantity (except a US market sell, up to six decimals); a Korean price that is not whole won; a
+   * quantity (except a US market sell, up to six decimals); an `OrderRequest::notional_` other than on a
+   * US market buy with no quantity; a Korean price that is not whole won; a
    * client order id that is not 1-36 characters of `[A-Za-z0-9_-]`.
    *
    * @tparam CompletionToken An Asio completion token.
@@ -2598,8 +2599,14 @@ private:
 
   // Returns an error when the order cannot be represented as a Toss order.
   static std::optional<BrokerError> validate_order(const OrderRequest& order) {
-    if (auto error = broker_detail::unsupported_notional(order)) {
-      return error;
+    if (
+      order.notional_ &&
+      (order.instrument_.country_ != Country::US || order.type_ != OrderType::MARKET || order.side_ != OrderSide::BUY ||
+        order.quantity_.coefficient() != 0 || order.notional_->coefficient() <= 0)
+    ) {
+      return adapter::local_refusal(
+        "invalid_notional", "Toss takes an amount only for a US market buy, positive and with no quantity"
+      );
     }
     if (!trades_country(order.instrument_.country_)) {
       return adapter::local_refusal("unsupported_market", "Toss trades Korean and US listings only");
@@ -2651,11 +2658,11 @@ private:
     if (session_code(order.session_)[0] == '\0') {
       return adapter::local_refusal("unsupported_session", "Toss publishes no order code for this trading session");
     }
-    // Toss's one fractional shape (`createOrder`, `fractionalQuantityUsSellOnly`). Its other rule,
-    // the regular session until an hour before the close, is left to Toss's own `422`.
+    // Toss's one fractional quantity (`createOrder`, `fractionalQuantityUsSellOnly`). The hours of it and of
+    // an amount, the regular session until an hour before the close, are left to Toss's own `422`.
     const bool fraction_allowed =
       order.instrument_.country_ == Country::US && order.type_ == OrderType::MARKET && order.side_ == OrderSide::SELL;
-    if (auto error = validate_quantity(order.quantity_, fraction_allowed)) {
+    if (auto error = order.notional_ ? std::nullopt : validate_quantity(order.quantity_, fraction_allowed)) {
       return error;
     }
     if (auto error = validate_price(order.type_, order.price_)) {
@@ -2761,6 +2768,12 @@ private:
       {"timeInForce", session_code(order.session_)},
       {"quantity", order.quantity_.str()},
     };
+    if (order.notional_) {
+      // Toss's amount order has neither field.
+      body.erase("timeInForce");
+      body.erase("quantity");
+      body.emplace("orderAmount", order.notional_->str());
+    }
     if (order.client_order_id_) {
       body.emplace("clientOrderId", *order.client_order_id_);
     }
@@ -3243,10 +3256,8 @@ private:
     order.price_ = nullable_decimal(row, "price");
     order.quantity_ = Decimal64::parse(broker_detail::json_string(row, "quantity"));
     // An amount-based order states dollars and lets the fill decide the
-    // quantity. The library does not place one yet, but it must not drop the
-    // field off one placed through another channel: without it the snapshot
-    // says an order of some quantity and cannot say what was actually
-    // committed.
+    // quantity: without the field the snapshot says an order of some quantity
+    // and cannot say what was actually committed.
     order.order_amount_ = nullable_rounded_decimal(row, "orderAmount");
     order.currency_ = currency;
     order.ordered_at_ = optional_timestamp(row, "orderedAt");
