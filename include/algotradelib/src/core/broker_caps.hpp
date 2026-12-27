@@ -48,6 +48,14 @@ template <typename T>
 struct names_base_currency<T, std::void_t<decltype(T::base_currency(std::declval<const InstrumentId&>()))>>
 : std::true_type {};
 
+/** Whether traits `T` declare `has_fractional_quantity` as `true`. */
+template <typename T, typename = void>
+struct takes_fractions : std::false_type {};
+
+template <typename T>
+struct takes_fractions<T, std::void_t<decltype(T::has_fractional_quantity)>>
+: std::bool_constant<T::has_fractional_quantity> {};
+
 } // namespace caps_detail
 
 /**
@@ -232,6 +240,13 @@ struct BrokerCaps {
   }
 
   /**
+   * @brief Whether a limit order can state a fraction of a share or coin as its quantity.
+   *
+   * How fine is each instrument's `Instrument::lot_size_`. `false` where the traits do not declare it.
+   */
+  static constexpr bool has_fractional_quantity = caps_detail::takes_fractions<Traits>::value;
+
+  /**
    * @brief Tests whether the broker publishes bars of an interval.
    *
    * KIS and Toss both publish minute and daily bars; only KIS publishes weekly, monthly and yearly.
@@ -251,7 +266,8 @@ struct BrokerCaps {
  * @tparam Caps `BrokerCaps<Client>`, or a hand-written set such as `strategy::NoCaps`.
  * @return Always `true`.
  */
-// A constant added to `BrokerCaps` must be added here, except `has_base_fee`, which a set may leave out.
+// A constant added to `BrokerCaps` must be added here, except the two a set may leave out: `has_base_fee` and
+// `has_fractional_quantity`.
 template <typename Caps>
 constexpr bool reads_every_capability() {
   constexpr bool read[] = {

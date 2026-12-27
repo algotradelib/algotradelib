@@ -101,6 +101,8 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
   static constexpr bool has_notional_order = false;
+  /** @brief `true`: of a stock Alpaca calls `fractionable`, where `AlpacaConfig::fractional_` asks for it. */
+  static constexpr bool has_fractional_quantity = true;
 
   /** @brief `true`: `/v2/orders/{id}`. */
   static constexpr bool has_order_by_id = true;
@@ -220,11 +222,14 @@ struct BrokerTraits<alpaca::AlpacaBlockingClient> {
   /**
    * @brief Refuses an order this adapter does not send as described, before any I/O; the same check the client's
    *   `place_order` makes first.
+   *
+   * A fraction of a share passes here: whether it is taken is the client's configuration, which `place_order` checks.
+   *
    * @param order The order.
    * @return An error if refused (nothing is sent), otherwise `std::nullopt`.
    */
   static std::optional<BrokerError> validate_place(const OrderRequest& order) {
-    return alpaca::detail::validate_order(order);
+    return alpaca::detail::validate_order(order, true);
   }
 
   /**

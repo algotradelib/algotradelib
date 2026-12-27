@@ -86,6 +86,10 @@ static_assert(!BrokerCaps<binance::Client<>>::supports_interval({10, BarUnit::MI
 static_assert(BrokerCaps<binance::Client<>>::supports_interval({3, BarUnit::DAY}));
 static_assert(BrokerCaps<upbit::UpbitBlockingClient>::supports_interval({1, BarUnit::SECOND}));
 static_assert(BrokerCaps<binance::Client<>>::has_base_fee && !BrokerCaps<upbit::UpbitBlockingClient>::has_base_fee);
+static_assert(
+  BrokerCaps<upbit::UpbitBlockingClient>::has_fractional_quantity &&
+  !BrokerCaps<kiwoom::KiwoomBlockingClient>::has_fractional_quantity
+);
 static_assert(!runner::runner_detail::takes_base_fee<strategy::AllCaps>::value);
 
 // Every built-in states its login and its market; an adapter that states neither still conforms.

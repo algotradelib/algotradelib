@@ -91,9 +91,11 @@ struct Loopback {
   ssl::context context{ssl::context::tls_client};
   std::unique_ptr<AlpacaBlockingClient> client;
 
-  explicit Loopback(const char* now = "2026-11-20T15:00:00Z") {
+  explicit Loopback(const char* now = "2026-11-20T15:00:00Z", bool fractional = false) {
     test::trustLocalhostCertificate(context);
-    client = std::make_unique<AlpacaBlockingClient>(context, test_config());
+    auto config = test_config();
+    config.fractional_ = fractional;
+    client = std::make_unique<AlpacaBlockingClient>(context, config);
     AlpacaClientTestAccess::connect(*client, context, server.port());
     AlpacaClientTestAccess::set_now(*client, at(now));
   }
@@ -305,7 +307,7 @@ TEST_CASE(
     o.type_ = OrderType::MARKET;
   });
   with("invalid_quantity", [](OrderRequest& o) {
-    o.quantity_ = Decimal64::parse("0.5");
+    o.quantity_ = Decimal64::parse("0.0000000005");
   });
   with("invalid_quantity", [](OrderRequest& o) {
     o.quantity_ = Decimal64::parse("0");
@@ -321,6 +323,10 @@ TEST_CASE(
     CHECK(placed.error().category_ == ErrorCategory::INVALID_ARGUMENT);
     CHECK_FALSE(placed.error().reached_broker_);
   }
+  // A fraction needs the client's configuration, which the static check does not see.
+  const auto fraction = loop.client->place_order({}, order(OrderSide::BUY, "0.5"));
+  REQUIRE_FALSE(fraction);
+  CHECK(fraction.error().broker_code_ == "invalid_quantity");
   CHECK(loop.server.connectionCount() == 0);
 
   // The grid's two bands at their boundary.
@@ -433,6 +439,32 @@ TEST_CASE(
     CHECK(unread.category_ == ErrorCategory::AUTHENTICATION);
     CHECK(runner::broker_unreachable(unread));
   }
+}
+
+TEST_CASE("an Alpaca client asked for fractions sends one where the stock takes it") {
+  Loopback loop("2026-11-20T15:00:00Z", true);
+  auto& server = loop.server;
+  server.script("/v3/clock", 200, clock_body("core"));
+  server.script("/v2/orders", 200, R"({"id":"x","status":"accepted"})");
+  const auto spy = alpaca::detail::instrument_of("SPY");
+  server.script("/v2/assets/SPY", 200, kAssetSpy);
+  CHECK(loop.client->instrument(spy).value().lot_size_ == Decimal64::parse("1"));
+  const auto whole_only = loop.client->place_order({}, order(OrderSide::BUY, "0.5"));
+  REQUIRE_FALSE(whole_only);
+  CHECK(whole_only.error().broker_code_ == "fraction_unsupported");
+  CHECK(server.requestCount("/v2/orders") == 0);
+  CHECK(loop.client->place_order({}, order(OrderSide::BUY, "1")));
+
+  std::string fractionable = kAssetSpy;
+  fractionable.insert(1, R"("fractionable":true,)");
+  server.script("/v2/assets/SPY", 200, fractionable);
+  CHECK(loop.client->instrument(spy).value().lot_size_ == Decimal64::parse("0.000000001"));
+  REQUIRE(loop.client->place_order({}, order(OrderSide::BUY, "0.123456789")));
+  CHECK(json::parse(server.lastBody("/v2/orders")).at("qty") == "0.123456789");
+
+  Loopback whole;
+  whole.server.script("/v2/assets/SPY", 200, fractionable);
+  CHECK(whole.client->instrument(spy).value().lot_size_ == Decimal64::parse("1"));
 }
 
 TEST_CASE("Alpaca's seen refusals map to rejected and everything else on an order call to an unknown outcome") {

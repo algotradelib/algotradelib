@@ -34,6 +34,9 @@ struct AlpacaConfig : public network::ClientCredentials<AlpacaConfig> {
    */
   bool is_demo_ = true;
 
+  /** @brief Whether to trade fractions of a share, to nine decimals, in the stocks Alpaca calls `fractionable`. */
+  bool fractional_ = false;
+
   /**
    * @brief Reads the keys from a JSON file; called by `from_json(filename)`. Nothing changes if it throws.
    *

@@ -443,15 +443,16 @@ inline bool positive(const Decimal64& value) {
  * @brief Refuses an order this adapter does not send as described, before any I/O; every placement reaches it, the
  *   client's own `place_order` included.
  *
- * It sends limit and market day orders in the regular session, in whole shares, a limit priced on
+ * It sends limit and market day orders in the regular session, a limit priced on
  * `us::equity_price_rule()`, with no venue and no trigger price.
  * What needs a read (the asset's listing, the position for a sell, Alpaca's clock) is checked by
  * `AlpacaBlockingClient::place_order` after this.
  *
  * @param order The order.
+ * @param fractional Whether a fraction of a share is taken (`AlpacaConfig::fractional_`).
  * @return The refusal (`INVALID_ARGUMENT`, not sent), or nothing.
  */
-inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
+inline std::optional<BrokerError> validate_order(const OrderRequest& order, bool fractional) {
   if (auto refused = unsupported_instrument(order.instrument_)) {
     return refused;
   }
@@ -504,8 +505,11 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
       return local_refusal("order_type_unsupported", "the Alpaca adapter sends limit and market orders only");
   }
   const auto quantity = decimal_normalized(order.quantity_);
-  if (quantity.coefficient() <= 0 || quantity.scale() != 0) {
-    return local_refusal("invalid_quantity", "the Alpaca adapter sends whole, positive share quantities only");
+  if (quantity.coefficient() <= 0 || quantity.scale() > (fractional ? 9 : 0)) {
+    return local_refusal(
+      "invalid_quantity",
+      "the Alpaca adapter sends positive share quantities: whole, or to nine decimals with AlpacaConfig::fractional_"
+    );
   }
   return std::nullopt;
 }
@@ -564,11 +568,21 @@ inline std::optional<BrokerError> unlisted_asset(const json::object& asset, cons
   return std::nullopt;
 }
 
+/**
+ * @brief Tests whether an asset takes a fraction of a share.
+ * @param asset Alpaca's asset object.
+ * @return Whether it states `fractionable` as `true`.
+ */
+inline bool fractionable(const json::object& asset) {
+  const auto* stated = asset.if_contains("fractionable");
+  return stated != nullptr && stated->is_bool() && stated->get_bool();
+}
+
 } // namespace detail
 
 /**
- * @brief A blocking client for Alpaca's Trading API and Market Data API: exchange-listed US equities, whole shares,
- *   limit and market day orders in the regular session.
+ * @brief A blocking client for Alpaca's Trading API and Market Data API: exchange-listed US equities, whole shares
+ *   (fractions with `AlpacaConfig::fractional_`), limit and market day orders in the regular session.
  *
  * Paper trading unless `AlpacaConfig::is_demo_` is `false`; live is the same code path on another host.
  * Each call runs its requests on a private event loop over two `network::AsyncHttpClient` connections (trading,
@@ -845,8 +859,8 @@ public:
   }
 
   /**
-   * @brief Returns one instrument's reference data (`/v2/assets/{symbol}`), with lot 1, dollars and
-   *   `us::equity_price_rule()`.
+   * @brief Returns one instrument's reference data (`/v2/assets/{symbol}`), with dollars, `us::equity_price_rule()`
+   *   and lot 1, or 0.000000001 where fractions are on and the asset takes them.
    *
    * Alpaca names no security type (an ETF and a stock are both `us_equity`), so it is `UNKNOWN`. An asset that is
    * not an active, tradable equity on a US national exchange (OTC included) is refused.
@@ -872,7 +886,7 @@ public:
       out.segment_ = market_segment(detail::text(reply, "exchange"));
       out.status_ = InstrumentStatus::ACTIVE;
       out.currency_ = Currency::usd();
-      out.lot_size_ = Decimal64::parse("1");
+      out.lot_size_ = config_.fractional_ && detail::fractionable(reply) ? Decimal64(1, 9) : Decimal64::parse("1");
       out.price_rule_ = us::equity_price_rule();
       return out;
     });
@@ -962,7 +976,8 @@ public:
    * @brief Places an order (`POST /v2/orders`). The outcome can be unknown after an error.
    *
    * Before anything is sent, it refuses what `detail::validate_order` refuses; then it reads the asset
-   * (`instrument_not_listed` for OTC or an exchange not known to be national, `instrument_not_tradable`), for a sell
+   * (`instrument_not_listed` for OTC or an exchange not known to be national, `instrument_not_tradable`,
+   * `fraction_unsupported` for a fraction of a whole-share stock), for a sell
    * the position (`no_position`, `sell_exceeds_position` above `qty_available` or `qty`), and last Alpaca's clock for
    * the New York Stock Exchange: unless its phase is `core`, the order is not sent (`market_closed`, `CANCELLED`,
    * `reached_broker_` false), since Alpaca would queue a day order for the next session. A failed read refuses the
@@ -978,7 +993,7 @@ public:
    */
   Result<AlpacaOrderAck> place_order(AlpacaAccount account, OrderRequest order) {
     static_cast<void>(account);
-    if (auto refused = detail::validate_order(order)) {
+    if (auto refused = detail::validate_order(order, config_.fractional_)) {
       return Result<AlpacaOrderAck>(std::move(*refused));
     }
     if (auto refused = refuse_before_order(order)) {
@@ -1180,6 +1195,12 @@ private:
     }
     if (auto refused = detail::unlisted_asset(asset_reply.value(), symbol)) {
       return refused;
+    }
+    if (
+      config_.fractional_ && decimal_normalized(order.quantity_).scale() > 0 &&
+      !detail::fractionable(asset_reply.value())
+    ) {
+      return detail::local_refusal("fraction_unsupported", symbol + " takes whole shares only at Alpaca");
     }
     if (order.side_ == OrderSide::SELL) {
       auto position = send(

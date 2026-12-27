@@ -81,6 +81,8 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
   static constexpr bool has_notional_order = false;
+  /** @brief `true`: to eight decimals of a coin. */
+  static constexpr bool has_fractional_quantity = true;
   /** @brief `true`: `/v1/order?uuid=`. */
   static constexpr bool has_order_by_id = true;
   /** @brief `false`: Upbit cancels the whole order. */
