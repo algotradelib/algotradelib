@@ -790,10 +790,10 @@ TEST_CASE(
 
 TEST_CASE("a token that expires between two pages fails the read without a token request", "[network][token]") {
   Fixture fixture;
-  // Valid for one to two seconds past the margin; the first page's reply takes longer than that.
+  // Valid for five to six seconds past the margin, as Windows takes two to connect; the first reply takes longer.
   fixture.server_.scriptSequence(
     KiwoomBroker::TOKEN,
-    {{200, KiwoomBroker::token_body("brief", seconds(302)), {}},
+    {{200, KiwoomBroker::token_body("brief", seconds(306)), {}},
       {200, KiwoomBroker::token_body("lasting", hours(24)), {}}}
   );
   const std::string row =
@@ -806,7 +806,7 @@ TEST_CASE("a token that expires between two pages fails the read without a token
       {200, R"({"return_code":0,"oso":[)" + row + "]}", {{"cont-yn", "N"}}},
     }
   );
-  fixture.server_.delayReplies(KiwoomBroker::READ, milliseconds(2500));
+  fixture.server_.delayReplies(KiwoomBroker::READ, milliseconds(6500));
   auto client = KiwoomBroker::make(fixture.context_, fixture.server_, fixture.store_);
 
   const auto failed = client->open_orders(kiwoom::KiwoomAccount{});
