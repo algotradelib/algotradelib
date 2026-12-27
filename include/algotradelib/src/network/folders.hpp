@@ -12,9 +12,10 @@
 #include <system_error>
 #include <utility>
 
-#if !defined(_WIN32)
-#include <sys/stat.h>
-#include <unistd.h>
+#if defined(_WIN32)
+#include "./folders_windows.hpp"
+#else
+#include "./folders_posix.hpp"
 #endif
 
 namespace algotradelib {
@@ -29,15 +30,11 @@ namespace network {
  * @return The folder, or none when neither variable is absolute.
  */
 inline std::optional<std::string> user_folder(
-  const char* variable, [[maybe_unused]] const std::filesystem::path& below_home, const std::filesystem::path& relative
+  const char* variable, const std::filesystem::path& below_home, const std::filesystem::path& relative
 ) {
   const std::pair<const char*, std::filesystem::path> places[] = {
     {variable, {}},
-#if defined(_WIN32)
-    {"LOCALAPPDATA", {}},
-#else
-    {"HOME", below_home},
-#endif
+    folders_detail::user_place(below_home),
   };
   for (const auto& [name, below] : places) {
     const char* value = std::getenv(name);
@@ -55,53 +52,6 @@ inline std::optional<std::string> user_folder(
  */
 inline std::optional<std::string> cache_folder(const std::filesystem::path& relative) {
   return user_folder("XDG_CACHE_HOME", ".cache", relative);
-}
-
-/**
- * @brief Creates a folder and its missing parents, each new one `0700`; on Windows with the parent's access list.
- * @param folder The folder.
- * @return 0, or the error number.
- */
-inline int make_private_folders(const std::filesystem::path& folder) {
-#if defined(_WIN32)
-  std::error_code ec;
-  std::filesystem::create_directories(folder, ec);
-  if (ec) {
-    return ec.default_error_condition().value();
-  }
-  return std::filesystem::is_directory(folder, ec) ? 0 : ENOTDIR;
-#else
-  std::filesystem::path at;
-  for (const auto& part : folder) {
-    at /= part;
-    if (::mkdir(at.c_str(), 0700) != 0 && errno != EEXIST) {
-      return errno;
-    }
-  }
-  struct stat info{};
-  if (::stat(folder.c_str(), &info) != 0) {
-    return errno;
-  }
-  return S_ISDIR(info.st_mode) ? 0 : ENOTDIR;
-#endif
-}
-
-/**
- * @brief Whether a path, no link followed, is of `type`, the user's own, and closed to group and others.
- * @param path The path.
- * @param type `directory` or `regular`; Windows checks nothing else.
- * @return Whether it is.
- */
-inline bool owned_privately(const std::filesystem::path& path, std::filesystem::file_type type) noexcept {
-#if defined(_WIN32)
-  std::error_code ec;
-  return std::filesystem::symlink_status(path, ec).type() == type;
-#else
-  const mode_t format = type == std::filesystem::file_type::directory ? S_IFDIR : S_IFREG;
-  struct stat status{};
-  return ::lstat(path.c_str(), &status) == 0 && (status.st_mode & S_IFMT) == format && status.st_uid == ::geteuid() &&
-    (status.st_mode & 077) == 0;
-#endif
 }
 
 /**
