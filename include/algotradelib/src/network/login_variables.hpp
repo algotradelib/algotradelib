@@ -38,7 +38,7 @@ struct LoginVariableField {
   std::string_view suffix_;
 };
 
-/** @brief The environment variables of one broker's login. */
+/** @brief The environment variables of one broker's login, at most five; an adapter's own row passes `covers_login`. */
 struct LoginVariableRow {
   /** @brief The broker's name, as its traits give it. */
   std::string_view broker_;

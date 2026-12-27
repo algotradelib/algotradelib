@@ -191,7 +191,7 @@ at midnight, where brokers reject them):
 ```sh
 export KIS_DEMO_API_KEY=... KIS_DEMO_SECRET_KEY=... KIS_DEMO_ACCOUNT_NUMBER=...
 ./build/bin/example-live-program kis 005930 # observe: nothing can be sent
-./build/bin/example-live-program kis 005930 --live # trade the demo account, through a journal
+./build/bin/example-live-program kis 005930 --live # may send orders to the demo account, through a journal
 ```
 
 `--real` reads the real login instead, from `KIS_API_KEY`, `KIS_SECRET_KEY` and `KIS_ACCOUNT_NUMBER`.
