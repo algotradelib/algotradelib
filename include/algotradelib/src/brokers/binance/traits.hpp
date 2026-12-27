@@ -27,7 +27,7 @@ class OrderStream;
 } // namespace binance
 
 /**
- * @brief The `BrokerSession` adapter for `binance::Client<binance::Rest>`, on the Spot testnet.
+ * @brief The `BrokerSession` adapter for `binance::Client<binance::Rest>`.
  *
  * A USDT market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT. Every placement is checked by
  * `binance::detail::validate_order` (this traits' `validate_place` and the client's own `place_order` alike). A target's
@@ -121,6 +121,16 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   static constexpr bool has_calendar_range = true;
   /** @brief `true`: each day's session is the whole UTC day, so a live loop stays open across midnight. */
   static constexpr bool has_calendar_sessions = true;
+
+  /**
+   * @brief Returns what an order buys, the coin Binance takes a buy's commission in unless it is paid in BNB.
+   * @param instrument The market.
+   * @return Its symbol without `USDT`.
+   */
+  static std::string_view base_currency(const InstrumentId& instrument) {
+    const std::string_view symbol = instrument.symbol_;
+    return symbol.substr(0, symbol.size() - binance::detail::quote_asset.size());
+  }
 
   /** @brief The intervals this adapter serves bars at. */
   static constexpr const auto& served_intervals = binance::detail::served_intervals;

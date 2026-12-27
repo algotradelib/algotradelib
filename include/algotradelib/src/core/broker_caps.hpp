@@ -4,6 +4,10 @@
 #include "./market_data.hpp"
 #include "./types.hpp"
 
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
 namespace algotradelib {
 
 namespace caps_detail {
@@ -35,6 +39,14 @@ constexpr SellableBasis inquiry_basis() {
     return SellableBasis{};
   }
 }
+
+/** Whether traits `T` declare `base_currency(instrument)`; see `BrokerCaps::has_base_fee`. */
+template <typename T, typename = void>
+struct names_base_currency : std::false_type {};
+
+template <typename T>
+struct names_base_currency<T, std::void_t<decltype(T::base_currency(std::declval<const InstrumentId&>()))>>
+: std::true_type {};
 
 } // namespace caps_detail
 
@@ -203,6 +215,23 @@ struct BrokerCaps {
   static constexpr bool has_calendar_sessions = Traits::has_calendar_sessions;
 
   /**
+   * @brief Whether a buy's fee can be taken from what it bought, so that holdings show less than it filled.
+   *
+   * `true` where the traits declare `base_currency(instrument)`. A hand-written capability set may leave it out,
+   * which reads as `false`.
+   */
+  static constexpr bool has_base_fee = caps_detail::names_base_currency<Traits>::value;
+
+  /**
+   * @brief Returns what an order on an instrument buys, such as `BTC` for `BTCUSDT`; requires `has_base_fee`.
+   * @param instrument The instrument; the view points into its symbol.
+   * @return The currency code.
+   */
+  static std::string_view base_currency(const InstrumentId& instrument) {
+    return Traits::base_currency(instrument);
+  }
+
+  /**
    * @brief Tests whether the broker publishes bars of an interval.
    *
    * KIS and Toss both publish minute and daily bars; only KIS publishes weekly, monthly and yearly.
@@ -222,7 +251,7 @@ struct BrokerCaps {
  * @tparam Caps `BrokerCaps<Client>`, or a hand-written set such as `strategy::NoCaps`.
  * @return Always `true`.
  */
-// A constant added to `BrokerCaps` must be added here.
+// A constant added to `BrokerCaps` must be added here, except `has_base_fee`, which a set may leave out.
 template <typename Caps>
 constexpr bool reads_every_capability() {
   constexpr bool read[] = {

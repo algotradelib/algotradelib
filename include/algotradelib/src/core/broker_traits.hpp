@@ -44,6 +44,7 @@ namespace algotradelib {
  * | `effective_route(Venue)`, the venue an order naming the given one reaches | optional: without it, the venue asked for is taken as the route |
  * | `demo_needs_real_market_data`, `requires_order_venue`, `token_minute_code`, `unique_order_references` | optional: read them through `BrokerSetup`, which gives each a default |
  * | `login_fields`, `market`: what a login asks for, and the market an account trades | optional, as `std::array<LoginField, N>` and `BrokerMarket`: read them through `BrokerSetup` |
+ * | `base_currency(const InstrumentId&)`, what an order buys, as a currency code | optional: only where a buy's fee can be taken from it (`BrokerCaps::has_base_fee`) |
  * | `OrderStream`, the broker's order-notice stream (`core/order_stream.hpp`) | optional: without it, `order_stream_t` is `NoStream` |
  * | `TradeStream`, the broker's stream that carries trades (`core/order_stream.hpp`) | optional: without it, `trade_stream_t` is `NoStream` |
  * | `DepthStream`, the broker's stream that carries books (`core/order_stream.hpp`) | optional: without it, `depth_stream_t` is `NoStream` |
