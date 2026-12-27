@@ -7859,6 +7859,22 @@ TEST_CASE("a buy whose fee is not stated waits, and one that cannot be right is 
   }
 }
 
+TEST_CASE("a buy listed again after its history had no row is asked for at its end", "[serialized][base-fee]") {
+  CoinRig rig;
+  buy_unseen(rig, "0");
+  const auto row = coin_row(rig, "0.01");
+  rig.bar(5, {});
+  rig.show(polled(5, "0", {}));
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.runner_instance.confirm_from_history({});
+  REQUIRE_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.show(polled(6, "4.995", {listed_row("B", OrderSide::BUY, "10", "5", OrderType::LIMIT)}));
+  rig.show(polled(7, "9.99", {}));
+  REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  rig.runner_instance.confirm_from_history({row});
+  CHECK(rig.owed() == runner::ObligationState::NONE);
+}
+
 TEST_CASE("a buy filling in parts past the timeout keeps its history read for its end", "[serialized][base-fee]") {
   CoinRig rig;
   buy_unseen(rig, "0");

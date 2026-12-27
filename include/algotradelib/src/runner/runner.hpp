@@ -214,9 +214,8 @@ struct BaseFeeState {
         }
       }
     }
-    settled_by_ = std::make_shared<const Settled>(
-      Settled{OrderSettlement{filled, row.execution_.filled_amount_, fee}, net}
-    );
+    settled_by_ =
+      std::make_shared<const Settled>(Settled{OrderSettlement{filled, row.execution_.filled_amount_, fee}, net});
     return true;
   }
 };
@@ -1552,9 +1551,10 @@ public:
     std::optional<std::chrono::system_clock::time_point> earliest;
     const auto now = freshness_instant();
     for (auto& entry : unconfirmed_) {
-      if constexpr (has_base_fee) {
+      if constexpr (settles_base_fee) {
         entry.early_read_ = entry.early_reads_ < 3 && entry.side_ == OrderSide::BUY && !entry.listed_now_ &&
-          entry.residual_.coefficient() != 0 && decimal_less(entry.residual_, entry.expected_);
+          !entry.ref_.primary_.empty() && entry.residual_.coefficient() != 0 &&
+          decimal_less(entry.residual_, entry.expected_);
         entry.early_reads_ += entry.early_read_ ? 1 : 0;
       }
       if (!awaits_evidence(entry, now)) {
@@ -3120,9 +3120,13 @@ private:
     std::string note_;
   };
 
+  // `has_base_fee` where the runner can account for one order at a time, the only one that settles such a fee.
+  static constexpr bool settles_base_fee =
+    has_base_fee && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
+
   // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
   // shown in full; see `unconfirmed_orders`.
-  struct Unconfirmed : runner_detail::BaseFeeState<has_base_fee> {
+  struct Unconfirmed : runner_detail::BaseFeeState<settles_base_fee> {
     // Empty while the order's outcome is unknown; see `resolve_indeterminate_placement`.
     OrderRef<Tag> ref_;
     InstrumentId instrument_;
@@ -3340,10 +3344,11 @@ private:
       if (!entry.unexplained_since_ && now != epoch) {
         entry.unexplained_since_ = now;
       }
-      if constexpr (has_base_fee) {
+      if constexpr (settles_base_fee) {
         // The gap may be the fee of what it filled so far, which the history states once it ends.
         if (entry.side_ == OrderSide::BUY && entry.listed_now_) {
           entry.unexplained_since_.reset();
+          entry.history_missed_ = false;
         }
       }
       if (
@@ -3576,7 +3581,7 @@ private:
       }
       if (!entry.settled_ && broker_row_for(context_.portfolio(), entry) == nullptr) {
         const auto* row = ended_row_for(evidence, entry);
-        if constexpr (has_base_fee) {
+        if constexpr (settles_base_fee) {
           if (std::string why; row != nullptr && !entry.settle(*row, CapsType::base_currency(entry.instrument_), why)) {
             if (!why.empty()) {
               hold_for_operator(entry, "an order this runner sent" + named(entry) + ": " + why);
@@ -3643,7 +3648,7 @@ private:
     if (timed_out(entry, now)) {
       return true;
     }
-    if constexpr (has_base_fee) {
+    if constexpr (settles_base_fee) {
       if (entry.early_read_) {
         return true;
       }
@@ -3703,7 +3708,7 @@ private:
     }
     if (booked) {
       const auto& taken = run_detail::as_booked<true>(*booked->record_, entry.side_);
-      run_->book_placement(run_placement_of(entry), *taken.filled_, *taken.amount_, *taken.fee_);
+      run_->book_placement(run_placement_of(entry), *taken.filled_, *booked->record_->amount_, *taken.fee_);
     }
     return true;
   }
@@ -3720,7 +3725,7 @@ private:
         return false;
       }
       auto line = closing_line(entry, JournalOutcome::CONFIRMED, std::move(holding), std::move(detail));
-      if constexpr (has_base_fee) {
+      if constexpr (settles_base_fee) {
         if (entry.settled_by_ && entry.settled_by_->net_) {
           line.detail_ += ", less its fee of " + entry.settled_by_->row_.fee_->amount_.str();
         }
@@ -3729,7 +3734,7 @@ private:
         line.run_ = booked->record_;
         line.detail_ += booked->note_;
       }
-      if constexpr (has_base_fee) {
+      if constexpr (settles_base_fee) {
         return discharge_settled(line, entry, booked);
       }
       if (run_record(line)) {
@@ -4632,11 +4637,11 @@ private:
     if (!amount || !(amount->currency_ == currency) || !decimal_less(zero, amount->amount_)) {
       return std::nullopt;
     }
-    if constexpr (has_base_fee) {
+    if constexpr (settles_base_fee) {
       // A fee outside the run's currency takes none of its cash: kept in the coin a buy bought, zero in any other.
       const auto& fee = execution.commission_;
-      const bool in_base = fee && fee->currency_.str() == CapsType::base_currency(row.instrument_);
       if (fee && !(fee->currency_ == currency) && !decimal_less(fee->amount_, zero) && !execution.tax_) {
+        const bool in_base = fee->currency_.str() == CapsType::base_currency(row.instrument_);
         return RunBooking{filled, *amount, in_base ? *fee : Money{zero, currency}, std::nullopt};
       }
     }
@@ -4717,7 +4722,7 @@ private:
       record->amount_ = booking.amount_;
       record->fee_ = *fee;
       bool in_base = false;
-      if constexpr (has_base_fee) {
+      if constexpr (settles_base_fee) {
         in_base = booking.commission_ && !(booking.commission_->currency_ == run_->currency());
         record->fee_in_base_ = in_base;
       }
@@ -4730,8 +4735,8 @@ private:
         booked.note_ = "; its fees " + fee->str() + " are above the " + estimate->str() + " run_fees_ estimates";
       }
     }
-    const auto& taken = run_detail::as_booked<has_base_fee>(*record, entry.side_);
-    if (!run_->can_book_placement(run_placement_of(entry), *taken.filled_, *taken.amount_, *taken.fee_)) {
+    const auto& taken = run_detail::as_booked<settles_base_fee>(*record, entry.side_);
+    if (!run_->can_book_placement(run_placement_of(entry), *taken.filled_, *record->amount_, *taken.fee_)) {
       return std::nullopt;
     }
     booked.record_ = std::move(record);
@@ -4814,7 +4819,7 @@ private:
           run_ids_.insert(entry.id_);
         }
       }
-      auto folded = RunLedger::fold(run_detail::lines_to_fold<has_base_fee>(replay));
+      auto folded = RunLedger::fold(run_detail::lines_to_fold<settles_base_fee>(replay));
       if (!folded.failure_.empty()) {
         return refuse_run(summary, RunRefusal::LEDGER, folded.failure_, reconcile);
       }

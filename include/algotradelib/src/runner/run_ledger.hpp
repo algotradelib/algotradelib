@@ -466,19 +466,23 @@ struct Fold {
   std::string failure_;
 };
 
-// A booking as `RunLedger` takes it: a fee in the coin a buy bought comes off the shares and takes no cash. One that
-// cannot be (a sell's, more than the fill) becomes a figure the ledger refuses.
+// What `RunLedger` books of a fill.
+struct BookedFigures {
+  std::optional<Decimal64> filled_;
+  std::optional<Decimal64> fee_;
+};
+
+// A booking's figures as `RunLedger` takes them: a fee in the coin a buy bought comes off the shares and takes no cash.
+// One that cannot be (a sell's, negative, more than the fill) becomes a figure the ledger refuses.
 template <bool BaseFee>
 decltype(auto) as_booked(const RunRecord& record, [[maybe_unused]] OrderSide side) {
   if constexpr (BaseFee) {
-    RunRecord taken = record;
-    if (record.fee_in_base_) {
-      const auto net =
-        side == OrderSide::BUY ? decimal_subtract(*record.filled_, *record.fee_) : std::optional<Decimal64>();
-      taken.filled_ = net.value_or(Decimal64(-1, 0));
-      taken.fee_ = Decimal64(0, 0);
+    if (!record.fee_in_base_) {
+      return BookedFigures{record.filled_, record.fee_};
     }
-    return taken;
+    const bool taken = side == OrderSide::BUY && record.fee_->coefficient() >= 0;
+    const auto net = taken ? decimal_subtract(*record.filled_, *record.fee_) : std::nullopt;
+    return BookedFigures{net.value_or(Decimal64(-1, 0)), Decimal64(0, 0)};
   } else {
     return (record);
   }
@@ -493,7 +497,11 @@ decltype(auto) lines_to_fold(const JournalReplay& replay) {
       if (entry.run_) {
         lines.entries_.push_back(entry);
         if (entry.run_->fee_in_base_ && entry.run_->filled_ && entry.run_->fee_) {
-          lines.entries_.back().run_ = std::make_shared<const RunRecord>(as_booked<true>(*entry.run_, entry.side_));
+          const auto figures = as_booked<true>(*entry.run_, entry.side_);
+          auto record = std::make_shared<RunRecord>(*entry.run_);
+          record->filled_ = figures.filled_;
+          record->fee_ = figures.fee_;
+          lines.entries_.back().run_ = std::move(record);
         }
       }
     }
