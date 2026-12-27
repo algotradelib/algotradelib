@@ -3,9 +3,9 @@
  * @brief The live program to copy: KIS, Kiwoom or Toss, journalled, recoverable, stoppable.
  *
  * ```
- * example-live-program <kis|kiwoom|toss> <symbol> [--live] [--journal PATH] [--control PATH]
- *                      [--toss-account SEQUENCE] [--credentials DIR] [--market-data kis|toss]
- *                      [--kiwoom-account LABEL] [--tokens DIR]
+ * example-live-program <kis|kiwoom|toss> <symbol> [--real] [--live] [--journal PATH]
+ *                      [--control PATH] [--toss-account SEQUENCE] [--credentials DIR]
+ *                      [--market-data kis|toss] [--kiwoom-account LABEL] [--tokens DIR]
  * ```
  *
  * Without `--live` it **observes**: real market data, holdings and orders run through the real
@@ -13,8 +13,8 @@
  * can leave. With `--live` it trades, through a journal, after recovering whatever a previous run
  * left owed.
  *
- * **Demo or live is the environment's, not this program's.** KIS and Kiwoom are demo unless
- * `KIS_DEMO=0` / `KIWOOM_DEMO=0` says live, beside the credentials they belong to. **Toss has no
+ * **KIS and Kiwoom are demo without `--real`**, which chooses the login: the real account's file or
+ * variables (`network/login_variables.hpp`). `--live` alone trades the demo account. **Toss has no
  * paper-trading environment**: `toss --live` trades real money.
  *
  * **KIS credentials and market data** (`kis_credentials.hpp`). With a credentials directory
@@ -37,7 +37,7 @@
  * second request to the same API at once (`1700`), and a quote and a price-limit read are one API.
  *
  * **Kiwoom credentials** (`kiwoom_credentials.hpp`). Kiwoom issues one key per account, so with a
- * directory Kiwoom reads `DIR/kiwoom/demo-<label>.json` (or `real-<label>.json` with `KIWOOM_DEMO=0`),
+ * directory Kiwoom reads `DIR/kiwoom/demo-<label>.json` (or `real-<label>.json` with `--real`),
  * the label from `--kiwoom-account` (default `kr`). With a directory, the `KIWOOM_*` variables are not
  * read; without one they are, and `--kiwoom-account` is refused.
  *
@@ -91,6 +91,7 @@ namespace strategy = algotradelib::strategy;
 struct Arguments {
   std::string broker_;
   std::string symbol_;
+  bool real_{false};
   bool live_{false};
   std::optional<std::string> journal_;
   std::optional<std::string> control_;
@@ -193,19 +194,11 @@ void name_journal(
   settings.control_file_ = arguments.control_ ? *arguments.control_ : stem + ".stop";
 }
 
-/**
- * @brief Prints what is about to happen, before anything is read or sent.
- *
- * `demo_variable` names the broker's demo switch, or is null for a broker without one.
- */
-void announce(
-  const Arguments& arguments, const live_program::Settings& settings, bool demo, const char* demo_variable
-) {
+/** @brief Prints what is about to happen, before anything is read or sent. */
+void announce(const Arguments& arguments, const live_program::Settings& settings, bool demo) {
   std::cout << "broker     : " << arguments.broker_ << (demo ? " (demo)" : " (LIVE ACCOUNT)") << '\n';
-  // Demo because nothing said live: say how to say it, since live keys on the demo endpoints fail with
-  // the broker's own authentication error, which does not point here.
-  if (demo && demo_variable != nullptr && std::getenv(demo_variable) == nullptr) {
-    std::cout << "             demo by default; set " << demo_variable << "=0 to trade live\n";
+  if (demo) {
+    std::cout << "             demo by default; --real chooses the real account\n";
   }
   std::cout
     << "instrument : " << arguments.symbol_ << '\n'
@@ -257,13 +250,13 @@ int run_kis(ssl::context& tls, const Arguments& arguments) {
 
   kis::KisConfig config;
   kis::KisAccount account;
-  kis_credentials::load(arguments.credentials_, config, &account, std::cout);
+  kis_credentials::load(arguments.credentials_, !arguments.real_, config, &account, std::cout);
   const bool demo = config.is_demo_;
 
   const atl::InstrumentId instrument{atl::Country::KR, atl::Venue::COMBINED, arguments.symbol_};
   auto settings = settings_for(instrument);
   name_journal(settings, arguments, "kis", demo, account.account_number_ + '-' + account.product_code_);
-  announce(arguments, settings, demo, "KIS_DEMO");
+  announce(arguments, settings, demo);
 
   const auto tokens = token_store(arguments);
   const auto calendars = calendar_cache(arguments);
@@ -332,7 +325,7 @@ int run_kiwoom(ssl::context& tls, const Arguments& arguments) {
   namespace kiwoom = algotradelib::kiwoom;
 
   kiwoom::KiwoomConfig config;
-  kiwoom_credentials::load(arguments.credentials_, arguments.kiwoom_account_, config, std::cout);
+  kiwoom_credentials::load(arguments.credentials_, arguments.kiwoom_account_, !arguments.real_, config, std::cout);
   // Kiwoom's balance inquiry names one venue and does not say whether that filters the positions or
   // only values them, so the adapter refuses holdings until you state both. Until then the loop has
   // no portfolio and holds: this program runs and places nothing. Measure what your account returns
@@ -369,7 +362,7 @@ int run_kiwoom(ssl::context& tls, const Arguments& arguments) {
   // so KRX is the route with the fewest open questions.
   settings.default_route_ = atl::Venue::KRX;
   name_journal(settings, arguments, "kiwoom", demo, accounts.value().front().display_number_);
-  announce(arguments, settings, demo, "KIWOOM_DEMO");
+  announce(arguments, settings, demo);
   // Two reasons nothing is placed on Kiwoom yet, said up front so nobody waits for an order that
   // cannot come. Both are statements you can make:
   //  - Holdings refuse until the scopes above are asserted, so the loop has no portfolio and holds.
@@ -385,7 +378,7 @@ int run_toss(ssl::context& tls, const Arguments& arguments) {
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  env_credentials::load_toss(config);
+  config.from_json_text(env_credentials::login<toss::TossBlockingClient>(false), "environment variables");
   std::cout << "credentials: environment variables (Toss reads no credentials directory)\n";
   auto client = std::make_shared<toss::TossBlockingClient>(
     tls, std::move(config), atl::network::HttpClientOptions{}, token_store(arguments)
@@ -436,7 +429,7 @@ int run_toss(ssl::context& tls, const Arguments& arguments) {
   // Named after the account number, not the sequence: two credential sets can both have a sequence 1,
   // and a journal that one account's run could continue would read its orders as the other's.
   name_journal(settings, arguments, "toss", false, chosen.display_number_);
-  announce(arguments, settings, false, nullptr);
+  announce(arguments, settings, false);
   std::cout << "note       : Toss has no paper-trading environment; --live trades real money\n";
 
   atl::BlockingSession<toss::TossBlockingClient> session(std::move(client), chosen.selector_);
@@ -459,7 +452,9 @@ std::optional<Arguments> parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string argument = argv[i];
     const bool has_value = i + 1 < argc;
-    if (argument == "--live") {
+    if (argument == "--real") {
+      arguments.real_ = true;
+    } else if (argument == "--live") {
       arguments.live_ = true;
     } else if (argument == "--journal" && has_value) {
       arguments.journal_ = argv[++i];
@@ -516,12 +511,12 @@ int main(int argc, char** argv) {
   const auto arguments = parse(argc, argv);
   if (!arguments) {
     std::cerr
-      << "usage: example-live-program <kis|kiwoom|toss> <symbol> [--live] [--journal PATH]\n"
+      << "usage: example-live-program <kis|kiwoom|toss> <symbol> [--real] [--live] [--journal PATH]\n"
       << "                            [--control PATH] [--toss-account SEQUENCE]\n"
       << "                            [--credentials DIR] [--market-data kis|toss]\n"
       << "                            [--kiwoom-account LABEL] [--tokens DIR]\n\n"
-      << "Without --live it observes: nothing can be sent. KIS and Kiwoom are demo unless\n"
-      << "KIS_DEMO=0 / KIWOOM_DEMO=0; Toss has no demo, so toss --live trades real money.\n";
+      << "Without --live it observes: nothing can be sent. KIS and Kiwoom are demo without\n"
+      << "--real; Toss has no demo, so toss --live trades real money.\n";
     return 64;
   }
 

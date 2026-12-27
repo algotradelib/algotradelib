@@ -8,15 +8,14 @@
  * US-stock account have a key each -- and no request carries an account number: the key is the
  * account. So each key has its own file, named by the environment and a label of your choosing:
  * `DIR/kiwoom/demo-kr.json`, `DIR/kiwoom/demo-us.json`, `DIR/kiwoom/real-kr.json`. `--kiwoom-account
- * LABEL` picks one (default `kr`), and `KIWOOM_DEMO` picks the environment (unset or `1`: demo; `0`:
- * real). Each file holds `appkey`, `secretkey` and `demo`, as `KiwoomConfig::from_json` reads them;
- * keep it `chmod 600`.
+ * LABEL` picks one (default `kr`), and `--real` a real one in place of a demo one.
+ * Each file holds `appkey`, `secretkey` and `demo`, as `KiwoomConfig::from_json` reads them; keep it `chmod 600`.
  *
  * The directory is `--credentials DIR`, else `ATL_CREDENTIALS_DIR` (`kis_credentials::take_directory`).
  * **With a directory, the environment's `KIWOOM_*` keys are not read**: a directory that lacks the file
  * stops the program rather than falling back, since the environment may hold another account's key.
- * Without one, the examples read `KIWOOM_APP_KEY`, `KIWOOM_SECRET_KEY` and `KIWOOM_DEMO` with
- * `env_credentials`, and a label is refused, because there is nothing for it to select.
+ * Without one, the examples read the `KIWOOM_DEMO_*` variables, or `KIWOOM_*` with `--real`
+ * (`env_credentials`), and a label is refused, because there is nothing for it to select.
  *
  * A label is the operator's name for an account; the library cannot tell which market a key trades.
  * The Kiwoom adapter calls domestic-stock endpoints only, so a US account's key authenticates and its
@@ -117,17 +116,18 @@ inline algotradelib::network::HttpClientOptions paced_options() {
 }
 
 /**
- * @brief Loads the credentials from `DIR/kiwoom/{demo,real}-LABEL.json` (as `KIWOOM_DEMO` chooses;
- *   label `kr` by default), or from the environment without a directory, and prints where from.
+ * @brief Loads the credentials from `DIR/kiwoom/{demo,real}-LABEL.json` (label `kr` by default), or from the
+ *   environment without a directory, and prints where from.
  * @param directory The credentials directory, or `std::nullopt` to read the environment.
  * @param label The label, or `std::nullopt` for `kr`.
+ * @param demo Whether the demo login.
  * @param config The configuration to load into.
  * @param out Where to print the source.
  * @throws std::runtime_error if a label is given without a directory, or the file or variables are
- *   missing, invalid, or contradict the demo setting.
+ *   missing, invalid, or contradict the file's name.
  */
 inline void load(
-  const std::optional<std::filesystem::path>& directory, const std::optional<std::string>& label,
+  const std::optional<std::filesystem::path>& directory, const std::optional<std::string>& label, bool demo,
   algotradelib::kiwoom::KiwoomConfig& config, std::ostream& out
 ) {
   if (!directory) {
@@ -137,12 +137,12 @@ inline void load(
         "ATL_CREDENTIALS_DIR"
       );
     }
-    env_credentials::load(config, {{"appkey", "KIWOOM_APP_KEY"}, {"secretkey", "KIWOOM_SECRET_KEY"}}, "KIWOOM_DEMO");
+    using Client = algotradelib::kiwoom::KiwoomBlockingClient;
+    config.from_json_text(env_credentials::login<Client>(demo), "environment variables");
     out << "credentials: environment variables\n";
     return;
   }
   const std::string name = label.value_or("kr");
-  const bool demo = env_credentials::demo("KIWOOM_DEMO");
   const auto path = *directory / "kiwoom" / ((demo ? "demo-" : "real-") + name + ".json");
   if (!std::filesystem::exists(path)) {
     throw std::runtime_error(

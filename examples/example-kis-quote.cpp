@@ -16,9 +16,10 @@ namespace net = boost::asio;
 int main(int argc, char* argv[]) {
   try {
     const auto directory = kis_credentials::take_directory(argc, argv);
+    const bool demo = !kis_credentials::take_real(argc, argv);
     const std::string symbol = argc > 1 ? argv[1] : "005930";
     algotradelib::kis::KisConfig config;
-    kis_credentials::load(directory, config, nullptr, std::cout);
+    kis_credentials::load(directory, demo, config, nullptr, std::cout);
 
     std::cout << "environment: " << (config.is_demo_ ? "demo" : "live") << '\n';
     std::cout << "symbol: " << symbol << '\n';

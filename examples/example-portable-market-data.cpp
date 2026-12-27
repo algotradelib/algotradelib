@@ -7,10 +7,11 @@
 //
 // Run it as:
 //
-//   example-portable-market-data kis 005930
+//   example-portable-market-data kis 005930 [--real]
 //   example-portable-market-data tossinvest 005930 [account-sequence]
 //
-// Credentials come from the same environment variables the other examples document.
+// Credentials come from the same environment variables the other examples document; KIS is demo
+// without `--real`.
 // It reads market data only and can place no order.
 
 #include "env_credentials.hpp"
@@ -261,12 +262,12 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
 }
 
 /** @brief Builds a KIS session from the environment and reports through it. */
-int report_kis(ssl::context& tls, const std::string& symbol) {
+int report_kis(ssl::context& tls, const std::string& symbol, bool demo) {
   namespace kis = algotradelib::kis;
 
   kis::KisConfig config;
   kis::KisAccount account;
-  kis_credentials::load(kis_credentials::environment_directory(), config, &account, std::cout);
+  kis_credentials::load(kis_credentials::environment_directory(), demo, config, &account, std::cout);
 
   auto client = std::make_shared<kis::KisBlockingClient>(tls, std::move(config), kis_credentials::paced_options());
   BlockingSession<kis::KisBlockingClient> session(std::move(client), std::move(account));
@@ -278,7 +279,7 @@ int report_tossinvest(ssl::context& tls, const std::string& symbol, const char* 
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  env_credentials::load_toss(config);
+  config.from_json_text(env_credentials::login<toss::TossBlockingClient>(false), "environment variables");
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
   std::int64_t selected = 0;
@@ -304,9 +305,10 @@ int report_tossinvest(ssl::context& tls, const std::string& symbol, const char* 
 } // namespace
 
 int main(int argc, char** argv) {
+  const bool demo = !kis_credentials::take_real(argc, argv);
   const std::string broker = argc > 1 ? argv[1] : "";
   if (broker != "kis" && broker != "tossinvest") {
-    std::cerr << "usage: example-portable-market-data <kis|tossinvest> [symbol] [account-sequence]\n";
+    std::cerr << "usage: example-portable-market-data <kis|tossinvest> [symbol] [account-sequence] [--real]\n";
     return 2;
   }
   const std::string symbol = argc > 2 ? argv[2] : "005930";
@@ -315,7 +317,7 @@ int main(int argc, char** argv) {
     const auto tls = algotradelib::network::verified_tls();
 
     if (broker == "kis") {
-      return report_kis(*tls, symbol);
+      return report_kis(*tls, symbol, demo);
     }
     return report_tossinvest(*tls, symbol, argc > 3 ? argv[3] : nullptr);
   } catch (const std::exception& exception) {

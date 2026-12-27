@@ -10,12 +10,14 @@ namespace http = boost::beast::http;
 namespace net = boost::asio;
 
 int main() {
-  // Load credentials from environment variables:
-  // export TOSS_CLIENT_ID=c_01HXYZABCDEFG123456789
-  // export TOSS_CLIENT_SECRET=xxxxxxxx...
+  // Load credentials from environment variables; the client ID is the API key:
+  // export TOSS_API_KEY=c_01HXYZABCDEFG123456789
+  // export TOSS_SECRET_KEY=xxxxxxxx...
   algotradelib::tossinvest::TossConfig cfg;
   try {
-    env_credentials::load_toss(cfg);
+    cfg.from_json_text(
+      env_credentials::login<algotradelib::tossinvest::TossBlockingClient>(false), "environment variables"
+    );
   } catch (const std::exception& e) {
     std::cerr << "[error] " << e.what() << "\n";
     return 1;

@@ -5,10 +5,9 @@
  * @brief The examples' KIS credentials: one JSON file per account, or the environment.
  *
  * Not part of the library. With a credentials directory -- `--credentials DIR` on the command line,
- * else `ATL_CREDENTIALS_DIR` -- the examples read `DIR/kis/demo.json` or `DIR/kis/real.json`, as
- * `KIS_DEMO` chooses (unset or `1`: demo; `0`: real). Without one they read `KIS_APP_KEY`,
- * `KIS_APP_SECRET`, `KIS_DEMO`, `KIS_HTS_ID` (optional), `KIS_CANO` and `KIS_ACNT_PRDT_CD` (optional,
- * default `01`) with `env_credentials`. A directory that is given but lacks the file stops the program:
+ * else `ATL_CREDENTIALS_DIR` -- the examples read `DIR/kis/demo.json`, or `DIR/kis/real.json` with
+ * `--real`. Without one they read the `KIS_DEMO_*` variables, or `KIS_*` with `--real`
+ * (`env_credentials`). A directory that is given but lacks the file stops the program:
  * it never falls back to the environment, which may hold the other account's keys.
  *
  * Each file holds `app_key`, `app_secret`, `account_number`, `account_product_code` and `demo`
@@ -70,6 +69,26 @@ inline std::optional<std::filesystem::path> take_directory(int& argc, char** arg
 }
 
 /**
+ * @brief Removes `--real` from the command line and returns whether it was there.
+ * @param argc The argument count; reduced by the arguments removed.
+ * @param argv The arguments; the rest are moved down.
+ * @return Whether the real login is asked for; the demo one otherwise.
+ */
+inline bool take_real(int& argc, char** argv) {
+  bool real = false;
+  int kept = 1;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--real") {
+      real = true;
+    } else {
+      argv[kept++] = argv[i];
+    }
+  }
+  argc = kept;
+  return real;
+}
+
+/**
  * @brief Returns transport options that pace a KIS client at one request a second.
  *
  * A KIS demo account refuses reads closer than about a second apart (`EGW00201`), and with real keys
@@ -120,47 +139,40 @@ inline void load_config(algotradelib::kis::KisConfig& config, const std::filesys
 
 /**
  * @brief Loads the credentials, and the account if asked, from the environment variables.
+ * @param demo Whether the demo login.
  * @param config The configuration to load into.
  * @param account The account to load into, or null.
- * @throws std::runtime_error if a variable is missing or `KIS_DEMO` is invalid; nothing is loaded then.
+ * @throws std::runtime_error naming the variables if one is missing or invalid.
  */
-inline void load_environment(algotradelib::kis::KisConfig& config, algotradelib::kis::KisAccount* account) {
-  const auto account_number = env_credentials::variable("KIS_CANO");
-  if (account != nullptr && !account_number) {
-    throw std::runtime_error("KIS_CANO not set (8-digit account number)");
-  }
-  if (env_credentials::variable("KIS_HTS_ID")) {
-    env_credentials::load(
-      config, {{"app_key", "KIS_APP_KEY"}, {"app_secret", "KIS_APP_SECRET"}, {"hts_id", "KIS_HTS_ID"}}, "KIS_DEMO"
-    );
-  } else {
-    env_credentials::load(config, {{"app_key", "KIS_APP_KEY"}, {"app_secret", "KIS_APP_SECRET"}}, "KIS_DEMO");
-  }
+inline void load_environment(bool demo, algotradelib::kis::KisConfig& config, algotradelib::kis::KisAccount* account) {
+  using Client = algotradelib::kis::KisBlockingClient;
+  const auto login = env_credentials::login<Client>(demo);
+  const auto origin = "from " + env_credentials::names<Client>(demo);
+  config.from_json_text(login, origin);
   if (account != nullptr) {
-    account->account_number_ = *account_number;
-    account->product_code_ = env_credentials::variable("KIS_ACNT_PRDT_CD").value_or("01");
+    account->from_json_text(login, origin);
   }
 }
 
 /**
- * @brief Loads the credentials (and account) `KIS_DEMO` chooses, and prints where from (a path or
+ * @brief Loads the demo or the real credentials (and account), and prints where from (a path or
  *   "environment variables", never a key).
  * @param directory The credentials directory, or `std::nullopt` to read the environment.
+ * @param demo Whether the demo login.
  * @param config The configuration to load into.
  * @param account The account to load into, or null.
  * @param out Where to print the source.
  * @throws std::runtime_error if the file or variables are missing or invalid.
  */
 inline void load(
-  const std::optional<std::filesystem::path>& directory, algotradelib::kis::KisConfig& config,
+  const std::optional<std::filesystem::path>& directory, bool demo, algotradelib::kis::KisConfig& config,
   algotradelib::kis::KisAccount* account, std::ostream& out
 ) {
   if (!directory) {
-    load_environment(config, account);
+    load_environment(demo, config, account);
     out << "credentials: environment variables\n";
     return;
   }
-  const bool demo = env_credentials::demo("KIS_DEMO");
   const auto path = required_file(*directory, demo ? "demo.json" : "real.json");
   load_config(config, path, demo);
   if (account != nullptr) {

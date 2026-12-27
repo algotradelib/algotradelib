@@ -7,14 +7,15 @@
 //
 // Run it as:
 //
-//   example-portable-holdings kis
+//   example-portable-holdings kis [--real]
 //   example-portable-holdings tossinvest [account-sequence]
 //
-// KIS reads its account from `DIR/kis/demo.json` (or `real.json` with `KIS_DEMO=0`) when
-// `ATL_CREDENTIALS_DIR` names a directory, and otherwise from `KIS_CANO` and the optional
-// `KIS_ACNT_PRDT_CD`; Toss discovers its accounts over the network and uses the
-// first one unless a sequence is supplied. Credentials come from the same
-// environment variables the other examples document, and no order is ever placed.
+// KIS reads its account from `DIR/kis/demo.json` (or `real.json` with `--real`) when
+// `ATL_CREDENTIALS_DIR` names a directory, and otherwise from `KIS_DEMO_ACCOUNT_NUMBER` and the optional
+// `KIS_DEMO_ACCOUNT_PRODUCT_CODE` (`KIS_ACCOUNT_*` with `--real`);
+// Toss discovers its accounts over the network and uses the first one unless a sequence is
+// supplied. Credentials come from the same environment variables the other examples document, and no
+// order is ever placed.
 
 #include "env_credentials.hpp"
 #include "kis_credentials.hpp"
@@ -138,12 +139,12 @@ int report(BlockingSession<Client>& session) {
 }
 
 /** @brief Builds a KIS session from the environment and reports it. */
-int report_kis(ssl::context& tls) {
+int report_kis(ssl::context& tls, bool demo) {
   namespace kis = algotradelib::kis;
 
   kis::KisConfig config;
   kis::KisAccount account;
-  kis_credentials::load(kis_credentials::environment_directory(), config, &account, std::cout);
+  kis_credentials::load(kis_credentials::environment_directory(), demo, config, &account, std::cout);
 
   std::cout << "environment: " << (config.is_demo_ ? "demo" : "live") << '\n';
 
@@ -157,7 +158,7 @@ int report_tossinvest(ssl::context& tls, const char* requested_sequence) {
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  env_credentials::load_toss(config);
+  config.from_json_text(env_credentials::login<toss::TossBlockingClient>(false), "environment variables");
 
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
@@ -189,9 +190,10 @@ int report_tossinvest(ssl::context& tls, const char* requested_sequence) {
 } // namespace
 
 int main(int argc, char** argv) {
+  const bool demo = !kis_credentials::take_real(argc, argv);
   const std::string broker = argc > 1 ? argv[1] : "";
   if (broker != "kis" && broker != "tossinvest") {
-    std::cerr << "usage: example-portable-holdings <kis|tossinvest> [account-sequence]\n";
+    std::cerr << "usage: example-portable-holdings <kis|tossinvest> [account-sequence] [--real]\n";
     return 2;
   }
 
@@ -199,7 +201,7 @@ int main(int argc, char** argv) {
     const auto tls = algotradelib::network::verified_tls();
 
     if (broker == "kis") {
-      return report_kis(*tls);
+      return report_kis(*tls, demo);
     }
     return report_tossinvest(*tls, argc > 2 ? argv[2] : nullptr);
   } catch (const std::exception& exception) {

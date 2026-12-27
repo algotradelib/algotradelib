@@ -102,8 +102,9 @@ int main(int argc, char* argv[]) {
   try {
     atl::kis::KisConfig config;
     atl::kis::KisAccount account;
-    kis_credentials::load(kis_credentials::take_directory(argc, argv), config, &account, std::cout);
-    const bool demo = config.is_demo_;
+    const auto directory = kis_credentials::take_directory(argc, argv);
+    const bool demo = !kis_credentials::take_real(argc, argv);
+    kis_credentials::load(directory, demo, config, &account, std::cout);
 
     std::cout << "environment: " << (demo ? "demo" : "live") << '\n';
 

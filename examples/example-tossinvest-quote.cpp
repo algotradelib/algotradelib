@@ -18,7 +18,9 @@ int main(int argc, char* argv[]) {
 
   try {
     algotradelib::tossinvest::TossConfig config;
-    env_credentials::load_toss(config);
+    config.from_json_text(
+      env_credentials::login<algotradelib::tossinvest::TossBlockingClient>(false), "environment variables"
+    );
 
     std::cout << "broker: Toss Securities" << "\n";
     std::cout << "symbol: " << symbol << '\n';

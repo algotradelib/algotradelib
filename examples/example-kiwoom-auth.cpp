@@ -10,15 +10,16 @@ int main(int argc, char** argv) {
   // Credentials from one file per key (kiwoom_credentials.hpp):
   //   example-kiwoom-auth --credentials DIR [--kiwoom-account kr]   reads DIR/kiwoom/demo-kr.json
   // or, without a directory, from environment variables:
-  //   export KIWOOM_APP_KEY=AxserEsdcredca.....
-  //   export KIWOOM_SECRET_KEY=SEefdcwcforehDre2fdvc....
-  // KIWOOM_DEMO=0 selects live (real-<label>.json); unset or 1 is paper trading.
+  //   export KIWOOM_DEMO_API_KEY=AxserEsdcredca.....
+  //   export KIWOOM_DEMO_SECRET_KEY=SEefdcwcforehDre2fdvc....
+  // `--real` reads the real login: real-<label>.json, or KIWOOM_API_KEY and KIWOOM_SECRET_KEY.
   algotradelib::kiwoom::KiwoomConfig cfg;
   try {
     const auto directory = kis_credentials::take_directory(argc, argv);
     const auto label = kiwoom_credentials::take_label(argc, argv);
+    const bool demo = !kis_credentials::take_real(argc, argv);
     kiwoom_credentials::refuse_unknown_flags(argc, argv);
-    kiwoom_credentials::load(directory, label, cfg, std::cout);
+    kiwoom_credentials::load(directory, label, demo, cfg, std::cout);
   } catch (const std::exception& e) {
     std::cerr << "[error] " << e.what() << "\n";
     return 1;

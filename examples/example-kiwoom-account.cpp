@@ -34,12 +34,13 @@ int main(int argc, char** argv) {
   using algotradelib::kiwoom::KiwoomBlockingClient;
 
   try {
-    // `--credentials DIR [--kiwoom-account LABEL]`, else the environment (kiwoom_credentials.hpp).
+    // `--credentials DIR [--kiwoom-account LABEL] [--real]`, else the environment (kiwoom_credentials.hpp).
     const auto directory = kis_credentials::take_directory(argc, argv);
     const auto label = kiwoom_credentials::take_label(argc, argv);
+    const bool demo = !kis_credentials::take_real(argc, argv);
     kiwoom_credentials::refuse_unknown_flags(argc, argv);
     algotradelib::kiwoom::KiwoomConfig config;
-    kiwoom_credentials::load(directory, label, config, std::cout);
+    kiwoom_credentials::load(directory, label, demo, config, std::cout);
     // Kiwoom's balance inquiry names one venue and publishes no combined value, and whether that
     // selects which positions are listed or only how they are valued is not stated anywhere. So
     // there is no default and a caller states the venue deliberately.

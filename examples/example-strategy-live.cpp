@@ -14,11 +14,12 @@
 // Run it as:
 //
 //   example-strategy-live --dry-run
-//   example-strategy-live kis 005930 [--live]
+//   example-strategy-live kis 005930 [--real] [--live]
 //   example-strategy-live tossinvest 005930 [account-sequence] [--live]
 //
-// Credentials come from the same environment variables the other examples document. Without
-// `--live` a bound session still only *reads*: it fetches bars and prints what it would do.
+// Credentials come from the same environment variables the other examples document; KIS is demo
+// without `--real`, Toss has no demo. Without `--live` a bound session still only *reads*:
+// it fetches bars and prints what it would do.
 //
 // **On interrupting it.** A `Ctrl+C` stops this program, and that is all it does. An order the broker
 // already accepted stays live on the exchange, which knows nothing about a process that died -- and an
@@ -314,12 +315,12 @@ int trade(Session& session, const InstrumentId& instrument, Mode mode) {
   );
 }
 
-int trade_kis(ssl::context& tls, const std::string& symbol, Mode mode) {
+int trade_kis(ssl::context& tls, const std::string& symbol, bool demo, Mode mode) {
   namespace kis = algotradelib::kis;
 
   kis::KisConfig config;
   kis::KisAccount account;
-  kis_credentials::load(kis_credentials::environment_directory(), config, &account, std::cout);
+  kis_credentials::load(kis_credentials::environment_directory(), demo, config, &account, std::cout);
 
   auto client = std::make_shared<kis::KisBlockingClient>(tls, std::move(config), kis_credentials::paced_options());
   BlockingSession<kis::KisBlockingClient> session(std::move(client), std::move(account));
@@ -330,7 +331,7 @@ int trade_tossinvest(ssl::context& tls, const std::string& symbol, const char* s
   namespace toss = algotradelib::tossinvest;
 
   toss::TossConfig config;
-  env_credentials::load_toss(config);
+  config.from_json_text(env_credentials::login<toss::TossBlockingClient>(false), "environment variables");
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
   // Toss selects an account by sequence number and publishes the list, so an unstated one is
@@ -396,10 +397,13 @@ int main(int argc, char** argv) {
   std::vector<std::string> arguments(argv + 1, argv + argc);
   Mode mode = Mode::OBSERVE;
   bool dry = false;
+  bool demo = true;
   std::vector<std::string> positional;
   for (const auto& argument : arguments) {
     if (argument == "--live") {
       mode = Mode::TRADE;
+    } else if (argument == "--real") {
+      demo = false;
     } else if (argument == "--dry-run") {
       dry = true;
     } else if (argument.rfind("--", 0) == 0) {
@@ -423,9 +427,10 @@ int main(int argc, char** argv) {
   if (broker != "kis" && broker != "tossinvest") {
     std::cerr
       << "usage: example-strategy-live --dry-run\n"
-      << "       example-strategy-live <kis|tossinvest> [symbol] [account-sequence] [--live]\n\n"
+      << "       example-strategy-live <kis|tossinvest> [symbol] [account-sequence] [--real] [--live]\n\n"
       << "Without --live the session is used for market data only: the send step goes to an\n"
-      << "executor that holds no session, so there is nothing for an order to be sent through.\n";
+      << "executor that holds no session, so there is nothing for an order to be sent through.\n"
+      << "KIS is demo without --real; Toss has no demo, so tossinvest --live trades real money.\n";
     return 2;
   }
 
@@ -433,7 +438,7 @@ int main(int argc, char** argv) {
     const auto tls = algotradelib::network::verified_tls();
 
     if (broker == "kis") {
-      return trade_kis(*tls, symbol, mode);
+      return trade_kis(*tls, symbol, demo, mode);
     }
     return trade_tossinvest(*tls, symbol, positional.size() > 2 ? positional[2].c_str() : nullptr, mode);
   } catch (const std::exception& exception) {

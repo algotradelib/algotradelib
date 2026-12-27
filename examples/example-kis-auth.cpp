@@ -12,12 +12,14 @@ namespace net = boost::asio;
 int main(int argc, char* argv[]) {
   // Credentials from `--credentials DIR` or ATL_CREDENTIALS_DIR (kis_credentials.hpp), else from
   // environment variables:
-  // export KIS_APP_KEY=PSxxxxxxxxxxxxxxxx
-  // export KIS_APP_SECRET=xxxxxxxx...
-  // export KIS_DEMO=0   (live; unset or 1 = paper trading)
+  // export KIS_DEMO_API_KEY=PSxxxxxxxxxxxxxxxx
+  // export KIS_DEMO_SECRET_KEY=xxxxxxxx...
+  // `--real` reads the real login: KIS_API_KEY and KIS_SECRET_KEY, or the directory's real.json.
   algotradelib::kis::KisConfig cfg;
   try {
-    kis_credentials::load(kis_credentials::take_directory(argc, argv), cfg, nullptr, std::cout);
+    const auto directory = kis_credentials::take_directory(argc, argv);
+    const bool demo = !kis_credentials::take_real(argc, argv);
+    kis_credentials::load(directory, demo, cfg, nullptr, std::cout);
   } catch (const std::exception& e) {
     std::cerr << "[error] " << e.what() << "\n";
     return 1;
