@@ -7869,6 +7869,7 @@ TEST_CASE("a buy listed again after its history had no row is asked for at its e
   rig.runner_instance.confirm_from_history({});
   REQUIRE_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
   rig.show(polled(6, "4.995", {listed_row("B", OrderSide::BUY, "10", "5", OrderType::LIMIT)}));
+  CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
   rig.show(polled(7, "9.99", {}));
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
   rig.runner_instance.confirm_from_history({row});
