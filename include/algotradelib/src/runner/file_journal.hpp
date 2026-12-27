@@ -1,6 +1,6 @@
 #pragma once
 
-#include "./disk_flush.hpp"
+#include "./files.hpp"
 #include "./journal.hpp"
 
 #include <algotradelib/core>
@@ -534,104 +534,6 @@ inline bool run_entry_key(std::string_view key) {
   }
   return false;
 }
-
-#if !defined(_WIN32)
-/**
- * @brief Owns a file descriptor and closes it on destruction unless released.
- */
-class DescriptorOwner {
-public:
-  /**
-   * @brief Takes `descriptor`, which may be negative for none.
-   * @param descriptor The descriptor.
-   */
-  explicit DescriptorOwner(int descriptor) noexcept : descriptor_(descriptor) {}
-
-  /** @brief Closes the descriptor unless it was released. */
-  ~DescriptorOwner() {
-    if (descriptor_ >= 0) {
-      ::close(descriptor_);
-    }
-  }
-
-  DescriptorOwner(const DescriptorOwner&) = delete;
-  DescriptorOwner& operator=(const DescriptorOwner&) = delete;
-
-  /**
-   * @brief Returns the descriptor, still owned.
-   * @return The descriptor, or negative for none.
-   */
-  int get() const noexcept {
-    return descriptor_;
-  }
-
-  /**
-   * @brief Gives up ownership without closing.
-   * @return The descriptor.
-   */
-  int release() noexcept {
-    const int descriptor = descriptor_;
-    descriptor_ = -1;
-    return descriptor;
-  }
-
-private:
-  int descriptor_;
-};
-
-/** @brief What `stat` says of a journal file: which file it is, its size, and when it last changed. */
-struct FileStamp {
-  /** @brief The device. */
-  dev_t device_{};
-  /** @brief The inode. */
-  ino_t inode_{};
-  /** @brief The size in bytes. */
-  off_t size_{};
-  /** @brief The seconds of the last modification. */
-  std::int64_t modified_s_{0};
-  /** @brief The nanoseconds of the last modification. */
-  std::int64_t modified_ns_{0};
-  /** @brief The seconds of the last status change, which no unprivileged process can set back. */
-  std::int64_t changed_s_{0};
-  /** @brief The nanoseconds of the last status change. */
-  std::int64_t changed_ns_{0};
-
-  /**
-   * @brief Tests whether two stamps are of the same file in the same state.
-   * @param other The other stamp.
-   * @return `true` if every field is equal.
-   */
-  bool operator==(const FileStamp& other) const noexcept {
-    return device_ == other.device_ && inode_ == other.inode_ && size_ == other.size_ &&
-      modified_s_ == other.modified_s_ && modified_ns_ == other.modified_ns_ && changed_s_ == other.changed_s_ &&
-      changed_ns_ == other.changed_ns_;
-  }
-};
-
-/**
- * @brief Returns the stamp of a `stat` result.
- * @param status The result.
- * @return The stamp.
- */
-inline FileStamp stamp_of(const struct stat& status) noexcept {
-  FileStamp stamp;
-  stamp.device_ = status.st_dev;
-  stamp.inode_ = status.st_ino;
-  stamp.size_ = status.st_size;
-#if defined(__APPLE__)
-  stamp.modified_s_ = status.st_mtimespec.tv_sec;
-  stamp.modified_ns_ = status.st_mtimespec.tv_nsec;
-  stamp.changed_s_ = status.st_ctimespec.tv_sec;
-  stamp.changed_ns_ = status.st_ctimespec.tv_nsec;
-#else
-  stamp.modified_s_ = status.st_mtim.tv_sec;
-  stamp.modified_ns_ = status.st_mtim.tv_nsec;
-  stamp.changed_s_ = status.st_ctim.tv_sec;
-  stamp.changed_ns_ = status.st_ctim.tv_nsec;
-#endif
-  return stamp;
-}
-#endif
 
 } // namespace journal_detail
 

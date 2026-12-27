@@ -16,11 +16,11 @@
 
 #include "src/runner/clock.hpp"
 #include "src/runner/context.hpp"
-#include "src/runner/disk_flush.hpp"
 #include "src/runner/dispatch.hpp"
 #include "src/runner/execution.hpp"
 #include "src/runner/file_journal.hpp"
 #include "src/runner/file_lock.hpp"
+#include "src/runner/files.hpp"
 #include "src/runner/journal.hpp"
 #include "src/runner/loop.hpp"
 #include "src/runner/reconcile_orders.hpp"
