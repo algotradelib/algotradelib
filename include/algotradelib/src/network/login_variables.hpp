@@ -134,17 +134,16 @@ std::vector<LoginVariable> login_variables(bool demo, const LoginVariableRow& ro
 }
 
 /**
- * @brief Reads a broker's login from its environment variables; an empty variable counts as unset.
- * @tparam Client The broker's client.
- * @param demo Whether the demo login.
- * @param row The broker's row; an adapter outside the library gives its own.
- * @return The credential document for the config's `from_json_text`, and for the account's where the variables of
- *   the fields only trading needs are set; none if a variable every login needs is unset.
+ * @brief Reads a login from environment variables; an empty variable counts as unset.
+ * @param variables The variables, such as a generated adapter's `login_variables(demo)`.
+ * @param demo What the document's `demo` says; none for a document without it.
+ * @return The credential document; none if a variable every login needs is unset, or all are.
  */
-template <typename Client>
-std::optional<std::string> login_from_variables(bool demo, const LoginVariableRow& row = login_variable_row<Client>()) {
+inline std::optional<std::string> login_from_variables(
+  const std::vector<LoginVariable>& variables, std::optional<bool> demo = std::nullopt
+) {
   boost::json::object document;
-  for (const auto& variable : login_variables<Client>(demo, row)) {
+  for (const auto& variable : variables) {
     const char* value = std::getenv(variable.name_.c_str());
     if (value != nullptr && *value != '\0') {
       document[variable.field_.name_] = value;
@@ -155,10 +154,24 @@ std::optional<std::string> login_from_variables(bool demo, const LoginVariableRo
   if (document.empty()) {
     return std::nullopt;
   }
-  if constexpr (BrokerSetup<BrokerTraits<Client>>::has_demo) {
-    document["demo"] = demo;
+  if (demo) {
+    document["demo"] = *demo;
   }
   return boost::json::serialize(document);
+}
+
+/**
+ * @brief Reads a broker's login from its environment variables; an empty variable counts as unset.
+ * @tparam Client The broker's client.
+ * @param demo Whether the demo login.
+ * @param row The broker's row; an adapter outside the library gives its own.
+ * @return The credential document for the config's `from_json_text`, and for the account's where the variables of
+ *   the fields only trading needs are set; none if a variable every login needs is unset.
+ */
+template <typename Client>
+std::optional<std::string> login_from_variables(bool demo, const LoginVariableRow& row = login_variable_row<Client>()) {
+  constexpr bool has_demo = BrokerSetup<BrokerTraits<Client>>::has_demo;
+  return login_from_variables(login_variables<Client>(demo, row), has_demo ? std::optional<bool>(demo) : std::nullopt);
 }
 
 } // namespace network

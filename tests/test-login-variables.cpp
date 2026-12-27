@@ -5,6 +5,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace algotradelib;
 
@@ -80,4 +81,15 @@ TEST_CASE("A broker without a demo has no demo login", "[login_variables]") {
   REQUIRE(real);
   CHECK_NOTHROW(config_of<Toss>(*real));
   clear<Toss>();
+}
+
+TEST_CASE("An adapter's own variables give its login", "[login_variables]") {
+  const std::vector<network::LoginVariable> variables{
+    {"ATL_TEST_API_KEY", {"key"}}, {"ATL_TEST_PRODUCT", {"product", false, true}}
+  };
+  set("ATL_TEST_API_KEY", "");
+  CHECK_FALSE(network::login_from_variables(variables));
+  set("ATL_TEST_API_KEY", "made-up");
+  CHECK(network::login_from_variables(variables) == R"({"key":"made-up"})");
+  set("ATL_TEST_API_KEY", "");
 }
