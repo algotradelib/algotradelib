@@ -1,5 +1,21 @@
 #pragma once
 
+/**
+ * @file
+ * @brief The environment variables a broker's login is read from: the names, and the reading.
+ *
+ * A demo login's variables have `_DEMO` after the prefix.
+ *
+ * | Broker | Real | Demo |
+ * |---|---|---|
+ * | KIS | `KIS_API_KEY`, `KIS_SECRET_KEY`, `KIS_ACCOUNT_NUMBER`, `KIS_ACCOUNT_PRODUCT_CODE` (`01` when unset), `KIS_HTS_ID` (optional) | `KIS_DEMO_API_KEY`, `KIS_DEMO_SECRET_KEY`, `KIS_DEMO_ACCOUNT_NUMBER`, `KIS_DEMO_ACCOUNT_PRODUCT_CODE`, `KIS_DEMO_HTS_ID` |
+ * | Kiwoom | `KIWOOM_API_KEY`, `KIWOOM_SECRET_KEY` | `KIWOOM_DEMO_API_KEY`, `KIWOOM_DEMO_SECRET_KEY` |
+ * | Toss | `TOSS_API_KEY` (the client ID), `TOSS_SECRET_KEY` | none |
+ * | Alpaca | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | `ALPACA_DEMO_API_KEY`, `ALPACA_DEMO_SECRET_KEY` (paper) |
+ * | Upbit | `UPBIT_API_KEY` (the access key), `UPBIT_SECRET_KEY` | none |
+ * | Binance | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` (its config refuses a real login) | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` (testnet; the private key's PEM text) |
+ */
+
 #include "../core/broker_traits.hpp"
 
 #include <boost/json.hpp>
@@ -32,18 +48,7 @@ struct LoginVariableRow {
   std::array<LoginVariableField, 5> fields_;
 };
 
-/**
- * @brief The built-in brokers' login variables. A demo login's have `_DEMO` after the prefix.
- *
- * | Broker | Real | Demo |
- * |---|---|---|
- * | KIS | `KIS_API_KEY`, `KIS_SECRET_KEY`, `KIS_ACCOUNT_NUMBER`, `KIS_ACCOUNT_PRODUCT_CODE` (`01` when unset), `KIS_HTS_ID` (optional) | `KIS_DEMO_API_KEY`, `KIS_DEMO_SECRET_KEY`, `KIS_DEMO_ACCOUNT_NUMBER`, `KIS_DEMO_ACCOUNT_PRODUCT_CODE`, `KIS_DEMO_HTS_ID` |
- * | Kiwoom | `KIWOOM_API_KEY`, `KIWOOM_SECRET_KEY` | `KIWOOM_DEMO_API_KEY`, `KIWOOM_DEMO_SECRET_KEY` |
- * | Toss | `TOSS_API_KEY` (the client ID), `TOSS_SECRET_KEY` | none |
- * | Alpaca | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | `ALPACA_DEMO_API_KEY`, `ALPACA_DEMO_SECRET_KEY` (paper) |
- * | Upbit | `UPBIT_API_KEY` (the access key), `UPBIT_SECRET_KEY` | none |
- * | Binance | `BINANCE_API_KEY`, `BINANCE_SECRET_KEY` (its config refuses a real login) | `BINANCE_DEMO_API_KEY`, `BINANCE_DEMO_SECRET_KEY` (testnet; the private key's PEM text) |
- */
+/** @brief The built-in brokers' login variables. */
 inline constexpr std::array<LoginVariableRow, 6> BUILTIN_LOGIN_VARIABLES{{
   {"kis", "KIS",
     {{
