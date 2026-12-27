@@ -20,18 +20,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#include <cstdlib>
-
-#include <share.h>
-#include <winerror.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 namespace algotradelib {
 namespace runner {
 
@@ -1481,57 +1469,26 @@ public:
    * @param path The file.
    * @param scope The broker and account, such as `"kis:live:12345678-01"`; must not be empty.
    */
-  FileJournal(std::string path, std::string scope)
-  : path_(std::move(path)), scope_(std::move(scope)), handle_(nullptr, &closer) {
+  FileJournal(std::string path, std::string scope) : path_(std::move(path)), scope_(std::move(scope)) {
     if (scope_.empty()) {
       // An unnamed journal could not tell another account's file from its own.
       rejection_ = "an order journal must name the broker and account it belongs to";
       return;
     }
-#if defined(_WIN32)
-    decltype(handle_) opened(::_fsopen(path_.c_str(), "abN", _SH_DENYWR), &closer);
-    if (opened == nullptr) {
-      const bool held_elsewhere = _doserrno == ERROR_SHARING_VIOLATION;
-      const int error = errno;
-      rejection_ = held_elsewhere ?
-        already_open() :
-        "the journal at " + path_ + " could not be opened (" + std::strerror(error) + ")";
+    // Locked before anything reads or repairs the file, and by the stream that becomes the write handle:
+    // the lock lives exactly as long as `open()` is true, and moving the journal moves it with the handle.
+    // Every refusal or exception below closes the stream (a held lock outliving a failed open would refuse
+    // this program's own retry), until the handle takes it.
+    auto writer = journal_detail::open_writer(path_, journal_detail::WriterMode::APPEND);
+    if (writer.stream_ == nullptr) {
+      rejection_ = refusal(writer.fault_, writer.error_);
       return;
     }
     if (!claim_file()) {
       return;
     }
     repair_torn_tail();
-    handle_ = std::move(opened);
-#else
-    // Locked before anything reads or repairs the file, and on the descriptor that becomes the
-    // write handle: the lock lives exactly as long as `open()` is true, and moving the journal moves
-    // it with the handle. Every refusal or exception below closes the descriptor (a held lock
-    // outliving a failed open would refuse this program's own retry), until the handle takes it.
-    journal_detail::DescriptorOwner descriptor(::open(path_.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666));
-    if (descriptor.get() < 0) {
-      const int error = errno;
-      rejection_ = "the journal at " + path_ + " could not be opened (" + std::strerror(error) + ")";
-      return;
-    }
-    if (!lock(descriptor.get())) {
-      return;
-    }
-    if (!claim_file()) {
-      return;
-    }
-    repair_torn_tail();
-    handle_.reset(::fdopen(descriptor.get(), "ab"));
-    if (open()) {
-      descriptor.release();
-    } else {
-      const int error = errno;
-      rejection_ = "the journal at " + path_ + " could not be opened for appending (" + std::strerror(error) + ")";
-    }
-#endif
-    if (!open()) {
-      return;
-    }
+    handle_ = std::move(writer.stream_);
     if (needs_header_ && !write_header()) {
       return;
     }
@@ -1631,11 +1588,9 @@ public:
    * @return The replay, reporting anything that could not be read.
    */
   const JournalReplay& replay() const {
-#if !defined(_WIN32)
     if (continuable_ && open() && continue_replay()) {
       return kept_;
     }
-#endif
     read_whole();
     return kept_;
   }
@@ -1649,72 +1604,42 @@ private:
   // The old replay is released before the file is read, so a miss holds no more than one replay and
   // the file's bytes at once.
   void read_whole() const {
-#if defined(_WIN32)
-    kept_ = JournalReplay{};
-    kept_ = read_journal_file(path_);
-#else
     continuable_ = false;
     kept_ = JournalReplay{};
     carry_ = journal_detail::ParseCarry{};
-    struct stat before{};
-    const bool stated = ::stat(path_.c_str(), &before) == 0;
+    const auto before = journal_detail::file_stamp(path_);
     const auto bytes = read_journal_bytes(path_);
-    if (!journal_detail::parse_bytes_into(bytes, kept_, carry_) || !stated) {
+    if (!journal_detail::parse_bytes_into(bytes, kept_, carry_) || !before) {
       return;
     }
-    struct stat after{};
-    const auto stamp = journal_detail::stamp_of(before);
-    if (
-      ::stat(path_.c_str(), &after) != 0 || !(stamp == journal_detail::stamp_of(after)) ||
-      static_cast<std::size_t>(stamp.size_) != bytes.text_.size()
-    ) {
+    const auto after = journal_detail::file_stamp(path_);
+    if (!after || !(*before == *after) || static_cast<std::size_t>(before->size_) != bytes.text_.size()) {
       return;
     }
-    stamp_ = stamp;
+    stamp_ = *before;
     parsed_to_ = bytes.text_.size();
     continuable_ = true;
-#endif
   }
 
-#if !defined(_WIN32)
   // Continues the kept replay over what this journal appended since it was read, and returns whether it
   // could. It can only when the path's stamp is the one kept: the file read, then only this journal's
   // own appends (see `note_write_ended`). Anything else -- another writer, a truncated, replaced or
   // deleted file, a read that came back short -- is left to `read_whole`.
   bool continue_replay() const {
-    struct stat now{};
-    if (::stat(path_.c_str(), &now) != 0 || !(journal_detail::stamp_of(now) == stamp_)) {
+    const auto now = journal_detail::file_stamp(path_);
+    if (!now || !(*now == stamp_)) {
       return false;
     }
-    const auto size = static_cast<std::size_t>(now.st_size);
+    const auto size = static_cast<std::size_t>(now->size_);
     if (size == parsed_to_) {
       return true;
     }
     if (size < parsed_to_) {
       return false;
     }
-    journal_detail::DescriptorOwner reader(::open(path_.c_str(), O_RDONLY | O_CLOEXEC));
-    if (reader.get() < 0) {
-      return false;
-    }
     std::string appended(size - parsed_to_, '\0');
-    std::size_t got = 0;
-    while (got < appended.size()) {
-      const auto read =
-        ::pread(reader.get(), &appended[got], appended.size() - got, static_cast<off_t>(parsed_to_ + got));
-      if (read < 0 && errno == EINTR) {
-        continue;
-      }
-      if (read <= 0) {
-        return false;
-      }
-      got += static_cast<std::size_t>(read);
-    }
-    struct stat read_status{};
-    if (
-      appended.back() != '\n' || ::fstat(reader.get(), &read_status) != 0 ||
-      !(journal_detail::stamp_of(read_status) == stamp_)
-    ) {
+    const auto read = journal_detail::read_from(path_, parsed_to_, appended);
+    if (!read || appended.back() != '\n' || !(*read == stamp_)) {
       return false;
     }
     // Cleared first: a parse that throws leaves the next call reading the whole file.
@@ -1724,43 +1649,35 @@ private:
     continuable_ = true;
     return true;
   }
-#endif
 
   // Before this journal writes: if the file is no longer as the kept replay last saw it, something else
   // wrote to it, and the stamp taken after this write must not stand for it.
   void note_write_begins() {
-#if !defined(_WIN32)
-    struct stat now{};
-    if (continuable_ && (::fstat(::fileno(handle_.get()), &now) != 0 || !(journal_detail::stamp_of(now) == stamp_))) {
-      continuable_ = false;
+    if (!continuable_) {
+      return;
     }
-#endif
+    const auto now = journal_detail::file_stamp(handle_.get());
+    continuable_ = now && *now == stamp_;
   }
 
   // After this journal's write of `written` bytes reached the kernel: the bytes past the parsed offset are
   // its own, so the stamp now is what the next `replay()` must find. A file that did not grow by at least
   // the line (another program truncated it during the write) is left to a whole read.
-  void note_write_ended([[maybe_unused]] std::size_t written) {
-#if !defined(_WIN32)
-    struct stat now{};
-    if (continuable_) {
-      if (
-        ::fstat(::fileno(handle_.get()), &now) == 0 &&
-        static_cast<std::size_t>(now.st_size) >= static_cast<std::size_t>(stamp_.size_) + written
-      ) {
-        stamp_ = journal_detail::stamp_of(now);
-      } else {
-        continuable_ = false;
-      }
+  void note_write_ended(std::size_t written) {
+    if (!continuable_) {
+      return;
     }
-#endif
+    const auto now = journal_detail::file_stamp(handle_.get());
+    if (now && static_cast<std::size_t>(now->size_) >= static_cast<std::size_t>(stamp_.size_) + written) {
+      stamp_ = *now;
+    } else {
+      continuable_ = false;
+    }
   }
 
   // A write that failed leaves the file in a state no stamp describes.
   void forget_kept() noexcept {
-#if !defined(_WIN32)
     continuable_ = false;
-#endif
   }
 
   // Returns whether this journal may write to the file, deciding ownership from the header alone.
@@ -1819,18 +1736,10 @@ private:
     return true;
   }
 
-  // Closes a stream, tolerating the null a failed open leaves behind.
-  static void closer(std::FILE* handle) noexcept {
-    if (handle != nullptr) {
-      std::fclose(handle);
-    }
-  }
-
   // Reads the file and works out what a torn final line needs, without writing anything yet.
   //
-  // Split from the writing half because the file must be inspected *before* it is opened for
-  // appending: once a stream is in append mode, everything written goes to the end, which is
-  // precisely what must not happen until the fragment is terminated.
+  // Split from the writing half because the file must be inspected *before* anything is appended: that
+  // goes to the end, which is precisely what must not happen until the fragment is terminated.
   void repair_torn_tail() {
     const auto replay = read_journal_file(path_);
     if (!replay.truncated_tail_) {
@@ -1865,29 +1774,27 @@ private:
     pending_repair_.clear();
   }
 
-  std::string already_open() const {
-    return "the journal at " + path_ +
-      " is already open for writing, in another process or another FileJournal (one journal, one writer)";
-  }
-
-#if !defined(_WIN32)
-  // Takes the writer's lock on `descriptor`, or says in `rejection_` why it could not.
-  bool lock(int descriptor) {
-    if (::flock(descriptor, LOCK_EX | LOCK_NB) == 0) {
-      return true;
+  // Why the journal's file could not be opened for this writer.
+  std::string refusal(journal_detail::WriterFault fault, int error) const {
+    const std::string file = "the journal at " + path_;
+    const std::string reason = std::string(" (") + std::strerror(error) + ")";
+    switch (fault) {
+      case journal_detail::WriterFault::HELD_ELSEWHERE:
+        return file +
+          " is already open for writing, in another process or another FileJournal (one journal, one writer)";
+      case journal_detail::WriterFault::NOT_LOCKED:
+        return file + " could not be locked" + reason + ", so a second writer could not be refused";
+      case journal_detail::WriterFault::NO_STREAM:
+        return file + " could not be opened for appending" + reason;
+      case journal_detail::WriterFault::NOT_OPENED:
+        break;
     }
-    const int error = errno;
-    rejection_ = error == EWOULDBLOCK ?
-      already_open() :
-      "the journal at " + path_ + " could not be locked (" + std::strerror(error) +
-        "), so a second writer could not be refused";
-    return false;
+    return file + " could not be opened" + reason;
   }
-#endif
 
   // Returns the text after the file's last newline, which is the fragment a kill left behind.
   static std::string read_torn_tail(const std::string& path) {
-    std::unique_ptr<std::FILE, void (*)(std::FILE*)> reader(std::fopen(path.c_str(), "rb"), &closer);
+    const journal_detail::Stream reader(std::fopen(path.c_str(), "rb"));
     if (reader == nullptr) {
       return {};
     }
@@ -1902,21 +1809,19 @@ private:
 
   std::string path_;
   std::string scope_;
-  std::unique_ptr<std::FILE, void (*)(std::FILE*)> handle_;
+  journal_detail::Stream handle_;
   std::string pending_repair_;
   std::string repaired_;
   std::string rejection_;
   bool needs_header_{false};
   // What `replay()` last returned.
   mutable JournalReplay kept_;
-#if !defined(_WIN32)
   // The parser's state after the kept replay's last line, how many bytes it covers, the file's stamp
   // as this journal last saw it, and whether a later `replay()` may continue from it.
   mutable journal_detail::ParseCarry carry_;
   mutable std::size_t parsed_to_{0};
   mutable journal_detail::FileStamp stamp_;
   mutable bool continuable_{false};
-#endif
 };
 
 } // namespace runner

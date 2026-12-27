@@ -8,27 +8,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#if defined(_WIN32)
-#include <cstdlib>
-
-#include <io.h>
-#include <share.h>
-#include <winerror.h>
-#else
-#include <cerrno>
-
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-#endif
 
 namespace algotradelib {
 namespace mock {
@@ -367,11 +352,6 @@ private:
     return boost::json::serialize(header) + "\n";
   }
 
-  // Closes a stream; never called for the null a failed open leaves behind.
-  static void closer(std::FILE* handle) noexcept {
-    std::fclose(handle);
-  }
-
   // Opens, locks, checks and replays the file; on any refusal says why in `rejection_`. Only the repair of an
   // incomplete last line or header changes the file before a refusal.
   void open_file() {
@@ -379,35 +359,19 @@ private:
       rejection_ = "a mock market whose market orders a caller's own function prices cannot be kept in a file";
       return;
     }
-    constexpr auto open_elsewhere = "the mock market's state file is open in another market (one at a time)";
-#if defined(_WIN32)
-    handle_.reset(::_fsopen(path_.c_str(), "a+bN", _SH_DENYWR));
-    if (handle_ == nullptr && _doserrno == ERROR_SHARING_VIOLATION) {
-      rejection_ = open_elsewhere;
+    using runner::journal_detail::WriterFault;
+    auto writer = runner::journal_detail::open_writer(path_, runner::journal_detail::WriterMode::READ_AND_APPEND);
+    if (writer.stream_ == nullptr) {
+      if (writer.fault_ == WriterFault::HELD_ELSEWHERE) {
+        rejection_ = "the mock market's state file is open in another market (one at a time)";
+      } else if (writer.fault_ == WriterFault::NOT_LOCKED) {
+        rejection_ = "the mock market's state file could not be locked";
+      } else {
+        rejection_ = "the mock market's state file could not be opened";
+      }
       return;
     }
-#else
-    const int descriptor = ::open(path_.c_str(), O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
-    if (descriptor < 0) {
-      rejection_ = "the mock market's state file could not be opened";
-      return;
-    }
-    if (::flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
-      // Closed before the reason is stored, which may allocate and throw.
-      const bool held_elsewhere = errno == EWOULDBLOCK;
-      ::close(descriptor);
-      rejection_ = held_elsewhere ? open_elsewhere : "the mock market's state file could not be locked";
-      return;
-    }
-    handle_.reset(::fdopen(descriptor, "a+b"));
-    if (handle_ == nullptr) {
-      ::close(descriptor);
-    }
-#endif
-    if (handle_ == nullptr) {
-      rejection_ = "the mock market's state file could not be opened";
-      return;
-    }
+    handle_ = std::move(writer.stream_);
     // Unbuffered: a failed write leaves nothing behind for a later flush to complete.
     std::setvbuf(handle_.get(), nullptr, _IONBF, 0);
     std::string text;
@@ -426,7 +390,7 @@ private:
       // Empty, or a header cut short, before any change was made.
       if (header.compare(0, text.size(), text) != 0) {
         rejection_ = "the file is not a mock market's state file";
-      } else if (!cut(0) || !write_whole(header) || !sync() || !sync_folder()) {
+      } else if (!cut(0) || !write_whole(header) || !sync() || !runner::journal_detail::sync_folder(path_)) {
         rejection_ = "the mock market's state file could not be started";
       } else {
         opened_ = true;
@@ -450,7 +414,7 @@ private:
       return;
     }
     // An earlier process may have stopped before either flush: what was replayed must be on the disk before it stands.
-    if (!sync() || !sync_folder()) {
+    if (!sync() || !runner::journal_detail::sync_folder(path_)) {
       rejection_ = "the mock market's state file could not be flushed to disk";
       return;
     }
@@ -481,12 +445,8 @@ private:
 
   // Shortens the file to `size` bytes and flushes it.
   bool cut(std::size_t size) {
-#if defined(_WIN32)
-    const bool shortened = ::_chsize_s(::_fileno(handle_.get()), static_cast<long long>(size)) == 0;
-#else
-    const bool shortened = ::ftruncate(::fileno(handle_.get()), static_cast<off_t>(size)) == 0;
-#endif
-    return shortened && std::fseek(handle_.get(), 0, SEEK_END) == 0 && sync();
+    return runner::journal_detail::cut_file(handle_.get(), size) && std::fseek(handle_.get(), 0, SEEK_END) == 0 &&
+      sync();
   }
 
   // Writes `line` at the end of the file; `false` unless every byte was.
@@ -497,22 +457,6 @@ private:
   // Asks the system to put the file's bytes on the disk.
   bool sync() {
     return runner::journal_detail::sync_to_disk(handle_.get());
-  }
-
-  // Puts a new file's name on the disk, so a crash cannot lose the file; Windows has no such call.
-  bool sync_folder() const {
-#if defined(_WIN32)
-    return true;
-#else
-    const auto slash = path_.rfind('/');
-    const auto folder = slash == std::string::npos ? std::string(".") : path_.substr(0, slash == 0 ? 1 : slash);
-    const int descriptor = ::open(folder.c_str(), O_RDONLY | O_CLOEXEC);
-    const bool synced = descriptor >= 0 && ::fsync(descriptor) == 0;
-    if (descriptor >= 0) {
-      ::close(descriptor);
-    }
-    return synced;
-#endif
   }
 
   // Writes and flushes the line for a change before the market makes it; what became of a line that failed.
@@ -651,7 +595,7 @@ private:
   Market market_;
   std::string path_;
   // The open file, closed with the market or when its opening throws: closing releases its lock.
-  std::unique_ptr<std::FILE, void (*)(std::FILE*)> handle_{nullptr, &closer};
+  runner::journal_detail::Stream handle_;
   std::string rejection_;
   bool opened_{false};
   bool failed_{false};
