@@ -85,11 +85,7 @@ inline std::chrono::system_clock::time_point parse_compact_expiry(std::string_vi
   parts.tm_min = number(10, 2);
   parts.tm_sec = number(12, 2);
   parts.tm_isdst = 0;
-#ifdef _WIN32
-  const std::time_t utc = _mkgmtime(&parts) - 9 * 3600;
-#else
-  const std::time_t utc = timegm(&parts) - 9 * 3600;
-#endif
+  const std::time_t utc = core_detail::utc_to_time(parts) - 9 * 3600;
   return std::chrono::system_clock::from_time_t(utc);
 }
 

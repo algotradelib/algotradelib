@@ -21,6 +21,12 @@
 
 #include "./enum_values.hpp"
 
+#if defined(_WIN32)
+#include "./types_windows.hpp"
+#else
+#include "./types_posix.hpp"
+#endif
+
 namespace algotradelib {
 
 /**
@@ -2777,11 +2783,7 @@ inline std::tm utc_parts(std::chrono::system_clock::time_point value) {
   const std::time_t raw =
     std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::seconds>(value));
   std::tm parts{};
-#ifdef _WIN32
-  gmtime_s(&parts, &raw);
-#else
-  gmtime_r(&raw, &parts);
-#endif
+  core_detail::time_to_utc(raw, parts);
   return parts;
 }
 
@@ -2873,11 +2875,7 @@ inline std::optional<std::chrono::system_clock::time_point> parse_iso8601_timest
   time.tm_min = minute;
   time.tm_sec = second;
   time.tm_isdst = 0;
-#ifdef _WIN32
-  std::time_t utc = _mkgmtime(&time);
-#else
-  std::time_t utc = timegm(&time);
-#endif
+  std::time_t utc = core_detail::utc_to_time(time);
   if (utc == static_cast<std::time_t>(-1)) {
     return std::nullopt;
   }

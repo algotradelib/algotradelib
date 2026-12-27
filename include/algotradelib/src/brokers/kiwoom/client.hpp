@@ -430,11 +430,7 @@ inline std::optional<std::chrono::system_clock::time_point> seoul_timestamp(cons
   parts.tm_min = (digits[2] - '0') * 10 + (digits[3] - '0');
   parts.tm_sec = (digits[4] - '0') * 10 + (digits[5] - '0');
   parts.tm_isdst = 0;
-#ifdef _WIN32
-  const std::time_t utc = _mkgmtime(&parts) - 9 * 3600;
-#else
-  const std::time_t utc = timegm(&parts) - 9 * 3600;
-#endif
+  const std::time_t utc = core_detail::utc_to_time(parts) - 9 * 3600;
   return std::chrono::system_clock::from_time_t(utc);
 }
 

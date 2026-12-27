@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include "../../core/types.hpp"
 #include "../../network/oauth.hpp"
 #include "../../network/token_store.hpp"
 #include "../common/credentials.hpp"
@@ -64,11 +65,7 @@ static inline std::chrono::system_clock::time_point parse_expiry(const char* s) 
   tm.tm_year -= 1900;
   tm.tm_mon -= 1;
   tm.tm_isdst = 0;
-#ifdef _WIN32
-  const std::time_t utc = _mkgmtime(&tm) - 9 * 3600;
-#else
-  const std::time_t utc = timegm(&tm) - 9 * 3600;
-#endif
+  const std::time_t utc = core_detail::utc_to_time(tm) - 9 * 3600;
   return std::chrono::system_clock::from_time_t(utc);
 }
 
