@@ -189,20 +189,23 @@ Kiwoom publishes none; lifting the market-phase limit instead would send a daily
 at midnight, where brokers reject them):
 
 ```sh
-export KIS_APP_KEY=... KIS_APP_SECRET=... KIS_CANO=... KIS_DEMO=1
-./build/bin/example-live-program kis 005930           # observe: real data, nothing can be sent
-./build/bin/example-live-program kis 005930 --live    # trade, through a journal
+export KIS_DEMO_API_KEY=... KIS_DEMO_SECRET_KEY=... KIS_DEMO_ACCOUNT_NUMBER=...
+./build/bin/example-live-program kis 005930 # observe: nothing can be sent
+./build/bin/example-live-program kis 005930 --live # trade the demo account, through a journal
 ```
+
+`--real` reads the real login instead, from `KIS_API_KEY`, `KIS_SECRET_KEY` and `KIS_ACCOUNT_NUMBER`.
+[The login variables](@ref login_variables.hpp) of every broker are on one page.
 
 On demo these two stop at reference data, which a KIS demo host refuses, unless market data comes from
 elsewhere, as below.
 
 Or keep each account's keys in its own file and pass the directory: `--credentials DIR` (or
-`ATL_CREDENTIALS_DIR`) reads `DIR/kis/demo.json`, or `real.json` with `KIS_DEMO=0`. On demo, market data
+`ATL_CREDENTIALS_DIR`) reads `DIR/kis/demo.json`, or `real.json` with `--real`. On demo, market data
 then comes from `real.json` through a session with no account, because a KIS demo host refuses
 reference data and the calendar; `--market-data toss` reads it from Toss instead (demo only). With
 either, a demo run knows the market phase, so `--live` places demo orders. Kiwoom issues one key per
-account, so it reads `DIR/kiwoom/demo-<label>.json` (`real-` with `KIWOOM_DEMO=0`), the label chosen
+account, so it reads `DIR/kiwoom/demo-<label>.json` (`real-` with `--real`), the label chosen
 with `--kiwoom-account` (default `kr`). With a directory, neither broker reads its environment keys. See
 "Credentials from files" in [Talking to a broker directly](vignettes/broker-clients.md).
 
@@ -252,7 +255,7 @@ The buying-power guard is left off, its default. **On Kiwoom it places nothing a
 `recover_runner` returns, and the five verdicts a sweep of the broker's lists gives.
 
 Bars reach a replay either from a broker (`example-backtest-broker` fetches real history through KIS,
-with real-account keys and `KIS_DEMO=0` since a KIS demo host refuses the reference data it reads
+with real-account keys and `--real` since a KIS demo host refuses the reference data it reads
 first, or through Toss) or from `Bar` values you construct yourself. This library reads no files on purpose: parsing
 somebody's CSV is not a thing it can do honestly for everyone, and it belongs in your project where
 its assumptions are yours.
@@ -262,7 +265,7 @@ the fastest way to see each layer work: `example-strategy-dryrun`, `example-back
 `example-inverse-fund`, `example-live-loop`, `example-order-journal`,
 `example-analytics-offline` and `example-rate-limit-stats`. `example-kis-place-order` is offline too
 — it constructs and prints an `OrderRequest` and can send nothing. The rest read credentials from
-the environment, and the KIS and Kiwoom ones also from a credentials directory, except
+[environment variables](@ref login_variables.hpp), and the KIS and Kiwoom ones also from a credentials directory, except
 `example-backtest-broker`, which reads only the environment; the
 [broker clients](vignettes/broker-clients.md) page lists which.
 
@@ -281,9 +284,8 @@ the environment, and the KIS and Kiwoom ones also from a credentials directory, 
 **KIS, Kiwoom and Alpaca are demo unless you say live.** Live — the one choice that moves real money — has
 to be written down: `"demo": false` in the credential document, or `is_demo_ = false` in code. Anything
 unstated uses the broker's 모의투자 (paper-trading) endpoints, where live keys are refused, so a forgotten
-setting fails instead of trading. A `"demo"` that is not `true` or `false` refuses to load. The library
-reads no environment variable; the examples read `KIS_DEMO` and `KIWOOM_DEMO` (`0` live, unset or `1`
-demo, anything else refused) and pass it on.
+setting fails instead of trading. A `"demo"` that is not `true` or `false` refuses to load.
+No client or config reads an environment variable: `network::login_from_variables` reads [a broker's variables](@ref login_variables.hpp), demo or real as the caller says, and the examples ask for the real ones only with `--real`.
 
 **A KIS demo account cannot read reference data or the calendar.** Its host refuses both
 (`EGW02006`). Given a credentials directory with `kis/real.json`, `example-live-program` reads them,
@@ -294,7 +296,7 @@ and all market data, from the real account's keys with no account selected, or f
 a strategy with a replay or a dry run, or on a KIS or Kiwoom demo account, first.
 
 **Alpaca: exchange-listed US equities, paper unless you say live.**
-`<algotradelib/alpaca>` holds `alpaca::AlpacaBlockingClient` (a blocking client only), with keys from `{"key_id", "secret_key", "demo"}` in a credential document.
+`<algotradelib/alpaca>` holds `alpaca::AlpacaBlockingClient` (a blocking client only), with keys from `{"key_id", "secret_key", "demo"}` in a credential document, or from `ALPACA_DEMO_API_KEY` and `ALPACA_DEMO_SECRET_KEY` (`ALPACA_API_KEY` and `ALPACA_SECRET_KEY` for live).
 Live trading (`"demo": false`) is the same code path on `api.alpaca.markets`; it is supported, but the library's own checks ran on the paper account only.
 It sends limit and market day orders in the regular session, in whole shares, on the US price grid (`us::equity_price_rule()`); OTC equities and any asset not listed on a US national exchange, or not active and tradable, are refused before any order request.
 Before each order it also reads Alpaca's clock, and sends nothing unless the regular session is on, since Alpaca would queue a day order for the next session.
@@ -307,7 +309,7 @@ Alpaca refuses a sell limit at or below the limit of a buy resting on the same s
 An opening order refused by the clock inside `OPEN` (an unscheduled closure) is kept the same way as a flatten and offered again after each newer holdings read, costing the reads before each try.
 
 **Upbit: KRW crypto markets, no paper trading.**
-`<algotradelib/upbit>` holds `upbit::UpbitBlockingClient` (a blocking client only), with keys from `{"access_key", "secret_key"}` in a credential document; every request is signed with a fresh HS512 token.
+`<algotradelib/upbit>` holds `upbit::UpbitBlockingClient` (a blocking client only), with keys from `{"access_key", "secret_key"}` in a credential document, or from `UPBIT_API_KEY` (the access key) and `UPBIT_SECRET_KEY`; every request is signed with a fresh HS512 token.
 Upbit has no demo environment: a program with Upbit keys trades real money.
 A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "KRW-ETH"}`, quantities are decimal (lot 0.00000001), and prices follow Upbit's KRW grid with a total from 5,000 to 1,000,000,000 won.
 It sends limits good till cancelled, immediate or cancel, or fill or kill, and `DAY` market sells; Upbit has no day order, so a `DAY` limit is sent as its resting limit, which stays until filled or cancelled; a market buy (Upbit sizes it in won) is refused before any request.
@@ -318,7 +320,7 @@ Its calendar is local: every UTC day is one open session, so a live loop stays o
 Closed orders are read over at most 7 UTC dates, and a full page is marked as cut.
 
 **Binance: USDT markets on the Spot testnet only.**
-`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "secret_key"}` in a credential document: the API key, and its Ed25519 private key, as PEM text or the PEM's base64 body on one line.
+`<algotradelib/binance>` holds `binance::Client<>` (blocking, over REST), with `{"api_key", "secret_key"}` in a credential document: the API key, and its Ed25519 private key, as PEM text or the PEM's base64 body on one line; `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_SECRET_KEY` hold them as variables.
 The hosts are the testnet's: `"demo": false` is refused when the document is read, and `is_demo_ = false` when the client is built.
 A market is `InstrumentId{Country::KR, Venue::UNSPECIFIED, "BTCUSDT"}`, in USDT; the lot and the price tick come from Binance's filters, which also judge each order.
 It sends limits good till cancelled or immediate or cancel, and market buys and sells by quantity; Binance has no day order, so a `DAY` limit is sent good till cancelled.

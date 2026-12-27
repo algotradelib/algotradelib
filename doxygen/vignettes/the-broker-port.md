@@ -135,7 +135,7 @@ both list a partly filled order) with one parser from the order's `orderedAt`.
 `example-portable-holdings` is one source file compiled for KIS and Toss:
 
 ```bash
-example-portable-holdings kis
+example-portable-holdings kis [--real]
 example-portable-holdings tossinvest [account-sequence]
 ```
 

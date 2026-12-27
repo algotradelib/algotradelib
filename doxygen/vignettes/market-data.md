@@ -144,7 +144,7 @@ reporting it as open would let it place orders into a holiday.
 `example-portable-market-data` is one source file compiled for KIS and Toss:
 
 ```bash
-example-portable-market-data kis 005930
+example-portable-market-data kis 005930 [--real]
 example-portable-market-data tossinvest 005930 [account-sequence]
 ```
 

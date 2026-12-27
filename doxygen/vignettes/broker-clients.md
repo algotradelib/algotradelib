@@ -44,10 +44,9 @@ ioc.run();
 ```
 
 [`examples/example-kis-quote.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-kis-quote.cpp) is the
-complete runnable version. It reads `KIS_APP_KEY`, `KIS_APP_SECRET`, and
-`KIS_DEMO` from the environment (`examples/env_credentials.hpp`; the library reads none): unset or `1`
-is the 모의투자 endpoints, `0` is live, and anything else refuses to load. The default symbol is Samsung
-Electronics (`005930`); pass another Korean equity symbol as the first argument.
+complete runnable version.
+It reads the 모의투자 login, `KIS_DEMO_API_KEY` and `KIS_DEMO_SECRET_KEY`, from the environment, or with `--real` the real one, `KIS_API_KEY` and `KIS_SECRET_KEY` (["Credentials from environment variables"](#login-variables)).
+The default symbol is Samsung Electronics (`005930`); pass another Korean equity symbol as the first argument.
 
 ```sh
 cmake -S . -B build -DATL_BUILD_EXAMPLES=ON
@@ -55,7 +54,7 @@ cmake --build build --target example-kis-quote
 ./build/bin/example-kis-quote 005930
 ```
 
-[`examples/example-tossinvest-quote.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-tossinvest-quote.cpp) provides the same workflow for Toss Securities. It reads `TOSS_CLIENT_ID` and `TOSS_CLIENT_SECRET` from the environment.
+[`examples/example-tossinvest-quote.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-tossinvest-quote.cpp) provides the same workflow for Toss Securities. It reads the client ID from `TOSS_API_KEY` and the client secret from `TOSS_SECRET_KEY`; Toss has no demo, so the login is always the real one.
 
 ```sh
 cmake -S . -B build -DATL_BUILD_EXAMPLES=ON
@@ -70,16 +69,28 @@ HTTP connection between sequential calls.
 ## Account and holdings clients
 
 [`examples/example-kis-account.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-kis-account.cpp) loads
-KIS credentials from `KIS_APP_KEY` and `KIS_APP_SECRET`, selects the live or
-demo environment with `KIS_DEMO` (demo unless it is `0`), and selects an account using
-`KIS_CANO` plus optional `KIS_ACNT_PRDT_CD` (default `01`). It requests and
-prints normalized positions and KRW totals without displaying the account
-number.
+the demo login, or the real one with `--real`, and its account: `KIS_DEMO_ACCOUNT_NUMBER` plus optional `KIS_DEMO_ACCOUNT_PRODUCT_CODE` (default `01`), or `KIS_ACCOUNT_NUMBER` and `KIS_ACCOUNT_PRODUCT_CODE`.
+It requests and prints normalized positions and KRW totals without displaying the account number.
 
 ```sh
 cmake --build build --target example-kis-account
 ./build/bin/example-kis-account
 ```
+
+### Credentials from environment variables {#login-variables}
+
+`network::login_from_variables<Client>(demo)` reads a built-in broker's login from its environment variables and returns the document for `from_json_text`, or nothing when a key is unset.
+No client or config reads a variable by itself, and the caller says demo or real.
+[The header's page](@ref login_variables.hpp) lists every name: `KIS_API_KEY` is a real key, and `KIS_DEMO_API_KEY` a demo one.
+
+- KIS: the app key is `KIS_API_KEY` and the app secret `KIS_SECRET_KEY`; trading also needs `KIS_ACCOUNT_NUMBER`.
+- Kiwoom: the `appkey` is `KIWOOM_API_KEY` and the `secretkey` `KIWOOM_SECRET_KEY`; the key is the account.
+- Toss: the client ID is `TOSS_API_KEY` and the client secret `TOSS_SECRET_KEY`; there is no demo.
+- Alpaca: the key ID is `ALPACA_API_KEY` and the secret key `ALPACA_SECRET_KEY`; demo is the paper account.
+- Upbit: the access key is `UPBIT_API_KEY` and the secret key `UPBIT_SECRET_KEY`; there is no demo.
+- Binance: the API key is `BINANCE_DEMO_API_KEY` and the Ed25519 private key's PEM text `BINANCE_DEMO_SECRET_KEY`; only the testnet's login is accepted.
+
+The KIS and Kiwoom examples read the demo login, and the real one with `--real`; `--live`, where an example has it, sends orders on whichever was chosen.
 
 ### Credentials from files
 
@@ -87,9 +98,9 @@ An account's keys can also live in one JSON file per account, in a directory you
 at run time: `--credentials DIR` to `example-live-program kis` and the `example-kis-*` programs that
 call KIS (not the offline `example-kis-place-order`), or
 `ATL_CREDENTIALS_DIR`, which `example-portable-*` and `example-strategy-live` also read. They then read
-`DIR/kis/demo.json`, or `DIR/kis/real.json` when `KIS_DEMO=0`, with `KisConfig::from_json` and
+`DIR/kis/demo.json`, or `DIR/kis/real.json` with `--real`, through `KisConfig::from_json` and
 `KisAccount::from_json` (`app_key`, `app_secret`, `account_number`, `account_product_code`,
-`demo`, and optionally `hts_id`, the HTS ID that KIS's order stream subscribes with; without a directory the examples read it from `KIS_HTS_ID`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
+`demo`, and optionally `hts_id`, the HTS ID that KIS's order stream subscribes with; without a directory the examples read it from `KIS_DEMO_HTS_ID` or `KIS_HTS_ID`). A file whose `"demo"` contradicts its name is refused, and a directory without the file
 stops the program rather than falling back to the environment. Keep the files `chmod 600`.
 
 A KIS demo host refuses reference data (`CTPF1002R`) and the holiday calendar (`CTCA0903R`) with
@@ -111,7 +122,7 @@ refuse an order priced from it.
 **Kiwoom issues one key per account**: a Korean-stock and a US-stock account each have a key, and no
 request carries an account number. So the Kiwoom examples (`example-kiwoom-*` and
 `example-live-program kiwoom`) read one file per key: `DIR/kiwoom/demo-<label>.json`, or
-`real-<label>.json` when `KIWOOM_DEMO=0`, with `KiwoomConfig::from_json` (`appkey`, `secretkey`,
+`real-<label>.json` with `--real`, through `KiwoomConfig::from_json` (`appkey`, `secretkey`,
 `demo`). `--kiwoom-account LABEL` picks the file (default `kr`; lowercase letters, digits and `-`). As
 for KIS, a directory without the file stops the program, a file whose `"demo"` contradicts its name is
 refused, and **with a directory the `KIWOOM_*` variables are not read**, so setting
@@ -121,7 +132,7 @@ requests answer as Kiwoom answers them for that account. Toss trading still read
 `example-live-program` refuses `--credentials` for it.
 
 [`examples/example-tossinvest-account.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-tossinvest-account.cpp)
-loads `TOSS_CLIENT_ID` and `TOSS_CLIENT_SECRET`, discovers brokerage accounts,
+loads `TOSS_API_KEY` (the client ID) and `TOSS_SECRET_KEY`, discovers brokerage accounts,
 prints masked account numbers, and requests holdings for the first account. To
 select another discovered account, pass its displayed sequence as the first
 argument.
@@ -335,7 +346,7 @@ Read these before using the order clients.
 [`examples/example-kis-orders.cpp`](https://github.com/algotradelib/algotradelib/blob/main/examples/example-kis-orders.cpp) is
 read-only. It lists every modifiable or cancellable order with its amendable
 quantity and branch code, then prints today's orders and executions. It uses
-the same environment variables as the KIS account example.
+the same environment variables as the KIS account example, and `--real` in the same way.
 
 ```sh
 cmake --build build --target example-kis-orders

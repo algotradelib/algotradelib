@@ -29,8 +29,8 @@ namespace network {
  *
  * The broker class derives from it (CRTP) and provides `from_json_impl(filename)`,
  * `from_json_text_impl(text, origin)`, and the static `key_field()` and `secret_field()` naming the token
- * request's JSON fields. The library reads no environment variable: the application chooses where
- * credentials come from and passes them as a document.
+ * request's JSON fields. It reads no environment variable: the application chooses where credentials
+ * come from (`login_from_variables` reads a broker's variables) and passes them as a document.
  *
  * @tparam BrokerType The derived broker credentials class.
  */
