@@ -7859,6 +7859,20 @@ TEST_CASE("a buy whose fee is not stated waits, and one that cannot be right is 
   }
 }
 
+TEST_CASE("a failed read of a buy's fee is no failed poll before the timeout", "[serialized][base-fee]") {
+  CoinRig rig;
+  buy_unseen(rig, "9.99");
+  rig.session.fail_history_with(ErrorCategory::HTTP, 503);
+  live::SessionSource<FakeSession<WithBaseFee>> source(rig.session, {samsung()});
+  for (int poll = 0; poll < 4; ++poll) {
+    CHECK(source.poll(runner::PollKind::WORKING_ORDERS, rig.runner_instance) == runner::PollOutcome::UPDATED);
+  }
+  CHECK(rig.session.history_calls() == 3);
+  rig.bar(5, {});
+  rig.show(polled(5, "9.99", {}));
+  CHECK(source.poll(runner::PollKind::WORKING_ORDERS, rig.runner_instance) == runner::PollOutcome::FAILED);
+}
+
 TEST_CASE("a buy listed again after its history had no row is asked for at its end", "[serialized][base-fee]") {
   CoinRig rig;
   buy_unseen(rig, "0");

@@ -1536,10 +1536,10 @@ public:
    * An order needs it when part of it is unexplained and either it passed the confirmation timeout
    * (listed or not), or no listing carries it and it was listed before, its cancellation was accepted,
    * or it was restored at startup. In a serialized runner, an order a sweep named and no dated row has
-   * confirmed always needs it, and with `has_base_fee` a buy off the book that holdings show in part, three
-   * times at most. Excluded: an order the history already settled; one whose history had
-   * no answer after the timeout (until a later listing or holdings explain it again); an order held
-   * for an operator; in a serialized runner, an order with no name; and, overlapping, an order of
+   * confirmed always needs it, and with `has_base_fee`, when no other order does, a buy off the book
+   * that holdings show in part, three times at most (`evidence_can_wait`). Excluded: an order the history
+   * already settled; one whose history had no answer after the timeout (until a later listing or holdings
+   * explain it again); an order held for an operator; in a serialized runner, an order with no name; and, overlapping, an order of
    * unknown outcome with no reference while its instrument is in the ledger.
    *
    * @return The earliest such order's send instant, or `std::nullopt` if none needs history.
@@ -1550,13 +1550,12 @@ public:
     confirm_reservations();
     std::optional<std::chrono::system_clock::time_point> earliest;
     const auto now = freshness_instant();
-    for (auto& entry : unconfirmed_) {
-      if constexpr (settles_base_fee) {
-        entry.early_read_ = entry.early_reads_ < 3 && entry.side_ == OrderSide::BUY && !entry.listed_now_ &&
-          !entry.ref_.primary_.empty() && entry.residual_.coefficient() != 0 &&
-          decimal_less(entry.residual_, entry.expected_);
-        entry.early_reads_ += entry.early_read_ ? 1 : 0;
+    if constexpr (settles_base_fee) {
+      for (auto& entry : unconfirmed_) {
+        entry.early_read_ = false;
       }
+    }
+    for (const auto& entry : unconfirmed_) {
       if (!awaits_evidence(entry, now)) {
         continue;
       }
@@ -1564,7 +1563,37 @@ public:
         earliest = entry.sent_at_;
       }
     }
+    if constexpr (settles_base_fee) {
+      // Buys off the book that holdings show in part: a fee taken from the coin may be all they lack.
+      if (!earliest && serialized() && !run_writes_closed() && !deferred_awaiting_evidence()) {
+        for (auto& entry : unconfirmed_) {
+          if (
+            entry.early_reads_ < 3 && entry.side_ == OrderSide::BUY && !entry.listed_now_ && !entry.operator_only_ &&
+            !entry.ref_.primary_.empty() && !entry.settled_ && !entry.history_missed_ &&
+            entry.residual_.coefficient() != 0 && decimal_less(entry.residual_, entry.expected_)
+          ) {
+            entry.early_read_ = true;
+            ++entry.early_reads_;
+            earliest = earliest ? std::min(*earliest, entry.sent_at_) : entry.sent_at_;
+          }
+        }
+      }
+    }
     return earliest;
+  }
+
+  /**
+   * @brief Whether the history `unconfirmed_awaiting_evidence` just asked for can wait: only for buys that may lack
+   *   nothing but their fee (`has_base_fee`). A read of it that fails is not a failed poll.
+   * @return Whether it can.
+   */
+  bool evidence_can_wait() const noexcept {
+    if constexpr (settles_base_fee) {
+      return std::any_of(unconfirmed_.begin(), unconfirmed_.end(), [](const Unconfirmed& entry) {
+        return entry.early_read_;
+      });
+    }
+    return false;
   }
 
   /**

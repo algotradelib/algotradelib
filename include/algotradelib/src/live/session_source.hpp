@@ -1703,7 +1703,7 @@ private:
           }
         }
         if (!read_evidence(since, until, evidence, symbols)) {
-          return poll_outcome_of(*last_error_);
+          return runner_instance.evidence_can_wait() ? runner::PollOutcome::UPDATED : poll_outcome_of(*last_error_);
         }
         if (unconfirmed_since) {
           runner_instance.confirm_from_history(evidence);
