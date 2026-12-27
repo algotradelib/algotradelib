@@ -1574,7 +1574,7 @@ TEST_CASE(
   // A changed run line beside its pending line halts recovery, rather than closing it as an orphan.
   auto pending = booked;
   pending.outcome_ = JournalOutcome::PENDING;
-  pending.run_ = std::make_shared<const runner::RunRecord>(runner::RunRecord{"run-1-1", {}, {}, {}, {}, false, {}, {}});
+  pending.run_ = std::make_shared<const runner::RunRecord>(runner::RunRecord{"run-1-1", {}, {}, {}, {}, false, false, {}, {}});
   runner::JournalBytes bytes;
   bytes.status_ = runner::JournalReadStatus::READ;
   bytes.text_ = runner::journal_entry_to_line(pending) + "\n" + unreadable[0] + "\n";
