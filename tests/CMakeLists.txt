@@ -156,6 +156,8 @@ file(GLOB_RECURSE ATL_ALL_HEADERS
     CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../include/algotradelib/*.hpp"
 )
+# One system's part of a header is checked through that header.
+list(FILTER ATL_ALL_HEADERS EXCLUDE REGEX "_(posix|windows)\\.hpp$")
 
 set(ATL_STANDALONE_SOURCES "")
 # The umbrellas with no other test that includes them.

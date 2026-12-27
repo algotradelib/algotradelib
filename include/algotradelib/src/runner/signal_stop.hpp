@@ -5,9 +5,10 @@
 #include <atomic>
 #include <csignal>
 
-#ifdef SIGBREAK
-#include <chrono>
-#include <thread>
+#if defined(_WIN32)
+#include "./signal_stop_windows.hpp"
+#else
+#include "./signal_stop_posix.hpp"
 #endif
 
 namespace algotradelib {
@@ -47,25 +48,14 @@ public:
     slot().store(&source, std::memory_order_release);
     std::signal(SIGINT, &SignalStop::handle);
     std::signal(SIGTERM, &SignalStop::handle);
-#ifdef SIGBREAK
-    std::signal(SIGBREAK, &SignalStop::handle);
-#endif
-#ifdef SIGHUP
-    // Ignored: SIGHUP's default disposition would terminate the process.
-    std::signal(SIGHUP, SIG_IGN);
-#endif
+    signal_stop_detail::install_system_signals(&SignalStop::handle);
   }
 
   /** @brief Restores the default disposition of `SIGINT`, `SIGTERM` and (POSIX) `SIGHUP`, and forgets the source. */
   static void uninstall() noexcept {
     std::signal(SIGINT, SIG_DFL);
     std::signal(SIGTERM, SIG_DFL);
-#ifdef SIGBREAK
-    std::signal(SIGBREAK, SIG_DFL);
-#endif
-#ifdef SIGHUP
-    std::signal(SIGHUP, SIG_DFL);
-#endif
+    signal_stop_detail::uninstall_system_signals();
     slot().store(nullptr, std::memory_order_release);
   }
 
@@ -83,17 +73,10 @@ private:
   // Everything async-signal-unsafe is absent by construction: no allocation, no locking, no I/O, no
   // `errno` use. It loads a pointer from a lock-free atomic and calls `StopSource::request`, which
   // is itself nothing but a compare-exchange on a lock-free atomic.
-  static void handle([[maybe_unused]] int signal) noexcept {
+  static void handle(int signal) noexcept {
     if (StopSource* source = slot().load(std::memory_order_acquire)) {
       source->request(StopIntent::QUIESCE);
-#ifdef SIGBREAK
-      // Windows forgets a handler each time it calls it.
-      std::signal(signal, &SignalStop::handle);
-      if (signal == SIGBREAK) {
-        // After a closed window, Windows ends the process when this returns.
-        std::this_thread::sleep_for(std::chrono::seconds(5));
-      }
-#endif
+      keep_handler(signal, &SignalStop::handle);
     }
   }
 
