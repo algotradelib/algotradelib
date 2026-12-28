@@ -3716,28 +3716,22 @@ private:
     return false;
   }
 
-  // The end of `discharge` with `has_base_fee`: hands the history row's settlement to a journal that takes it, and
-  // books the run's shares less a fee taken from them. A template, so no other runner has the function.
+  // The end of `discharge` with `has_base_fee`: hands a journal that takes it what the history row said too. A
+  // template, so no other runner has the function.
   template <typename Entry>
   bool discharge_settled(JournalEntry& line, const Entry& entry, const std::optional<RunBooked>& booked) {
     // As `run_record`, which hands the line alone.
     if (run_journal_latched_ || run_writes_closed()) {
       return false;
     }
-    bool recorded = false;
-    if constexpr (runner_detail::records_settlement<Executor>::value) {
-      recorded = entry.settled_by_ ? executor_.record(line, entry.settled_by_->row_) : executor_.record(line);
-    } else {
-      recorded = executor_.record(line);
-    }
-    if (!recorded) {
+    if (!(entry.settled_by_ ? executor_.record(line, entry.settled_by_->row_) : executor_.record(line))) {
       note_run_journal_write_failed();
       note_executor_failure(false);
       return false;
     }
     if (booked) {
-      const auto& taken = run_detail::as_booked<true>(*booked->record_, entry.side_);
-      run_->book_placement(run_placement_of(entry), *taken.filled_, *booked->record_->amount_, *taken.fee_);
+      const auto& record = *booked->record_;
+      run_->book_placement(run_placement_of(entry), *record.filled_, *record.amount_, *record.fee_);
     }
     return true;
   }
@@ -3763,7 +3757,7 @@ private:
         line.run_ = booked->record_;
         line.detail_ += booked->note_;
       }
-      if constexpr (settles_base_fee) {
+      if constexpr (settles_base_fee && runner_detail::records_settlement<Executor>::value) {
         return discharge_settled(line, entry, booked);
       }
       if (run_record(line)) {
@@ -4743,29 +4737,33 @@ private:
       const auto commission =
         booking.commission_ ? std::optional<Decimal64>(booking.commission_->amount_) : estimated_commission;
       const auto tax = booking.tax_ ? std::optional<Decimal64>(booking.tax_->amount_) : estimated_tax;
-      const auto fee = commission && tax ? decimal_add(*commission, *tax) : std::nullopt;
+      auto fee = commission && tax ? decimal_add(*commission, *tax) : std::nullopt;
       if (!fee) {
         return std::nullopt;
       }
       record->filled_ = booking.filled_;
+      if constexpr (settles_base_fee) {
+        // A fee in the coin comes off the shares booked and takes no cash.
+        if (booking.commission_ && !(booking.commission_->currency_ == run_->currency())) {
+          record->filled_ = decimal_subtract(booking.filled_, *fee);
+          fee = zero;
+          if (entry.side_ != OrderSide::BUY || !record->filled_ || !decimal_less(zero, *record->filled_)) {
+            return std::nullopt;
+          }
+        }
+      }
       record->amount_ = booking.amount_;
       record->fee_ = *fee;
-      bool in_base = false;
-      if constexpr (settles_base_fee) {
-        in_base = booking.commission_ && !(booking.commission_->currency_ == run_->currency());
-        record->fee_in_base_ = in_base;
-      }
       // Estimated where the schedule supplied a component this side bears: a buy bears no tax.
       record->fee_estimated_ = !booking.commission_ || (entry.side_ == OrderSide::SELL && !booking.tax_);
       // Booked exactly, never covered by a margin; the operator is told on the line.
       const auto estimate =
         estimated_commission && estimated_tax ? decimal_add(*estimated_commission, *estimated_tax) : std::nullopt;
-      if (!in_base && estimate && decimal_less(*estimate, *fee)) {
+      if (estimate && decimal_less(*estimate, *fee)) {
         booked.note_ = "; its fees " + fee->str() + " are above the " + estimate->str() + " run_fees_ estimates";
       }
     }
-    const auto& taken = run_detail::as_booked<settles_base_fee>(*record, entry.side_);
-    if (!run_->can_book_placement(run_placement_of(entry), *taken.filled_, *record->amount_, *taken.fee_)) {
+    if (!run_->can_book_placement(run_placement_of(entry), *record->filled_, *record->amount_, *record->fee_)) {
       return std::nullopt;
     }
     booked.record_ = std::move(record);
@@ -4848,7 +4846,7 @@ private:
           run_ids_.insert(entry.id_);
         }
       }
-      auto folded = RunLedger::fold<settles_base_fee>(replay);
+      auto folded = RunLedger::fold(replay);
       if (!folded.failure_.empty()) {
         return refuse_run(summary, RunRefusal::LEDGER, folded.failure_, reconcile);
       }

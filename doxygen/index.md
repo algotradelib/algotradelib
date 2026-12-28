@@ -328,7 +328,7 @@ With no `rate_limit_` set the client paces itself at `RateLimitBudget{10, 1, 2}`
 Order history is asked per symbol and UTC date and returns the orders created on it, read by order id through all the market's orders; a live loop reads 20 pages per date and symbol, each up to 1,000 of Binance's rows and up to its limit of kept rows (100 by default), so a market with more orders than that fails the read; commissions come from the market's trades of the date, read in a few pages, or from an order's own trades when those do not add up.
 Binance takes a buy's commission from the coin bought, so holdings show less than was filled, unless the account pays it in BNB.
 A journaled runner (`live::bind_journaled`) accounts for such a buy once its history row states the commission; without a journal, or with overlapping orders allowed, the buy stays unaccounted for.
-A run budget books a commission in the coin against the run's holding (`fee_in` on the journal line, which an older library refuses to read) and one in BNB as zero.
+A run budget books what such a buy left in the coin and no fee in cash (the journal line's text states it), and a commission in BNB as zero.
 Do not trade BNB itself while commissions are paid in BNB: a sell then takes more BNB than it sold, and the runner holds it for an operator.
 
 **The mock broker reaches no broker.**

@@ -462,12 +462,10 @@ struct RunRecord {
   std::optional<Money> amount_;
   /** @brief A booked fill's quantity. */
   std::optional<Decimal64> filled_;
-  /** @brief A booked fill's commission and taxes together, in `amount_`'s currency unless `fee_in_base_`. */
+  /** @brief A booked fill's commission and taxes together, in `amount_`'s currency. */
   std::optional<Decimal64> fee_;
   /** @brief Whether part of `fee_` was estimated from `strategy::RiskLimits::run_fees_`. */
   bool fee_estimated_{false};
-  /** @brief Whether `fee_` was taken from what a buy bought (in its units), not from cash. */
-  bool fee_in_base_{false};
   /** @brief The operator's id of a transfer, which makes it apply once. */
   std::string given_;
   /** @brief The journal id of the placement a `RunRecordKind::FILL` books. */

@@ -5,7 +5,6 @@
 #include <algotradelib/core>
 
 #include <cstddef>
-#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -221,8 +220,6 @@ private:
   RunLedger(std::string id, Money opening) : id_(std::move(id)), cash_(std::move(opening)) {}
 
   // Reads a journal's run: its latest `RunRecordKind::OPEN` record and every line of that run after it.
-  // `BaseFee`: whether a line's fee can be in the coin a buy bought (`run_detail::as_booked`).
-  template <bool BaseFee>
   static run_detail::Fold fold(const JournalReplay& replay);
 
   // Tests whether every placement of the run is booked or still owed: none held or released unbooked.
@@ -468,32 +465,9 @@ struct Fold {
   std::string failure_;
 };
 
-// What `RunLedger` books of a fill.
-struct BookedFigures {
-  std::optional<Decimal64> filled_;
-  std::optional<Decimal64> fee_;
-};
-
-// A booking's figures as `RunLedger` takes them: a fee in the coin a buy bought comes off the shares and takes no cash.
-// One that cannot be (a sell's, negative, more than the fill) becomes a figure the ledger refuses.
-template <bool BaseFee>
-decltype(auto) as_booked(const RunRecord& record, [[maybe_unused]] OrderSide side) {
-  if constexpr (BaseFee) {
-    if (!record.fee_in_base_) {
-      return BookedFigures{record.filled_, record.fee_};
-    }
-    const bool taken = side == OrderSide::BUY && record.fee_->coefficient() >= 0;
-    const auto net = taken ? decimal_subtract(*record.filled_, *record.fee_) : std::nullopt;
-    return BookedFigures{net.value_or(Decimal64(-1, 0)), Decimal64(0, 0)};
-  } else {
-    return (record);
-  }
-}
-
 } // namespace run_detail
 
-template <bool BaseFee>
-run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
+inline run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
   run_detail::Fold folded;
   const auto opened = latest_run_opening(replay);
   if (!opened) {
@@ -553,11 +527,12 @@ run_detail::Fold RunLedger::fold(const JournalReplay& replay) {
         return fail(entry, "holds a placement already booked");
       }
     } else if (entry.outcome_ == JournalOutcome::CONFIRMED) {
-      const auto book = [&] {
-        const auto& taken = run_detail::as_booked<BaseFee>(record, entry.side_);
-        return run.book_placement(placement, *taken.filled_, *record.amount_, *taken.fee_);
-      };
-      if (!(record.filled_ ? book() : run.release(placement))) {
+      const bool booked = record.filled_.has_value();
+      if (
+        booked ?
+          !run.book_placement(placement, *record.filled_, *record.amount_, *record.fee_) :
+          !run.release(placement)
+      ) {
         return fail(entry, "accounts for a placement twice, or books a fill the run cannot take");
       }
     }

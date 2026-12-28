@@ -7791,9 +7791,10 @@ TEST_CASE("a run books a fee in the coin against its shares and reads it back", 
   rig.runner_instance.confirm_from_history({coin_row(rig, "0.01")});
   REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
   const auto line = rig.lines(runner::JournalOutcome::CONFIRMED).front();
-  CHECK(line.run_->fee_in_base_);
   CHECK_FALSE(line.run_->fee_estimated_);
-  CHECK(line.run_->filled_->str() == "10");
+  CHECK(line.run_->filled_->str() == "9.99");
+  CHECK(line.run_->fee_->str() == "0");
+  CHECK(line.detail_.find("less its fee of 0.01") != std::string::npos);
   CHECK(line.detail_.find("run_fees_") == std::string::npos);
   CHECK(rig.runner_instance.run_cash()->amount_.str() == "300000");
   CHECK(rig.runner_instance.run_holding(samsung())->str() == "9.99");
