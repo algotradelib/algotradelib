@@ -2381,7 +2381,7 @@ struct OrderSnapshot {
   /** @brief The quantity ordered; the remainder is this minus `execution_.filled_quantity_`. */
   Decimal64 quantity_;
   /**
-   * @brief The money an amount-based order committed (Toss US market orders), if any.
+   * @brief The order's money, where the broker states it: Toss, on an order by quantity too.
    *
    * Toss can state the amount with more digits than `Decimal64` holds; it is then rounded half to
    * even to 18 significant digits.
