@@ -6919,6 +6919,7 @@ using Instruction = std::variant<strategy::TargetPosition, strategy::OrderIntent
 
 /** States every instruction of one batch per bar, then nothing. */
 struct Batched {
+  static constexpr bool sends_amounts = true;
   std::deque<std::vector<Instruction>>* next_{nullptr};
 
   template <class Ctx>
@@ -6968,8 +6969,8 @@ struct SharedClock {
 template <typename CapsType>
 using SerialExecutorOf =
   runner::JournalingExecutor<live::SessionExecutor<FakeSession<CapsType>>, SwitchableJournal, SharedClock>;
-template <typename CapsType>
-using SerialRunnerOf = runner::Runner<Batched, CapsType, FakeBroker, SerialExecutorOf<CapsType>>;
+template <typename CapsType, typename Strategy = Batched>
+using SerialRunnerOf = runner::Runner<Strategy, CapsType, FakeBroker, SerialExecutorOf<CapsType>>;
 using SerialSession = FakeSession<WithWorkingOrders>;
 using SerialRunner = SerialRunnerOf<WithWorkingOrders>;
 
@@ -7011,20 +7012,20 @@ OrderSnapshot dated_row(
 }
 
 /** A serialized runner over a broker that lists working orders, recovered from the lines given. */
-template <typename CapsType = WithWorkingOrders>
+template <typename CapsType = WithWorkingOrders, typename Strategy = Batched>
 struct SerialRigOf {
   FakeSession<CapsType> session;
   SwitchableJournal journal{"test:account"};
   std::deque<std::vector<Instruction>> script;
   std::chrono::system_clock::time_point journal_now{at_hour(0)};
-  SerialRunnerOf<CapsType> runner_instance;
+  SerialRunnerOf<CapsType, Strategy> runner_instance;
 
   explicit SerialRigOf(
     const std::vector<runner::JournalEntry>& lines = {}, bool recover = true, strategy::RiskLimits limits = {},
     std::optional<runner::RunOpening> opening = std::nullopt
   )
   : runner_instance(
-      Batched{&script}, std::move(limits), 512,
+      Strategy{&script}, std::move(limits), 512,
       SerialExecutorOf<CapsType>(
         live::SessionExecutor<FakeSession<CapsType>>(session), journal, SharedClock{&journal_now}
       )
@@ -7050,7 +7051,7 @@ struct SerialRigOf {
   }
 
   /** Feeds bar `hour` with one batch of instructions; the journal's clock reads that hour. */
-  typename SerialRunnerOf<CapsType>::Report bar(int hour, std::vector<Instruction> batch) {
+  typename SerialRunnerOf<CapsType, Strategy>::Report bar(int hour, std::vector<Instruction> batch) {
     journal_now = at_hour(hour);
     script.push_back(std::move(batch));
     return runner_instance.feed(bar_at(hour, "70000"));
@@ -7871,6 +7872,15 @@ struct WithAmountOrders : WithWorkingOrders {
 };
 using AmountRig = SerialRigOf<WithAmountOrders>;
 
+/** Sends no amount, so its runner carries nothing for them. */
+struct Watching {
+  std::deque<std::vector<Instruction>>* next_{nullptr};
+  template <class Ctx>
+  void on_bar(Ctx&, const strategy::BarEvent&) {}
+};
+using WatchingRig = SerialRigOf<WithAmountOrders, Watching>;
+static_assert(!decltype(WatchingRig::runner_instance)::sends_amounts);
+
 strategy::AmountIntent spend(const char* amount) {
   return strategy::AmountIntent{samsung(), Decimal64::parse(amount), {}};
 }
@@ -7900,6 +7910,9 @@ TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[s
   CHECK(resumed.owed() == runner::ObligationState::NONE);
   CHECK(resumed.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
   CHECK(resumed.lines(runner::JournalOutcome::HELD).empty());
+
+  // A strategy that sends no amount leaves an earlier run's to the operator.
+  CHECK(WatchingRig(rig.journal.records()).owed() == runner::ObligationState::OPERATOR);
 
   // An amount the broker does not take is a quantity: on its other instruments, and at any other broker.
   auto other = spend("105000");

@@ -59,6 +59,10 @@ namespace strategy {
  * `live::SessionSource` without a depth stream does not compile for it, and a replay without books refuses it unless
  * `backtest::ReplayConfig::undefined_book_` is set.
  *
+ * A strategy that submits an `AmountIntent` declares `static constexpr bool sends_amounts = true;` (`sends_amounts_v`; a
+ * derived strategy inherits it). Without it the call does not compile at a broker that takes orders by amount, and the
+ * runner carries nothing for them.
+ *
  * Because the handlers are templates, the same strategy runs under every runner: a dry run, a
  * live session with any broker, and a backtest. Take the context by reference; a context cannot
  * be copied, so a handler that takes it by value does not compile.
@@ -262,6 +266,24 @@ void require_one_bar_handler() {
  */
 template <typename S>
 constexpr bool reads_top_of_book_v = strategy_detail::top_of_book_policy<S>::value;
+
+namespace strategy_detail {
+
+template <typename S, typename = void>
+struct states_amounts : std::false_type {};
+
+template <typename S>
+struct states_amounts<S, std::enable_if_t<S::sends_amounts>> : std::true_type {};
+
+} // namespace strategy_detail
+
+/**
+ * @brief Whether `S` submits orders by amount (`AmountIntent`): `true` when it declares
+ *   `static constexpr bool sends_amounts = true;` (inherited included), `false` without the declaration.
+ * @tparam S The strategy type.
+ */
+template <typename S>
+constexpr bool sends_amounts_v = strategy_detail::states_amounts<S>::value;
 
 /**
  * @brief Calls a strategy's handlers, skipping the ones it does not declare.
@@ -616,7 +638,10 @@ struct AllCaps {
   static constexpr bool has_trigger_price = true;
   /** @copydoc BrokerCaps::has_amount_order */
   static constexpr bool has_amount_order = true;
-  /** @copydoc BrokerCaps::takes_amount */
+  /**
+   * @brief Tests whether the broker takes an order by amount on an instrument (the unnamed argument).
+   * @return `true` for every instrument.
+   */
   static constexpr bool takes_amount(const InstrumentId&) {
     return true;
   }

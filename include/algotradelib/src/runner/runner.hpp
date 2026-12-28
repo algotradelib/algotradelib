@@ -236,7 +236,7 @@ struct BaseFeeState {
 template <>
 struct BaseFeeState<false> {};
 
-// Where a buy can be sent by amount (`BrokerCaps::has_amount_order`), whether an owed order was: its quantity is an
+// Where a buy can be sent by amount (`Runner::sends_amounts`), whether an owed order was: its quantity is an
 // estimate then, and only its own ended row says what it filled.
 template <bool Amounts>
 struct AmountState {
@@ -435,7 +435,9 @@ public:
   /** @brief The broker tag (`DryTag` for a dry run). */
   using Tag = BrokerTag;
   /** @brief The context type handed to the strategy's handlers. */
-  using Context = runner::Context<BrokerTag, CapsType>;
+  using Context = runner::Context<
+    BrokerTag, CapsType, caps_detail::takes_amounts<CapsType>::value && strategy::sends_amounts_v<Strategy>
+  >;
   /** @brief What one `feed` returns. */
   using Report = DryRunReport<BrokerTag>;
   /** @brief One request the strategy queued. */
@@ -505,13 +507,14 @@ public:
   static constexpr bool has_base_fee = runner_detail::takes_base_fee<CapsType>::value;
 
   /**
-   * @brief `true` when a strategy's `AmountIntent` can be sent as an amount (`BrokerCaps::has_amount_order`; `false`
-   *   for a capability set without it).
+   * @brief `true` when an `AmountIntent` can be sent as an amount: the strategy declares it
+   *   (`strategy::sends_amounts_v`) and the broker takes one (`BrokerCaps::has_amount_order`).
    *
    * Only a serialized runner sends one to a broker; any other that reaches a broker refuses it
    * (`RejectReason::BINDING_REFUSED`), and one that reaches none places its estimated quantity.
    */
-  static constexpr bool has_amount_order = caps_detail::takes_amounts<CapsType>::value;
+  static constexpr bool sends_amounts =
+    caps_detail::takes_amounts<CapsType>::value && strategy::sends_amounts_v<Strategy>;
 
   /**
    * @brief Constructs a runner.
@@ -1866,7 +1869,7 @@ public:
         if (intraday_live_) {
           released_intents.push_back(entry);
         }
-        if constexpr (has_amount_order) {
+        if constexpr (sends_amounts) {
           std::visit(
             [this](auto& stated) {
               context_.submit(std::move(stated));
@@ -3207,7 +3210,7 @@ private:
   // Calls `call` with the amount `instruction` spends, null for another; with nothing where no amount can be sent.
   template <typename Call>
   static auto with_amount([[maybe_unused]] const Queued& instruction, Call&& call) {
-    if constexpr (has_amount_order) {
+    if constexpr (sends_amounts) {
       return call(std::get_if<strategy::AmountIntent>(&instruction));
     } else {
       return call();
@@ -3258,7 +3261,7 @@ private:
 
   // The same for a buy sent by amount.
   static constexpr bool settles_amounts =
-    has_amount_order && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
+    sends_amounts && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
 
   // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
   // shown in full; see `unconfirmed_orders`.
@@ -4036,14 +4039,20 @@ private:
       if (!fold.line_.baseline_ && fold.why_.empty()) {
         fold.why_ = "its journal line records no baseline (an overlapping or older runner wrote it)";
       }
-      if constexpr (settles_amounts) {
-        // A sweep that named one matched an estimate.
-        entry.by_amount_.sent_ = fold.line_.detail_.rfind(journal_detail::sent_by_amount, 0) == 0;
-        if (entry.by_amount_.sent_ && !fold.accepted_) {
-          entry.ref_.primary_.clear();
-          if (!entry.operator_only_) {
+      if constexpr (caps_detail::takes_amounts<CapsType>::value) {
+        if (fold.line_.detail_.rfind(journal_detail::sent_by_amount, 0) == 0) {
+          if constexpr (settles_amounts) {
+            entry.by_amount_.sent_ = true;
+          }
+          if (!fold.accepted_) {
+            // A sweep that named it matched an estimate.
+            entry.ref_.primary_.clear();
+          }
+          if (!entry.operator_only_ && !(settles_amounts && fold.accepted_)) {
             entry.operator_only_ = true;
-            fold.why_ = "an order sent by amount has an unknown outcome";
+            fold.why_ = settles_amounts ?
+              "an order sent by amount has an unknown outcome" :
+              "an earlier run sent it by amount, and this one sends none";
           }
         }
       }
@@ -5441,7 +5450,7 @@ private:
         drop(target->instrument_);
       } else if (const auto* intent = std::get_if<strategy::OrderIntent>(&instruction)) {
         drop(intent->instrument());
-      } else if constexpr (has_amount_order) {
+      } else if constexpr (sends_amounts) {
         if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
           drop(amount->instrument_);
         }
@@ -5686,7 +5695,7 @@ private:
   ) {
     const auto* intent = std::get_if<Intent>(&instruction);
     if (intent == nullptr) {
-      if constexpr (has_amount_order && std::is_same_v<Intent, strategy::OrderIntent>) {
+      if constexpr (sends_amounts && std::is_same_v<Intent, strategy::OrderIntent>) {
         keep_intent_for_phase<strategy::AmountIntent>(instruction, broker_answered, after);
       }
       return;
@@ -5724,7 +5733,7 @@ private:
     std::vector<KeptIntent>& into
   ) const {
     const auto* intent = std::get_if<Intent>(&instruction);
-    if constexpr (has_amount_order && std::is_same_v<Intent, strategy::OrderIntent>) {
+    if constexpr (sends_amounts && std::is_same_v<Intent, strategy::OrderIntent>) {
       if (intent == nullptr) {
         return keep_withheld_intent<strategy::AmountIntent>(instruction, instructions, reason, into);
       }
@@ -5990,7 +5999,7 @@ private:
     if (const auto* order = std::get_if<strategy::OrderIntent>(&instruction)) {
       return order->instrument();
     }
-    if constexpr (has_amount_order) {
+    if constexpr (sends_amounts) {
       if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
         return amount->instrument_;
       }
@@ -6006,7 +6015,7 @@ private:
     if (const auto* order = std::get_if<strategy::OrderIntent>(&instruction)) {
       return order->tag();
     }
-    if constexpr (has_amount_order) {
+    if constexpr (sends_amounts) {
       if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
         return amount->tag_;
       }
@@ -6218,7 +6227,7 @@ private:
         }
         return strategy::reconcile(*intent, context_.portfolio(), inputs);
       }
-      if constexpr (has_amount_order) {
+      if constexpr (sends_amounts) {
         if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
           if (
             runner_detail::sends_to_a_broker<Executor>::value &&
@@ -6561,7 +6570,7 @@ private:
   std::vector<RetainedTarget> retained_targets_;
   // An order intent kept for the phase, and the instrument's net holding when it was kept.
   struct KeptIntent {
-    std::conditional_t<has_amount_order, runner_detail::OrderOrAmount, strategy::OrderIntent> intent_;
+    std::conditional_t<sends_amounts, runner_detail::OrderOrAmount, strategy::OrderIntent> intent_;
     Decimal64 held_;
     // As for `RetainedTarget::after_`.
     std::optional<std::chrono::system_clock::time_point> after_;

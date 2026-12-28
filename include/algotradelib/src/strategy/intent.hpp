@@ -417,7 +417,8 @@ private:
 /**
  * @brief A market buy, good for the day, of as much as an amount of money pays for.
  *
- * Submit it with `ctx.submit(intent)`. Where the broker takes an order by amount on the instrument
+ * Submit it with `ctx.submit(intent)`, from a strategy that declares `sends_amounts` (`sends_amounts_v`). Where the
+ * broker takes an order by amount on the instrument
  * (`BrokerCaps::takes_amount`) the amount itself is sent, and only its fill says how many shares it bought.
  * Elsewhere it becomes a market buy of `amount / last price`, rounded down onto the lot (whole shares where no
  * lot is stated), when it is submitted.

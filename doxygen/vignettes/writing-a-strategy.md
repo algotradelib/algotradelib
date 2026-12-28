@@ -352,6 +352,7 @@ rate limit) it is kept as an intent is, with the check an intent gets at release
 ### Spend an amount
 
 `ctx.submit(AmountIntent{instrument, amount, tag})` is a market buy of what an amount of money pays for.
+A strategy that submits one declares `static constexpr bool sends_amounts = true;` (`strategy::sends_amounts_v`, inherited by a derived strategy); without it the call does not compile at a broker that takes amounts.
 
 - **Where the broker takes an amount on the instrument** (`BrokerCaps::has_amount_order` and `takes_amount`: US stocks at Toss), the amount is what is sent.
   How many shares it bought is known only from the order's own history row, so until that row is read the instrument takes no other order.

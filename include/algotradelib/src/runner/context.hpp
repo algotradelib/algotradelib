@@ -47,12 +47,11 @@ using strategy::TargetPosition;
  * a target is handled in that order.
  *
  * @tparam Broker The broker tag of the cancellation's order reference.
- * @tparam TakesAmounts Whether the broker takes orders by amount (`BrokerCaps::has_amount_order`), so one can be
- *   an `AmountIntent` too.
+ * @tparam SendsAmounts Whether one can be an `AmountIntent` too.
  */
-template <typename Broker, bool TakesAmounts = false>
+template <typename Broker, bool SendsAmounts = false>
 using Instruction = std::conditional_t<
-  TakesAmounts, std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>, AmountIntent>,
+  SendsAmounts, std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>, AmountIntent>,
   std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>>
 >;
 
@@ -259,8 +258,10 @@ private:
  *
  * @tparam BrokerTag The broker tag of order references (a strategy reads them with `auto`).
  * @tparam CapsType The broker capabilities, exposed as `caps` for `if constexpr`.
+ * @tparam SendsAmounts Whether an `AmountIntent` can be queued as an amount: the broker takes them
+ *   (`BrokerCaps::has_amount_order`) and the strategy sends them (`strategy::sends_amounts_v`).
  */
-template <typename BrokerTag, typename CapsType>
+template <typename BrokerTag, typename CapsType, bool SendsAmounts = caps_detail::takes_amounts<CapsType>::value>
 class Context {
 public:
   /** @brief The broker tag of the order references. */
@@ -268,7 +269,7 @@ public:
   /** @brief The broker capabilities, for `if constexpr (Ctx::caps::has_depth)` and the like. */
   using caps = CapsType;
   /** @brief One queued request. */
-  using Queued = Instruction<BrokerTag, caps_detail::takes_amounts<CapsType>::value>;
+  using Queued = Instruction<BrokerTag, SendsAmounts>;
 
   /** @brief Deleted: a context cannot be copied, so a handler cannot take it by value. */
   Context(const Context&) = delete;
@@ -485,7 +486,11 @@ public:
    * @param intent The buy.
    */
   void submit(AmountIntent intent) {
-    if constexpr (caps_detail::takes_amounts<CapsType>::value) {
+    static_assert(
+      SendsAmounts || !caps_detail::takes_amounts<CapsType>::value,
+      "a strategy that submits an AmountIntent declares `static constexpr bool sends_amounts = true;`"
+    );
+    if constexpr (SendsAmounts) {
       if (caps_detail::takes_amount<CapsType>(intent.instrument_)) {
         queued_.emplace_back(std::move(intent));
         return;
