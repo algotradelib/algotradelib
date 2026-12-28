@@ -616,6 +616,10 @@ struct AllCaps {
   static constexpr bool has_trigger_price = true;
   /** @copydoc BrokerCaps::has_amount_order */
   static constexpr bool has_amount_order = true;
+  /** @copydoc BrokerCaps::takes_amount */
+  static constexpr bool takes_amount(const InstrumentId&) {
+    return true;
+  }
   /** @brief `false`: this broker takes orders. */
   static constexpr bool data_only = false;
   /** @copydoc BrokerCaps::has_working_orders */
