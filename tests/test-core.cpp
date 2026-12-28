@@ -2962,10 +2962,11 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
     REQUIRE(*result.error().rate_limit_ == 5);
   }
 
-  SECTION("a Toss opposite-order refusal of a placement or an amendment is an answer, and nothing else is") {
+  SECTION("a Toss opposite-order or hours refusal is an answer, and nothing else is") {
     // Toss 1.2.32 documents `409 opposite-pending-order-exists` as refusing the order while an opposite
     // order is open or being cancelled. Only that status and the whole code, on a placement or an
-    // amendment; the other 409 (`request-in-progress`) names a request that may still be placed.
+    // amendment; the other 409 (`request-in-progress`) names a request that may still be placed. A
+    // fractional placement outside its hours is refused with a `422` of its own.
     using Operation = tossinvest::TossClientTestAccess::Operation;
     const std::string code = "opposite-pending-order-exists";
     const auto body = [](const std::string& error_code) {
@@ -2976,8 +2977,12 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
       int status_;
       std::string code_;
       bool refused_;
+      bool opposing_{refused_};
     };
     const Row rows[] = {
+      {Operation::PLACE, 422, "amount-order-outside-regular-hours", true, false},
+      {Operation::PLACE, 422, "fractional-quantity-outside-regular-hours", true, false},
+      {Operation::REPLACE, 422, "amount-order-outside-regular-hours", false},
       {Operation::PLACE, 409, code, true},
       {Operation::REPLACE, 409, code, true},
       {Operation::PLACE, 409, "request-in-progress", false},
@@ -2995,7 +3000,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
       const auto& error = result.error();
       CHECK(error.category_ == (row.refused_ ? ErrorCategory::INVALID_ARGUMENT : ErrorCategory::PROTOCOL));
       CHECK(error.reached_broker_);
-      CHECK(error.opposing_order_pending_ == row.refused_);
+      CHECK(error.opposing_order_pending_ == row.opposing_);
       CHECK(error.request_id_ == "r-1");
       CHECK(
         runner::outcome_of(error) == (row.refused_ ? runner::SendOutcome::REJECTED : runner::SendOutcome::INDETERMINATE)

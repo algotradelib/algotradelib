@@ -993,7 +993,9 @@ enum class ErrorCategory {
    * sell, the market not yet open or closed, and nothing left to cancel; from their real servers KIS's after-market
    * session refusal and Kiwoom's no-balance and nothing-left-to-cancel refusals. At Toss, the refusal it
    * documents for a placement or an amendment while an opposite order on the instrument is open or being
-   * cancelled (`409 opposite-pending-order-exists`; `BrokerError::opposing_order_pending_`).
+   * cancelled (`409 opposite-pending-order-exists`; `BrokerError::opposing_order_pending_`), and the two for a
+   * fractional placement outside its hours (`422 amount-order-outside-regular-hours`,
+   * `422 fractional-quantity-outside-regular-hours`).
    */
   INVALID_ARGUMENT,
 };

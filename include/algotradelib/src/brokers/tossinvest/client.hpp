@@ -446,8 +446,7 @@ public:
   }
 
   /**
-   * @brief Requests a quote for a Korean instrument (a US instrument is refused before sending; use
-   *   `async_prices`).
+   * @brief Requests a quote for a Korean or US instrument.
    * @tparam CompletionToken An Asio completion token.
    * @param instrument The instrument.
    * @param token The completion token.
@@ -578,10 +577,11 @@ public:
    * The request is never resent. After an error for which `runner::outcome_of` returns
    * `INDETERMINATE` (`BrokerError::reached_broker_` set and a category of `TRANSPORT`, `CANCELLED`
    * or `PROTOCOL`, or `HTTP` with a status of 500 or more), the outcome is unknown. Toss's
-   * refusals other than a rate limit are reported as `PROTOCOL`, so they count too, with one exception:
+   * refusals other than a rate limit are reported as `PROTOCOL`, so they count too, with two exceptions:
    * `409 opposite-pending-order-exists`, which Toss documents as a refusal while an opposite order on
    * the instrument is open or its cancel is in progress, is `INVALID_ARGUMENT` with
-   * `BrokerError::opposing_order_pending_` set, so the order does not exist. With
+   * `BrokerError::opposing_order_pending_` set, so the order does not exist, and so are the `422` codes of a
+   * fractional order outside its hours. With
    * `OrderRequest::client_order_id_` set, Toss treats it as an idempotency key for ten minutes, so
    * sending the same order again returns the original result; without one, read `async_orders` before
    * placing again.
@@ -1668,9 +1668,8 @@ private:
   }
 
   void start_quote(InstrumentId instrument, QuoteHandler completion) {
-    if (instrument.country_ != Country::KR || !broker_detail::valid_symbol(instrument.symbol_)) {
-      auto error =
-        adapter::local_refusal("invalid_instrument", "Toss quote currently supports Korean equity symbols only");
+    if (!trades_country(instrument.country_) || !broker_detail::valid_symbol(instrument.symbol_)) {
+      auto error = adapter::local_refusal("invalid_instrument", "Toss quotes Korean and US symbols only");
       complete(std::move(completion), Result<QuoteSnapshot>(std::move(error)));
       return;
     }
@@ -3083,7 +3082,8 @@ private:
   // `409 opposite-pending-order-exists` answering a placement or an amendment is Toss's documented
   // refusal while an opposite order on the instrument is open or being cancelled: `INVALID_ARGUMENT`,
   // with `opposing_order_pending_` set. Matched on the status and the whole code, and only for a
-  // placement or an amendment: a cancellation's replies take the general rule. That rule makes any other
+  // placement or an amendment: a cancellation's replies take the general rule. The two `422` codes of a
+  // fractional placement outside its hours are refusals too. The general rule makes any other
   // refusal with a JSON body `PROTOCOL`, except a 429, which is `RATE_LIMIT`; the other 409 on a placement
   // (`request-in-progress`: the earlier request with the same client order id may still be placed) is
   // `PROTOCOL` too.
@@ -3106,6 +3106,13 @@ private:
       ) {
         error.category_ = ErrorCategory::INVALID_ARGUMENT;
         error.opposing_order_pending_ = true;
+      }
+      if (
+        operation == OrderOperation::PLACE && error.http_status_ == 422 &&
+        (error.broker_code_ == std::string_view("amount-order-outside-regular-hours") ||
+          error.broker_code_ == std::string_view("fractional-quantity-outside-regular-hours"))
+      ) {
+        error.category_ = ErrorCategory::INVALID_ARGUMENT;
       }
       return Result<OrderAck>(std::move(error));
     }
@@ -3645,7 +3652,7 @@ public:
   }
 
   /**
-   * @brief Returns a quote for a Korean instrument (a US instrument is refused; use `prices`).
+   * @brief Returns a quote for a Korean or US instrument.
    * @param instrument The instrument.
    * @return The result, or an error.
    */
