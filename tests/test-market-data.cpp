@@ -97,8 +97,6 @@ TEST_CASE("a depth snapshot reports the best levels, the spread, and the midpoin
   REQUIRE(full.spread()->str() == "100");
   REQUIRE(full.mid()->str() == "70050");
 
-  // An odd sum gains a decimal place rather than being rounded to the tick grid,
-  // which is a decision for whoever places the order.
   const auto odd = book("70000", "70001");
   REQUIRE(odd.mid()->str() == "70000.5");
 }
@@ -120,8 +118,7 @@ TEST_CASE("the KRX grid selects the right tick at every band boundary") {
     const char* price;
     const char* tick;
   };
-  // The boundary is inclusive at the bottom of each band, so 2000 pays the higher
-  // tick and 1999 the lower one.
+  // The bottom of a band is inclusive: 2000 pays the higher tick, 1999 the lower.
   const Case cases[] = {
     {"1", "1"},
     {"1999", "1"},
@@ -154,21 +151,17 @@ TEST_CASE("rounding to the grid never improves a price past the instruction") {
     TickBand{Decimal64::parse("50000"), Decimal64::parse("100")},
   };
 
-  // A buy rounds down: rounding up would pay more than the caller instructed.
   const auto buy = rule.round_to_tick(Decimal64::parse("70123"), OrderSide::BUY);
   REQUIRE(buy->str() == "70100");
 
-  // A sell rounds up, for the same reason in the other direction.
   const auto sell = rule.round_to_tick(Decimal64::parse("70123"), OrderSide::SELL);
   REQUIRE(sell->str() == "70200");
 
-  // A price already on the grid is returned unchanged, either way.
   REQUIRE(rule.on_tick(Decimal64::parse("70100")) == true);
   REQUIRE(rule.round_to_tick(Decimal64::parse("70100"), OrderSide::BUY)->str() == "70100");
   REQUIRE(rule.round_to_tick(Decimal64::parse("70100"), OrderSide::SELL)->str() == "70100");
   REQUIRE(rule.on_tick(Decimal64::parse("70123")) == false);
 
-  // Rounding crosses a band boundary correctly.
   REQUIRE(rule.round_to_tick(Decimal64::parse("1999.5"), OrderSide::BUY)->str() == "1999");
   REQUIRE(rule.round_to_tick(Decimal64::parse("2003"), OrderSide::SELL)->str() == "2005");
 }
@@ -213,8 +206,7 @@ TEST_CASE("the KRX ETP grid ticks 1 below 2000 and 5 from 2000") {
 }
 
 TEST_CASE("the KRX grid an instrument gets depends on its security type") {
-  // KRX prices ETFs and ETNs on their own ladder, finer than the equity one from 5,000 KRW.
-  // Foreign ETFs, warrants and unknown types have no confirmed ladder, so they get none rather than a guess.
+  // ETFs and ETNs have their own KRX ladder; foreign ETFs, warrants and unknown types have no confirmed one.
   REQUIRE(krx::price_rule_for(SecurityType::STOCK).kind_ == PriceRule::Kind::STATED);
   REQUIRE(krx::price_rule_for(SecurityType::REIT).kind_ == PriceRule::Kind::STATED);
   REQUIRE(krx::price_rule_for(SecurityType::DEPOSITARY_RECEIPT).kind_ == PriceRule::Kind::STATED);
@@ -238,15 +230,12 @@ TEST_CASE("a market segment normalizes what it knows and preserves what it does 
   REQUIRE(market_segment("NASDAQ").known_ == MarketSegment::Known::NASDAQ);
   REQUIRE(market_segment("KOSPI").str() == "KOSPI");
 
-  // An unrecognized segment keeps the broker's own code rather than being
-  // collapsed into a sentinel that discards it.
   const auto other = market_segment("KR_ETC");
   REQUIRE(other.known_ == MarketSegment::Known::UNKNOWN);
   REQUIRE(other.other_.view() == "KR_ETC");
   REQUIRE(other.str() == "KR_ETC");
   REQUIRE(other != market_segment("US_ETC"));
 
-  // A value that cannot be stored reads as unknown instead of throwing.
   const auto unstorable = market_segment("A_VERY_LONG_SEGMENT_NAME");
   REQUIRE(unstorable.known_ == MarketSegment::Known::UNKNOWN);
   REQUIRE(unstorable.other_.empty());
@@ -363,8 +352,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
   }
 
   SECTION("rows that may merge trades withhold every minute they could have members in") {
-    // Unqualified, a merged row cannot be bounded: the first one disqualifies the lane, even inside its previous
-    // row's minute and after the minute before was closed (Codex round 5: six of its sells may be in minute 1).
+    // Unqualified, a merged row disqualifies the lane: six of its sells may be in minute 1, already closed.
     tape.trade(1, 10, BUY);
     tape.trade(2, 1, BUY);
     tape.trade(2, 7, SELL, true);
@@ -382,8 +370,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     ordered.trade(3, 6, BUY, true);
     ordered.trade(4, 1, BUY);
     REQUIRE(ordered.gap(2, 6) == FlowGap::AMBIGUOUS);
-    // A merged row in minute 7 closing minute 5 can hold a trade of 5; one inside its previous row's minute is all
-    // in that minute.
+    // A merged row in minute 7 closing minute 5 can hold a trade of 5; one inside its previous row's minute cannot.
     ordered.trade(5, 2, SELL);
     ordered.trade(7, 3, BUY, true);
     ordered.trade(8, 1, BUY);
@@ -452,9 +439,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     REQUIRE(tape.gap(4, 1) == FlowGap::BROKEN);
     // A consistent duplicate is no contradiction: fresh coverage after it recovers.
     REQUIRE(tape.gap(5, 1) == FlowGap::NONE);
-    // Codex's sequences: each contradicts the rows that closed minute 1 (a hole, a replay, an auction over a hole, a
-    // later row a minute back, an earlier row behind the left witness, an overlapping aggregate) or bounds it with an
-    // auction (after a hole, or at the start); none gives flow.
+    // Each sequence contradicts the rows that closed minute 1, or bounds it with an auction: none gives flow.
     FlowBuckets fresh;
     fresh.set_lanes(12);
     std::vector<Tape> lanes;
@@ -516,8 +501,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     lanes[9].trade(1, 1, BUY);
     lanes[9].trade(4, 10, BUY);
     lanes[9].trade(5, 1, SELL);
-    // Codex round 5: a row ending behind the furthest one but stamped after it, and two replays contradicting each
-    // other, each disqualify the lane through the restart.
+    // A row behind the furthest one but stamped after it, and two contradicting replays, each disqualify the lane.
     lanes[10].trade(1, 1, BUY);
     const auto behind_later = lanes[10].next(4, 7, BUY);
     lanes[10].trade(3, 2, BUY);
@@ -571,8 +555,7 @@ TEST_CASE("flow buckets attach a minute only when an unbroken chain closes it", 
     tape.trade(4, 1, SELL);
     REQUIRE(tape.gap(1, 2) == FlowGap::NONE);
     REQUIRE(tape.gap(2, 50) == FlowGap::AUCTION);
-    // An auction stamped in a minute already closed, not yet asked, withholds it (and, stamped before the previous row,
-    // disqualifies the lane).
+    // An auction stamped in a closed minute not yet asked withholds it; before the previous row, the whole lane.
     tape.trade(3, 7, TradeSide::UNKNOWN, false, true);
     REQUIRE(tape.gap(3, 1) == FlowGap::AUCTION);
   }

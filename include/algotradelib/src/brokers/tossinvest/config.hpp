@@ -22,10 +22,6 @@ struct TossWebsocket;
  * Load with `from_json(filename)` or `from_json_text(text, origin)`.
  */
 struct TossConfig : public network::ClientCredentials<TossConfig> {
-  // std::string grant_type = "client_credentials"; // length = 18
-  // std::string client_id_;
-  // std::string client_secret_;
-
   /**
    * @brief Reads the credentials from a JSON file, `{ "client_id": "...", "client_secret": "..." }`;
    *   called by `from_json(filename)`. Nothing changes if it throws.
@@ -63,8 +59,7 @@ struct TossConfig : public network::ClientCredentials<TossConfig> {
         "Toss Invest credential " + origin + " should contain client_id and client_secret as strings"
       );
     }
-    // Both are checked before either is assigned, so a refused document leaves these credentials as they
-    // were.
+    // Checked before either is assigned, so a refused document changes nothing.
     key_ = key->get_string().c_str();
     secret_ = secret->get_string().c_str();
   }
@@ -106,13 +101,6 @@ struct TossRest : public network::AuthBody<TossRest> {
 
   /** @brief Reads nothing more from a token response (the argument is unused; Toss states `expires_in`); called by `from_json`. */
   void from_json_impl(const json::object&) {}
-
-  // bool valid() const noexcept {
-  // 	const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
-  // 		std::chrono::system_clock::now().time_since_epoch()
-  // 	).count();
-  // 	return !access_token_.empty() && (expires_in_ - now) > 300; // 5min
-  // }
 };
 
 } // namespace tossinvest

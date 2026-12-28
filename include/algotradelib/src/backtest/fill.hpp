@@ -413,7 +413,6 @@ public:
     std::optional<Decimal64> reference;
     if (market_price_ && !limit_priced(order.type_)) {
       if (next_close_ && !within_a_day(next.interval_)) {
-        // The close of a calendar bar has no known date or session to charge and expire it by.
         BrokerError error;
         error.category_ = ErrorCategory::INVALID_ARGUMENT;
         error.reached_broker_ = false;
@@ -426,12 +425,10 @@ public:
       }
       reference = market_price_(MarketPriceInput{order, decision_price, decision_price_at, decided_at, next, rule});
       if (!reference) {
-        // Not this bar: a DAY order rests for the rest of its session; any other is withdrawn.
         decision.still_working_ = order.time_in_force_ == TimeInForce::DAY;
         return decision;
       }
       if (reference->coefficient() <= 0) {
-        // A defect in the rule, not a price: filling at it would book a trade no market made.
         BrokerError error;
         error.category_ = ErrorCategory::INVALID_ARGUMENT;
         error.reached_broker_ = false;
@@ -450,7 +447,6 @@ public:
       }
       switch (release_of(order, next)) {
         case Release::NONE:
-          // Dormant: the bar never reached the trigger.
           decision.still_working_ = true;
           return decision;
         case Release::AT_OPEN:
@@ -466,8 +462,7 @@ public:
           decision.released_ = true;
           reference = intrabar_release_price(order, next);
           if (!reference) {
-            // The bar cannot show the price reached the limit after the release. Rests for the rest of
-            // its session (on daily bars, it expires unfilled).
+            // The bar cannot show the price reached the limit after the release, so the order rests.
             decision.still_working_ = true;
             return decision;
           }
@@ -478,13 +473,11 @@ public:
       reference = reference_price(order, next, at_open);
     }
     if (!reference) {
-      // A limit the bar never reached stays queued for the rest of its session.
       decision.still_working_ = rests_unfilled(order);
       return decision;
     }
 
-    // A limit fill is credited a price its bar traded and never one through the limit: the bound is a
-    // sell's max(low, limit) or a buy's min(high, limit), applied before and after slippage.
+    // The bound, a sell's max(low, limit) or a buy's min(high, limit), holds before and after slippage.
     std::optional<Decimal64> bound;
     const bool limit_basis = limit_priced(order.type_);
     if (limit_basis && order.price_) {
@@ -582,8 +575,7 @@ public:
   }
 
 private:
-  // Costs one execution into `decision`: the execution, with `slippage` recorded, or the costing error. `decide` and
-  // `execute` share it.
+  /** @brief Costs one execution into `decision`: the execution, or the costing error. */
   void cost_into(
     FillDecision& decision, const strategy::PlannedOrder& order, const Decimal64& quantity, const Decimal64& price,
     std::chrono::system_clock::time_point at, const Date& charge_date, const Currency& currency,
@@ -591,19 +583,16 @@ private:
   ) const {
     auto charged = commission_.charge(quantity, price, charge_date, order.instrument_.country_, currency);
     if (!charged) {
-      // A cost that cannot be resolved halts the engine; it is neither a non-fill nor silent.
       decision.costing_error_ = std::move(charged.error());
       return;
     }
 
-    // The tax on a sale, where a rate was stated: of the sale's value, floored to the tax's increment.
     std::optional<Decimal64> tax;
     if (sell_tax_ && order.side_ == OrderSide::SELL && order.instrument_.country_ == sell_tax_->country_) {
       const auto value = decimal_multiply(quantity, price);
       const auto charged = value ? decimal_multiply(*value, sell_tax_->rate_) : std::nullopt;
       tax = charged ? decimal_floor_to_multiple(*charged, charge_unit(sell_tax_->quantum_, currency)) : std::nullopt;
       if (!tax) {
-        // Not a tax of zero: the cost is unknown, so the engine halts.
         BrokerError error;
         error.category_ = ErrorCategory::INVALID_ARGUMENT;
         error.reached_broker_ = false;
@@ -632,24 +621,22 @@ private:
     decision.execution_ = std::move(execution);
   }
 
-  // Where in a bar a dormant stop released, if it did.
+  /** @brief Where in a bar a dormant stop released, if it did. */
   enum class Release {
-    // The bar never reached the trigger.
+    /** @brief The bar never reached the trigger. */
     NONE,
-    // The open was already through the trigger, so the whole bar followed the release.
+    /** @brief The open was already through the trigger. */
     AT_OPEN,
-    // The bar's extreme reached the trigger and its open did not.
+    /** @brief The bar's extreme reached the trigger and its open did not. */
     INTRABAR,
   };
 
-  // Returns whether, and where, `next` released a dormant stop.
-  //
-  // **A sell stop releases when the price falls to its trigger and a buy stop when it rises to it.**
-  // That is an assumption about the broker -- neither KIS nor Kiwoom documents the direction -- and
-  // it is the universal convention. `ReportCaveats::stop_releases_` counts how often it was used.
-  //
-  // A bar with no open cannot establish a release *at* the open, so a release there is intrabar,
-  // which is the answer that credits less.
+  /**
+   * @brief Returns where `next` released a dormant stop: a sell stop on a fall to its trigger, a buy stop on a rise.
+   *
+   * That direction is the usual convention; neither KIS nor Kiwoom documents it.
+   * Without a stated open, a release is `INTRABAR`.
+   */
   static Release release_of(const strategy::PlannedOrder& order, const strategy::BarEvent& next) {
     const auto& trigger = *order.trigger_price_;
     const bool sell = order.side_ == OrderSide::SELL;
@@ -667,26 +654,18 @@ private:
     return Release::INTRABAR;
   }
 
-  // Returns whether the order's limit would trade at `price` -- a sell at or above it, a buy at or below.
+  /** @brief Whether the order's limit would trade at `price`: a sell at or above it, a buy at or below. */
   static bool limit_marketable_at(const strategy::PlannedOrder& order, const Decimal64& price) {
     const auto& limit = *order.price_;
     return order.side_ == OrderSide::SELL ? !decimal_less(price, limit) : !decimal_less(limit, price);
   }
 
-  // Returns what a stop released inside `next` is credited with, or nothing when the bar cannot show
-  // it traded after the release.
-  //
-  // At the release the price *was* the trigger. Two cases, using only prices the bar proves came after
-  // it -- the trigger itself and the close, which is always last:
-  //
-  // - **Marketable at the trigger** (a sell limited at or below it, a buy at or above): it trades. It is
-  //   credited the **worst price the bar traded that the limit allows** -- a sell the higher of its
-  //   limit and the bar's low, a buy the lower of its limit and the bar's high -- so the price is inside
-  //   the bar and never through the limit. Crediting the limit itself could name a price the bar never
-  //   reached; crediting the trigger would assume the book was there.
-  // - **Not marketable at the trigger** (a sell limited above it): it trades only if the price came back
-  //   to the limit after the release. The close proves that when it is at or through the limit; then it
-  //   is credited the limit. Otherwise the bar's other extreme may have come first, and nothing is.
+  /**
+   * @brief Returns the price of a limit whose stop released inside `next`, or nothing when no trade is proven.
+   *
+   * Marketable at the trigger, it gets the worst price the bar traded that the limit allows.
+   * Otherwise it gets the limit, if the close is at or through it.
+   */
   static std::optional<Decimal64> intrabar_release_price(
     const strategy::PlannedOrder& order, const strategy::BarEvent& next
   ) {
@@ -705,15 +684,11 @@ private:
     return std::nullopt;
   }
 
-  // Returns the price before slippage, or nothing when the order does not trade against this bar.
-  //
-  // A market order takes the open. A limit trades only if the bar's range reached it — a buy needs the
-  // low at or below the limit, a sell needs the high at or above it — because a bar that never touched
-  // the price is a bar in which the order sat unfilled, however close it came.
-  //
-  // Sets `at_open` when the price is the bar's stated open -- a market order, or a limit under
-  // `AT_OPEN_IF_BETTER` whose open was better -- which is what lets `decide` date the charge from the
-  // open's day. False for a bar with no open, whose close stands in for it.
+  /**
+   * @brief Returns the price before slippage, or nothing when the order does not trade against this bar.
+   *
+   * Sets `at_open` when the price is the bar's stated open.
+   */
   std::optional<Decimal64> reference_price(
     const strategy::PlannedOrder& order, const strategy::BarEvent& next, bool& at_open
   ) const {
@@ -722,7 +697,6 @@ private:
     const bool has_open = next.bar_.open_.has_value();
     const auto open = has_open ? *next.bar_.open_ : next.bar_.close_;
 
-    // A released stop is priced as the limit it has become.
     const bool limit_basis = limit_priced(order.type_);
     if (!limit_basis || !order.price_) {
       at_open = has_open;
@@ -765,9 +739,9 @@ private:
   std::optional<SellTax> sell_tax_;
   std::string market_price_name_;
   MarketPriceFunction market_price_;
-  // Set only by `MarketPrice::NEXT_CLOSE`: refuse to price a bar longer than a day.
+  /** @brief Set only by `MarketPrice::NEXT_CLOSE`: refuses to price a bar longer than a day. */
   bool next_close_{false};
-  // The library's rule in force; empty under a caller's own function.
+  /** @brief The library's rule in force; empty under a caller's own function. */
   std::optional<MarketPrice> library_rule_{MarketPrice::NEXT_OPEN};
 };
 

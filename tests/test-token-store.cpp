@@ -1,6 +1,4 @@
-// Sharing a broker key's access token through a token store: the file store itself, and blocking clients
-// on one store standing in for programs on one key, through each client's own request path against the
-// loopback server.
+// Blocking clients on one store stand in for programs on one key.
 
 #include <algotradelib/kis>
 #include <algotradelib/kiwoom>

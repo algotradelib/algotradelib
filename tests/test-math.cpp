@@ -1,6 +1,3 @@
-// The library's own dense owner and series view (math/matrix.hpp), and the reductions that skip absent values (math/simd.hpp), both through <algotradelib/math>.
-// More cases are in the lab suite; the first case reaches every line of matrix.hpp.
-
 #include <algotradelib/math>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-// The header must not pull Eigen in: Eigen's Core includes Eigen/Version, which defines this.
+// Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
 #error "<algotradelib/math> included Eigen"
 #endif
@@ -27,14 +24,13 @@ using algotradelib::math::undefined;
 using algotradelib::math::Vector;
 using algotradelib::math::matrix_detail::max_elements;
 
-// A vector of owners relocates by move only if the move cannot throw; a copy can fail to allocate.
 static_assert(std::is_nothrow_move_constructible<Matrix>::value, "Matrix moves without throwing");
 static_assert(std::is_nothrow_move_assignable<Matrix>::value, "Matrix moves without throwing");
 static_assert(
   !std::is_nothrow_copy_assignable<Vector>::value, "a copy assignment can fail to allocate and must be able to throw"
 );
 
-// A column view of a temporary matrix would dangle, so `col` is deleted on an rvalue.
+/** @brief Whether `col` can be called on a `T`; on a temporary it is deleted, because the view would dangle. */
 template <typename T, typename = void>
 struct has_col : std::false_type {};
 template <typename T>
@@ -99,7 +95,7 @@ TEST_CASE("dense owners and series views", "[math]") {
   CHECK(view.tail(1)[0] == 0.0);
 }
 
-// Both batch forms are compiled wherever both exist, so this compares the struct form MSVC takes with the vector form GCC and Clang take; ASan sees any read past the end of the buffer.
+// Where both batch forms exist, this compares the struct form MSVC takes with the vector form of GCC and Clang.
 TEST_CASE("reductions skip absent values", "[math]") {
   namespace simd = algotradelib::math::simd;
   // Distinct small integers and a dyadic mean, so every sum is exact in any order and `==` holds.
@@ -161,7 +157,7 @@ TEST_CASE("reductions skip absent values", "[math]") {
   check(absent, 11);
 
 #if ATL_SIMD_VECTOR
-  // Inexact values, so a different order of additions would change the bits; the count and the sum have no multiplication, so no contraction can either.
+  // Inexact values, so a different order of additions would change the bits.
   Scalar inexact[37];
   for (int k = 0; k < 37; ++k) {
     inexact[k] = k % 7 == 3 ? missing() : static_cast<Scalar>(k) / 3.0 + 0.1;

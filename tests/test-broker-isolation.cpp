@@ -1,17 +1,4 @@
-// Asserts, at compile time, that the broker interface reaches no HTTP, WebSocket or TLS code.
-//
-// Same design as `test-runner-isolation.cpp`: the checks below follow an include of **only**
-// `<algotradelib/broker>`, so every macro they see arrived through it.
-//
-// `BrokerSession`, `BlockingSession`, the traits and the conformance macros are generic over a
-// broker client; the transport belongs to each adapter (`<algotradelib/kis>` and the others).
-// Asio is allowed: the sessions' asynchronous calls take completion tokens and executors.
-// Beast and OpenSSL are not. Reaching them once cost every program and test that binds a mock or a
-// market-data vendor about 1,700 extra headers.
-//
-// After the checks, a vendor written the way a third party would (`data_only_vendor.hpp`, the broker
-// interface and Asio only) is asserted conformant, which compiles both sessions' operations for
-// it. The checks therefore cover a session that is actually built, not just a header that is parsed.
+// Every macro checked below arrived through <algotradelib/broker>, the only header included before the checks.
 
 #include <algotradelib/broker>
 
@@ -27,8 +14,6 @@
 #error "<algotradelib/broker> reached a broker adapter. Adapters include the interface, not the reverse."
 #endif
 
-// The interface itself must have arrived, or the checks above passed on nothing (the helper below
-// includes `<algotradelib/broker>` again).
 #if !defined(ATL_ASSERT_BROKER)
 #error "<algotradelib/broker> did not supply the broker interface, so the checks above prove nothing."
 #endif

@@ -17,9 +17,6 @@
 namespace algotradelib {
 namespace kiwoom {
 
-// https://openapi.kiwoom.com/guide/apiguide
-// Token issue:  au10001  POST https://api.kiwoom.com/oauth2/token
-// Token revoke: au10002  POST https://api.kiwoom.com/oauth2/revoke
 struct KiwoomConfig;
 struct KiwoomRest;
 
@@ -235,8 +232,7 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
     if (!key || !secret || !key->is_string() || !secret->is_string()) {
       throw std::runtime_error("Kiwoom credential " + origin + " should contain appkey and secretkey as strings");
     }
-    // Everything is read and checked before anything is assigned, so a refused document leaves this
-    // config -- and the endpoint it already selected -- exactly as it was.
+    // Checked before anything is assigned, so a refused document changes nothing.
     const bool demo = demo_from_json(doc, origin);
     key_ = key->get_string().c_str();
     secret_ = secret->get_string().c_str();

@@ -38,24 +38,15 @@ InstrumentId samsung() {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Price: the grid guarantee
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a price cannot be constructed at all except through a grid check") {
-  // The guarantee this type exists for, asserted rather than described. There is no public
-  // constructor, no default, and nothing that takes a bare decimal.
   STATIC_REQUIRE_FALSE(std::is_default_constructible_v<Price>);
   STATIC_REQUIRE_FALSE(std::is_constructible_v<Price, Decimal64>);
   STATIC_REQUIRE_FALSE(std::is_constructible_v<Price, double>);
   STATIC_REQUIRE_FALSE(std::is_constructible_v<Price, int>);
-  // Copying one that already exists is fine: it was checked when it was made.
   STATIC_REQUIRE(std::is_copy_constructible_v<Price>);
 }
 
 TEST_CASE("an unknown grid refuses every price rather than passing them all") {
-  // An ETN, or a listing whose ladder this library does not have. Answering "on tick" here
-  // would let an off-grid price through a check that appeared to have passed.
   const auto rule = PriceRule::unknown("no table for this instrument type");
   REQUIRE_FALSE(Price::checked(Decimal64::parse("70000"), rule));
   REQUIRE_FALSE(Price::rounded(Decimal64::parse("70000"), rule, OrderSide::BUY));
@@ -87,30 +78,15 @@ TEST_CASE("an offset limit is priced on the grid on the order's side, or refused
   CHECK(why == PricingRefusal::NOT_POSITIVE);
 }
 
-// ---------------------------------------------------------------------------
-// SizeSpec
-// ---------------------------------------------------------------------------
-
 TEST_CASE("reading a size as the wrong measurement throws instead of answering zero") {
-  // An order for the wrong amount is not a failure to paper over with a default.
   REQUIRE_THROWS_AS(SizeSpec::target_weight(Decimal64::parse("0.25")).as_quantity(), std::logic_error);
   REQUIRE_THROWS_AS(SizeSpec::quantity(Decimal64::parse("10")).as_target_weight(), std::logic_error);
 }
 
-// ---------------------------------------------------------------------------
-// OrderIntent
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an intent can only be assembled in a shape an adapter accepts") {
-  // The invalid combinations are unconstructible rather than rejected later: there is no way
-  // to make a limit order without a price, or a market order with one.
   STATIC_REQUIRE_FALSE(std::is_default_constructible_v<OrderIntent>);
   STATIC_REQUIRE(std::is_copy_constructible_v<OrderIntent>);
 }
-
-// ---------------------------------------------------------------------------
-// Market phase
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -129,10 +105,6 @@ Clock::time_point utc(int year, int month, int day, int hour, int minute) {
 } // namespace
 
 TEST_CASE("a session window stays brace-initializable by a caller stating their own market") {
-  // `local_date` brought a private member *function* with it, and a private member function keeps an
-  // aggregate an aggregate while a private data member would not. Pinned because the difference is
-  // invisible in review and the failure lands in a caller's code rather than here: an operator stating
-  // a market that is not KRX writes exactly this.
   static_assert(
     std::is_aggregate_v<strategy::SessionWindow>,
     "SessionWindow must stay an aggregate: callers brace-initialize it member by member"
@@ -148,7 +120,7 @@ TEST_CASE("a session window stays brace-initializable by a caller stating their 
   REQUIRE(nyse.phase(utc(2026, 3, 10, 14, 0), true) == strategy::MarketPhase::PRE_OPEN);
   REQUIRE(nyse.phase(utc(2026, 3, 10, 15, 0), true) == strategy::MarketPhase::OPEN);
   REQUIRE(nyse.phase(utc(2026, 3, 10, 21, 0), true) == strategy::MarketPhase::POST_CLOSE);
-  // And the date is still the market's: 03:00 UTC is the previous evening there.
+  // 03:00 UTC is the previous evening in New York.
   REQUIRE(nyse.local_date(utc(2026, 3, 10, 3, 0)) == Date{2026, 3, 9});
 }
 
@@ -228,10 +200,6 @@ TEST_CASE("filled session hours give the phase and an open day without them is u
   }
 }
 
-// ---------------------------------------------------------------------------
-// Bar events
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a bar event states when its period ended, whichever edge it is stamped on") {
   Bar bar;
   bar.timestamp_ = utc(2026, 3, 10, 0, 0);
@@ -240,12 +208,9 @@ TEST_CASE("a bar event states when its period ended, whichever edge it is stampe
   bar.close_ = Decimal64::parse("70000");
   bar.volume_ = Decimal64::parse("1200000");
 
-  // A close-stamped bar already carries the end of its period.
   const auto closed = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::CLOSE, bar);
   REQUIRE(closed.period_end_ == bar.timestamp_);
 
-  // An open-stamped bar ends one interval later. Getting this wrong is the off-by-one-bar
-  // lookahead that BarStamp exists to prevent, which is why it is computed once here.
   const auto opened = strategy::make_bar_event(samsung(), BarInterval{1, BarUnit::MINUTE}, BarStamp::OPEN, bar);
   REQUIRE(opened.period_end_ == bar.timestamp_ + std::chrono::minutes(1));
 
@@ -376,15 +341,10 @@ TEST_CASE("session edges: the first and last bar of each session, whatever the i
     ));
   }
   SECTION("a replay hands its window to the strategy") {
-    // `Context::session` is what generated code and a user's strategy read; the probe context has it too.
     strategy::MinimalContext probe;
     REQUIRE(probe.session().open_ == krx.open_);
   }
 }
-
-// ---------------------------------------------------------------------------
-// The strategy surface, and what its conformance check catches
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -473,7 +433,6 @@ struct CapabilityGated {
 
 } // namespace
 
-// The assertion itself, at namespace scope, which is where a runner would put it.
 ATL_ASSERT_STRATEGY(BarOnly, MinimalContext);
 ATL_ASSERT_STRATEGY(BarOnly, FullContext);
 ATL_ASSERT_STRATEGY(EveryHandler, MinimalContext);
@@ -485,7 +444,6 @@ ATL_ASSERT_STRATEGY(CapabilityGated, FullContext);
 TEST_CASE("a handler is found by the name it is declared under") {
   namespace detail = strategy::strategy_detail;
   STATIC_REQUIRE(detail::declares_on_bar<BarOnly>);
-  // And the handlers it does not declare are absent, which is what makes them optional.
   STATIC_REQUIRE_FALSE(detail::declares_on_quote<BarOnly>);
   STATIC_REQUIRE_FALSE(detail::declares_on_start<BarOnly>);
   STATIC_REQUIRE(detail::declares_on_start<EveryHandler>);
@@ -504,7 +462,6 @@ TEST_CASE("a record handler is found by name and takes the strategy's data_type 
   STATIC_REQUIRE(detail::declares_any_handler<DataOnly>);
   STATIC_REQUIRE(std::is_same_v<detail::data_record_t<DataOnly>, int>);
   STATIC_REQUIRE(std::is_same_v<detail::data_record_t<EveryHandler>, NoDefaultRecord>);
-  // A strategy without `on_data` takes a placeholder no caller can build.
   STATIC_REQUIRE_FALSE(std::is_default_constructible_v<detail::data_record_t<BarOnly>>);
 
   DataOnly strategy;
@@ -517,14 +474,10 @@ TEST_CASE("a record handler is found by name and takes the strategy's data_type 
 TEST_CASE("a type with no handler is rejected") {
   namespace detail = strategy::strategy_detail;
   STATIC_REQUIRE_FALSE(detail::declares_any_handler<NoHandlers>);
-  // Which is what ATL_ASSERT_STRATEGY reports on, naming the handlers it looked for.
 }
 
 TEST_CASE("a handler with the wrong event type is still the handler its name says") {
-  // `on_bar` taking a QuoteEvent is declared as `on_bar`, so the runner calls it, and the call does not
-  // compile: ATL_ASSERT_STRATEGY reports it in the compiler's words at `dispatch::bar`, rather than the
-  // strategy reading as having no handler. (A concrete-context handler is the same: declared, and a
-  // compile error under any runner whose context it does not take.)
+  // `on_bar` taking a QuoteEvent is declared, and fails to compile where the runner calls it.
   namespace detail = strategy::strategy_detail;
   STATIC_REQUIRE(detail::declares_on_bar<WrongEventType>);
   STATIC_REQUIRE(detail::declares_any_handler<WrongEventType>);
@@ -576,7 +529,7 @@ struct FinalNonConstFill final {
   void on_fill(Ctx&, strategy::Fill&) {
     ++fills_;
   }
-  // The context by value.
+  /** @brief Takes the context by value. */
   template <class Ctx>
   void on_order_update(Ctx, const OrderSnapshot&) {
     ++updates_;
@@ -669,7 +622,6 @@ TEST_CASE("a slice handler is found by name and called through dispatch") {
   strategy::BarSlice slice;
   strategy::dispatch::bars(strategy, context, slice);
   CHECK(strategy.slices_ == 1);
-  // A strategy without `on_bars` is skipped, as for every other handler.
   BarOnly bars_only;
   strategy::dispatch::bars(bars_only, context, slice);
 }
@@ -727,24 +679,20 @@ TEST_CASE("a declared handler is found by name, whatever its signature") {
   STATIC_REQUIRE(detail::declares_on_bar<InheritsBarOnly>);
   STATIC_REQUIRE(detail::declares_on_fill<OverloadedFill>);
   STATIC_REQUIRE(detail::declares_on_fill<PrivateFill>);
-  // A member of that name of any other kind is declared too, so the runner calls it and the call does
-  // not compile.
+  // A member of that name of any other kind.
   STATIC_REQUIRE(detail::declares_on_fill<FillDataMember>);
   STATIC_REQUIRE(detail::declares_on_fill<FillStatic>);
   STATIC_REQUIRE(detail::declares_on_fill<FillAlias>);
-  // Absent, and every handler of a strategy that names none.
   STATIC_REQUIRE_FALSE(detail::declares_on_fill<BarOnly>);
   STATIC_REQUIRE_FALSE(detail::declares_on_start<EventsByValue>);
   STATIC_REQUIRE_FALSE(detail::declares_on_fill<int>);
-  // **The stated gap**: a `final` class cannot be looked up this way and reads as declaring nothing.
+  // A `final` class cannot be looked up this way and reads as declaring nothing.
   STATIC_REQUIRE_FALSE(detail::declares_on_fill<FinalNonConstFill>);
   STATIC_REQUIRE_FALSE(detail::declares_on_bar<FinalNonConstFill>);
 }
 
 TEST_CASE("each malformed handler is still declared, so the runner calls it") {
-  // A strategy whose handler the call does not fit cannot be compiled in a test; the probes in
-  // tests/compile-fail/test-strategy-refuses-*.cpp show the compiler refusing it. Pinned here: none of
-  // these reads as absent.
+  // tests/compile-fail/test-strategy-refuses-*.cpp shows the compiler refusing each call.
   namespace detail = strategy::strategy_detail;
   STATIC_REQUIRE(detail::declares_on_start<MalformedEach>);
   STATIC_REQUIRE(detail::declares_on_stop<MalformedEach>);
@@ -756,7 +704,6 @@ TEST_CASE("each malformed handler is still declared, so the runner calls it") {
   STATIC_REQUIRE(detail::declares_on_data<MalformedEach>);
 }
 
-// The probe contexts are not copyable either, so a by-value handler is rejected as the runner rejects it.
 static_assert(!std::is_copy_constructible_v<MinimalContext>);
 static_assert(!std::is_copy_assignable_v<FullContext>);
 static_assert(std::is_move_constructible_v<MinimalContext>);
@@ -781,10 +728,6 @@ TEST_CASE("a probe context records what a strategy asked for") {
   REQUIRE(ctx.log().lines()[0] == "bar");
   REQUIRE(ctx.submitted().empty());
 }
-
-// ---------------------------------------------------------------------------
-// Portfolio: the arithmetic that prevents double-sizing
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -812,15 +755,14 @@ TEST_CASE("sellable quantity is what the broker said, never the held quantity") 
   position.instrument_ = samsung();
   position.quantity_ = Decimal64::parse("100");
 
-  // KIS publishes this on every holdings snapshot; a position part-way through T+2 settlement is
-  // held in full and sellable in part.
+  // A position part-way through T+2 settlement, as KIS reports it.
   position.sellable_quantity_ = Decimal64::parse("70");
   portfolio.positions_.push_back(position);
 
   REQUIRE(portfolio.quantity_of(samsung()) == Decimal64::parse("100"));
   REQUIRE(portfolio.sellable_quantity_of(samsung()) == Decimal64::parse("70"));
 
-  // Toss leaves the field absent, and absent must not silently become the held quantity.
+  // Toss reports no sellable quantity on a holding.
   ProbePortfolio silent;
   HoldingPosition unstated = position;
   unstated.sellable_quantity_ = std::nullopt;
@@ -829,7 +771,7 @@ TEST_CASE("sellable quantity is what the broker said, never the held quantity") 
   REQUIRE(silent.quantity_of(samsung()) == Decimal64::parse("100"));
   REQUIRE_FALSE(silent.sellable_quantity_of(samsung()));
 
-  // No position at all is also absent; quantity_of is what tells the two apart.
+  // No position at all.
   ProbePortfolio empty;
   REQUIRE_FALSE(empty.sellable_quantity_of(samsung()));
   REQUIRE_FALSE(empty.quantity_of(samsung()));
@@ -842,9 +784,7 @@ using Probe = strategy::SellableConventionProbe<strategy::ProbeBroker>;
 /** A portfolio holding `held` with `sellable` reported, and `resting` on the sell side. */
 ProbePortfolio observed(const char* held, const char* sellable, const char* resting) {
   ProbePortfolio portfolio;
-  // The probe learns a resting convention from how the held-to-sellable *distance* moves, which only
-  // means something when both numbers describe the same shares. So a fixture for it has to state a
-  // coverage, exactly as a broker publishing the figure does; the unstated case is its own test.
+  // The probe needs a stated coverage.
   portfolio.sellable_basis_ = SellableBasis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -864,7 +804,7 @@ ProbePortfolio observed(const char* held, const char* sellable, const char* rest
 } // namespace
 
 TEST_CASE("two rows of one instrument agree on a sellable figure written at different scales") {
-  // KIS pages can repeat a row; "70" and "70.0" are one figure, not a contradiction that refuses the sell.
+  // KIS pages can repeat a row.
   auto repeated = observed("70", "70", "0");
   auto second = repeated.positions_.front();
   second.sellable_quantity_ = Decimal64::parse("70.0");
@@ -873,7 +813,6 @@ TEST_CASE("two rows of one instrument agree on a sellable figure written at diff
   REQUIRE(reading.quantity_);
   CHECK(reading.basis_.is_enforceable());
 
-  // Figures that differ in value still make the basis unestablished.
   auto contradicted = observed("70", "70", "0");
   auto other = contradicted.positions_.front();
   other.sellable_quantity_ = Decimal64::parse("71");
@@ -882,14 +821,10 @@ TEST_CASE("two rows of one instrument agree on a sellable figure written at diff
 }
 
 TEST_CASE("the probe learns nothing from a figure of unknown coverage") {
-  // **Why this gate exists.** The probe reads the distance between what is held and what is sellable.
-  // If `rmnd_qty` is account-wide while `trde_able_qty` covers one venue -- which is precisely what an
-  // unestablished coverage means at Kiwoom -- that distance is a venue split, and a position moving
-  // between venues would be read as a broker's resting convention. A confident wrong verdict about
-  // whether a figure is already net is worse than no verdict, because the guard's arithmetic follows it.
+  // With an unknown coverage, as Kiwoom's, the held-to-sellable distance may be a split between venues.
   Probe probe;
 
-  // The same two readings that yield GROSS_OF_RESTING below, with the coverage unstated.
+  // The readings that yield GROSS_OF_RESTING below, with the coverage unstated.
   auto first = observed("100", "100", "0");
   first.sellable_basis_ = SellableBasis{};
   auto second = observed("100", "100", "30");
@@ -903,8 +838,6 @@ TEST_CASE("the probe learns nothing from a figure of unknown coverage") {
   REQUIRE(probe.evidence(samsung()).gross_ == 0);
   REQUIRE(probe.evidence(samsung()).net_ == 0);
 
-  // A partial coverage is refused for the same reason and is not a milder case: a figure covering
-  // part of the holding makes the distance a partition rather than a reservation.
   auto partial_first = observed("100", "100", "0");
   partial_first.sellable_basis_.coverage_ = SellableBasis::Coverage::PARTIAL;
   auto partial_second = observed("100", "100", "30");
@@ -916,18 +849,13 @@ TEST_CASE("the probe learns nothing from a figure of unknown coverage") {
   REQUIRE(partial_probe.verdict() == strategy::SellableConvention::UNDETERMINED);
   REQUIRE(partial_probe.overall().total() == 0);
 
-  // The positive control: the identical readings *with* a coverage stated do reach a verdict, so this
-  // test cannot pass because the probe stopped working.
+  // The same readings with a coverage stated do reach a verdict.
   Probe stated;
   stated.observe(observed("100", "100", "0"));
   stated.observe(observed("100", "100", "30"));
   REQUIRE(stated.verdict() == strategy::SellableConvention::GROSS_OF_RESTING);
 
-  // **And a gap drops the baseline rather than spanning it**, which is the half that skipping alone
-  // does not give: a declared reading, then an undeclared one, then a declared one
-  // would otherwise be judged against the reading from *before* the gap -- so the distance appears to
-  // move by everything that happened while the probe was not looking, and it records a confident
-  // verdict about a window it never observed.
+  // A reading nobody can interpret between two declared ones.
   Probe across_a_gap;
   across_a_gap.observe(observed("100", "100", "0"));
 
@@ -937,7 +865,6 @@ TEST_CASE("the probe learns nothing from a figure of unknown coverage") {
 
   across_a_gap.observe(observed("100", "70", "30"));
 
-  // Nothing is concluded: the only comparable pair is separated by a reading nobody could interpret.
   REQUIRE(across_a_gap.verdict() == strategy::SellableConvention::UNDETERMINED);
   REQUIRE(across_a_gap.overall().total() == 0);
 }
@@ -963,10 +890,6 @@ TEST_CASE("the probe reports disagreement rather than resolving it") {
   REQUIRE(probe.evidence(samsung()).gross_ == 1);
   REQUIRE(std::string(strategy::sellable_convention_name(probe.verdict())) == "inconsistent");
 }
-
-// ---------------------------------------------------------------------------
-// Reconciliation
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1020,9 +943,7 @@ TargetPosition target(const char* quantity, std::optional<strategy::Price> limit
 } // namespace
 
 TEST_CASE("a position whose rows will not add up is rejected, not read as flat") {
-  // The behaviour change that came with the netting, pinned because it is one. `value_or(zero)` on
-  // a failed sum would read a broken listing as *flat* and order the entire target -- the largest
-  // order the strategy could ask for, sized from a snapshot the library just failed to understand.
+  // Two rows whose sum does not fit.
   ProbePortfolio portfolio;
   portfolio.positions_.push_back(holding("9223372036854775807"));
   portfolio.positions_.push_back(holding("9223372036854775807"));
@@ -1037,8 +958,7 @@ TEST_CASE("a position whose rows will not add up is rejected, not read as flat")
 }
 
 TEST_CASE("a sale too large to negate is rejected and not dropped as a met target") {
-  // From flat, a target whose coefficient is INT64_MIN needs a sale with no positive size. Read as zero, the failed
-  // negation returned an empty plan, which looks like a met target, and withdrew an opposing buy.
+  // INT64_MIN has no positive counterpart.
   TargetPosition wanted = target("0");
   wanted.target_quantity_ = Decimal64(std::numeric_limits<std::int64_t>::min(), 0);
   const auto reference = samsung_reference();
@@ -1060,7 +980,7 @@ TEST_CASE("a sale too large to negate is rejected and not dropped as a met targe
   REQUIRE(with_a_buy.rejected_.size() == 1);
   CHECK(with_a_buy.rejected_[0].reason_ == strategy::RejectReason::NOT_REPRESENTABLE);
 
-  // A resting stop is left alone too: a target that cannot be sized withdraws nothing.
+  // A resting stop is left alone too.
   ProbePortfolio stopped;
   auto stop = working("10", "0", OrderStatus::PENDING, OrderSide::SELL);
   stop.order_.type_ = OrderType::STOP_LIMIT;
@@ -1075,8 +995,7 @@ TEST_CASE("a sale too large to negate is rejected and not dropped as a met targe
 }
 
 TEST_CASE("over-ordering through reserved rows that may have filled re-sends only what they do not cover") {
-  // A reserved row is the part of an order holdings have not shown, and it has often filled.
-  // Its withdrawal is then refused, so a whole remainder sent beside it traded twice.
+  // A reserved row is the part of an order holdings have not shown, which has often filled.
   const auto reference = samsung_reference();
   ReconcileInputs inputs;
   inputs.instrument_ = &reference;
@@ -1130,8 +1049,6 @@ TEST_CASE("over-ordering through reserved rows that may have filled re-sends onl
 }
 
 TEST_CASE("a quantity that rounds away entirely is rejected, not silently dropped") {
-  // The strategy asked for something and is getting nothing. An empty plan here would be
-  // indistinguishable from a met target.
   ProbePortfolio portfolio;
   const auto reference = samsung_reference("100");
   ReconcileInputs inputs;
@@ -1146,8 +1063,6 @@ TEST_CASE("a quantity that rounds away entirely is rejected, not silently droppe
 }
 
 TEST_CASE("an absent lot size applies no rounding rather than inventing one") {
-  // The deliberate asymmetry with an unknown tick grid, which refuses outright: an off-grid price
-  // is a certain rejection, whereas a quantity of one share is valid under every lot there is.
   Instrument reference = samsung_reference();
   reference.lot_size_ = std::nullopt;
   ReconcileInputs inputs;
@@ -1167,8 +1082,7 @@ TEST_CASE("an unknown tick grid refuses a limit order outright") {
   inputs.instrument_ = &reference;
   ProbePortfolio portfolio;
 
-  // The price has to come from somewhere the grid was known, so build it against KRX and then
-  // reconcile against an instrument whose grid is not.
+  // Built against KRX's grid, since the instrument's own is unknown.
   const auto limit = strategy::Price::checked(Decimal64::parse("70000"), krx_grid());
   REQUIRE(limit);
   const auto plan = strategy::reconcile(target("10", limit), portfolio, inputs);
@@ -1178,9 +1092,7 @@ TEST_CASE("an unknown tick grid refuses a limit order outright") {
 }
 
 TEST_CASE("a band with no tick on the cautious side of a clamped limit refuses it") {
-  // At 2,000-5,000 won the KRX tick is 5. A band of 2,002-2,004 holds no tick: a buy clamped down to
-  // 2,004 rounds down to 2,000, below the band, and a sell clamped up to 2,002 rounds up to 2,005,
-  // above it. Either order would be refused by the exchange; the plan refuses it first.
+  // At 2,000-5,000 won the KRX tick is 5, so a band of 2,002-2,004 holds none.
   const auto reference = samsung_reference();
   ReconcileInputs inputs;
   inputs.instrument_ = &reference;
@@ -1267,7 +1179,6 @@ TEST_CASE("a weighted intent needs the portfolio's value and says so when it lac
 }
 
 TEST_CASE("an intent sized against a price that is not positive is refused, not sized negative") {
-  // A price is negative only from a damaged response or a market where prices can be; neither sizes an order.
   ProbePortfolio portfolio;
   const auto reference = samsung_reference();
   ReconcileInputs inputs;
@@ -1279,7 +1190,6 @@ TEST_CASE("an intent sized against a price that is not positive is refused, not 
   REQUIRE(amount.place_.empty());
   REQUIRE(amount.rejected_[0].reason_ == RejectReason::NO_PRICE_AVAILABLE);
 
-  // Called directly, a weight is sized as a trade too.
   const auto weight = strategy::reconcile(
     OrderIntent::market(samsung(), OrderSide::BUY, SizeSpec::target_weight(Decimal64::parse("0.25"))), portfolio, inputs
   );
@@ -1288,8 +1198,6 @@ TEST_CASE("an intent sized against a price that is not positive is refused, not 
 }
 
 TEST_CASE("an intent whose size is negative places nothing") {
-  // A side and a magnitude: a negative magnitude is a sign error in the strategy, and an order of -5
-  // shares is not a sell of 5.
   ProbePortfolio portfolio;
   const auto reference = samsung_reference();
   ReconcileInputs inputs;
@@ -1307,7 +1215,6 @@ TEST_CASE("an intent whose size is negative places nothing") {
   REQUIRE(amount.place_.empty());
   REQUIRE(amount.rejected_[0].reason_ == RejectReason::NEGATIVE_SIZE);
 
-  // A weight states a holding, and a negative holding is what `weight_target` already refuses.
   const auto weight = strategy::reconcile(
     OrderIntent::market(samsung(), OrderSide::BUY, SizeSpec::target_weight(Decimal64::parse("-0.25"))), portfolio,
     inputs
@@ -1342,7 +1249,6 @@ TEST_CASE("a weight states a holding, and what a holding cannot state is refused
     const auto out = strategy::weight_target(intent, inputs);
     return !out.target_ && out.refused_ == RejectReason::UNSUPPORTED_WEIGHT;
   };
-  // A sell would become a buy if its side were discarded.
   CHECK(refused(OrderIntent::market(samsung(), OrderSide::SELL, quarter)));
   CHECK(refused(OrderIntent::market(samsung(), OrderSide::BUY, SizeSpec::target_weight(Decimal64::parse("-0.25")))));
   CHECK(refused(OrderIntent::market(samsung(), OrderSide::BUY, quarter).with_client_order_id("k-1")));
@@ -1359,14 +1265,12 @@ TEST_CASE("a weight states a holding, and what a holding cannot state is refused
   REQUIRE(limited.target_.has_value());
   CHECK(limited.target_->target_quantity_ == Decimal64::parse("36"));
 
-  // A weight of zero is a target of zero: it sells the holding, as a target of zero does.
   const auto none = strategy::weight_target(
     OrderIntent::market(samsung(), OrderSide::BUY, SizeSpec::target_weight(Decimal64::parse("0"))), inputs
   );
   REQUIRE(none.target_.has_value());
   CHECK(none.target_->target_quantity_ == Decimal64::parse("0"));
 
-  // A value of zero or less is not one to be a fraction of: refused, never a liquidation or a short.
   for (const char* value : {"0", "-5000000"}) {
     auto broke = inputs;
     broke.portfolio_value_ = Decimal64::parse(value);
@@ -1375,7 +1279,6 @@ TEST_CASE("a weight states a holding, and what a holding cannot state is refused
     CHECK(out.refused_ == RejectReason::NO_PORTFOLIO_VALUE);
   }
 
-  // A value stated in another currency is not the instrument's value.
   inputs.portfolio_value_currency_ = Currency{"USD"};
   const auto crossed = strategy::weight_target(OrderIntent::market(samsung(), OrderSide::BUY, quarter), inputs);
   CHECK_FALSE(crossed.target_.has_value());
@@ -1385,8 +1288,6 @@ TEST_CASE("a weight states a holding, and what a holding cannot state is refused
 }
 
 TEST_CASE("the open-order predicate is exhaustive over every status") {
-  // Listed explicitly rather than as "not terminal", so a status added later does not silently
-  // start counting as live.
   REQUIRE(strategy::order_is_open(OrderStatus::PENDING));
   REQUIRE(strategy::order_is_open(OrderStatus::PENDING_CANCEL));
   REQUIRE(strategy::order_is_open(OrderStatus::PENDING_REPLACE));
@@ -1399,10 +1300,6 @@ TEST_CASE("the open-order predicate is exhaustive over every status") {
   REQUIRE_FALSE(strategy::order_is_open(OrderStatus::REPLACE_REJECTED));
   REQUIRE_FALSE(strategy::order_is_open(OrderStatus::REPLACED));
 }
-
-// ---------------------------------------------------------------------------
-// Risk guards: one test per limit, and none of them resizes
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1462,29 +1359,23 @@ TEST_CASE("buying power is per currency and never borrows another currency's ans
   won.order_currency_ = Currency::krw();
   REQUIRE_FALSE(guard.check(planned("10", "70000"), portfolio, won));
 
-  // The same order priced in dollars has no answer, and the library's refusal to convert is why
-  // this is unknown rather than generously funded.
   auto dollars = open_market();
   dollars.order_currency_ = Currency::usd();
   const auto refused = guard.check(planned("10", "70000"), portfolio, dollars);
   REQUIRE(refused);
   REQUIRE(refused->reason_ == GuardReason::INSUFFICIENT_BUYING_POWER);
 
-  // An instrument the runner could not resolve has no currency, and refuses for the same reason.
+  // An instrument the runner could not resolve has no currency.
   auto unresolved = open_market();
   REQUIRE(guard.check(planned("10", "70000"), portfolio, unresolved));
 }
 
 TEST_CASE("a split holding cannot borrow one lot's declaration for another lot's figure") {
-  // **The first-row pattern this repository has paid for before.** The
-  // figure and its basis were two accessors, each walking the rows and each taking the first match on
-  // its own criterion: the figure from the first row of the instrument, the basis from the first row
-  // carrying an override. For a holding split across two lots those are different rows.
   RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
   const RiskGuard guard(limits);
 
-  // Lot one: a figure of 100 and nothing said about it.
+  // Lot one: a figure of 100 and no basis.
   ProbePortfolio split;
   HoldingPosition first;
   first.instrument_ = samsung();
@@ -1492,7 +1383,7 @@ TEST_CASE("a split holding cannot borrow one lot's declaration for another lot's
   first.sellable_quantity_ = Decimal64::parse("100");
   split.positions_.push_back(first);
 
-  // Lot two: a declared basis, and the declaration answered thirty.
+  // Lot two: a declared basis and a figure of thirty.
   HoldingPosition second;
   second.instrument_ = samsung();
   second.quantity_ = Decimal64::parse("30");
@@ -1504,13 +1395,11 @@ TEST_CASE("a split holding cannot borrow one lot's declaration for another lot's
   };
   split.positions_.push_back(second);
 
-  // A sell of 100 must **not** pass: the only number anyone characterized is thirty, and the hundred
-  // sitting on the first row is uninterpretable. Under the two-accessor version this was admitted.
   const auto refused = guard.check(planned("100", "70000", OrderSide::SELL), split, open_market());
   REQUIRE(refused);
   REQUIRE(refused->reason_ == GuardReason::SELLABLE_BASIS_UNESTABLISHED);
 
-  // **Both row orders**, because a rule that reads the first row is right by accident in one of them.
+  // Both row orders: a first-row rule is right by accident in one of them.
   ProbePortfolio reversed;
   reversed.positions_.push_back(second);
   reversed.positions_.push_back(first);
@@ -1518,47 +1407,35 @@ TEST_CASE("a split holding cannot borrow one lot's declaration for another lot's
   REQUIRE(also);
   REQUIRE(also->reason_ == GuardReason::SELLABLE_BASIS_UNESTABLISHED);
 
-  // Even a sell of thirty refuses, which is the deliberately conservative half: two lots described
-  // differently cannot be reconciled by this library, so nothing is enforced against either.
+  // A sell of thirty refuses too: lots described differently cannot be reconciled.
   REQUIRE(guard.check(planned("30", "70000", OrderSide::SELL), split, open_market()));
 
-  // **Two lots that agree on a basis but disagree on the figure also refuse**; a fixture once asserted the
-  // opposite. If both rows say `WHOLE_HOLDING`, both claim to state the limit for the *same* shares, so 100
-  // and 30 are a contradiction rather than two facts, and taking the first row's number would put a sell above
-  // the real limit on the wire whenever the larger row comes first. Reachable from the shipped KIS parser,
-  // which concatenates every `output1` row across pages without checking for a repeated `pdno`.
+  // One basis, two figures: KIS concatenates `output1` rows across pages, so a `pdno` can repeat.
   ProbePortfolio conflicting = split;
   conflicting.positions_[0].sellable_basis_ = second.sellable_basis_;
   const auto contradiction = guard.check(planned("100", "70000", OrderSide::SELL), conflicting, open_market());
   REQUIRE(contradiction);
   REQUIRE(contradiction->reason_ == GuardReason::SELLABLE_BASIS_UNESTABLISHED);
 
-  // Both orders again, since a first-row rule is right by accident in one of them.
   ProbePortfolio conflicting_reversed;
   conflicting_reversed.positions_.push_back(conflicting.positions_[1]);
   conflicting_reversed.positions_.push_back(conflicting.positions_[0]);
   REQUIRE(guard.check(planned("30", "70000", OrderSide::SELL), conflicting_reversed, open_market()));
 
-  // **The positive control, now coherent**: two lots described the same way *and* stating the same
-  // limit. That is what a whole-holding figure repeated across rows actually looks like, and it
-  // enforces exactly as a single row would. Without this the test would also pass if a split holding
-  // simply always refused, which is the failure mode of being too strict.
+  // The same basis and the same figure on both rows: enforced as one row is.
   ProbePortfolio agreeing = conflicting;
   agreeing.positions_[1].sellable_quantity_ = Decimal64::parse("100");
   REQUIRE_FALSE(guard.check(planned("100", "70000", OrderSide::SELL), agreeing, open_market()));
   REQUIRE(guard.check(planned("101", "70000", OrderSide::SELL), agreeing, open_market()));
 
-  // And a lot carrying no figure beside one that does is not a conflict -- it is the only figure
-  // anyone stated, so it is the reading rather than a refusal.
+  // A lot with no figure beside one that has it.
   ProbePortfolio one_silent = agreeing;
   one_silent.positions_[0].sellable_quantity_.reset();
   REQUIRE_FALSE(guard.check(planned("100", "70000", OrderSide::SELL), one_silent, open_market()));
 }
 
 TEST_CASE("a figure covering part of a holding refuses, and says so distinguishably") {
-  // `PARTIAL` is not a synonym for unestablished: one means nobody looked, the other means somebody
-  // looked and found an answer that cannot bound a sale of the whole position. A venue-scoped
-  // quantity is the case that matters -- Kiwoom's, if `dmst_stex_tp` turns out to filter.
+  // `PARTIAL` is an answer that cannot bound a sale of the whole position; unestablished is no answer.
   RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
   const RiskGuard guard(limits);
@@ -1580,14 +1457,12 @@ TEST_CASE("a figure covering part of a holding refuses, and says so distinguisha
   REQUIRE(refused);
   REQUIRE(refused->reason_ == GuardReason::SELLABLE_BASIS_UNESTABLISHED);
 
-  // Distinguishable from an absent basis by the value itself rather than by both being refusals,
-  // which is what lets a caller tell "unasked" from "asked and partial".
   REQUIRE(sellable_coverage_name(partial.sellable_basis_.coverage_) == "partial");
   REQUIRE(sellable_coverage_name(SellableBasis{}.coverage_) == "unestablished");
 }
 
 TEST_CASE("the most fundamental hold is the one reported") {
-  // Declaration order is the priority order, and it is part of the enum's contract.
+  // Declaration order is the priority order.
   RiskGuard guard;
   ProbePortfolio portfolio;
 
@@ -1601,11 +1476,9 @@ TEST_CASE("the most fundamental hold is the one reported") {
   REQUIRE(refused);
   REQUIRE(*refused->halt_reason_ == strategy::HaltReason::LOCAL_FAILURE);
 
-  // An operator halting on top outranks even that, because it is the one a person is waiting on.
   guard.halt();
   REQUIRE(*guard.blocking_reason() == strategy::HaltReason::OPERATOR);
 
-  // Every hold is still visible, most fundamental first, which is what the bool could never answer.
   const auto held = guard.holds();
   REQUIRE(held.size() == 4);
   REQUIRE(held[0] == strategy::HaltReason::OPERATOR);
@@ -1632,12 +1505,7 @@ bool refused_for_phase(const RiskGuard& guard, const PlannedOrder& order, const 
 } // namespace
 
 TEST_CASE("a sell that has finished does not hold back the next one") {
-  // A terminal row is not outstanding, and counting it would refuse an exit because of an order that
-  // already ended. **The row is `CANCELED` with a non-zero remainder, and that is the whole point.**
-  // An earlier version used a `FILLED` row of 100 filled 100, whose remaining quantity is zero --
-  // so an implementation that dropped the `order_is_open` check entirely still passed it, and the
-  // test proved nothing. A cancelled sell of 100 with nothing filled has
-  // 100 remaining, so counting it would take the whole holding and refuse the exit.
+  // Canceled with 100 remaining: a filled row would have nothing left to count.
   const RiskGuard guard;
   ProbePortfolio portfolio;
   portfolio.sellable_basis_ = whole_holding_basis();
@@ -1648,10 +1516,7 @@ TEST_CASE("a sell that has finished does not hold back the next one") {
 }
 
 TEST_CASE("a working sell reporting more filled than ordered refuses rather than counting zero") {
-  // `Portfolio::working_quantity` *skips* such a row, which is right for a figure a strategy reads
-  // and wrong here: skipping it understates what is already committed to closing and would admit an
-  // order that carries the position through flat. A contradictory snapshot cannot establish that
-  // anything is an exit.
+  // `Portfolio::working_quantity` skips such a row.
   const RiskGuard guard;
   ProbePortfolio portfolio;
   portfolio.positions_.push_back(holding("100"));
@@ -1661,8 +1526,6 @@ TEST_CASE("a working sell reporting more filled than ordered refuses rather than
 }
 
 TEST_CASE("a buy that covers a short is permitted, and one that overshoots is not") {
-  // The mirror. A rule written only for long positions would refuse both of these, and a shipped
-  // exit would work in one direction.
   const RiskGuard guard;
   ProbePortfolio portfolio;
   portfolio.positions_.push_back(holding("-100"));
@@ -1672,11 +1535,7 @@ TEST_CASE("a buy that covers a short is permitted, and one that overshoots is no
 }
 
 TEST_CASE("an order whose quantity is not positive is never treated as closing") {
-  // `PlannedOrder::quantity_` is a public field and `SizeSpec::quantity` accepts any decimal, so a
-  // negative size is constructible; `reconcile(OrderIntent)` rejects one only once it *rounds to
-  // zero*. Without this check a sell of -1 against a long of 100 satisfies `committed <= |held|`
-  // and an inconsistent order relaxes a restriction, which is the one direction this must not fail
-  // in.
+  // `SizeSpec::quantity` accepts any decimal, so a negative size can reach the guard.
   const RiskGuard guard;
   ProbePortfolio portfolio;
   portfolio.positions_.push_back(holding("100"));
@@ -1695,14 +1554,13 @@ TEST_CASE("an instrument outside the permitted universe is refused") {
   REQUIRE(refused);
   REQUIRE(refused->reason_ == GuardReason::INSTRUMENT_NOT_PERMITTED);
 
-  // And the one that is listed goes through.
   auto allowed = planned("10", "70000");
   allowed.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "000660"};
   REQUIRE_FALSE(guard.check(allowed, portfolio, open_market()));
 }
 
 TEST_CASE("a limit that cannot be evaluated refuses rather than waving the order through") {
-  // No price anywhere, so the notional is unknown. Permitting it would make the ceiling advisory.
+  // No price anywhere, so the notional is unknown.
   RiskLimits limits;
   limits.max_order_notional_ = Decimal64::parse("500000");
   const RiskGuard guard(limits);
@@ -1714,15 +1572,12 @@ TEST_CASE("a limit that cannot be evaluated refuses rather than waving the order
   REQUIRE(refused);
   REQUIRE(refused->reason_ == GuardReason::VALUE_NOT_KNOWN);
 
-  // With no value-dependent limit configured, the same order is fine: an absent price only
-  // matters to a limit that needed it.
+  // No value-dependent limit, so no price is needed.
   const RiskGuard unlimited;
   REQUIRE_FALSE(unlimited.check(planned("10"), portfolio, inputs));
 }
 
 TEST_CASE("the position ceiling limits a short as firmly as a long") {
-  // The ceiling is on magnitude. A limit that only counted longs would let a strategy build an
-  // unbounded short while appearing to be risk-limited.
   RiskLimits limits;
   limits.max_position_quantity_ = Decimal64::parse("100");
   // A short book: the sellable check is off, as an account that can borrow (or a short replay) sets it.
@@ -1738,10 +1593,7 @@ TEST_CASE("the position ceiling limits a short as firmly as a long") {
 }
 
 TEST_CASE("a mark that is not positive refuses rather than valuing anything") {
-  // `Context::set_last_price` stores whatever a bar or quote carried. A negative mark made an
-  // instrument's exposure negative, so a malformed quote could offset real holdings until the
-  // ceiling passed anything at all; zero values the position at nothing, which is the same silent
-  // omission by another route.
+  // `Context::set_last_price` stores whatever a bar or quote carried.
   RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("1000000");
   const RiskGuard guard(limits);
@@ -1759,11 +1611,7 @@ TEST_CASE("a mark that is not positive refuses rather than valuing anything") {
 }
 
 TEST_CASE("a candidate or working price that is not a price refuses") {
-  // A negative candidate price loses the maximum to a positive basis and disappears, so the ceiling
-  // would value the order at a mark nobody quoted -- while `max_order_notional_` valued it at a
-  // negative number no ceiling exceeds. `Price::checked` builds a negative limit under an
-  // unconstrained rule and `Context::set_last_price` stores whatever a bar carried, so neither
-  // source rules it out upstream.
+  // `Price::checked` builds a negative limit under an unconstrained rule.
   RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("1000000");
   const RiskGuard guard(limits);
@@ -1796,10 +1644,6 @@ TEST_CASE("a candidate or working price that is not a price refuses") {
 }
 
 TEST_CASE("an order filled beyond what it ordered refuses rather than being dropped") {
-  // `working_quantity` skips such a row, which is right for a figure a strategy reads -- it declines
-  // to amplify a broker's contradiction. It is wrong for a limit: dropping the row takes its limit
-  // price out of the valuation envelope while the row is still PENDING, and a ceiling cannot infer
-  // from an inconsistent snapshot that nothing is outstanding.
   RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("10000000");
   const RiskGuard guard(limits);
@@ -1812,11 +1656,7 @@ TEST_CASE("an order filled beyond what it ordered refuses rather than being drop
 }
 
 TEST_CASE("an ordinary portfolio is valued and permitted, not refused by the tightening") {
-  // **The property the added refusals put at risk.** Each added a refusal -- an incomplete
-  // basis, a non-positive price, an inconsistent order row -- and a limit that refuses ordinary
-  // trading is a worse outcome than the permissive defect it replaced. This is an ordinary
-  // afternoon: three positions, one partially filled working buy, one resting sell, and a lot left
-  // behind by a closed position that nothing registered.
+  // Three positions, a partially filled buy, a resting sell, and a lot left by a closed position.
   const auto hynix = InstrumentId{Country::KR, Venue::COMBINED, "000660"};
   const auto naver = InstrumentId{Country::KR, Venue::COMBINED, "035420"};
   const auto closed = InstrumentId{Country::KR, Venue::COMBINED, "051910"};
@@ -1848,7 +1688,6 @@ TEST_CASE("an ordinary portfolio is valued and permitted, not refused by the tig
   auto inputs = with_basis(open_market());
   inputs.exposure_basis_.push_back(strategy::InstrumentBasis{hynix, Currency{"KRW"}, Decimal64::parse("180000")});
   inputs.exposure_basis_.push_back(strategy::InstrumentBasis{naver, Currency{"KRW"}, Decimal64::parse("220000")});
-  // Nothing describes the closed lot, and nothing needs to.
 
   // 100 at 70,000, plus 250 held and 30 still working at the 181,000 limit, plus 40 at the resting
   // sell's 225,000 limit: 7,000,000 + 50,680,000 + 9,000,000.
@@ -1863,13 +1702,10 @@ TEST_CASE("an ordinary portfolio is valued and permitted, not refused by the tig
   const RiskGuard guard(limits);
   REQUIRE_FALSE(guard.check(planned("10", "70500"), portfolio, inputs));
   REQUIRE_FALSE(guard.check(planned("10", "69500", OrderSide::SELL), portfolio, inputs));
-  // And a market order, which carries no price of its own and is valued at the reference.
   REQUIRE_FALSE(guard.check(planned("5"), portfolio, inputs));
 }
 
 TEST_CASE("an exposure basis that does not describe the portfolio refuses") {
-  // No silent understatement, and the reason the basis replaced an optional total. An instrument left out of the
-  // sum could have belonged to the currency being checked, so omitting it under-reports.
   RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("10000000");
   const RiskGuard guard(limits);
@@ -1880,7 +1716,7 @@ TEST_CASE("an exposure basis that does not describe the portfolio refuses") {
     auto other = holding("10");
     other.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "000660"};
     portfolio.positions_.push_back(other);
-    // The basis describes Samsung only, and the second position is unresolved.
+    // The basis describes Samsung only.
     const auto refused = guard.check(planned("1", "70000"), portfolio, with_basis(open_market()));
     REQUIRE(refused);
     REQUIRE(refused->reason_ == GuardReason::VALUE_NOT_KNOWN);
@@ -1906,8 +1742,6 @@ TEST_CASE("an exposure basis that does not describe the portfolio refuses") {
 }
 
 TEST_CASE("the exposure ceiling is per currency and neither currency leaks into the other") {
-  // The same number applied independently to each currency, which is `max_order_notional_`'s reading
-  // and the library's refusal to add currencies without a rate the caller can see.
   RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("10000000");
   const RiskGuard guard(limits);
@@ -1922,10 +1756,8 @@ TEST_CASE("the exposure ceiling is per currency and neither currency leaks into 
   auto inputs = with_basis(open_market());
   inputs.exposure_basis_.push_back(strategy::InstrumentBasis{apple, Currency{"USD"}, Decimal64::parse("200")});
 
-  // The KRW answer is 9,450,000 and the dollar position contributes nothing to it, so a buy of seven
-  // Samsung passes exactly as it does with no foreign holding at all.
+  // The KRW exposure is 9,450,000; the dollar position adds nothing to it.
   REQUIRE_FALSE(guard.check(planned("7", "70000"), portfolio, inputs));
-  // And ten does not, on the KRW figure alone.
   const auto refused = guard.check(planned("10", "70000"), portfolio, inputs);
   REQUIRE(refused);
   REQUIRE(refused->attempted_ == std::optional<Decimal64>(Decimal64::parse("10150000")));
@@ -1985,7 +1817,6 @@ TEST_CASE("the spending and selling checks take the smaller of the broker's and 
   CHECK(foreign->limit_ == std::optional<Decimal64>(Decimal64::parse("4955")));
   CHECK_FALSE(foreign->attempted_);
   inputs.order_currency_ = usd;
-  // Absent run figures refuse.
   auto unknown = inputs;
   unknown.run_cash_.reset();
   unknown.run_holding_.reset();
@@ -2010,7 +1841,6 @@ TEST_CASE("the spending and selling checks take the smaller of the broker's and 
     is(refused(both, planned("11", "495")), GuardReason::RUN_BUDGET_EXCEEDED, "4949", "5445");
     reading("4949");
     is(refused(both, planned("11", "495")), GuardReason::INSUFFICIENT_BUYING_POWER, "4949", "5445");
-    // An unknown reading refuses although the run fits.
     portfolio.buying_power_.clear();
     CHECK(refused(both, planned("1", "495"))->reason_ == GuardReason::INSUFFICIENT_BUYING_POWER);
   }
@@ -2050,8 +1880,6 @@ TEST_CASE("the spending and selling checks take the smaller of the broker's and 
 }
 
 TEST_CASE("the order rate is counted over a sliding window, not reset on a boundary") {
-  // A counter reset on a boundary lets twice the limit through across one, which is the classic
-  // way a rate limit is wrong. The window slides instead.
   RiskLimits limits;
   limits.max_orders_per_window_ = 3;
   limits.rate_window_ = std::chrono::seconds(60);
@@ -2066,7 +1894,6 @@ TEST_CASE("the order rate is counted over a sliding window, not reset on a bound
     guard.note_sent(inputs.now_);
   }
 
-  // The fourth inside the window is refused, and reports the ceiling it hit.
   inputs.now_ = start + std::chrono::seconds(30);
   const auto refused = guard.check(planned("1", "70000"), portfolio, inputs);
   REQUIRE(refused);
@@ -2074,8 +1901,7 @@ TEST_CASE("the order rate is counted over a sliding window, not reset on a bound
   REQUIRE(refused->limit_ == std::optional<Decimal64>(Decimal64::parse("3")));
   REQUIRE(refused->attempted_ == std::optional<Decimal64>(Decimal64::parse("4")));
 
-  // Once the first has aged out of the window, one more is permitted -- and not three, which is
-  // what a boundary reset would have allowed.
+  // Only the first has aged out; a reset on a boundary would permit three.
   inputs.now_ = start + std::chrono::seconds(61);
   REQUIRE(guard.recent_orders(inputs.now_) == 2);
   REQUIRE_FALSE(guard.check(planned("1", "70000"), portfolio, inputs));
@@ -2095,8 +1921,7 @@ TEST_CASE("forgetting old sends bounds the memory a long session accumulates") {
 }
 
 TEST_CASE("the recent-order count equals a scan in or out of time order") {
-  // A clock can step back (NTP live, an out-of-order quote in a replay); either way the count is the
-  // scan's. In time order it is found by binary search, so the edges of the window are checked too.
+  // A clock can step back: NTP live, an out-of-order quote in a replay.
   const auto start = utc(2026, 3, 10, 3, 0);
   const std::vector<std::vector<int>> orders{{0, 10, 20, 50, 70, 70, 100, 130}, {0, 50, 20, 100, 70, 70, 10, 130}};
   for (const auto& offsets : orders) {
@@ -2118,8 +1943,7 @@ TEST_CASE("the recent-order count equals a scan in or out of time order") {
     }
   }
 
-  // Forgetting drops only from the front, so a send behind a later one stays counted after the
-  // clock steps back.
+  // Forgetting drops only from the front.
   RiskGuard stepped_back{RiskLimits{}};
   stepped_back.note_sent(start + std::chrono::seconds(100));
   stepped_back.note_sent(start);
@@ -2142,12 +1966,6 @@ TEST_CASE("every guard reason has a stable name") {
   REQUIRE(strategy::guard_reason_name(GuardReason::GROSS_EXPOSURE_EXCEEDED) == "gross_exposure_exceeded");
   REQUIRE(strategy::guard_reason_name(GuardReason::ORDER_RATE_EXCEEDED) == "order_rate_exceeded");
   REQUIRE(strategy::guard_reason_name(GuardReason::VALUE_NOT_KNOWN) == "value_not_known");
-  // **The last three were once missing.** A test called "every guard
-  // reason" that covers most of them is worse than one that names its subset, because the gap is
-  // exactly where a new enumerator slips through unnamed -- and `guard_reason_name`'s trailing
-  // `return "unknown"` means an unhandled reason compiles and reports nothing useful rather than
-  // failing to build. The library's test and example builds now make a missing case an error
-  // (`-Werror=switch`); this list still checks the names themselves.
   REQUIRE(strategy::guard_reason_name(GuardReason::QUANTITY_NOT_SELLABLE) == "quantity_not_sellable");
   REQUIRE(strategy::guard_reason_name(GuardReason::SELLABLE_BASIS_UNESTABLISHED) == "sellable_basis_unestablished");
   REQUIRE(strategy::guard_reason_name(GuardReason::INSUFFICIENT_BUYING_POWER) == "insufficient_buying_power");
@@ -2158,9 +1976,7 @@ TEST_CASE("every guard reason has a stable name") {
 }
 
 TEST_CASE("the tolerance measures the drift, not the quantity that would be sent") {
-  // These differ exactly in the case the tolerance exists for. 100 working against a target of 99
-  // would withdraw the side and re-place 99, so the quantity sent is 99 while the drift is one
-  // share. Measuring the wrong one makes the tolerance useless here.
+  // 100 working against a target of 99 would re-place 99 for a drift of one.
   ProbePortfolio portfolio;
   portfolio.working_.push_back(working("100", "0", OrderStatus::PENDING));
   const auto reference = samsung_reference();
@@ -2169,7 +1985,7 @@ TEST_CASE("the tolerance measures the drift, not the quantity that would be sent
   inputs.tolerance_.minimum_quantity_ = Decimal64::parse("5");
 
   REQUIRE(strategy::reconcile(target("99"), portfolio, inputs).empty());
-  // A drift of five is at the tolerance and is acted on.
+  // A drift of five is at the tolerance.
   const auto acted = strategy::reconcile(target("95"), portfolio, inputs);
   REQUIRE(acted.cancel_.size() == 1);
   REQUIRE(acted.place_.size() == 1);
@@ -2177,9 +1993,6 @@ TEST_CASE("the tolerance measures the drift, not the quantity that would be sent
 }
 
 TEST_CASE("a notional floor keys on value, so one setting travels across price levels") {
-  // The reason a share count alone is the weakest unit. With `minimum_quantity_ = 5`, the implied
-  // value threshold is 350,000 won on a 70,000-won share and 15,000 won on a 3,000-won one -- a factor
-  // of more than twenty for the same setting. A notional floor is the same everywhere.
   const auto reference = samsung_reference();
   ReconcileInputs expensive;
   expensive.instrument_ = &reference;
@@ -2187,12 +2000,10 @@ TEST_CASE("a notional floor keys on value, so one setting travels across price l
   expensive.tolerance_.minimum_notional_ = Decimal64::parse("100000");
 
   ProbePortfolio flat;
-  // One share of a 70,000-won name is 70,000 -- below the floor.
+  // One share is 70,000, below the floor; two are 140,000, above it.
   REQUIRE(strategy::reconcile(target("1"), flat, expensive).empty());
-  // Two is 140,000 -- above it.
   REQUIRE(strategy::reconcile(target("2"), flat, expensive).place_.size() == 1);
 
-  // The same floor on a cheap name admits a much larger share count, which is the point.
   Instrument cheap_reference = samsung_reference();
   ReconcileInputs cheap;
   cheap.instrument_ = &cheap_reference;
@@ -2203,9 +2014,6 @@ TEST_CASE("a notional floor keys on value, so one setting travels across price l
 }
 
 TEST_CASE("a fractional floor keys on the queue position being given up") {
-  // Often the largest cost and the least obvious: replacing a working order for 100 to change it by
-  // one share risks that order's whole place in the book to adjust one percent of it, and the loss is
-  // proportional to the 100 rather than to the 1.
   ProbePortfolio portfolio;
   portfolio.working_.push_back(working("100", "0", OrderStatus::PENDING));
   const auto reference = samsung_reference();
@@ -2215,7 +2023,7 @@ TEST_CASE("a fractional floor keys on the queue position being given up") {
 
   // A drift of one against 100 working is 1%, below the 2% floor.
   REQUIRE(strategy::reconcile(target("99"), portfolio, inputs).empty());
-  // A drift of three is 3%, above it, and the side is replaced.
+  // A drift of three is 3%, above it.
   const auto acted = strategy::reconcile(target("97"), portfolio, inputs);
   REQUIRE(acted.cancel_.size() == 1);
   REQUIRE(acted.place_[0].quantity_ == Decimal64::parse("97"));
@@ -2261,8 +2069,7 @@ TEST_CASE("a stop intent reconciles into a stop-limit order with its trigger unt
   }
 
   SECTION("a trigger off the instrument's own grid is refused, never rounded") {
-    // Built against a grid that is not the instrument's, which is the only way a `Price` can be off
-    // the grid reconciliation checks: 69,550 is not on KRX's 100-won step at that level.
+    // 69,550 is off KRX's 100-won step at that level.
     const auto off = Price::checked(Decimal64::parse("69550"), PriceRule::unconstrained());
     REQUIRE(off);
     const auto intent = OrderIntent::stop_limit(
@@ -2286,7 +2093,6 @@ TEST_CASE("a stop intent reconciles into a stop-limit order with its trigger unt
 }
 
 TEST_CASE("a target that needs a trade withdraws a resting stop first", "[trigger]") {
-  // Each sequence is one a strategy that protects a holding with a stop and states targets meets.
   const auto reference = samsung_reference();
   ReconcileInputs inputs;
   inputs.instrument_ = &reference;
@@ -2310,7 +2116,6 @@ TEST_CASE("a target that needs a trade withdraws a resting stop first", "[trigge
   };
 
   SECTION("holding what is held keeps the protective stop and withdraws the rest") {
-    // Before: every open order on the instrument was cancelled as unwanted, the stop included.
     auto buy = working("5", "0", OrderStatus::PENDING, OrderSide::BUY);
     buy.ref_ = OrderRef<strategy::ProbeBroker>{"BUY-1", ""};
     portfolio.working_.push_back(buy);
@@ -2322,8 +2127,6 @@ TEST_CASE("a target that needs a trade withdraws a resting stop first", "[trigge
   }
 
   SECTION("flattening does not count the stop as the exit") {
-    // Before: the resting sell of 100 was "already working", so nothing was sent and the position
-    // stayed open behind a conditional order that may never release.
     withdraws("0");
   }
 
@@ -2333,8 +2136,7 @@ TEST_CASE("a target that needs a trade withdraws a resting stop first", "[trigge
   }
 
   SECTION("only the stop is withdrawn; the restated target decides the rest") {
-    // A sell limit already working toward the target is not the stop's problem. Withdrawing it too
-    // would only have the restated target place it again.
+    // A sell limit already working toward the target.
     auto sell = working("40", "0", OrderStatus::PENDING, OrderSide::SELL);
     sell.ref_ = OrderRef<strategy::ProbeBroker>{"SELL-1", ""};
     sell.order_.type_ = OrderType::LIMIT;
@@ -2362,8 +2164,6 @@ TEST_CASE("a target that needs a trade withdraws a resting stop first", "[trigge
 }
 
 TEST_CASE("the default limits refuse a sell the account has not been shown to hold", "[short]") {
-  // On by default, so that a runner bound to a cash account cannot send a sale of shares it does not hold:
-  // a target below zero, or one that crosses zero. Turning the check off is the explicit choice.
   const RiskGuard guard;
   ProbePortfolio flat;
   flat.sellable_basis_ = whole_holding_basis();
@@ -2386,7 +2186,7 @@ TEST_CASE("the default limits refuse a sell the account has not been shown to ho
 
 namespace {
 
-// Whether two plans are the same: the same cancellations, placements and refusals, in the same order.
+/** @brief Whether two plans hold the same cancellations, placements and refusals, in the same order. */
 template <typename Broker>
 bool same_plan(const strategy::Plan<Broker>& lhs, const strategy::Plan<Broker>& rhs) {
   if (
@@ -2420,9 +2220,7 @@ bool same_plan(const strategy::Plan<Broker>& lhs, const strategy::Plan<Broker>& 
 } // namespace
 
 TEST_CASE("a target's plan is the same with a pass's index of the portfolio's rows as without it") {
-  // `ReconcileInputs::rows_` only tells `reconcile` where each instrument's rows are; over portfolios with
-  // several rows per instrument, stops, reserved rows, closed orders and both sides, every plan must match the
-  // one a scan gives, cancellations in the same order.
+  // `ReconcileInputs::rows_` only tells `reconcile` where each instrument's rows are.
   std::uint32_t state = 20261021;
   const auto next = [&state](std::uint32_t below) {
     state = state * 1664525u + 1013904223u;
@@ -2477,7 +2275,7 @@ TEST_CASE("a target's plan is the same with a pass's index of the portfolio's ro
       );
     }
   }
-  // A sum that does not fit is refused the same way.
+  // A sum that does not fit.
   ProbePortfolio overflowing;
   overflowing.positions_.push_back(holding("9223372036854775807"));
   overflowing.positions_.push_back(holding("9223372036854775807"));
@@ -2494,9 +2292,7 @@ TEST_CASE("a target's plan is the same with a pass's index of the portfolio's ro
 }
 
 TEST_CASE("a delivered slice finds every bar as a scan does") {
-  // A slice the period bucket delivers carries the bucket's table of where each bar is; `find` must answer
-  // exactly as a scan would on it. A copy or a move carries no table, so whatever its holder then does to the
-  // bars -- reorder, replace, clear and refill in the same storage, or reuse freed storage -- it is scanned.
+  // A delivered slice carries a table of where each bar is; a copy or a move carries none and is scanned.
   const auto id_of = [](int k) {
     return InstrumentId{Country::KR, Venue::COMBINED, "S" + std::to_string(k)};
   };
@@ -2564,7 +2360,6 @@ TEST_CASE("a delivered slice finds every bar as a scan does") {
     auto moved = std::move(rest[0]);
     require_as_scanned(moved, bars);
     rearrange_and_check(moved, bars);
-    // A delivered slice assigned over drops its table too.
     strategy::slice_detail::Bucket again;
     for (int k = 0; k < bars; ++k) {
       again.add(bar_of(k, BarInterval{1, BarUnit::DAY}));

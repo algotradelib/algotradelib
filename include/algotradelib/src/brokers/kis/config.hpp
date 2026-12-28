@@ -14,11 +14,6 @@
 namespace algotradelib {
 namespace kis {
 
-// https://apiportal.koreainvestment.com/apiservice-apiservice?/oauth2/tokenP
-// Real-time(websocket):
-// https://apiportal.koreainvestment.com/apiservice-apiservice?/oauth2/Approval
-// https://github.com/koreainvestment/open-trading-api/blob/main/examples_user/auth/auth_examples.py
-// https://github.com/koreainvestment/open-trading-api/blob/main/examples_user/auth/auth_functions.py
 struct KisConfig;
 
 /** @brief Which venue's prices KIS market-data requests read (see `KisConfig::market_tape_`). */
@@ -76,9 +71,6 @@ static inline std::chrono::system_clock::time_point parse_expiry(const char* s) 
  * be set in code.
  */
 struct KisConfig : public network::ClientCredentials<KisConfig> {
-  // std::string grant_type = "client_credentials"; // length = 18
-  // std::string app_key_; // length = 36
-  // std::string app_secret_; // length = 180
   /**
    * @brief Whether to use KIS's demo (모의투자) endpoints; **`true` unless stated otherwise**.
    *
@@ -141,8 +133,7 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
     if (!key || !secret || !key->is_string() || !secret->is_string()) {
       throw std::runtime_error("KIS credential " + origin + " should contain app_key and app_secret as strings");
     }
-    // Everything is read and checked before anything is assigned, so a refused document leaves this
-    // config -- and the endpoint it already selected -- exactly as it was.
+    // Checked in full before anything is assigned, so a refused document changes nothing.
     const bool demo = demo_from_json(doc, origin);
     const json::value* hts_id = doc.if_contains("hts_id");
     if (hts_id && !hts_id->is_string()) {
@@ -243,9 +234,6 @@ struct KisConfig : public network::ClientCredentials<KisConfig> {
 
 /** @brief A KIS REST access token and its expiry. */
 struct KisRest : public network::AuthBody<KisRest> {
-  // std::string access_token_; // length = 350
-  // // std::string token_type; // length = 20, Bearer
-  // int64_t expires_in_; // 10-digits
   /** @brief KIS's stated expiry (`access_token_token_expired`), which takes precedence over `expires_in`. */
   std::chrono::system_clock::time_point access_token_expired_; // length = 50, format: "2022-08-30 08:10:10"
 
@@ -265,13 +253,6 @@ struct KisRest : public network::AuthBody<KisRest> {
    * @param doc The response.
    */
   void from_json_impl(const json::object& doc) {
-    // if (!doc.contains("access_token")) {
-    // 	throw std::runtime_error("Token authentication failed");
-    // }
-    // access_token_ = doc.at("access_token").as_string().c_str();
-    // expires_in_ = doc.contains("expires_in")
-    //   ? doc.at("expires_in").as_int64()
-    //   : 86400;
     access_token_expired_ = doc.contains("access_token_token_expired") ?
       parse_expiry(doc.at("access_token_token_expired").as_string().c_str()) :
       expires_at_;

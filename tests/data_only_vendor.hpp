@@ -1,8 +1,5 @@
 #pragma once
 
-// A market-data vendor written the way a third party would: a blocking and an asynchronous client, each
-// with a `BrokerTraits` built on `DataOnlyTraits`. Shared by test-data-only-traits.cpp and the probes
-// that must not compile (compile-fail/test-data-only-refused-*.cpp).
 #include <algotradelib/broker>
 
 #include <boost/asio/any_io_executor.hpp>

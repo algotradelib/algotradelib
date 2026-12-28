@@ -1,9 +1,7 @@
 // One account report written once and compiled for two brokers, KIS and Toss.
 //
-// `report()` below is the point of this example: it names no vendor type, no
-// account selector, and no broker-specific acknowledgement. It is instantiated
-// twice — once for KIS and once for Toss Securities — and the only thing that
-// differs between the two runs is the type parameter chosen in `main()`.
+// `report()` below names no vendor type, no account selector, and no broker-specific acknowledgement.
+// `main()` instantiates it once for each broker; only the type parameter differs.
 //
 // Run it as:
 //
@@ -126,9 +124,7 @@ int report(BlockingSession<Client>& session) {
   if constexpr (Caps::has_working_orders) {
     auto working = session.working_orders();
     if (!working) {
-      // A failed inquiry is a run-time condition (a refused key, a closed host), not a missing
-      // feature, so the report continues instead of failing. On a KIS demo account the inquiry is
-      // answered from the day's order history.
+      // A failed inquiry is a run-time condition, not a missing feature, so the report goes on.
       print_error("working-order inquiry", working.error());
     } else {
       print_working_orders(working.value());

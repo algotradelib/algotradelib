@@ -139,16 +139,18 @@ public:
 private:
   friend struct FileCalendarCacheTestAccess;
 
-  // Larger calendar files are not well formed.
+  /** @brief The largest calendar file read. */
   static constexpr std::streamoff MAXIMUM_FILE = 256 * 1024;
-  // The receipt times the file holds, either side of the epoch: a day of margin keeps their date in Seoul within the clock's range.
+  /**
+   * @brief The furthest receipt time from the epoch a file holds; the day of margin keeps its date in Seoul in range.
+   */
   static constexpr auto LATEST_RECEIPT = std::chrono::nanoseconds::max() - std::chrono::hours(24);
 
   std::filesystem::path file(const std::string& name) const {
     return std::filesystem::path(folder_) / (name + ".calendar");
   }
 
-  // Writers take no lock, so each has a name of its own.
+  /** @brief Returns a temporary file for one write; writers take no lock, so each has its own name. */
   std::filesystem::path temporary_file(const std::string& name) const {
     return std::filesystem::path(folder_) / (name + ".calendar." + std::to_string(std::random_device()()) + ".tmp");
   }
@@ -163,7 +165,7 @@ private:
     return std::nullopt;
   }
 
-  // Returns a country's ISO 3166 code, as the file stores it.
+  /** @brief Returns a country's ISO 3166 code, as the file stores it. */
   static const char* country_code(Country country) noexcept {
     switch (country) {
       case Country::KR:
@@ -174,7 +176,7 @@ private:
     return "";
   }
 
-  // Writes the calendar's file text.
+  /** @brief Writes the calendar's file text. */
   static std::string serialize(const TradingCalendar& calendar) {
     boost::json::array days;
     days.reserve(calendar.days_.size());
@@ -193,7 +195,7 @@ private:
     return boost::json::serialize(document);
   }
 
-  // Reads a calendar file's text; nothing unless every field is present, of its type and in its range.
+  /** @brief Reads a calendar file's text; nothing unless every field is present, of its type and in its range. */
   static std::optional<TradingCalendar> parse(const std::string& text) {
     boost::system::error_code ec;
     const auto document = boost::json::parse(text, ec);

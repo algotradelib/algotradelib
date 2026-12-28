@@ -205,7 +205,7 @@ public:
   }
 
 private:
-  // Stops the context and joins the thread, if it runs.
+  /** @brief Stops the context and joins the thread, if it runs. */
   void halt() {
     if (thread_.joinable()) {
       work_.reset();
@@ -218,11 +218,12 @@ private:
   std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> work_;
   std::mutex mutex_;
   std::condition_variable closed_signal_;
-  // A close since `stop` began, and the thread's end.
+  /** @brief Whether a close came since `stop` began. */
   bool closed_{false};
+  /** @brief Whether the thread has ended. */
   bool ended_{false};
   bool started_{false};
-  // Last, so it is joined before anything above is destroyed.
+  /** @brief Declared last, so it is joined before the other members are destroyed. */
   std::thread thread_;
 };
 
@@ -390,7 +391,7 @@ private:
   std::shared_ptr<Client> client_;
   OrderNoticeInbox inbox_;
   std::shared_ptr<WssSession> session_;
-  // Last, so its thread is joined before anything above is destroyed.
+  /** @brief Declared last, so it is joined before the other members are destroyed. */
   StreamThread thread_;
 };
 

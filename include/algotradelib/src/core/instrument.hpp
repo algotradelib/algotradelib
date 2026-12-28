@@ -282,7 +282,7 @@ struct PriceRule {
   }
 
 private:
-  // `price` modulo `tick`, exactly.
+  /** @brief `price` modulo `tick`, exactly. */
   static std::optional<Decimal64> remainder(const Decimal64& price, const Decimal64& tick) {
     std::int64_t left = 0;
     std::int64_t right = 0;
@@ -475,7 +475,7 @@ struct Instrument {
   }
 
 private:
-  // Whether a date in this state could rule a day out without saying so: only an unreadable one.
+  /** @brief Whether a date in this state could rule a day out without saying so: only an unreadable one. */
   static constexpr bool leaves_exclusion_unknown(StatedDate::State state) noexcept {
     switch (state) {
       case StatedDate::State::UNREADABLE:

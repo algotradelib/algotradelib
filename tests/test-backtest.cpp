@@ -1,11 +1,9 @@
-// **Every replay in this file checks its own portfolio.** At every install the portfolio the replay keeps up
-// to date in place must equal, field for field and digit for digit, the one it used to build from scratch
-// (`Backtester::install_portfolio`), and at every bar its running equity must equal the full sum
-// (`ReplayLedger::equity` against `equity_in`). Declared here, before the library, so the engine finds them;
-// defined after it.
+// Declared before the library is included, because the macros below name these checks inside it.
 namespace replay_check {
+/** @brief Requires a replay's kept portfolio and running equity to equal ones rebuilt from scratch. */
 template <typename Portfolio, typename Equity>
 void portfolio(const Portfolio& kept, const Portfolio& rebuilt, const Equity& running, const Equity& summed);
+/** @brief Requires a replay's running equity to equal the full sum. */
 template <typename Equity>
 void equity(const Equity& running, const Equity& summed);
 } // namespace replay_check
@@ -168,10 +166,6 @@ strategy::BarEvent bar_at(Clock::time_point at, BarInterval interval, const char
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Periods per year, the number an annualized figure needs
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an intraday interval annualizes on the whole bars a session holds") {
   // 390 minutes: 78 five-minute bars, 26 of fifteen, 13 of thirty, and 7 hourly ones, the last of them 30 minutes.
   const auto session = strategy::SessionWindow::krx();
@@ -213,18 +207,12 @@ TEST_CASE("an open-stamped intraday bar ends one interval after its start") {
 }
 
 TEST_CASE("a calendar interval has no derivable period count, and says so") {
-  // A month has no fixed length and a week's divisor depends on the market's week, so answering would
-  // be inventing a constant. Nothing is better than a plausible wrong number here.
   const auto session = strategy::SessionWindow::krx();
   REQUIRE_FALSE(backtest::periods_per_year(BarInterval{48, BarUnit::HOUR}, session, 245.0));
   REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::WEEK}, session, 245.0));
   REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::MONTH}, session, 245.0));
   REQUIRE_FALSE(backtest::periods_per_year(BarInterval{1, BarUnit::YEAR}, session, 245.0));
 }
-
-// ---------------------------------------------------------------------------
-// The replay ledger: the portfolio nothing else can produce
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -251,9 +239,7 @@ backtest::ReplayLedger opening(const char* cash = "10000000") {
 } // namespace
 
 TEST_CASE("a ledger past sixteen instruments finds each lot as a scan of its positions would") {
-  // Past sixteen lots the ledger finds a lot by an index instead of a scan; every answer must stay the same.
-  // Each symbol is listed at all four venues, which makes four instruments, so a lookup that matched on the
-  // symbol alone would find another venue's lot.
+  // Each symbol is listed at all four venues, so a lookup by symbol alone would find another venue's lot.
   const auto id = [](int k) {
     return InstrumentId{Country::KR, all_venues[static_cast<std::size_t>(k % 4)], "S" + std::to_string(k / 4)};
   };
@@ -266,7 +252,6 @@ TEST_CASE("a ledger past sixteen instruments finds each lot as a scan of its pos
   for (int k = 0; k <= 40; ++k) {
     REQUIRE(ledger.apply(buy(k, std::to_string(k + 1), "1000"), krw()));
     REQUIRE(ledger.positions().size() == static_cast<std::size_t>(k + 1));
-    // Every lot opened so far, before and after the index exists, in the order it was opened.
     for (int j = 0; j <= k; ++j) {
       INFO("lot " << j << " of " << k + 1);
       REQUIRE(ledger.positions()[static_cast<std::size_t>(j)].instrument_ == id(j));
@@ -275,7 +260,6 @@ TEST_CASE("a ledger past sixteen instruments finds each lot as a scan of its pos
     REQUIRE_FALSE(ledger.quantity_of(id(k + 1)));
   }
 
-  // A fill adds to the lot it names and opens nothing.
   REQUIRE(ledger.apply(buy(3, "4", "2000"), krw()));
   CHECK(ledger.positions().size() == 41);
   CHECK(ledger.quantity_of(id(3)) == std::optional<Decimal64>(Decimal64::parse("8")));
@@ -292,7 +276,6 @@ TEST_CASE("a ledger past sixteen instruments finds each lot as a scan of its pos
   CHECK(ledger.positions()[38].last_price_ == Decimal64::parse("777"));
   CHECK(ledger.positions()[38].market_value_.amount_ == Decimal64::parse("30303"));
   CHECK(ledger.positions()[37].last_price_ == twin_price);
-  // An instrument never held is not an error and changes nothing.
   CHECK(ledger.mark(id(41), Decimal64::parse("1")));
   CHECK(ledger.positions().size() == 41);
   // A value that does not fit leaves both fields as they were and says so.
@@ -301,7 +284,6 @@ TEST_CASE("a ledger past sixteen instruments finds each lot as a scan of its pos
   CHECK(ledger.positions()[30].last_price_ == before.last_price_);
   CHECK(ledger.positions()[30].market_value_.amount_ == before.market_value_.amount_);
 
-  // A copy keeps finding its lots, and a lot it opens is its own.
   auto copy = ledger;
   REQUIRE(copy.apply(buy(41, "2", "1000"), krw()));
   REQUIRE(copy.apply(buy(12, "1", "1000"), krw()));
@@ -364,8 +346,6 @@ TEST_CASE("a ledger moved past sixteen instruments leaves its source empty and i
     check_destination(destination);
   }
   SECTION("into itself") {
-    // A ledger moved into itself is unchanged: every lot is still found where it is listed, and it keeps
-    // opening and finding lots past sixteen.
     auto ledger = holding_twenty();
     auto& alias = ledger;
     ledger = std::move(alias);
@@ -437,7 +417,6 @@ TEST_CASE("a ledger keeping no executions holds what a ledger keeping them holds
   CHECK(kept.executions().size() == applied);
   CHECK_THROWS_AS(unkept.executions(), std::logic_error);
 
-  // Copies and moves carry the setting.
   auto copied = unkept;
   auto assigned = opening();
   assigned = unkept;
@@ -450,10 +429,6 @@ TEST_CASE("a ledger keeping no executions holds what a ledger keeping them holds
   kept_again = kept;
   CHECK(kept_again.executions().size() == applied);
 }
-
-// ---------------------------------------------------------------------------
-// Costs: stated models, never defaults that flatter
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -503,8 +478,6 @@ Date fill_date() {
 } // namespace
 
 TEST_CASE("slippage always moves against the order, never for it") {
-  // Slippage that helped would not be slippage, and a model cutting both ways would be right on
-  // average and flattering in exactly the cases a strategy trades most.
   const auto model = backtest::SlippageModel::of_basis_points(Decimal64::parse("10"));
 
   const auto buying = model.apply(Decimal64::parse("70000"), OrderSide::BUY, krx_grid());
@@ -547,7 +520,6 @@ TEST_CASE("tick slippage walks the grid one step at a time and across band bound
   CHECK(ticks(3, "1", OrderSide::SELL).second == Decimal64::parse("0"));
   // From a price off the grid each step still takes the tick where it starts.
   CHECK(ticks(2, "4998", OrderSide::BUY).first == Decimal64::parse("5013"));
-  // An unknown grid contributes no tick slippage.
   const auto unknown =
     backtest::SlippageModel::of_ticks(3).apply(Decimal64::parse("4990"), OrderSide::BUY, PriceRule{});
   REQUIRE(unknown);
@@ -560,13 +532,8 @@ TEST_CASE("tick slippage walks the grid one step at a time and across band bound
   CHECK(combined->second == Decimal64::parse("24.99"));
 }
 
-// ---------------------------------------------------------------------------
-// Filling, and the lookahead discipline that is structural rather than a rule
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an immediate-or-cancel order does not rest when the bar misses it") {
   const backtest::NextBarFillModel model;
-  // The identical limit that rests as a day order above.
   auto order = order_of(OrderSide::BUY, "10", OrderType::LIMIT, "68000");
   order.time_in_force_ = TimeInForce::IMMEDIATE_OR_CANCEL;
   const auto tried = [&] {
@@ -574,18 +541,11 @@ TEST_CASE("an immediate-or-cancel order does not rest when the bar misses it") {
   };
   const auto missed = tried();
   REQUIRE_FALSE(missed.execution_);
-  // Resting is a property of the condition, not of the basis. This read
-  // `type_ == LIMIT`, which was the same answer while every order was a day
-  // order: an immediate-or-cancel order that this bar did not fill would have
-  // stayed queued and could fill on a later one, which is the condition the
-  // caller stated being ignored.
   REQUIRE_FALSE(missed.still_working_);
 
   order.time_in_force_ = TimeInForce::FILL_OR_KILL;
   REQUIRE_FALSE(tried().still_working_);
 
-  // And the day order it was cloned from still rests, so the assertion above is
-  // about the condition rather than about the fixture.
   order.time_in_force_ = TimeInForce::DAY;
   REQUIRE(tried().still_working_);
 }
@@ -596,10 +556,6 @@ TEST_CASE("the fill model states what it assumed, for a report to carry") {
   REQUIRE(backtest::limit_fill_price_name(model.limit_price()) == "at_limit");
   REQUIRE(backtest::limit_fill_price_name(backtest::LimitFillPrice::AT_OPEN_IF_BETTER) == "at_open_if_better");
 }
-
-// ---------------------------------------------------------------------------
-// The engine, and the discipline it exists to keep
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -627,8 +583,7 @@ backtest::ReplayConfig replay_config() {
   backtest::ReplayConfig config;
   config.cash_ = Decimal64::parse("100000000");
   config.instruments_ = {samsung_reference()};
-  // Any phase, so a minute replay's pre-open and post-close bars are not refused by the guard while
-  // the point of the test is the fill timing.
+  // Any phase: the guard must not refuse a minute replay's pre-open and post-close bars.
   config.limits_.permitted_phases_ = std::nullopt;
   return config;
 }
@@ -782,10 +737,7 @@ strategy::BarEvent open_stamped(Clock::time_point at, BarInterval interval, cons
 }
 
 TEST_CASE("an open-stamped week whose successor starts exactly a week later is checked") {
-  // The other side of the same figure. Seven days after a Monday-stamped weekly bar is the next
-  // Monday, so the nominal end and the next period's start coincide: the comparison proves
-  // causality and nothing is counted. A shortened week would not, and would be counted -- which is
-  // the honest difference between "checked" and "assumed".
+  // Seven days after a Monday stamp is the next Monday: the nominal end meets the next start, so nothing is counted.
   backtest::Backtester<BuysOnFirstBar> engine(BuysOnFirstBar{}, replay_config());
   engine.feed(open_stamped(utc(2026, 3, 2, 0, 0), BarInterval{1, BarUnit::WEEK}, "60000", "61000"));
   engine.feed(open_stamped(utc(2026, 3, 9, 0, 0), BarInterval{1, BarUnit::WEEK}, "70000", "71000"));
@@ -797,17 +749,10 @@ TEST_CASE("an open-stamped week whose successor starts exactly a week later is c
 }
 
 TEST_CASE("the report says it cannot know which book the bars came from") {
-  // A KRX-listed equity trades on two venues and KIS can report either or the consolidated tape over
-  // both. Nothing in a bar carries that provenance and `summarize` is handed neither the config nor
-  // the bar source, so the caveat says unverified rather than naming a tape -- naming one would be a
-  // claim this code cannot support, and a wrong one would hide the very mismatch it exists to show.
   STATIC_REQUIRE(backtest::ReportCaveats::bar_tape_unverified);
 }
 
 TEST_CASE("an order is never filled from the bar that produced it") {
-  // **The defect a backtester exists to prevent.** The strategy submits on the first bar, whose close
-  // is 70,000. If the engine filled from that bar it would fill at 70,000 or 70,500; filling from the
-  // next bar gives that bar's open, 80,000. The difference is the whole point.
   backtest::Backtester<BuysOnce> engine(BuysOnce{}, replay_config());
 
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
@@ -922,8 +867,7 @@ TEST_CASE("a replay whose cash covers its buys reports no borrowing", "[overdraf
 }
 
 TEST_CASE("the buying-power check still lets a gap up overdraw", "[overdraft]") {
-  // The check values a market buy at the reference price, the last close, without commission; the
-  // fill is at the next bar's open. Cash for ten at 70,000 exactly, and the next bar opens higher.
+  // The check values a market buy at the last close without commission; the fill is at the next open, higher here.
   auto config = replay_config();
   config.cash_ = Decimal64::parse("700000");
   config.limits_.enforce_buying_power_ = true;
@@ -939,8 +883,7 @@ TEST_CASE("the buying-power check still lets a gap up overdraw", "[overdraft]") 
 }
 
 TEST_CASE("no return is measured from equity at or below zero, and the ratios are undefined") {
-  // Buying power is not enforced by default, so a replay can owe more than it holds. From a negative
-  // total the ratio's sign reverses: the fall from -100,000 to -200,000 read as +100%.
+  // Buying power is not enforced by default, so a replay can owe more than it holds.
   auto config = replay_config();
   config.cash_ = Decimal64::parse("100000");
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, std::move(config));
@@ -965,7 +908,6 @@ TEST_CASE("no return is measured from equity at or below zero, and the ratios ar
   CHECK(math::is_undefined(report.sharpe_));
   CHECK(math::is_undefined(report.sortino_));
   CHECK(math::is_undefined(report.annualized_sharpe_));
-  // The figures that are still defined stay.
   CHECK(report.total_return_ == Catch::Approx(-2.5));
   CHECK(math::observed(report.max_drawdown_));
 }
@@ -1004,13 +946,7 @@ TEST_CASE("equity that reaches zero only at the last point leaves every return d
   CHECK(math::observed(report.sortino_));
 }
 
-// ---------------------------------------------------------------------------
-// The report, and the caveats that travel with the figures
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an annualized figure is unobserved unless a period count was supplied") {
-  // The reason analytics::annualize_ratio takes the count rather than assuming: 245 for daily bars and
-  // 95,550 for minute bars over the same year. Absent leaves it unobserved rather than scaled by a guess.
   backtest::Backtester<HoldsTen> engine(HoldsTen{}, replay_config());
   for (int day = 10; day < 20; ++day) {
     const auto close = std::to_string(70000 + 500 * (day - 10));
@@ -1026,15 +962,9 @@ TEST_CASE("an annualized figure is unobserved unless a period count was supplied
   const auto with = backtest::summarize(engine.result(), engine.fills(), *periods);
   if (math::observed(with.sharpe_)) {
     REQUIRE(math::observed(with.annualized_sharpe_));
-    // The square root of the period count, not the count -- confusing them overstates a daily Sharpe
-    // about sixteenfold.
     REQUIRE(with.annualized_sharpe_ == Catch::Approx(with.sharpe_ * std::sqrt(245.0)).epsilon(1e-9));
   }
 }
-
-// ---------------------------------------------------------------------------
-// A price path, and a flatten composed with a signal
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1115,16 +1045,7 @@ struct BuyThenLiquidate {
 
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
-    // **`flattened_` is load-bearing, and composing these two without it does not work.**
-    // `HoldsQuantity::on_bar` restates a target of 100 on every bar, and `on_bar` runs after
-    // `on_phase` within one `feed`. So the bar that liquidates is also a bar that restates the
-    // buy, and reconciliation withdraws the flatten as an order opposing the target -- correctly,
-    // because that is what the composed strategy asked for.
-    //
-    // This test passed without the flag only because `backtest::ReplayLedger::snapshot` reported no
-    // working orders, so reconciliation could not see the flatten to withdraw it. A live run of the
-    // same pair would never have gone flat. The replay was not modelling the strategy; it was
-    // hiding a conflict inside it.
+    // `on_bar` runs after `on_phase` in one `feed`: a target restated here would withdraw the flatten.
     if (flattened_) {
       return;
     }
@@ -1142,16 +1063,8 @@ struct BuyThenLiquidate {
 } // namespace
 
 TEST_CASE("a phase flatten closes a replay under the default limits") {
-  // **The first place in this repository that runs the default `permitted_phases_` where the phase is real.** Every other replay either
-  // switches the limit off or widens it. A strategy that flattens on leaving the session once could
-  // not do its job without the operator disabling a risk limit, which was the evidence the default was
-  // not usable.
-  //
-  // Nothing here sets `permitted_phases_`. The flatten is a sell of the whole holding, so it closes
-  // a position and the phase limit does not stand in front of it; the buy inside the session is
-  // permitted because the session is open. Both halves of the default are doing their job.
   auto config = replay_config_with_default_phases();
-  // The default, spelled out: trading only while the market is open.
+  // The default: trading only while the market is open.
   REQUIRE(config.limits_.permitted_phases_);
   REQUIRE(config.limits_.permitted_phases_->size() == 1);
   REQUIRE(config.limits_.permitted_phases_->front() == strategy::MarketPhase::OPEN);
@@ -1174,8 +1087,6 @@ TEST_CASE("a phase flatten closes a replay under the default limits") {
 }
 
 TEST_CASE("a stated tax is charged on a sale only, and leaves the account", "[sell-tax]") {
-  // The Korean securities transaction tax is charged on sales; a replay could not say so, because a
-  // commission rate has no side. The rate is the caller's, never the library's.
   const auto fills =
     backtest::NextBarFillModel().with_sell_tax(backtest::SellTax{Decimal64::parse("0.002"), Country::KR});
   backtest::Backtester<BuysThenSells> engine(BuysThenSells{}, replay_config(), fills);
@@ -1237,9 +1148,6 @@ backtest::NextBarFillModel taxed(Country country) {
 } // namespace
 
 TEST_CASE("a replay refuses a short unless its configuration turns the sellable check off", "[short]") {
-  // The default limits check a sell against what is held, in a replay too: the ledger reports the whole
-  // holding as sellable, so an exit passes and a sale from nothing does not. Simulating a short is a
-  // choice made where the replay is configured (`short_replay_config`); the ledger then assumes the borrow.
   const auto run = [](backtest::ReplayConfig config) {
     backtest::Backtester<ShortsThenCovers> engine(ShortsThenCovers{}, std::move(config));
     for (int day = 10; day < 16; ++day) {
@@ -1508,9 +1416,7 @@ TEST_CASE("the decision-close preset fills as the hand-written rule does", "[mar
     });
   const auto prices = decides_everywhere(preset);
   CHECK(prices == decides_everywhere(by_hand));
-  // The order from on_start had no price yet: the first bar's open. The one from on_bar: the first bar's close,
-  // outside the second bar's range. The one from on_fill on the second bar: the price before that bar, the first
-  // bar's close again, not the second bar's (70,000).
+  // on_start: the first bar's open. on_bar: its close. on_fill on the second bar: the first close again, not 70,000.
   CHECK(
     prices == std::vector<Decimal64>{Decimal64::parse("60000"), Decimal64::parse("61000"), Decimal64::parse("61000")}
   );
@@ -1542,15 +1448,10 @@ TEST_CASE("a rate whose window could not be read is refused as unknown, not as m
   damaged.until_unreadable_ = true;
   schedule.rates_.push_back(damaged);
 
-  // Before the two were held apart, this row read as open-ended and was charged: an expired rate
-  // billed for years because the bound that ended it arrived unreadable.
   const auto unknown = backtest::commission_model_from(schedule, Country::KR, Date{2026, 9, 23});
   REQUIRE_FALSE(unknown);
   CHECK(unknown.error().category_ == ErrorCategory::INVALID_ARGUMENT);
   CHECK_FALSE(unknown.error().reached_broker_);
-  // The code is its own, because the two silences want different things of an operator: a missing
-  // row wants a rate stated or a wider schedule, and an unreadable window wants the schedule
-  // refetched. One code for both sends half of them hunting for a row that is sitting right there.
   CHECK(unknown.error().broker_code_ == "rate_bounds_unreadable");
 
   // A date the readable bound already excludes is a plain missing row, not an unknown one.
@@ -1558,7 +1459,6 @@ TEST_CASE("a rate whose window could not be read is refused as unknown, not as m
   REQUIRE_FALSE(before);
   CHECK(before.error().broker_code_ == "no_rate_for_date");
 
-  // And a whole schedule of readable rows is unchanged.
   CommissionSchedule sound;
   sound.rates_.push_back(rate_row(Country::KR, Decimal64::parse("0.00015"), std::nullopt, std::nullopt));
   REQUIRE(backtest::commission_model_from(sound, Country::KR, Date{2026, 9, 23}));
@@ -1579,10 +1479,6 @@ TEST_CASE("a flat commission model keeps the origin of the schedule it was built
   REQUIRE(caller);
   CHECK_FALSE(caller.value().from_broker_);
 }
-
-// ---------------------------------------------------------------------------
-// Order identity in a replay: what rests, and which one a withdrawal names
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1614,10 +1510,6 @@ TEST_CASE("the replay refuses an order shape it cannot price instead of inventin
       auto order = resting_buy("10", "60000");
       order.type_ = type;
       INFO("basis " << static_cast<int>(type));
-      // `reference_price` returns the bar's open for every basis that is not
-      // LIMIT, so before this each of these filled at the open -- a price the
-      // order would never have had. A backtest that invents a fill price is
-      // worse than one that declines to model the order.
       REQUIRE(executor.place(order) == runner::SendOutcome::REFUSED_LOCALLY);
       REQUIRE(executor.queued().empty());
     }
@@ -1638,7 +1530,6 @@ TEST_CASE("the replay refuses an order shape it cannot price instead of inventin
   }
 
   SECTION("a trigger on a shape it can price is refused, not ignored") {
-    // Priced as the plain limit it would otherwise be, the trigger would simply vanish.
     auto order = resting_buy("10", "60000");
     order.trigger_price_ = Decimal64::parse("59500");
     REQUIRE(executor.place(order) == runner::SendOutcome::REFUSED_LOCALLY);
@@ -1651,7 +1542,6 @@ TEST_CASE("the replay refuses an order shape it cannot price instead of inventin
     market.type_ = OrderType::MARKET;
     market.price_.reset();
     REQUIRE(executor.place(market) == runner::SendOutcome::ACCEPTED);
-    // An immediate-or-cancel limit is priceable; only its resting differs.
     auto immediate = resting_buy("10", "60000");
     immediate.time_in_force_ = TimeInForce::IMMEDIATE_OR_CANCEL;
     REQUIRE(executor.place(immediate) == runner::SendOutcome::ACCEPTED);
@@ -1690,9 +1580,7 @@ struct RestsOneLimit {
 } // namespace
 
 TEST_CASE("a DAY order on daily bars lasts one session, not until it fills") {
-  // Decided at the 10th's close, the limit trades in the 11th's session and
-  // expires at its close, before the strategy is shown the 11th's bar -- as a broker expires it. It
-  // was good-till-cancelled: still working on the 12th, and on any later day the market reached it.
+  // Decided at the 10th's close: it trades in the 11th's session and expires at its close.
   backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
@@ -1736,10 +1624,7 @@ struct LimitFromQuote {
 } // namespace
 
 TEST_CASE("a limit from a quote inside a daily bar's session gets the next session, and only it") {
-  // Decided at 10:00 on the 11th, the order cannot fill against the 11th's bar, whose range includes
-  // the hours before it. It trades in the 12th's session -- one session, shifted, as a market order
-  // decided there fills at the 12th's open -- and expires with it. The alternative, expiring it at
-  // the 11th's close, would let no quote-placed limit ever fill on daily bars.
+  // Decided at 10:00 on the 11th, inside that daily bar: it trades in the 12th's session and expires with it.
   SECTION("reached in that session: filled") {
     backtest::Backtester<LimitFromQuote> engine(LimitFromQuote{}, replay_config());
     engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
@@ -1816,8 +1701,7 @@ struct ReadsCachedBook {
 } // namespace
 
 TEST_CASE("an order from on_depth is dated at the book and fills at a later bar's open") {
-  // Books at 10:00 and 10:30 on the 11th: the order decided on the first cannot fill against the 11th's bar,
-  // whose session began at 09:00, and fills at the 12th's open. A book prices nothing.
+  // Books at 10:00 and 10:30 on the 11th: that day's bar began at 09:00, so the 12th's open fills the order.
   backtest::Backtester<BuysOnFirstBook> engine(BuysOnFirstBook{}, replay_config());
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.feed(book_at(utc(2026, 3, 11, 1, 0)));
@@ -1890,8 +1774,7 @@ TEST_CASE("a replayed bar takes its top from the books, a seed before trade_from
   REQUIRE(allowed.strategy().tops_.size() == 1);
   CHECK_FALSE(allowed.strategy().tops_[0]);
 
-  // A seed at 10:00:50, before trade_from_, as the first input: on_start does not see it, the first traded bar
-  // takes its top, and it is not counted as a book.
+  // A seed before trade_from_, as the first input: on_start does not see it, and it is not counted as a book.
   auto config = replay_config();
   config.trade_from_ = first_end;
   backtest::Backtester<RecordsReplayedTop> engine(RecordsReplayedTop{}, config);
@@ -1918,9 +1801,7 @@ TEST_CASE("a replayed bar takes its top from the books, a seed before trade_from
 }
 
 TEST_CASE("a DAY order on open-stamped daily bars lasts one session too") {
-  // The stamp every shipped adapter uses: Seoul midnight, with a nominal period end. The decision at
-  // the 10th's nominal end is the 11th's start, so the order trades in the 11th's session and
-  // expires with it.
+  // Stamped at Seoul midnight: the 10th's nominal end is the 11th's start, so the order trades in the 11th's session.
   backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
   engine.feed(open_stamped(utc(2026, 3, 9, 15, 0), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   engine.feed(open_stamped(utc(2026, 3, 10, 15, 0), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
@@ -1934,9 +1815,6 @@ TEST_CASE("a DAY order on open-stamped daily bars lasts one session too") {
 }
 
 TEST_CASE("a DAY order on minute bars rests through its session and expires at the close") {
-  // Both ends of the session rule on intraday bars: later bars of the same session leave it
-  // working, the bar ending at the close withdraws it, and a missing last bar is caught by the
-  // next session's first.
   SECTION("the bar ending at the close") {
     backtest::Backtester<RestsOneLimit> engine(RestsOneLimit{}, replay_config());
     engine.feed(moving_bar(session_minute(1), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
@@ -1965,13 +1843,6 @@ TEST_CASE("a DAY order on minute bars rests through its session and expires at t
     REQUIRE(engine.result().expired_day_orders_ == 1);
   }
 }
-
-// ---------------------------------------------------------------------------
-// The guards that read `working_` fire in a replay
-//
-// Every case here is a rule the library already enforces live. Each one fails
-// against the build before `Backtester` filled the field in.
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -2045,11 +1916,6 @@ void replay_flat_days(Engine& engine, int bars) {
 } // namespace
 
 TEST_CASE("an outstanding buy moves buying power only when the check is on") {
-  // `buying_power_in()` is a figure a strategy may size its next order from, so the commitment is
-  // scoped to the limit exactly as `Runner::reserve` scopes its own (`runner/runner.hpp:700-705`).
-  // Debiting it for a caller who never enabled the check would change how their strategy sizes, and
-  // would make `ReportCaveats::buying_power_is_ledger_cash` untrue for every replay that has an
-  // order resting.
   const auto million = std::optional<Decimal64>(Decimal64::parse("1000000"));
 
   SECTION("off: the figure stays the ledger's cash") {
@@ -2124,9 +1990,7 @@ struct PlacesTheOtherOnFill {
       return;
     }
     placed_on_fill_ = true;
-    // **A market order, so it fills as soon as it is eligible.** A limit the market never reaches
-    // stays unfilled whether the engine waits correctly or checks it on the wrong bar, which would
-    // make this test pass without establishing either timing claim.
+    // A market order fills as soon as it is eligible, so a fill on the wrong bar shows.
     ctx.submit(
       strategy::OrderIntent::market(hynix(), OrderSide::BUY, strategy::SizeSpec::quantity(Decimal64::parse("10")))
         .with_tag("from-a-fill")
@@ -2137,9 +2001,6 @@ struct PlacesTheOtherOnFill {
 } // namespace
 
 TEST_CASE("an order placed from a fill waits for its own instrument's next bar") {
-  // Two claims at once, and the order is a *market* order so that each is observable: an order
-  // accepted during a bar is not eligible against that bar, and an order for another instrument
-  // waits for that instrument's bar rather than the next bar of any kind.
   auto config = replay_config();
   config.instruments_ = {samsung_reference(), hynix_reference()};
 
@@ -2151,8 +2012,6 @@ TEST_CASE("an order placed from a fill waits for its own instrument's next bar")
   REQUIRE(engine.strategy().placed_on_fill_);
   REQUIRE(engine.result().executions_.size() == 1);
 
-  // A later samsung bar does not touch it: a market order fills against the next bar *of its own
-  // instrument*, and this is not one.
   engine.feed(moving_bar(utc(2026, 3, 12, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   REQUIRE(engine.result().executions_.size() == 1);
 
@@ -2195,8 +2054,6 @@ CommissionRate venue_rate(
 } // namespace
 
 TEST_CASE("one replay spanning a rate change charges each rate on its own dates") {
-  // Deliberately one replay with one policy. Constructing two frozen models at two dates already
-  // worked before per-execution rate selection, so a test doing that would prove nothing.
   auto policy = backtest::CommissionPolicy::scheduled(
     operator_tariff({
       venue_rate(Venue::KRX, "0.002", "0", std::nullopt, Date{2026, 3, 11}),
@@ -2218,8 +2075,6 @@ TEST_CASE("one replay spanning a rate change charges each rate on its own dates"
 
   const auto report = backtest::summarize(engine.result(), engine.fills());
   REQUIRE(report.executions_ == 2);
-  // Two rates, each charging one execution -- not one rate charging both, which is what a frozen
-  // model produces.
   REQUIRE(report.caveats_.applied_rates_.size() == 2);
   CHECK(report.caveats_.applied_rates_[0].rate_ == Decimal64::parse("0.002"));
   CHECK(report.caveats_.applied_rates_[0].executions_ == 1);
@@ -2275,8 +2130,7 @@ TEST_CASE("next-close halts on a weekly bar only for an order it would price", "
 }
 
 TEST_CASE("COMBINED cannot be asserted as the venue a fill happened at") {
-  // It is what KIS's `SOR` normalizes to: consolidated routing, not a venue an order matched on.
-  // A rate row may still be keyed to it, which the core tests assert.
+  // KIS's `SOR` normalizes to COMBINED: consolidated routing, not a venue an order matched on.
   const auto refused = backtest::CommissionPolicy::scheduled(
     operator_tariff({venue_rate(Venue::KRX, "0.002", "0")}), *VenueKey::normalized(Venue::COMBINED), Country::KR
   );
@@ -2287,9 +2141,6 @@ TEST_CASE("COMBINED cannot be asserted as the venue a fill happened at") {
 }
 
 TEST_CASE("a caller-stated schedule that does not name its tariff is refused") {
-  // The published table is channel by venue and the channel is a property of the account -- 뱅키스
-  // against a branch-opened account is an order of magnitude. Nothing here can select it, so
-  // omitting it is an error rather than a plausible default.
   CommissionSchedule unnamed;
   unnamed.origin_ = CommissionOrigin::CALLER_STATED;
   unnamed.rates_.push_back(venue_rate(Venue::KRX, "0.002", "0"));
@@ -2298,7 +2149,6 @@ TEST_CASE("a caller-stated schedule that does not name its tariff is refused") {
   REQUIRE_FALSE(refused);
   CHECK(refused.error().broker_code_ == "commission_tariff_unnamed");
 
-  // A broker-published schedule needs nothing from the caller, because the broker is the source.
   CommissionSchedule published;
   published.origin_ = CommissionOrigin::BROKER_PUBLISHED;
   published.rates_.push_back(venue_rate(Venue::KRX, "0.002", "0"));
@@ -2307,14 +2157,7 @@ TEST_CASE("a caller-stated schedule that does not name its tariff is refused") {
 
 namespace {
 
-/**
- * Places two market buys every bar and records whether it was ever stopped.
- *
- * Two, because one order cannot show that a halt governs the *rest of the bar*: the refused order
- * is withdrawn either way, and only a second eligible order behind it can demonstrate that nothing
- * filled after the refusal.
- */
-/** Buys one share at a time, so a huge per-execution commission can be charged twice over. */
+/** @brief Buys one share a bar, so a huge per-execution commission can be charged twice over. */
 struct BuysOneEachBar {
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
@@ -2340,6 +2183,7 @@ struct BuysHuge {
   }
 };
 
+/** @brief Places two market buys every bar: only the second can show that a halt governs the rest of the bar. */
 struct PlacesTwoEachBar {
   bool stopped_{false};
   std::size_t fills_{0};
@@ -2379,8 +2223,6 @@ struct PlacesTwoEachBar {
   template <class Ctx>
   void on_stop(Ctx& ctx) {
     stopped_ = true;
-    // If this ever runs after a halt, the order has nowhere honest to go: the replay has already
-    // stopped being able to cost one.
     ctx.submit(
       strategy::OrderIntent::market(samsung(), OrderSide::SELL, strategy::SizeSpec::quantity(Decimal64::parse("1")))
         .with_tag("stop-flatten")
@@ -2391,17 +2233,13 @@ struct PlacesTwoEachBar {
 } // namespace
 
 TEST_CASE("a halted replay consumes no quote either") {
-  // The same rule `feed(const BarEvent&)` opens with, and it has to hold for every way into the
-  // engine: a strategy told about anything after the halt decides on a run that has stopped being
-  // able to cost what it asks for, and `finish` will not stop it either.
   auto policy = backtest::CommissionPolicy::scheduled(
     operator_tariff({venue_rate(Venue::KRX, "0.002", "0", std::nullopt, Date{2026, 3, 11})}),
     *VenueKey::normalized(Venue::KRX), Country::KR
   );
   REQUIRE(policy);
 
-  // **A strategy with an `on_quote` to suppress**, because a strategy without one proves nothing
-  // about whether the handler ran.
+  // This strategy has an `on_quote`, so a call to it would show.
   backtest::Backtester<PlacesTwoEachBar> engine(
     PlacesTwoEachBar{}, replay_config(), backtest::NextBarFillModel(std::move(policy.value()))
   );
@@ -2414,20 +2252,12 @@ TEST_CASE("a halted replay consumes no quote either") {
   const auto handled_before = engine.strategy().quotes_seen_;
   engine.feed(quote_at(utc(2026, 3, 12, 7, 0), "70500"));
 
-  // Not counted, and the handler did not run: the quote was refused entry, not merely ignored
-  // downstream of something.
   CHECK(engine.result().quotes_ == quotes_before);
   CHECK(engine.strategy().quotes_seen_ == handled_before);
 }
 
 TEST_CASE("a mark that will not fit halts the replay before the strategy decides on it") {
-  // The strategy buys two shares on every bar. The third bar opens at an ordinary price, so the two
-  // orders from the second fill at it; its close cannot value the lot, so the book cannot be marked.
-  // Continuing -- which this used to do, skipping only the equity point -- ran `on_bar` with the
-  // bar's close as the last price beside a lot valued one bar ago, and the orders placed from that
-  // view filled on the next bar.
-  // Per bar, so the second bar's point is in before the third arrives; per period, the third bar records
-  // the second's point as it begins, and then none of its own (checked below by instant).
+  // The second bar's two orders fill at the third bar's open, but its close cannot value the lot.
   for (const auto curve : {backtest::EquityCurve::PER_BAR, backtest::EquityCurve::PER_PERIOD}) {
     INFO((curve == backtest::EquityCurve::PER_BAR ? "per bar" : "per period"));
     auto config = replay_config();
@@ -2448,20 +2278,16 @@ TEST_CASE("a mark that will not fit halts the replay before the strategy decides
     CHECK(engine.result().halted_->broker_code_ == "mark_not_representable");
     CHECK(engine.result().halted_->message_.find("005930") != std::string::npos);
     CHECK_FALSE(engine.result().halted_->reached_broker_);
-    // The orders resting from the second bar filled at the third bar's open, before the mark...
     CHECK(engine.strategy().fills_ > fills_before);
-    // ...and nothing decided on the unmarked book: no `on_phase`, no `on_bar`, so no order from it.
     CHECK(engine.strategy().bars_seen_ == 2);
     CHECK(engine.strategy().phases_seen_ == phases_before);
     CHECK(engine.result().equity_.size() == equity_before);
     CHECK(engine.result().equity_.back().at_ >= second);
     CHECK(engine.result().equity_.back().at_ < utc(2026, 3, 12, 6, 30));
-    // The lot is still coherent at its previous mark.
     for (const auto& lot : engine.ledger().positions()) {
       CHECK(lot.last_price_ == Decimal64::parse("70000"));
     }
 
-    // A later ordinary bar changes nothing: the replay stopped.
     engine.feed(moving_bar(utc(2026, 3, 13, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
     CHECK(engine.strategy().bars_seen_ == 2);
     CHECK(engine.result().equity_.size() == equity_before);
@@ -2522,11 +2348,6 @@ struct ReadsTheBookEachBar {
 };
 
 TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the failed total", "[backtest][caveats]") {
-  // The replay goes on past a bar whose equity total will not
-  // fit, so `on_bar` runs there. What it reads is per lot and per currency -- cash, buying power (here
-  // equal to cash: the buying-power check is off, so no resting buy is committed against it), the
-  // quantity, the lot's own mark and value -- and the one portfolio-wide sum the guard takes, the gross
-  // exposure, is its own arithmetic without cash. None of them is `equity_in`'s sum.
   auto config = replay_config();
   config.cash_ = Decimal64::parse("9223372036854000000");
   config.limits_.max_gross_exposure_ = Decimal64::parse("10000000");
@@ -2541,7 +2362,6 @@ TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the fai
   REQUIRE(engine.result().unvalued_bars_ == 1);
   REQUIRE_FALSE(engine.ledger().equity_in(Currency{"KRW"}));
 
-  // The strategy ran on that bar, after the gap was counted, and read exact figures.
   REQUIRE(engine.strategy().seen_.size() == 4);
   const auto& unvalued = engine.strategy().seen_.back();
   CHECK(unvalued.cash_ == engine.ledger().cash_in(Currency{"KRW"}));
@@ -2550,7 +2370,7 @@ TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the fai
   CHECK(unvalued.mark_ == std::optional<Decimal64>(Decimal64::parse("1000000")));
   CHECK(unvalued.market_value_ == std::optional<Decimal64>(Decimal64::parse("2000000")));
 
-  // And the order it placed there passed the exposure ceiling -- (2 + 1) x 1,000,000 -- and filled.
+  // The order it placed there passed the exposure ceiling, (2 + 1) x 1,000,000, and filled.
   engine.feed(moving_bar(utc(2026, 3, 14, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   CHECK(engine.result().refused_.empty());
   CHECK(engine.result().rejected_.empty());
@@ -2558,22 +2378,11 @@ TEST_CASE("a strategy on an unvalued bar reads exact figures rather than the fai
 }
 
 TEST_CASE("a fill the ledger cannot record halts the replay rather than disappearing") {
-  // The same silently-missing-trade path the costing refusal removes, one boundary further in:
-  // `ReplayLedger::apply` is atomic and returns false on arithmetic that will not fit, and the
-  // engine used to `continue` -- so the model produced a fill, the books did not record it, and
-  // the replay carried on from a portfolio missing a trade with nothing saying so.
-  //
-  // Driven through a quantity whose single fill fits but whose two-fill position cannot be valued,
-  // so the ledger fails rather than the costing.
+  // One fill's quantity fits, but a position of two fills cannot be valued: the ledger fails, not the costing.
   backtest::ReplayConfig config = replay_config();
   config.cash_ = Decimal64::parse("100000000");
 
-  // A zero-rate model, so the commission arithmetic cannot be what fails: `CommissionModel::on`
-  // computes the notional before the rate, so any notional that overflows is refused there first
-  // and the ledger is never reached. **Which step inside `apply` gives way is deliberately not
-  // asserted** -- today it is the position valuation, not the cash total. What this test pins is
-  // the engine's response to `apply` refusing: a typed halt rather than a fill that quietly
-  // disappears.
+  // A zero rate, so that the commission arithmetic cannot be what fails.
   backtest::Backtester<BuysHuge> engine(
     BuysHuge{}, config, backtest::NextBarFillModel(backtest::CommissionModel::none())
   );
@@ -2585,8 +2394,6 @@ TEST_CASE("a fill the ledger cannot record halts the replay rather than disappea
   REQUIRE(engine.result().halted_);
   CHECK(engine.result().halted_->broker_code_ == "execution_not_representable");
   CHECK_FALSE(engine.result().halted_->reached_broker_);
-  // Four bars were fed and the replay stopped inside one of them, so it did not run to the end
-  // with a trade quietly missing from its books.
   CHECK(engine.result().bars_ < 4);
 }
 
@@ -2606,11 +2413,7 @@ Instrument apple_reference() {
 } // namespace
 
 TEST_CASE("a dated rate for another market's calendar is refused, not charged a day early") {
-  // A replay derives one local date from its single `SessionWindow`, so a US
-  // execution in a KRX-sessioned replay can be stamped with the next day -- and a US rate window
-  // changing at that boundary would be charged on the wrong side of it, or halt despite a row that
-  // covers the real trading day. Refused only where it could matter: an open-ended row is the same
-  // rate whichever calendar named the day.
+  // The replay's one SessionWindow dates every fill, so a US fill can carry the next day's date.
   CommissionSchedule schedule;
   schedule.origin_ = CommissionOrigin::CALLER_STATED;
   schedule.tariff_ = "online, branch-opened account";
@@ -2625,12 +2428,10 @@ TEST_CASE("a dated rate for another market's calendar is refused, not charged a 
   auto policy = backtest::CommissionPolicy::scheduled(schedule, *VenueKey::normalized(Venue::KRX), Country::KR);
   REQUIRE(policy);
 
-  // The Korean fill is priced: its market is the one the dates were computed in.
   CHECK(policy.value().charge(
     Decimal64::parse("10"), Decimal64::parse("70000"), Date{2026, 3, 10}, Country::KR, Currency::krw()
   ));
 
-  // The American one is refused, naming why.
   const auto refused = policy.value().charge(
     Decimal64::parse("10"), Decimal64::parse("200"), Date{2026, 3, 10}, Country::US, Currency::usd()
   );
@@ -2664,13 +2465,10 @@ TEST_CASE("a costing refusal names the unreadable window, and the foreign guard 
   );
   REQUIRE_FALSE(refused);
   CHECK(refused.error().broker_code_ == "rate_bounds_unreadable");
-  // A refusal a reader has to reproduce to understand is one they work around, so the date and the
-  // remedy are both in the message.
   CHECK(refused.error().message_.find("2026-03-10") != std::string::npos);
   CHECK(refused.error().message_.find("refetch") != std::string::npos);
 
-  // And the foreign-market guard, which asks whether *any* row for the market is dated, sees a row
-  // dated only by damage. Asking about the two optionals alone read it as undated and walked past.
+  // A row dated only by an unreadable window must count as dated.
   CommissionSchedule foreign;
   foreign.origin_ = CommissionOrigin::CALLER_STATED;
   foreign.tariff_ = "online, branch-opened account";
@@ -2691,10 +2489,7 @@ TEST_CASE("a costing refusal names the unreadable window, and the foreign guard 
 }
 
 TEST_CASE("an unsummable cost total is reported through a real replay, not only a built result") {
-  // The route rather than the arithmetic: the previous case builds a `ReplayResult` directly, and
-  // this one reaches `summarize` the way a replay does -- through the fill model,
-  // the ledger's acceptance, and the engine's own accounting. Two one-share fills, each charged a
-  // commission that is representable on its own and not when added to the other.
+  // Two one-share fills, each charged a commission that fits alone but not added to the other.
   backtest::ReplayConfig config = replay_config();
   config.cash_ = Decimal64::parse("9000000000000000000");
 
@@ -2707,10 +2502,7 @@ TEST_CASE("an unsummable cost total is reported through a real replay, not only 
   }
   engine.finish();
 
-  // Each fill's own arithmetic fits -- 5e18 charged against 9e18 of cash, then against what is
-  // left, which goes negative and stays representable -- so the ledger accepts them and the
-  // replay runs to the end. Their sum is 1e19, which
-  // does not fit, and that is what the report has to say rather than quietly state the first.
+  // Each fill's own arithmetic fits (5e18 charged against 9e18 of cash, twice); the sum of the two, 1e19, does not.
   REQUIRE_FALSE(engine.result().halted_);
   REQUIRE(engine.result().executions_.size() >= 2);
 
@@ -2721,8 +2513,7 @@ TEST_CASE("an unsummable cost total is reported through a real replay, not only 
 }
 
 TEST_CASE("a replay whose every trade is outside its curve reports no figures and counts them") {
-  // The curve is in `currency_` only. A won replay of a dollar stock that rose by half used to report a
-  // total return of zero: the curve held the opening cash and nothing else, which read as a flat result.
+  // The curve is in `currency_` only, so a dollar stock's trades in a won replay are outside it.
   backtest::ReplayConfig config;
   config.cash_ = Decimal64::parse("100000000");
   config.instruments_ = {samsung_reference(), apple_reference()};
@@ -2810,8 +2601,7 @@ struct WithdrawsAnotherFromAnUpdate {
       return;
     }
     answered_ = true;
-    // Withdraw every *other* resting order, which is the one this batch has already captured an
-    // event for and has not yet dispatched.
+    // Withdraws every other resting order, whose event this batch already holds.
     for (const auto& working : ctx.portfolio().working_) {
       if (working.order_.order_id_ != order.order_id_) {
         ctx.cancel(working.ref_, "withdraw-the-other");
@@ -2823,20 +2613,14 @@ struct WithdrawsAnotherFromAnUpdate {
 } // namespace
 
 TEST_CASE("an update is not dispatched for an order a previous update handler withdrew") {
-  // The batch is captured before the first dispatch, and the first handler can cancel an order the
-  // batch already holds an event for. Announcing it then would contradict the portfolio installed
-  // alongside it -- which correctly no longer lists it -- and would invite a strategy to act on an
-  // order that no longer exists.
   backtest::Backtester<WithdrawsAnotherFromAnUpdate> engine(WithdrawsAnotherFromAnUpdate{}, replay_config());
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "69000", "70000"));
   engine.feed(moving_bar(utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "80000", "81000"));
   engine.finish();
 
-  // Two orders were placed and one was withdrawn from the first update, so exactly one update is
-  // dispatched: the second order's event describes an order that no longer exists by then.
+  // The second order was withdrawn from the first update, so exactly one update is dispatched.
   CHECK(engine.strategy().told_about_.size() == 1);
 
-  // And what it was told about, it could see.
   REQUIRE(engine.strategy().working_seen_.size() == 1);
   CHECK(engine.strategy().working_seen_[0] == 2);
 }
@@ -2861,8 +2645,7 @@ strategy::PlannedOrder buy_stop(const char* trigger, const char* limit) {
 
 TEST_CASE("a stop released inside the bar whose limit was not marketable stays working", "[trigger]") {
   const backtest::NextBarFillModel model;
-  // A sell stop limited *above* its trigger: at the release the price was 69,500 and the limit wants
-  // 69,800. The bar's high came before or after -- it cannot say -- so it does not fill here.
+  // At the release the price was 69,500 and the limit wants 69,800; the bar cannot say whether its high came after.
   const auto released = model.decide(
     sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "68500"), krx_grid(), fill_date(), Currency::krw()
   );
@@ -2885,8 +2668,7 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
   const backtest::NextBarFillModel model;
 
   SECTION("a limit below the bar's low is credited the low, not the limit") {
-    // Released at 69,500 and marketable there, but the bar never traded below 69,000: crediting the
-    // 68,000 limit would name a price nobody could have been filled at.
+    // Released at 69,500, but the bar never traded below 69,000, so the 68,000 limit is no price it traded.
     const auto sell = model.decide(
       sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date(), Currency::krw()
     );
@@ -2902,8 +2684,7 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
   }
 
   SECTION("a limit the close proves the price came back to fills on the same bar") {
-    // Limited above the trigger, so not marketable at the release -- but the close is always last, and
-    // at 69,900 it proves the price rose through the 69,800 limit after falling through 69,500.
+    // The close is always last: 69,900 proves the price rose through the 69,800 limit after falling through 69,500.
     const auto sell = model.decide(
       sell_stop("69500", "69800"), ohlc("70000", "70500", "68000", "69900"), krx_grid(), fill_date(), Currency::krw()
     );
@@ -2921,8 +2702,7 @@ TEST_CASE("a stop released inside the bar is credited a price the bar traded", "
   SECTION("a bar with no open releases inside the bar, never at an open it did not state") {
     auto bar = ohlc("70000", "71000", "68000", "68000");
     bar.bar_.open_.reset();
-    // Limited above the trigger with a close below it: whether 69,800 traded after the release is
-    // unknowable, so it rests.
+    // Whether 69,800 traded after the release is unknowable, so it rests.
     const auto rests = model.decide(sell_stop("69500", "69800"), bar, krx_grid(), fill_date(), Currency::krw());
     CHECK_FALSE(rests.execution_);
     CHECK(rests.released_);
@@ -2941,16 +2721,14 @@ TEST_CASE("a stop fill is never credited through its limit, slippage included", 
   REQUIRE(sell.execution_);
   CHECK(sell.execution_->fill_.price_ == Decimal64::parse("69000"));
 
-  // Credited the bar's 69,000 low with the limit far below: ten basis points would record 68,931,
-  // below every price the bar showed, so it is held at the low.
+  // Credited the bar's 69,000 low; ten basis points would record 68,931, below every price the bar showed.
   const auto out_of_bar = slipping.decide(
     sell_stop("69500", "68000"), ohlc("70000", "70500", "69000", "69200"), krx_grid(), fill_date(), Currency::krw()
   );
   REQUIRE(out_of_bar.execution_);
   CHECK(out_of_bar.execution_->fill_.price_ == Decimal64::parse("69000"));
 
-  // Where the bar leaves room, slippage still applies: opened at 69,200 through the trigger and
-  // credited the open under `AT_OPEN_IF_BETTER`, it slips to 69,130.8, above the 69,000 low.
+  // Credited the 69,200 open, it slips to 69,130.8, still above the 69,000 low.
   const backtest::NextBarFillModel roomy_model(
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("10")),
     backtest::LimitFillPrice::AT_OPEN_IF_BETTER
@@ -3004,8 +2782,7 @@ strategy::BarEvent stop_bar(
 } // namespace
 
 TEST_CASE("a stop released on a daily bar and not filled expires with that session", "[trigger]") {
-  // The same bars as daily ones. Released on the 11th and unfilled at its close, the stop -- now a
-  // limit -- expires with the session; the 12th's high would have filled it, and live it was gone.
+  // Released on the 11th and unfilled at its close; the 12th's high would have filled it.
   backtest::Backtester<PlacesStopAt> engine(PlacesStopAt{"69500", "69800"}, short_replay_config());
   engine.feed(stop_bar(10, "70000", "70000", "70000", "70000"));
   engine.feed(stop_bar(11, "70000", "70500", "69000", "69200"));
@@ -3019,9 +2796,7 @@ TEST_CASE("a stop released on a daily bar and not filled expires with that sessi
 }
 
 TEST_CASE("favourable slippage cannot credit a price the bar reached before the release", "[trigger]") {
-  // `70,000 -> 70,500 -> 69,000 -> 69,200` is a valid path for this
-  // bar: its high came before the 69,500 trigger, and after the release the price never returned
-  // above 69,500. Negative slippage used to lift the fill to that high.
+  // 70,000 -> 70,500 -> 69,000 -> 69,200 is a valid path: the high came before the 69,500 trigger.
   const backtest::NextBarFillModel generous(
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("-1000"))
   );
@@ -3097,10 +2872,7 @@ struct ChangesItsMindInOneBatch {
 } // namespace
 
 TEST_CASE("a replay releases a deferred target only after the whole update batch", "[trigger]") {
-  // The stop's update makes the strategy state flat, which withdraws
-  // the stop and defers flat; a later update in the same batch answers with an `OrderIntent` for the
-  // instrument, which supersedes the fallback. Released after the first update, the sell was already
-  // queued and both would trade.
+  // The stop's update defers flat; a later update in the same batch answers with an intent that supersedes it.
   backtest::Backtester<ChangesItsMindInOneBatch> engine(ChangesItsMindInOneBatch{}, replay_config());
   engine.feed(stop_bar(10, "70000", "70000", "70000", "70000"));
   engine.feed(stop_bar(11, "70000", "70000", "70000", "70000"));
@@ -3115,8 +2887,7 @@ TEST_CASE("a replay releases a deferred target only after the whole update batch
 }
 
 TEST_CASE("a limit fill held at the bar's far extreme is counted as bounded", "[limit-bounds]") {
-  // Negative slippage from a better open reaches past the bar: held at the low (a buy) or the high (a
-  // sell), which the counter must report like any other bound.
+  // Negative slippage from a better open reaches past the bar, so the fill is held at its low or high.
   const backtest::NextBarFillModel generous(
     backtest::CommissionModel::none(), backtest::SlippageModel::of_basis_points(Decimal64::parse("-2000")),
     backtest::LimitFillPrice::AT_OPEN_IF_BETTER
@@ -3137,10 +2908,6 @@ TEST_CASE("a limit fill held at the bar's far extreme is counted as bounded", "[
   CHECK(sell.execution_->fill_.price_ == Decimal64::parse("71000"));
   CHECK(sell.bounded_);
 }
-
-// ---------------------------------------------------------------------------------------------
-// OrderUpdateWatch
-// ---------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -3247,8 +3014,7 @@ private:
 } // namespace
 
 TEST_CASE("an order-update watch reports what a row-by-row scan of the listings reports", "[order-updates]") {
-  // Listings drawn from a small pool of references, so orders repeat, leave, return and are stated
-  // twice. A fixed sequence: the same every run.
+  // Listings from a small pool of references, so that orders repeat, leave, return and are stated twice.
   std::uint32_t state = 20261013;
   const auto draw = [&state](std::uint32_t below) {
     state = state * 1664525u + 1013904223u;
@@ -3266,8 +3032,7 @@ TEST_CASE("an order-update watch reports what a row-by-row scan of the listings 
     std::vector<WatchRow> rows;
     const auto mode = draw(3);
     if (scanning.tracked_orders() > 1 && mode == 1) {
-      // Exactly the tracked orders, so a leading run of rows is unchanged, then one or two edits at a
-      // random place: what comes after the unchanged run must be judged as a full pass would.
+      // The tracked orders with one or two edits at a random place: what follows the unchanged run is judged in full.
       rows = scanning.listing();
       for (auto& row : rows) {
         row.order_.name_ = "listing " + std::to_string(listing);
@@ -3360,16 +3125,11 @@ TEST_CASE("an order-update watch reports what a row-by-row scan of the listings 
     REQUIRE(watch.contradicted_rows() == scanning.contradicted_rows());
     previous = rows;
   }
-  // The sequence did exercise the rules it is there for.
   CHECK(scanning.contradicted_rows() > 20);
   CHECK(scanning.untracked_rows() > 20);
   CHECK(repeated > 50);
   CHECK(edited > 100);
 }
-
-// ---------------------------------------------------------------------------
-// on_bars: one call per period end and interval, with every instrument's bar
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -3468,8 +3228,7 @@ TEST_CASE("an order decided in on_bars fills on a later period and never on a ba
   RecordsSlices strategy;
   strategy.buy_ = hynix();
   backtest::Backtester<RecordsSlices> engine(std::move(strategy), pair_config());
-  // The order for the second instrument is decided after that instrument's bar of the same period was
-  // settled, so the first price it can meet is the next period's open.
+  // Decided after the second instrument's bar of that period settled, so its first price is the next period's open.
   engine.feed(slice_bar(samsung(), utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "100", "101"));
   engine.feed(slice_bar(hynix(), utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "200", "210"));
   engine.feed(slice_bar(samsung(), utc(2026, 3, 11, 6, 30), BarInterval{1, BarUnit::DAY}, "102", "103"));
@@ -3481,9 +3240,7 @@ TEST_CASE("an order decided in on_bars fills on a later period and never on a ba
 }
 
 TEST_CASE("a slice's order does not meet a same-instant bar of another interval fed after it") {
-  // A close-stamped weekly bar has no start the replay can derive, so an order already queued when it
-  // settled could fill at its open, days in the past. Every bar ending at the instant settles before
-  // the period is delivered, so the minute slice's order waits for the next minute.
+  // A close-stamped weekly bar states no start, so an order queued before it settled could fill days in the past.
   RecordsSlices strategy;
   strategy.buy_ = samsung();
   backtest::Backtester<RecordsSlices> engine(std::move(strategy), replay_config());
@@ -3541,8 +3298,7 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
   }
 
   SECTION("a second bar of one instrument and interval for the same period end") {
-    // An open-stamped daily bar ends a day after its stamp, so it can share a period end with a
-    // close-stamped one of the same instrument.
+    // An open-stamped daily bar ends a day after its stamp, so both bars share a period end.
     backtest::Backtester<RecordsSlices> engine(RecordsSlices{}, replay_config());
     engine.feed(
       slice_bar(samsung(), t - std::chrono::hours(24), BarInterval{1, BarUnit::DAY}, "100", "101", BarStamp::OPEN)
@@ -3593,8 +3349,7 @@ TEST_CASE("on_bars refuses a bar it could not show consistently before anything 
 }
 
 TEST_CASE("a period of forty instruments reaches on_bars whole and still refuses a second bar") {
-  // Past sixteen bars a period finds an id by a table instead of scanning its slice; every answer must stay
-  // the same. Each symbol is listed at all four venues, which makes four instruments.
+  // Past sixteen bars a period finds an id by a table. Each symbol at all four venues makes four instruments.
   auto config = replay_config();
   config.instruments_.clear();
   std::vector<InstrumentId> ids;
@@ -3636,9 +3391,7 @@ TEST_CASE("a period of forty instruments reaches on_bars whole and still refuses
 }
 
 TEST_CASE("a slice with a bar stating its end is decided at that end and not at a nominal one") {
-  // The first instrument's open-stamped daily bar ends nominally at `t`; the second's close-stamped bar
-  // states `t`. The slice holds both, so its decision is exact whichever came first: an order may not
-  // fill at the open of a bar that began before `t`.
+  // An open-stamped daily bar ending nominally at `t` and a close-stamped one stating `t`, in either order.
   const auto t = utc(2026, 3, 10, 6, 30);
   for (const bool exact_first : {true, false}) {
     RecordsSlices strategy;
@@ -3668,8 +3421,7 @@ TEST_CASE("a slice with a bar stating its end is decided at that end and not at 
 }
 
 TEST_CASE("an all-nominal monthly slice's order fills in the next month and not the one after") {
-  // An open-stamped month's end is nominal (31 days), so February's runs five days into March; an
-  // order decided on it must still meet March's bar.
+  // An open-stamped month's end is nominal (31 days), so February's runs five days into March.
   RecordsSlices strategy;
   strategy.buy_ = samsung();
   strategy.buy_on_ = 1;
@@ -3742,10 +3494,6 @@ TEST_CASE("a replay models limit and market orders under every condition and sto
   auction.session_ = OrderSession::CLOSING_AUCTION;
   CHECK_FALSE(ReplayExecutor::can_model(auction));
 }
-
-// ---------------------------------------------------------------------------
-// A strategy without on_order_update: the replay skips the updates, and nothing else changes
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -3855,12 +3603,10 @@ std::string seen_by(Ctx& ctx) {
 }
 
 /**
- * Places, at random from a fixed seed, what makes a replay publish updates: limits that rest and fill, stop-limits,
- * targets (a flat one waits behind a resting stop), market orders sized by quantity and by weight, and cancellations
- * of its own working orders; from bars, quotes, phases, fills and the stop. Records what every callback was shown.
- * Declares no `on_order_update`, and no bar handler: `Wanders` and `WandersBySlice` add one each.
+ * @brief Places orders at random from a fixed seed and records what every callback was shown.
+ *
+ * Declares no `on_order_update`, `on_fill` or bar handler: the types below add them.
  */
-/** A seeded random strategy acting from quotes, recording what each callback is shown; no `on_fill`. */
 struct WanderBase {
   std::uint32_t state_{20261020};
   std::string seen_;
@@ -4176,8 +3922,7 @@ backtest::ReplayConfig limited_pair_config() {
 } // namespace
 
 TEST_CASE("a replay skips order updates for a strategy that has no handler and changes no result", "[order-updates]") {
-  // The type without `on_order_update` takes the skip; the one adding an empty handler takes the full path. Same
-  // decisions, same events: every field of the result and everything each callback was shown must agree.
+  // The type without `on_order_update` takes the skip; the one adding an empty handler takes the full path.
   updates_heard = 0;
   std::size_t executions = 0;
   std::size_t behind_stops = 0;
@@ -4205,8 +3950,6 @@ TEST_CASE("a replay skips order updates for a strategy that has no handler and c
       }
     }
   }
-  // The runs did what the comparison is about: orders filled, rested and expired, targets waited behind stops,
-  // the guard refused some, and the hearing types were told about updates.
   CHECK(executions > 400);
   CHECK(behind_stops > 20);
   CHECK(refused > 50);
@@ -4215,9 +3958,7 @@ TEST_CASE("a replay skips order updates for a strategy that has no handler and c
 }
 
 TEST_CASE("a replay tells fills only to a strategy that has on_fill and changes no result", "[fills]") {
-  // The type without `on_fill` takes the skip; adding an empty `on_fill`, and then an empty `on_order_update` too,
-  // takes the full fill path and both full paths. Every field of the result and everything each callback was
-  // shown must agree.
+  // The type without `on_fill` takes the skip; the ones adding an empty `on_fill` take the full fill path.
   fills_heard = 0;
   updates_heard = 0;
   std::size_t update_records = 0;
@@ -4250,8 +3991,7 @@ TEST_CASE("a replay tells fills only to a strategy that has on_fill and changes 
       CHECK(result_digest(sliced.result_) == result_digest(sliced_both.result_));
       CHECK(sliced.seen_ == sliced_told.seen_);
       CHECK(sliced.seen_ == sliced_both.seen_);
-      // A handler acting on order updates, without and with an empty `on_fill`: the updates it acts on follow
-      // fills whose install was skipped.
+      // The updates these types act on follow fills whose install was skipped.
       const auto acting = wander<UnfilledActingOnUpdates>(seed, config);
       const auto acting_told = wander<UnfilledActingOnUpdatesHearingFills>(seed, config);
       CHECK(result_digest(acting.result_) == result_digest(acting_told.result_));
@@ -4271,8 +4011,6 @@ TEST_CASE("a replay tells fills only to a strategy that has on_fill and changes 
       }
     }
   }
-  // The runs did what the comparison is about: orders filled, rested and expired, targets waited behind stops, the
-  // guard refused some, the hearing types were told about fills and updates, and the acting ones about updates.
   INFO(
     "executions "
     << executions << ", behind stops " << behind_stops << ", refused " << refused << ", expired " << expired
@@ -4288,7 +4026,6 @@ TEST_CASE("a replay tells fills only to a strategy that has on_fill and changes 
 }
 
 TEST_CASE("the result digest the replay comparisons use tells apart a change to any field", "[order-updates]") {
-  // The comparisons above are only as strong as this digest: each change below, however small, must show.
   const auto base = wander<Wanders>(1, limited_pair_config()).result_;
   REQUIRE(!base.equity_.empty());
   REQUIRE(!base.executions_.empty());
@@ -4410,10 +4147,7 @@ struct RewritesWhatItReads {
 } // namespace
 
 TEST_CASE("a replay rebuilds what reference data or a replaced portfolio changed") {
-  // The portfolio a replay keeps up to date in place must not keep a working row's old currency after the
-  // instrument's reference data changed, nor anything of a portfolio replaced outright. This file's check
-  // compares it with a fresh rebuild at every install, so a stale row or position fails the replay itself;
-  // the strategy's own readings say what it saw.
+  // The check at every install compares the kept portfolio with a rebuild, so a stale row fails the replay itself.
   backtest::Backtester<RewritesWhatItReads> engine(RewritesWhatItReads{}, replay_config());
   for (int minute = 1; minute <= 6; ++minute) {
     engine.feed(moving_bar(session_minute(minute), BarInterval{1, BarUnit::MINUTE}, "70000", "70000"));
@@ -4479,15 +4213,13 @@ TEST_CASE("a ledger's running equity is the full sum digit for digit or falls ba
     same(ledger);
   }
   SECTION("a scan that overflows on the way gives nothing, whichever order the running total took") {
-    // Cash 7e18 after a long of 1e18 and a short of 4e18; the long then marked to 3e18. The total, 6e18, fits,
-    // but the full sum adds the long before the short, and 7e18 + 3e18 does not.
+    // Cash 7e18, a long of 1e18, a short of 4e18; the long marked to 3e18, the total fits but 7e18 + 3e18 does not.
     backtest::ReplayLedger ledger(Decimal64::parse("4000000000000000000"), krw_currency);
     REQUIRE(ledger.apply(trade("A", OrderSide::BUY, "1", "1000000000000000000"), krw_currency));
     REQUIRE(ledger.apply(trade("B", OrderSide::SELL, "1", "4000000000000000000"), krw_currency));
     same(ledger);
     REQUIRE(ledger.mark(id("A"), Decimal64::parse("3000000000000000000")));
     CHECK_FALSE(same(ledger));
-    // Marked back, both agree again.
     REQUIRE(ledger.mark(id("A"), Decimal64::parse("1000000000000000000")));
     CHECK(same(ledger) == std::optional<Decimal64>(Decimal64::parse("4000000000000000000")));
   }
@@ -4502,9 +4234,7 @@ TEST_CASE("a ledger's running equity is the full sum digit for digit or falls ba
     same(ledger);
   }
   SECTION("a total that fits only until its cents are written gives nothing") {
-    // Lots of 0.01 and 0.99 leave every total whole, so the running one never writes cents; the cash then
-    // reaches 9e18 through a sale. The full sum adds the cash to 0.01, which needs the cash at two decimal
-    // places, and that does not fit -- so nothing, as the running total must also answer.
+    // 0.01 and 0.99 keep every total whole; the full sum must write 9e18 of cash in cents, which does not fit.
     backtest::ReplayLedger ledger(Decimal64::parse("100"), krw_currency);
     REQUIRE(ledger.apply(trade("A", OrderSide::BUY, "1", "0.01"), krw_currency));
     REQUIRE(ledger.apply(trade("B", OrderSide::BUY, "1", "0.99"), krw_currency));
@@ -4533,8 +4263,7 @@ TEST_CASE("a ledger's running equity is the full sum digit for digit or falls ba
 }
 
 TEST_CASE("a replay's queue keeps placement order and finds orders by reference after removals") {
-  // Removal marks an order removed in place and the storage is compacted once removed orders outnumber the
-  // rest; neither may change the order the others are listed in, nor which reference finds which order.
+  // Removal marks an order in place; the storage is compacted once removed orders outnumber the rest.
   ReplayExecutor executor;
   const auto id_of = [](int k) {
     return InstrumentId{Country::KR, Venue::COMBINED, "S" + std::to_string(k)};
@@ -4698,8 +4427,7 @@ struct BuysEachOnce {
 } // namespace
 
 TEST_CASE("a replay records its equity curve per period, per bar or not at all") {
-  // Three instruments over five days: per bar, three points a day at the same instant; per period, one a day,
-  // equal to that day's last per-bar point; none, no points. The bar counts are the same either way.
+  // Three instruments over five days: three points a day per bar, one per period (the day's last), or none.
   const auto run = [](backtest::EquityCurve curve) {
     auto config = replay_config();
     config.equity_curve_ = curve;
@@ -4791,8 +4519,7 @@ struct MovesAContextInEachPeriod {
 } // namespace
 
 TEST_CASE("a replay keeps pricing and caching bars after a context is moved into its own") {
-  // The replay finds an instrument's price and series once and keeps where they are; a move into the context
-  // replaces that storage, so the replay must find them again rather than write into what the move freed.
+  // A move into the context replaces the storage where the replay keeps each instrument's price and series.
   backtest::Backtester<MovesAContextInEachPeriod> engine(MovesAContextInEachPeriod{}, replay_config());
   const char* closes[] = {"70000", "70100", "70200", "70300", "70400"};
   for (int minute = 1; minute <= 5; ++minute) {
@@ -4868,8 +4595,7 @@ struct ThrowsOnItsFirstFill {
 } // namespace
 
 TEST_CASE("a lot opened by a fill whose handler threw is still marked on later bars") {
-  // The replay learns where a new lot is as soon as the ledger has it, before `on_fill` runs: a caller that
-  // catches the handler's exception and keeps feeding must see the position marked at each later close.
+  // The caller catches the handler's exception and keeps feeding.
   backtest::Backtester<ThrowsOnItsFirstFill> engine(ThrowsOnItsFirstFill{}, replay_config());
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "70000"));
   CHECK_THROWS_AS(
@@ -4884,8 +4610,6 @@ TEST_CASE("a lot opened by a fill whose handler threw is still marked on later b
   REQUIRE(cash);
   CHECK(engine.ledger().equity_in(Currency{"KRW"}) == decimal_add(*cash, Decimal64::parse("73000")));
 }
-
-// --- `on_start` -------------------------------------------------------------------------------
 
 namespace {
 
@@ -4939,8 +4663,7 @@ RecordsStart buying_at_start() {
 } // namespace
 
 TEST_CASE("an order on_start places at a first quote waits for a bar that began after it") {
-  // The day's bar began at 09:00, before the 10:30 quote that started the replay: filling against it
-  // would credit a price from before the decision.
+  // The day's bar began at 09:00, before the 10:30 quote that started the replay.
   backtest::Backtester<RecordsStart> engine(buying_at_start(), replay_config());
   engine.feed(quote_at(utc(2026, 3, 10, 1, 30), "71000"));
   engine.feed(moving_bar(utc(2026, 3, 10, 6, 30), BarInterval{1, BarUnit::DAY}, "70000", "72000"));
@@ -5133,10 +4856,6 @@ TEST_CASE("records of any frequency are ordered with the bars by when they becam
   }
 }
 
-// ---------------------------------------------------------------------------
-// Evaluation: the measure input, history before a replay, folds, chained results
-// ---------------------------------------------------------------------------
-
 TEST_CASE("the measure input holds the report and the curve's levels and returns") {
   // Equity goes below zero, so later returns are missing and the ratios undefined, as in the report.
   auto config = replay_config();
@@ -5278,7 +4997,6 @@ TEST_CASE("bars before trade_from_ warm the strategy up and trade nothing") {
     CHECK(result.executions_[0].fill_.price_ == Decimal64::parse("72000"));
     REQUIRE(result.equity_.size() == 2);
     CHECK(result.equity_.front().at_ == d11);
-    // History is over once an event traded.
     CHECK_THROWS_AS(
       engine.feed(slice_bar(hynix(), d10 + std::chrono::hours(1), BarInterval{1, BarUnit::DAY}, "1", "1")),
       std::invalid_argument
@@ -5419,8 +5137,7 @@ backtest::ReplayResult curve_of(int first_day, std::vector<const char*> equities
 } // namespace
 
 TEST_CASE("chained replays keep a small positive level positive at any decimal scale") {
-  // Each window buys one share at 10,000 with all its cash and ends holding it at 1: [10000, 1], so four chained
-  // windows end at 1e-12, a level four extra decimal places would have rounded to zero.
+  // Each window buys one share at 10,000 and ends with it at 1, so four chained windows end at 1e-12.
   const auto window = [](int day) {
     auto config = replay_config();
     config.cash_ = Decimal64::parse("10000");
@@ -5457,8 +5174,7 @@ TEST_CASE("chained replays keep a small positive level positive at any decimal s
   CHECK(flat.equity_.back().equity_.coefficient() > 0);
   CHECK(backtest::summarize(flat, backtest::NextBarFillModel{}).total_return_ == Catch::Approx(0).margin(1e-12));
 
-  // Windows ending with the share marked at 1e-200: the second chains to 1e-404, whose product in double underflows
-  // to zero. A positive level is refused, not accepted as no capital.
+  // Windows ending at 1e-200: the second chains to 1e-404, which underflows to zero in double.
   const auto sinking = [](int day) {
     auto config = replay_config();
     config.cash_ = Decimal64::parse("10000");
@@ -5829,8 +5545,6 @@ TEST_CASE("a bootstrap path rebuilds whole bars on the grid with their order kep
 }
 
 TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
-  // No caller could: `Backtester` keeps its runner private and nothing set the portfolio value, so
-  // every weight was refused `no_portfolio_value` and a weight-sized strategy never traded in a replay.
   const fixture::HoldsEqualWeights weighted{{samsung(), hynix()}, Decimal64::parse("0.5")};
 
   backtest::ReplayConfig config;
@@ -5846,9 +5560,8 @@ TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
   }
   backtest::Backtester<fixture::HoldsEqualWeights> engine(weighted, config);
 
-  // Two close-stamped bars a session, 08:00 and 10:00 KST (23:00 the day before and 01:00 UTC), so
-  // the clock passes from PRE_OPEN to OPEN every day and on_phase fires once a day with both priced.
-  // A post-close bar the evening before the first day gives both instruments a price.
+  // Close-stamped bars at 08:00 and 10:00 KST pass from PRE_OPEN to OPEN daily, so on_phase fires once a day.
+  // A post-close bar the evening before the first day prices both instruments.
   std::vector<std::chrono::system_clock::time_point> stamps{day0 - std::chrono::hours(24) + std::chrono::hours(8)};
   for (int day = 0; day < 3; ++day) {
     stamps.push_back(day0 + std::chrono::hours(24 * day) - std::chrono::hours(1));
@@ -5868,8 +5581,7 @@ TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
   }
   engine.finish();
 
-  // Three rebalances, one a day: the first buys each weight, and the next two find it held and place
-  // nothing, where a weight reconciled as a trade bought the full allocation again each day.
+  // The first rebalance buys each weight; the next two find it held and place nothing.
   const auto& result = engine.result();
   CHECK(result.rejected_.empty());
   REQUIRE(result.executions_.size() == 2);
@@ -5878,10 +5590,6 @@ TEST_CASE("a replay sizes a weight against its own equity", "[weights]") {
     CHECK(execution.fill_.quantity_ == Decimal64::parse("714"));
   }
 }
-
-// ---------------------------------------------------------------------------
-// Fills against recorded books and trades (`BookFillModel`)
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -6450,8 +6158,6 @@ TEST_CASE("one route and one tape per key under a book model", "[book-fills]") {
   }
 }
 
-// A bar replay compiles as it did before the book model: book-only members take no part in overload resolution,
-// constructor deduction or an explicit instantiation. Checked at compile time; coverage cannot see these.
 namespace {
 
 struct StartsWithTemplate {
@@ -6468,6 +6174,7 @@ struct ConvertsToAnyModel {
   }
 };
 
+/** @brief Whether a braced depth event picks one overload; book-only members must stay out of a bar replay's. */
 template <typename Replay, typename = void>
 struct TakesBracedDepth : std::false_type {};
 

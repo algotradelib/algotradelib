@@ -238,14 +238,12 @@ public:
   ) {
     for (int attempt = 0;; ++attempt) {
       beast::error_code error;
-      // Never replayed, so never written into a connection the server may have closed while it was
-      // idle; see `HttpClientOptions::unreplayed_idle_limit_`.
+      // Never replayed, so not written into a connection that sat idle past the limit.
       if (
         method != http::verb::get && idle_since_ &&
         std::chrono::steady_clock::now() - *idle_since_ > options_.unreplayed_idle_limit_
       ) {
-        // Dropped without waiting for the peer's close notification: a synchronous TLS shutdown is not
-        // bounded by the stream's deadline, and a live server may never answer one.
+        // No TLS shutdown: a synchronous one is not bounded by the deadline, and a server may never answer it.
         close_ssl_stream(*stream_);
         stream_.reset();
         buffer_.consume(buffer_.size());
@@ -305,7 +303,7 @@ private:
   HttpClientOptions options_;
   std::unique_ptr<beast::ssl_stream<beast::tcp_stream>> stream_;
   beast::flat_buffer buffer_;
-  // When the connection last finished a response and was kept alive; empty while there is none.
+  /** @brief When the connection last finished a response and was kept alive; empty while there is none. */
   std::optional<std::chrono::steady_clock::time_point> idle_since_;
 
   void ensure_connected(beast::error_code& error) {
@@ -482,11 +480,7 @@ public:
       error.category_ = ErrorCategory::CANCELLED;
       error.broker_code_ = "close";
       error.message_ = "HTTP client closed";
-      // Each entry answers for itself, which is why `sent_` lives on the request rather than being
-      // inferred from the connection: a caller has to be able to tell an order that provably does
-      // not exist -- no reconciliation owed, no request spent -- from one that may be on the wire.
-      // Reading the client's state here would answer for none of them, since `disconnect()` has
-      // just cleared it.
+      // `sent_` of each request, not the client's state, which `disconnect()` has just cleared.
       while (!self->queue_.empty()) {
         auto pending = std::move(self->queue_.front());
         self->queue_.pop_front();
@@ -512,21 +506,19 @@ private:
     HttpRequest request_;
     CompletionHandler handler_;
     bool retried_{false};
-    // Whether this request already went to a fresh connection because the last one sat idle. Once is
-    // enough, and it bounds the rule: a fresh connection starts its own idle clock, which with a limit
-    // of zero or below would otherwise send it straight back for another.
+    /**
+     * @brief Whether this request was already given a fresh connection.
+     *
+     * An idle one is replaced for it only once, or an idle limit of zero would replace it forever.
+     */
     bool refreshed_{false};
-    // Whether any attempt at this request has begun writing it to the socket.
-    //
-    // The honest record of what a caller may be told about the broker having seen it, and
-    // deliberately not `retried_`, which counts a replay rather than a send: a GET that fails to
-    // *connect* is retried without a byte having left, and reading the retry as evidence would
-    // report an unsent request as one the broker may hold. Sticky once set, because a second
-    // attempt cannot unsend the first.
+    /**
+     * @brief Whether any attempt at this request has begun writing it to the socket; never cleared.
+     *
+     * `retried_` does not say so: a GET that fails to connect is retried without having been sent.
+     */
     bool sent_{false};
-    // When this request began waiting for rate-limit admission; empty while it is not waiting. Kept
-    // on the request, not the client: a request inserted ahead of a waiting one is admitted on its
-    // own terms, and must neither be charged the other's wait nor restart it.
+    /** @brief When this request began waiting for rate-limit admission; empty while it is not waiting. */
     std::optional<std::chrono::steady_clock::time_point> waiting_since_;
 
     Pending(HttpRequest request_value, CompletionHandler completion)
@@ -536,48 +528,30 @@ private:
   net::strand<net::any_io_executor> strand_;
   tcp::resolver resolver_;
   net::steady_timer resolve_timer_;
-  // The admission timer, wrapped so that arming it is counted by construction.
-  //
-  // **A counter beside the timer is not enough, and that is not hypothetical.** The first version of
-  // this observable incremented a member at the one call site that armed the timer, on the paced
-  // branch. `pump()` returns before that site when there is no budget, so a regression arming this
-  // timer on the *unpaced* branch would have delayed every request on an unmetered API while the
-  // counter still read zero -- and the test asserting zero would have passed.
-  //
-  // Making the count a property of the timer removes the bypass rather than documenting it: there
-  // is no way to arm *this* timer without `expires_after`, so there is no way to wait on it without
-  // saying so. What that does not cover is a delay built on some other timer; see
-  // `admission_waits()`.
-  //
-  // **A narrow wrapper for two call sites, not a general Asio timer substitute.** It discards the
-  // completion-token return values its callers do not use, and it counts an expiry reset even when
-  // no wait follows -- which is exact for the one place that arms this timer and immediately waits,
-  // and would need revisiting for any other use. Changing an expiry cancels a pending wait, whose
-  // handler then receives `operation_aborted`; this client's handler already returns on any error.
+  /** @brief A timer that counts how often it is armed, for `admission_waits()`. */
   class CountedTimer {
   public:
     explicit CountedTimer(net::strand<net::any_io_executor>& strand) : timer_(strand) {}
 
-    // Arms the timer for `delay`, and counts the arm.
+    /** @brief Arms the timer for `delay`, and counts the arm. */
     template <typename Rep, typename Period>
     void expires_after(const std::chrono::duration<Rep, Period>& delay) {
       timer_.expires_after(delay);
-      // Counted after the call, so this records an arm that happened rather than one attempted.
       ++arms_;
     }
 
-    // Waits, forwarding to the underlying timer.
+    /** @brief Waits on the underlying timer. */
     template <typename Handler>
     void async_wait(Handler&& handler) {
       timer_.async_wait(std::forward<Handler>(handler));
     }
 
-    // Cancels any outstanding wait. Not counted: a cancellation is not an admission wait.
+    /** @brief Cancels any outstanding wait; not counted. */
     std::size_t cancel() {
       return timer_.cancel();
     }
 
-    // Returns how many times this timer has been armed.
+    /** @brief Returns how many times this timer has been armed. */
     std::uint64_t arms() const noexcept {
       return arms_;
     }
@@ -601,19 +575,17 @@ private:
   std::optional<RateLimitController> limiter_;
   std::optional<http::request<http::string_body>> active_request_;
   std::optional<http::response_parser<http::string_body>> parser_;
-  // When the connection last finished a response and was kept alive, or finished its handshake; empty while there is none.
+  /** @brief When the connection last finished a response or its handshake; empty while there is none. */
   std::optional<std::chrono::steady_clock::time_point> idle_since_;
-  // Whether any request has begun writing on the current connection.
-  // Kept on the connection, not on a request: a request that outranks an order can be written on the connection opened for it.
+  /** @brief Whether any request has begun writing on the current connection. */
   bool connection_used_{false};
-  // `HttpClientOptions::fresh_connection_for_orders_`, resolved once.
+  /** @brief `HttpClientOptions::fresh_connection_for_orders_`, resolved. */
   bool fresh_orders_{false};
 
   void enqueue(Pending pending) {
     if (stopped_) {
       BrokerError error;
       error.category_ = ErrorCategory::CANCELLED;
-      // Never queued, let alone sent: the instruction reached nobody.
       error.reached_broker_ = false;
       error.broker_code_ = "enqueue";
       error.message_ = "HTTP client is closed";
@@ -626,9 +598,7 @@ private:
       }
       BrokerError error;
       error.category_ = ErrorCategory::TRANSPORT;
-      // Refused at admission, so nothing was sent. `TRANSPORT` would otherwise read as a request
-      // that may be on the wire, and a runner would withhold the instrument to reconcile an order
-      // that was never built.
+      // `TRANSPORT` alone would read as a request that may be on the wire.
       error.reached_broker_ = false;
       error.broker_code_ = "queue_full";
       error.message_ = "HTTP request queue limit exceeded";
@@ -639,14 +609,9 @@ private:
     pump();
   }
 
-  // Returns where a request of `group` belongs in the pending queue.
-  //
-  // Higher priority is served first, and equal priority keeps arrival order, so
-  // a queue carrying one traffic class behaves exactly as a FIFO queue does.
-  //
-  // The front request is skipped while it is on the wire. Reordering around an
-  // in-flight request would detach it from the response being read for it, which
-  // is the one thing priority must never be allowed to do.
+  /**
+   * @brief Returns where a request of `group` goes in the queue: by priority, then arrival, never before one in flight.
+   */
   std::deque<Pending>::iterator insertion_point(RateLimitGroup group) {
     auto position = queue_.begin();
     if (front_in_flight() && position != queue_.end()) {
@@ -659,7 +624,7 @@ private:
     return position;
   }
 
-  // Returns whether the front request has already been committed to the wire.
+  /** @brief Whether the front request has already been committed to the wire. */
   bool front_in_flight() const noexcept {
     switch (state_) {
       case State::WRITING:
@@ -686,10 +651,7 @@ private:
     if (state_ != State::READY) {
       return;
     }
-    // A request that is never replayed is not written into a connection the server may have closed
-    // while it sat idle; see `HttpClientOptions::unreplayed_idle_limit_`. Before admission, so the
-    // reconnect spends no rate-limit slot of its own.
-    // With `fresh_orders_` on, an order has its own rule, applied just before it is written (`refresh_for_order`).
+    // Before admission, so the reconnect spends no rate-limit slot; an order has its own rule (`refresh_for_order`).
     if (
       !(fresh_orders_ && queue_.front().request_.group_ == RateLimitGroup::TRADING) &&
       queue_.front().request_.method_ != http::verb::get && !queue_.front().refreshed_ && idle_since_ &&
@@ -709,24 +671,18 @@ private:
       return;
     }
 
-    // Admission is evaluated for whichever request is at the front *now*, so a
-    // trading request that arrives while a polling request is waiting is
-    // reconsidered immediately rather than inheriting the wait it did not earn.
+    // For whichever request is at the front now: an order that overtakes a poll does not inherit its wait.
     const auto group = queue_.front().request_.group_;
     const auto delay = limiter_->delay_until(group);
     if (delay > RateLimitController::Duration::zero()) {
-      // Waiting longer than the operation's own deadline would queue a request
-      // only to time it out on the wire. Failing now says the same thing sooner,
-      // and says it before the request is sent rather than after.
+      // Waiting longer than the deadline would only time out on the wire.
       if (delay > std::chrono::duration_cast<RateLimitController::Duration>(options_.timeout_)) {
         limiter_->record_shed(group);
         auto pending = std::move(queue_.front());
         queue_.pop_front();
         BrokerError error;
         error.category_ = ErrorCategory::CANCELLED;
-        // Ordinarily nothing was sent -- admission is evaluated only while the connection is
-        // `READY`, never while the front request is in flight. A GET being replayed is the
-        // exception: it is admitted again, and its first attempt did reach the wire.
+        // Not always false: a replayed GET is admitted again after its first attempt reached the wire.
         error.reached_broker_ = pending.sent_;
         error.broker_code_ = "admission_deadline";
         error.message_ = "request would wait for rate-limit admission beyond its deadline";
@@ -747,8 +703,7 @@ private:
       return;
     }
 
-    // Admitted.
-    // An order still goes to a fresh connection first if this one cannot carry it; the admission is evaluated again after the handshake, and its wait is recorded then, handshake included.
+    // The admission is evaluated again after the handshake.
     if (refresh_for_order()) {
       return;
     }
@@ -764,12 +719,12 @@ private:
     start_write();
   }
 
-  // With `fresh_orders_` on, replaces the connection if the front request is an order (`RateLimitGroup::TRADING`) and the connection cannot carry it; returns whether it did.
-  //
-  // An order is never replayed, so one written into a connection the server has closed is an order of unknown outcome.
-  // Servers close a connection that has carried requests on their own schedule (KIS has closed one under a second after an order's reply), so an order is written only on a connection no request has begun writing on.
-  // Checked just before the write, after any admission wait, so that a request written in between (a token request outranks an order and can overtake it) is seen.
-  // A used connection is always replaced; an unused one only when it has sat longer than `HttpClientOptions::unreplayed_idle_limit_` and this request has not been given a fresh connection yet, which bounds the rule for a limit of zero.
+  /**
+   * @brief Replaces a connection that cannot carry the order (`TRADING`) at the front; returns whether it did.
+   *
+   * A used one is always replaced: KIS's demo server has closed one under a second after an order's reply.
+   * Call it just before the write, after any admission wait, in which a token request can overtake the order.
+   */
   bool refresh_for_order() {
     if (!fresh_orders_) {
       return false;
@@ -802,8 +757,7 @@ private:
     resolver_.async_resolve(
       host_, port_, [self = shared_from_this()](beast::error_code ec, tcp::resolver::results_type endpoints) {
         self->resolve_timer_.cancel();
-        // `close()` completes every queued request and releases the stream, so a
-        // continuation that arrives afterwards has nothing left to advance.
+        // `close()` has completed every request and released the stream.
         if (self->stopped_ || !self->stream_) {
           return;
         }
@@ -848,8 +802,7 @@ private:
         return;
       }
       self->state_ = State::READY;
-      // The idle clock starts here too: a request can wait for admission on a connection that has
-      // carried nothing yet, and the server's idle timeout runs all the same.
+      // The server's idle timeout runs from the handshake, before any request.
       self->idle_since_ = std::chrono::steady_clock::now();
       self->connection_used_ = false;
       self->pump();
@@ -857,8 +810,7 @@ private:
   }
 
   void start_write() {
-    // Marked here, which is the only moment this can be said truthfully: everything before is
-    // resolving, connecting and handshaking, none of which puts the request anywhere.
+    // Nothing before this point puts the request on the wire.
     queue_.front().sent_ = true;
     connection_used_ = true;
     const auto& request_value = queue_.front().request_;
@@ -919,13 +871,7 @@ private:
   }
 
   void fail(const char* stage, beast::error_code ec) {
-    // **Asked of the request, not of the connection** (`sent_` is kept on each pending request), for
-    // the reason `close()` gives: `disconnect()` resets the connection's state, and asking it afterwards
-    // would answer "not in flight" for every failure -- including one that happened halfway through
-    // writing an order. This is the same question from the other
-    // side: a resolve, connect, or handshake failure happens *before* `start_write()`, so an order
-    // has certainly not been sent, and reporting it as indeterminate spends a rate-limit slot and
-    // withholds the instrument to reconcile an order that does not exist.
+    // `sent_` of the request, not the connection's state, which `disconnect()` resets.
     disconnect();
     if (queue_.empty()) {
       return;

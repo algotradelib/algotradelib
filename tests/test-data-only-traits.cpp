@@ -17,7 +17,6 @@
 #include <memory>
 #include <optional>
 
-// The check an out-of-tree adapter asserts once: members found through the base count.
 ATL_ASSERT_BROKER(vendor::BlockingClient);
 ATL_ASSERT_BROKER(vendor::AsyncClient);
 
@@ -27,11 +26,9 @@ static_assert(BrokerCaps<vendor::AsyncClient>::data_only, "in either shape");
 static_assert(!BrokerCaps<vendor::TradingStandIn>::data_only, "a declaration in the specialization hides the base's");
 static_assert(!strategy::NoCaps::data_only, "the library's own capability sets state the flag");
 static_assert(!strategy::AllCaps::data_only, "a source that takes no order is not \"everything\"");
-// The library's own capability sets answer every question, so a test session inheriting one is complete.
 static_assert(reads_every_capability<strategy::NoCaps>(), "NoCaps answers every capability");
 static_assert(reads_every_capability<strategy::AllCaps>(), "AllCaps answers every capability");
 static_assert(BrokerCaps<vendor::BlockingClient>::sellable_source == SellableSource::NONE, "nor holdings");
-// Neither question is asked of a vendor, which answers neither, and both read as the answer that cannot mislead.
 static_assert(!BrokerCaps<vendor::BlockingClient>::working_orders_state_terminal, "no listing, no terminal rows");
 static_assert(
   BrokerCaps<vendor::BlockingClient>::sellable_inquiry_basis.coverage_ == SellableBasis::Coverage::UNESTABLISHED,
@@ -123,8 +120,7 @@ TEST_CASE("every blocking order verb refuses locally", "[data-only]") {
 }
 
 TEST_CASE("every raw inherited thunk refuses when called directly", "[data-only]") {
-  // A session's validators and converters refuse first, so the raw thunks are never reached through
-  // one; a caller that skips the session must get the same answer.
+  // A session refuses before these thunks; a caller that skips the session must get the same answer.
   using Traits = BrokerTraits<vendor::BlockingClient>;
   vendor::BlockingClient client;
   data_only::NoAccount account;
@@ -186,8 +182,7 @@ TEST_CASE("every asynchronous session order verb refuses locally", "[data-only]"
     REQUIRE_FALSE(result);
     errors.push_back(result.error());
   };
-  // Bound to the io_context, so every completion runs inside `run()`: a callback naming no executor
-  // completes on the system executor's threads instead.
+  // Bound to the io_context, so completions run inside `run()`, not on the system executor's threads.
   const auto on_io = [&] {
     return net::bind_executor(io.get_executor(), record);
   };
@@ -215,9 +210,7 @@ TEST_CASE("every asynchronous session order verb refuses locally", "[data-only]"
 }
 
 TEST_CASE("a refusal through an erased strand executor completes on that strand", "[data-only]") {
-  // An `any_completion_executor` cannot be posted to even when it wraps a strand, so the refusal takes the
-  // fallback path; the strand must still be where it completes, or a callback races state the caller
-  // confined to it.
+  // An `any_completion_executor` cannot be posted to, so the refusal takes the fallback path.
   net::io_context io;
   auto guard = net::make_work_guard(io);
   auto strand = net::make_strand(io);
@@ -245,9 +238,7 @@ TEST_CASE("a refusal through an erased strand executor completes on that strand"
   while ((completions < 2 || !moved->has_value()) && std::chrono::steady_clock::now() < deadline) {
     io.run_one_for(std::chrono::milliseconds(100));
   }
-  // The system executor's thread hands each refusal to the strand and destroys its tracked copy of the
-  // executor afterwards, possibly after the handler has run. Run until that work is released, or `io`
-  // could be destroyed under it.
+  // The system executor's thread releases its copy of the executor late: run until then, before `io` is destroyed.
   guard.reset();
   io.run_for(std::chrono::seconds(5));
   CHECK(io.stopped());

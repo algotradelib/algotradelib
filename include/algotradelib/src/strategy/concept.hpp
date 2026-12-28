@@ -114,8 +114,7 @@ ATL_DETECT_DECLARED(reads_top_of_book);
 
 #undef ATL_DETECT_DECLARED
 
-// Whether `S::reads_bar_history` names an accessible static data member declared `const bool`. The declared type
-// is checked as well as the address's, since a class type can overload `operator&`.
+/** @brief Whether `S::reads_bar_history` names an accessible static data member declared `const bool`. */
 template <typename S, typename = void>
 struct names_static_bool_reads_bar_history : std::false_type {};
 template <typename S>
@@ -149,7 +148,7 @@ struct bar_history_policy<S, true> {
 template <typename S>
 constexpr bool reads_bar_history = bar_history_policy<S>::value;
 
-// Whether `S::reads_top_of_book` names an accessible static data member declared `const bool`.
+/** @brief Whether `S::reads_top_of_book` names an accessible static data member declared `const bool`. */
 template <typename S, typename = void>
 struct names_static_bool_reads_top_of_book : std::false_type {};
 template <typename S>
@@ -176,7 +175,7 @@ struct top_of_book_policy<S, true> {
   static constexpr bool value = S::reads_top_of_book;
 };
 
-// Whether `S` names a member type `data_type`.
+/** @brief Whether `S` names a member type `data_type`. */
 template <typename S, typename = void>
 struct names_data_type : std::false_type {};
 template <typename S>
@@ -525,7 +524,6 @@ void call_every_handler(
 ) {
   dispatch::start(strategy, context);
   dispatch::stop(strategy, context);
-  // The bar route the runner takes: slices for a strategy declaring `on_bars`, single bars otherwise.
   if constexpr (declares_on_bars<S>) {
     static_cast<void>(bar);
     dispatch::bars(strategy, context, slice);
@@ -949,16 +947,11 @@ using FullContext = ProbeContextT<AllCaps>;
  */
 template <typename S, typename Ctx>
 struct StrategyConformance {
-  // A strategy's handler names are looked up through a class derived from it, which a `final` class does
-  // not allow; read any other way, a handler the runner cannot call could be skipped in silence.
   static_assert(
     strategy_detail::names_can_be_read<S>,
     "a final strategy cannot be checked for a handler the runner would skip, because its member names "
     "cannot be looked up; remove `final` from the strategy class"
   );
-  // A handler taking its context by value would submit to a copy, and what it submitted would be lost.
-  // Every context this library hands a strategy is move-only; a caller's own must be too -- from the
-  // mutable lvalue `dispatch` passes as well as from a `const` one, since a copy constructor may take either.
   static_assert(
     !std::is_copy_constructible_v<Ctx> && !std::is_constructible_v<Ctx, Ctx&>,
     "a strategy context must not be copyable, so that a handler taking it by value does not compile "

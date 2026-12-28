@@ -34,7 +34,7 @@ enum class WriterFault {
 /** What `open_writer` answers: a stream that holds the file against other writers, or why there is none. */
 struct Writer {
   Stream stream_;
-  // The two below are set only without a stream.
+  /** @brief Why there is no stream; set, like `error_`, only without one. */
   WriterFault fault_{WriterFault::NOT_OPENED};
   int error_{0};
 };

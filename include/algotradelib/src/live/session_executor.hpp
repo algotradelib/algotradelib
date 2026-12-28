@@ -113,8 +113,7 @@ public:
         last_error_->category_ = ErrorCategory::INVALID_ARGUMENT;
         last_error_->reached_broker_ = false;
         last_error_->message_ = "this broker accepts no idempotency key; the intent asked for one";
-        // Refused here, not by the broker: nothing was sent, so nothing may be counted against the
-        // rate limit. Reporting this as a broker rejection spent budget for a request nobody made.
+        // Nothing was sent, so nothing counts against the rate limit.
         return runner::SendOutcome::REFUSED_LOCALLY;
       }
     }
@@ -124,16 +123,13 @@ public:
     request.side_ = order.side_;
     request.type_ = order.type_;
     request.time_in_force_ = order.time_in_force_;
-    // All three, every time. A fact not copied here never reaches the wire, so
-    // the order placed is not the order the caller planned -- and it fails
-    // silently, because a default is a valid value rather than an empty one.
+    // A field not copied here is silently sent as its default.
     request.session_ = order.session_;
     // The runner has already written the route in; applied again for an executor driven by hand.
     request.venue_ = requested_route(order.venue_);
     request.quantity_ = order.quantity_;
     request.price_ = order.price_;
-    // A broker whose `has_trigger_price` is false is refused it by the session before its adapter runs,
-    // which `outcome_of` reports as a local refusal: nothing was sent.
+    // Where `has_trigger_price` is false, the session refuses it before its adapter runs.
     request.trigger_price_ = order.trigger_price_;
     if constexpr (Caps::has_client_order_id) {
       request.client_order_id_ = order.client_order_id_;
@@ -185,17 +181,7 @@ public:
    */
   runner::SendOutcome cancel(const WorkingOrder<BrokerTag>& working) {
     if (working.ref_.primary_.empty()) {
-      // **A reference naming nothing addresses nothing at a broker.** A row can reach here with an
-      // empty one: a runner reserves an order it has just sent so that later limits count it, and
-      // an executor that could not report what the broker issued leaves the reference blank.
-      // Sending that is a request which can only fail while looking like an attempt, and a
-      // cancellation failure is the one this library must not manufacture noise around. Refused as
-      // an answer rather than as an outage, because nothing is in doubt: the order was never
-      // addressed, so there is nothing to reconcile.
-      //
-      // The check is here and not in the runner because a reference is only meaningful to a
-      // broker. A replay's engine matches a cancellation on instrument and side, and refusing one
-      // there would leave a queued order to fill that the caller asked to withdraw.
+      // Refused here, not in the runner: a replay withdraws on instrument and side, without a reference.
       last_error_ = BrokerError{};
       last_error_->category_ = ErrorCategory::INVALID_ARGUMENT;
       last_error_->reached_broker_ = false;
@@ -244,8 +230,7 @@ public:
    * @return The basis.
    */
   static constexpr SellableBasis sellable_inquiry_basis() {
-    // Read through the same gate as `BrokerCaps`, because `Caps` is a caller's type parameter and need
-    // not be `BrokerCaps`: a hand-written capability set that makes the inquiry states its basis.
+    // `Caps` may be a hand-written capability set and not `BrokerCaps`.
     return caps_detail::inquiry_basis<Caps>();
   }
 
@@ -266,13 +251,13 @@ public:
   }
 
 private:
-  // Asks the session's traits where `requested` goes, where they say.
+  /** @brief Asks the session's traits where `requested` goes. */
   template <typename S>
   static constexpr auto traits_route(Venue requested, int) noexcept -> decltype(S::Traits::effective_route(requested)) {
     return S::Traits::effective_route(requested);
   }
 
-  // The fallback, for traits that do not say: the requested route is the most that is known.
+  /** @brief Returns `requested` itself, for traits that do not say where it goes. */
   template <typename S>
   static constexpr Venue traits_route(Venue requested, long) noexcept {
     return requested;

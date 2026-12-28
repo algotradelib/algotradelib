@@ -162,8 +162,10 @@ inline constexpr std::string_view book_tr_id = "H0STASP0";
 
 namespace stream_detail {
 
-// One `H0STASP0` record, `width` fields from `record`, or nothing when it does not read: a symbol, a `BSOP_HOUR`
-// of six digits on the KST date `day` (`YYYYMMDD`), and ten levels a side whose fields parse.
+/**
+ * @brief Reads one `H0STASP0` record at `record`, stamped by its `BSOP_HOUR` on the KST date `day` (`YYYYMMDD`);
+ *   nothing when a field does not parse.
+ */
 inline std::optional<DepthSnapshot> read_book_record(
   const std::string_view* record, std::string_view day, std::chrono::system_clock::time_point received
 ) {
@@ -194,8 +196,7 @@ inline std::optional<DepthSnapshot> read_book_record(
     }
   }
   order_depth(book);
-  // A phase other than 0 is an expected book (A after the close, B before the open, C a VI, D the after-hours
-  // single price); inside KRX's auction windows a book is marked whatever its phase says.
+  // Phase 0 is trading; A after the close, B before the open, C a VI and D after-hours are expected books.
   book.indicative_ =
     (!phase.empty() && phase != "0") || krx::in_auction_window(*exchange) || krx::in_auction_window(received);
   // A book stamped before a call window and delivered late serves no bar past the window's opening.
@@ -403,8 +404,7 @@ public:
           }
         }
       } catch (...) {
-        // A copy that could not be made is a book not put: none of the symbol's lanes keeps the book it replaces, even
-        // one already given the new book; the notices' thread goes on.
+        // None of the symbol's lanes may keep the book it replaces, even one already given the new book.
         try {
           drop(code);
         } catch (...) {
@@ -436,7 +436,7 @@ public:
   const std::chrono::system_clock::time_point* publish_at_{nullptr};
 
 private:
-  // Empties the lanes of `code`, or every lane for an empty one, until each one's next book.
+  /** @brief Empties the lanes of `code`, or every lane when it is empty, until each one's next book. */
   void drop(std::string_view code) {
     if (code.empty()) {
       if (publish_at_ != nullptr) {
@@ -462,10 +462,11 @@ private:
   }
 
   BookSlots* books_{nullptr};
-  // Each lane's instrument as its books carry it (`venue_` KRX), its code and number sorted by code, and the
-  // distinct codes in subscription order.
+  /** @brief Each lane's instrument as its books carry it (`venue_` KRX). */
   std::vector<InstrumentId> instruments_;
+  /** @brief Each lane's code and number, sorted by code. */
   std::vector<std::pair<std::string, std::size_t>> lanes_;
+  /** @brief The distinct codes in subscription order. */
   std::vector<std::string> symbols_;
 };
 
@@ -657,18 +658,19 @@ private:
     return std::static_pointer_cast<KisNoticeSession>(shared_from_this());
   }
 
-  // A terminal refusal: polling goes on. The close is queued on the strand before the next read is started, so the
-  // EOF KIS sends next arms no reconnect.
+  /**
+   * @brief Gives up the order notices and closes; call it before the next read starts, so that the EOF KIS sends after
+   *   a refusal arms no reconnect.
+   */
   void give_up(const char* reason) {
     inbox_->gave_up(reason);
     close();
   }
 
-  // With books: the notices first while they are live, else the first book (under the connection's deadline).
+  /** @brief With books, subscribes the notices while they are live, else the first book. */
   void open_parts() {
     pending_ = Pending::NONE;
     book_ = 0;
-    // Before the first book of this connection: every lane waits for its acknowledgement and its next book.
     if (books_->books() != nullptr) {
       books_->books()->lost();
     }
@@ -690,13 +692,13 @@ private:
     request_book();
   }
 
-  // Whether a frame's fields after `0|` or `1|` start with the book TR as a whole field.
+  /** @brief Whether a frame's fields after `0|` or `1|` start with the book TR. */
   static bool is_book_frame(std::string_view rest) noexcept {
     return rest.substr(0, book_tr_id.size()) == book_tr_id &&
       (rest.size() == book_tr_id.size() || rest[book_tr_id.size()] == '|');
   }
 
-  // With books: notice frames to the inbox, book frames to the tape, replies by the request they answer.
+  /** @brief With books, passes notice frames to the inbox, book frames to the tape, and acts on KIS's replies. */
   void route(std::string_view message) {
     if (message.size() > 2 && (message[0] == '0' || message[0] == '1') && message[1] == '|') {
       if (classify_frame(message, tr_id_) == KisFrame::NOTICE) {
@@ -754,7 +756,7 @@ private:
     give_up_books("KIS refused a book subscription");
   }
 
-  // A success for the request in flight: the notices' as today, a book's on each of its lanes; then the next book.
+  /** @brief Takes the success of the request in flight, then subscribes the next book. */
   void acknowledge(const KisReply& reply) {
     if (reply.msg_cd_ != "OPSP0000") {
       return;
@@ -778,15 +780,14 @@ private:
     }
   }
 
-  // Subscribes the next book symbol, if the books are live and one is left.
+  /** @brief Subscribes the next book symbol, if the books are live and one is left. */
   void next_book() {
     if (books_->subscribes() && book_ < books_->count()) {
       request_book();
     }
   }
 
-  // Sends the subscription of book `book_`; once the connection is confirmed, its silence past the tape's deadline
-  // gives up the books.
+  /** @brief Subscribes book `book_`; on a confirmed connection, no reply by the tape's deadline gives up the books. */
   void request_book() {
     send(books_->request(book_, key_));
     pending_ = Pending::BOOK;
@@ -801,8 +802,7 @@ private:
     });
   }
 
-  // The books' terminal step: no later connection subscribes them; with the notices given up too, nothing is live
-  // and the session closes for good.
+  /** @brief Gives up the books for good, and closes the session when the notices are given up too. */
   void give_up_books(const char* reason) {
     pending_ = Pending::NONE;
     book_deadline_.cancel();
@@ -812,8 +812,7 @@ private:
     }
   }
 
-  // A connection ended or is closing: nothing is in flight, so a late reply or the deadline acts on nothing, and
-  // every lane has no top until its next acknowledgement and book.
+  /** @brief Clears the request in flight and empties every lane, when a connection ends or is closing. */
   void ended() {
     pending_ = Pending::NONE;
     book_deadline_.cancel();
@@ -822,7 +821,7 @@ private:
     }
   }
 
-  // The reply awaited with books: none, the notices', or book `book_`'s.
+  /** @brief The reply awaited with books: none, the notices', or book `book_`'s. */
   enum class Pending { NONE, NOTICE, BOOK };
 
   std::string tr_id_;
@@ -833,10 +832,10 @@ private:
   stream_detail::KisBookTape* books_;
   net::steady_timer book_deadline_;
   Pending pending_{Pending::NONE};
-  // The book symbol in flight, or the next one, in subscription order.
+  /** @brief The book symbol in flight, or the next one, in subscription order. */
   std::size_t book_{0};
   bool subscribed_before_{false};
-  // Set by `shut()`, on the strand.
+  /** @brief Set by `shut()`, on the strand. */
   bool shut_{false};
 };
 
@@ -952,7 +951,7 @@ protected:
   stream_detail::KisBookTape* tape_{nullptr};
 
 private:
-  // On the stream's thread: subscribes with a new key, connecting the first time; without one, gives up.
+  /** @brief Subscribes with a new key, connecting the first time, or gives up without one; on the stream's thread. */
   void use_reply(std::optional<KisWebsocket> key) {
     if (!key) {
       inbox_.gave_up("the KIS approval-key request failed, so no KIS order stream");
@@ -978,15 +977,16 @@ private:
   std::shared_ptr<Client> client_;
   OrderNoticeInbox inbox_;
   std::mutex key_mutex_;
-  // The approval key and whether a request is in flight, under `key_mutex_`.
+  /** @brief The approval key, under `key_mutex_`. */
   KisWebsocket key_;
+  /** @brief Whether a key request is in flight, under `key_mutex_`. */
   bool requesting_{false};
   std::shared_ptr<KisNoticeSession> session_;
-  // The approval request's client, on the stream's context; set on the loop's thread.
+  /** @brief The approval request's client, on the stream's context; set on the loop's thread. */
   std::shared_ptr<network::AsyncHttpClient> http_;
-  // On the stream's thread only.
+  /** @brief Whether the first connection was asked for; used on the stream's thread only. */
   bool connect_requested_{false};
-  // Last: stopped and destroyed first.
+  /** @brief The stream's thread; last, so it is stopped and destroyed first. */
   network::StreamThread host_;
 };
 

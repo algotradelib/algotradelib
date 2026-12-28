@@ -68,11 +68,6 @@ BoundRunner<Strategy, Session> bind(
   BoundRunner<Strategy, Session> bound(
     std::move(strategy), std::move(limits), series_capacity, SessionExecutor<Session>(session, default_route)
   );
-  // **A runner that can reach a broker requires an account it has actually read** -- and that is not
-  // arranged here. It comes from `SessionExecutor::reaches_a_broker`, so a runner assembled by hand
-  // carries it too: `doxygen/vignettes/binding-a-broker.md` shows exactly that, and a rule this
-  // factory installed would hold for its own callers and for nobody else. A run that genuinely reads
-  // no holdings says `allow_absent_portfolio()` on the runner.
   return bound;
 }
 
@@ -129,7 +124,6 @@ JournaledRunner<Strategy, Session, Journal, Clock> bind_journaled(
       SessionExecutor<Session>(session, default_route), journal, std::move(clock)
     )
   );
-  // As in `bind`: the requirement travels with the executor, not with this factory.
   return bound;
 }
 

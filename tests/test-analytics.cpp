@@ -48,14 +48,12 @@ TEST_CASE("a scalar rounds half away from zero without rounding the addition fir
   // The largest double below one half: adding 0.5 rounds the sum up to exactly 1.
   CHECK(to_decimal(0.49999999999999994, 0)->coefficient() == 0);
   CHECK(to_decimal(-0.49999999999999994, 0)->coefficient() == 0);
-  // An odd integer between 2^52 and 2^53 is exact, and adding 0.5 moved it to the next even one.
+  // An odd integer between 2^52 and 2^53 is exact; adding 0.5 would move it to the next even one.
   CHECK(to_decimal(4503599627370497.0, 0)->coefficient() == 4503599627370497LL);
 }
 
 TEST_CASE("a decimal converts to the nearest double, as its text parses") {
-  // Python's float and strtod give the nearest double; analytics on the same prices must start from
-  // the same doubles. 16896.7559 is a split-adjusted close that four successive divisions put an ulp
-  // low.
+  // 16896.7559 is a split-adjusted close that four successive divisions put an ulp low.
   for (
     const char* text :
     {"0.07", "0.29", "185.71", "16896.7559", "98765.43219", "1234567.891234", "-0.1", "70000.5", "70000", "0.000001",
@@ -77,19 +75,14 @@ TEST_CASE("a decimal converts to the nearest double, as its text parses") {
 TEST_CASE("the route from a computed value to an order price is narrow") {
   const auto rule = krx::equity_price_rule();
 
-  // A buy rounds down onto the grid, a sell rounds up: rounding never improves a price
-  // past the instruction.
   REQUIRE(round_scalar_to_tick(70123.7, rule, OrderSide::BUY)->str() == "70100");
   REQUIRE(round_scalar_to_tick(70123.7, rule, OrderSide::SELL)->str() == "70200");
 
-  // A value already on the grid survives unchanged.
   REQUIRE(round_scalar_to_tick(70100.0, rule, OrderSide::BUY)->str() == "70100");
 
-  // The warm-up region cannot become a price.
   REQUIRE_FALSE(round_scalar_to_tick(missing(), rule, OrderSide::BUY).has_value());
 
-  // Nor can a value the library has no grid for.
-  // A KRX warrant is the real case: the library carries no ladder for it, so a computed price cannot be sent.
+  // A KRX warrant: the library carries no ladder for it.
   const auto warrant = krx::price_rule_for(SecurityType::STOCK_WARRANT);
   REQUIRE_FALSE(round_scalar_to_tick(34567.8, warrant, OrderSide::BUY).has_value());
 
@@ -102,12 +95,10 @@ TEST_CASE("the route from a computed value to an order price is narrow") {
 
 TEST_CASE("a computed price never crosses its value on the way to the grid") {
   const auto rule = krx::equity_price_rule();
-  // Rounding to the nearest won first made these 2000: above the buy, below the sell.
+  // Rounding to the nearest won first would give 2000: above the buy, below the sell.
   REQUIRE(round_scalar_to_tick(1999.8, rule, OrderSide::BUY)->str() == "1999");
   REQUIRE(round_scalar_to_tick(2000.2, rule, OrderSide::SELL)->str() == "2005");
 
-  // A decimal that went through a scalar comes back as itself, not one unit off, at any scale a
-  // market quotes in.
   const auto free = PriceRule::unconstrained();
   for (const char* text : {"185.71", "0.29", "70100", "1234.57", "98765.43219", "1234567.891234"}) {
     const auto decimal = Decimal64::parse(text);
@@ -169,11 +160,8 @@ TEST_CASE("an as-of lookup never reaches forward") {
   REQUIRE(index.asof(day_of(3)) == 1);
   REQUIRE(index.asof(day_of(100)) == 2);
 
-  // Before the whole index there is no observation to report, and reporting the first
-  // one would be the worst kind of lookahead.
   REQUIRE_FALSE(index.asof(day_of(0)).has_value());
 
-  // An exact lookup is not an as-of lookup.
   REQUIRE(index.find(day_of(3)) == 1);
   REQUIRE_FALSE(index.find(day_of(2)).has_value());
 }
@@ -193,7 +181,6 @@ TEST_CASE("bars become a frame once, and an absent value stays unobserved") {
   REQUIRE(observed(frame.open()[0]));
   REQUIRE_FALSE(observed(frame.open()[1]));
 
-  // A field no broker reported is unobserved for every row rather than zero.
   REQUIRE_FALSE(observed(frame.at(0, BarField::TRADED_VALUE)));
 
   REQUIRE(frame.time().at(1) == day_of(2));
@@ -210,8 +197,7 @@ TEST_CASE("an out-of-order series is refused rather than indexed") {
 }
 
 TEST_CASE("panel alignment must be stated, and each choice answers differently") {
-  // Two instruments that traded on overlapping but different days: the second did not
-  // trade on day 2 and the first did not trade on day 4.
+  // The second instrument did not trade on day 2, the first not on day 4.
   const std::vector<BarSeries> universe = {
     series_for("005930", {{1, "100"}, {2, "110"}, {3, "120"}}),
     series_for("000660", {{1, "200"}, {3, "220"}, {4, "230"}}),
@@ -235,7 +221,6 @@ TEST_CASE("panel alignment must be stated, and each choice answers differently")
     REQUIRE(panel.time().at(0) == day_of(1));
     REQUIRE(panel.time().at(1) == day_of(3));
 
-    // Every value is observed, which is what a cross-sectional statistic needs.
     for (std::size_t row = 0; row < panel.rows(); ++row) {
       for (std::size_t column = 0; column < panel.columns(); ++column) {
         REQUIRE(observed(panel.at(row, column)));
@@ -247,18 +232,15 @@ TEST_CASE("panel alignment must be stated, and each choice answers differently")
     const auto panel = Panel::from_bars(universe, BarField::CLOSE, Alignment::FORWARD_FILL);
     REQUIRE(panel.rows() == 4);
 
-    // Day 2: the second instrument's day-1 price is carried forward. It is a real price
-    // that is no longer current, which is why this alignment is the easiest to misuse.
+    // Day 2 carries the second instrument's day-1 price.
     REQUIRE(panel.at(1, 1) == 200.0);
 
-    // Day 4: the first instrument's day-3 price is carried forward.
+    // Day 4 carries the first instrument's day-3 price.
     REQUIRE(panel.at(3, 0) == 120.0);
   }
 
   SECTION("a filled gap makes a return read as zero and then jump") {
-    // The reason forward fill is documented as the easiest to misuse, asserted rather
-    // than described: nothing traded on day 2, so the filled return is zero, and the
-    // move that did happen lands entirely on day 3.
+    // Nothing traded on day 2, so its return is zero and the whole move lands on day 3.
     const auto panel = Panel::from_bars(universe, BarField::CLOSE, Alignment::FORWARD_FILL);
     const auto second = panel.column(1);
     REQUIRE((second[1] - second[0]) == 0.0);
@@ -273,7 +255,6 @@ TEST_CASE("panel alignment must be stated, and each choice answers differently")
     const auto panel = Panel::from_bars(staggered, BarField::CLOSE, Alignment::FORWARD_FILL);
     REQUIRE(panel.rows() == 2);
 
-    // There is nothing to carry backwards, so day 1 stays unobserved.
     REQUIRE_FALSE(observed(panel.at(0, 1)));
     REQUIRE(panel.at(1, 1) == 200.0);
   }
@@ -289,8 +270,6 @@ TEST_CASE("a panel locates an instrument by identity and reports its own shape")
   REQUIRE(panel.field() == BarField::VOLUME);
   REQUIRE(panel.find(InstrumentId{Country::KR, Venue::KRX, "000660"}) == 1);
 
-  // The identity has to match, not just the symbol: a different venue is a different
-  // instrument, exactly as the market-data adapters treat it.
   REQUIRE_FALSE(panel.find(InstrumentId{Country::KR, Venue::COMBINED, "000660"}).has_value());
 
   REQUIRE(Panel::from_bars({}, BarField::CLOSE, Alignment::INTERSECTION).rows() == 0);
@@ -299,9 +278,6 @@ TEST_CASE("a panel locates an instrument by identity and reports its own shape")
 }
 
 TEST_CASE("aligning a panel walks both indices and stops at their edges") {
-  // The alignment walks two ascending indices together rather than searching per row, so
-  // its boundaries are worth pinning: a target instant before the source's first
-  // observation, and one after its last.
   const std::vector<BarSeries> staggered = {
     series_for("005930", {{1, "100"}, {2, "110"}, {3, "120"}, {4, "130"}}),
     series_for("000660", {{2, "200"}, {3, "210"}}),
@@ -317,7 +293,6 @@ TEST_CASE("aligning a panel walks both indices and stops at their edges") {
     REQUIRE(panel.at(2, 1) == 210.0);
     REQUIRE_FALSE(observed(panel.at(3, 1)));
 
-    // The first instrument reported on every row.
     for (std::size_t row = 0; row < panel.rows(); ++row) {
       REQUIRE(observed(panel.at(row, 0)));
     }
@@ -326,11 +301,8 @@ TEST_CASE("aligning a panel walks both indices and stops at their edges") {
   SECTION("a carried alignment stops before the first and holds after the last") {
     const auto panel = Panel::from_bars(staggered, BarField::CLOSE, Alignment::FORWARD_FILL);
 
-    // Nothing to carry backwards, so the row before the history stays unobserved.
     REQUIRE_FALSE(observed(panel.at(0, 1)));
 
-    // After the last observation the value is held, which is the behaviour the
-    // alignment promises and the reason it is the easiest to misuse.
     REQUIRE(panel.at(3, 1) == 210.0);
   }
 
@@ -367,7 +339,6 @@ TEST_CASE("a series buffer keeps the last observations in one contiguous run") {
   REQUIRE(buffer.instant(0) == day_of(1));
   REQUIRE(buffer.newest_instant() == day_of(4));
 
-  // Past capacity the oldest is dropped rather than the newest refused.
   buffer.push(day_of(5), std::vector<math::Scalar>{5.0});
   REQUIRE(buffer.size() == 4);
   REQUIRE(buffer.column(std::size_t{0})[0] == 2.0);
@@ -379,9 +350,7 @@ TEST_CASE("a series buffer compacts at its amortized bound and never allocates f
   constexpr std::size_t capacity = 8;
   analytics::SeriesBuffer buffer(capacity, 2);
 
-  // Storage holds twice the capacity, so a compaction can only happen once per capacity
-  // pushes. Asserting the count is what makes the amortized bound a fact rather than a
-  // claim in a comment.
+  // Storage holds twice the capacity, so a compaction can happen only once per capacity pushes.
   constexpr std::size_t pushes = 800;
   for (std::size_t step = 0; step < pushes; ++step) {
     buffer.push(day_of(static_cast<int>(step)), std::vector<math::Scalar>{double(step), 0.0});
@@ -391,16 +360,12 @@ TEST_CASE("a series buffer compacts at its amortized bound and never allocates f
   REQUIRE(buffer.compactions() <= pushes / capacity + 1);
   REQUIRE(buffer.compactions() >= pushes / (capacity * 2));
 
-  // The contents survive every compaction: the buffer still holds exactly the last
-  // `capacity` observations, oldest first.
   const auto series = buffer.column(std::size_t{0});
   REQUIRE(series.size() == static_cast<math::Index>(capacity));
   for (std::size_t position = 0; position < capacity; ++position) {
     REQUIRE(series[static_cast<math::Index>(position)] == double(pushes - capacity + position));
   }
 
-  // And a view is still one contiguous run after all of that, which is the property the
-  // compaction exists to preserve and a ring buffer would have lost.
   REQUIRE(buffer.at(0, 0) == double(pushes - capacity));
   REQUIRE(buffer.newest_instant() == day_of(static_cast<int>(pushes - 1)));
 }
@@ -409,13 +374,10 @@ TEST_CASE("a series buffer refuses an observation that would break its ordering"
   analytics::SeriesBuffer buffer(3, 1);
   buffer.push(day_of(5), std::vector<math::Scalar>{1.0});
 
-  // Out of order, and repeated, both make a trailing computation over the buffer
-  // meaningless, so neither is accepted.
   REQUIRE_THROWS_AS(buffer.push(day_of(4), std::vector<math::Scalar>{2.0}), std::invalid_argument);
   REQUIRE_THROWS_AS(buffer.push(day_of(5), std::vector<math::Scalar>{2.0}), std::invalid_argument);
   REQUIRE_NOTHROW(buffer.push(day_of(6), std::vector<math::Scalar>{2.0}));
 
-  // A row that does not carry every field is refused rather than padded.
   REQUIRE_THROWS_AS(buffer.push(day_of(7), std::vector<math::Scalar>{1.0, 2.0}), std::invalid_argument);
 
   REQUIRE_THROWS_AS(analytics::SeriesBuffer(0, 1), std::invalid_argument);
@@ -441,17 +403,12 @@ TEST_CASE("a series buffer takes a bar the way a live loop receives one") {
   REQUIRE(observed(buffer.column(BarField::OPEN)[0]));
   REQUIRE_FALSE(observed(buffer.column(BarField::OPEN)[1]));
 
-  // A field neither bar reported is unobserved rather than zero.
   REQUIRE_FALSE(observed(buffer.column(BarField::TRADED_VALUE)[0]));
 
   buffer.clear();
   REQUIRE(buffer.empty());
   REQUIRE(buffer.capacity() == 2);
 }
-
-// ---------------------------------------------------------------------------
-// Series built from literals
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -467,10 +424,6 @@ math::Vector series(std::initializer_list<Scalar> values) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Evaluation metrics
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a drawdown over nothing observable reports nothing rather than zero") {
   const math::Vector levels = math::unobserved(2);
   REQUIRE(levels.size() == 2);
@@ -482,10 +435,6 @@ TEST_CASE("a drawdown over nothing observable reports nothing rather than zero")
   REQUIRE(worst.peak_row_ == -1);
   REQUIRE(worst.trough_row_ == -1);
 }
-
-// ---------------------------------------------------------------------------
-// The two kinds of absence, and the vectorized reductions
-// ---------------------------------------------------------------------------
 
 TEST_CASE("a statistic that cannot exist says so, distinctly from having no data") {
   // Returns that never varied have no risk-adjusted return; too few returns have no answer yet.
@@ -500,31 +449,23 @@ TEST_CASE("a statistic that cannot exist says so, distinctly from having no data
 }
 
 TEST_CASE("equal values that are not binary fractions are still a constant window") {
-  // The computed mean of {0.1, 0.1, 0.1} is an ulp away from 0.1, so a deviation about it is tiny but
-  // not zero. A test for zero alone read it as dispersion: a Sharpe near 1e15.
+  // The computed mean of {0.1, 0.1, 0.1} is an ulp away from 0.1, so the deviation is not zero.
   const math::Vector tenth = series({0.1, 0.1, 0.1});
   REQUIRE((0.1 + 0.1 + 0.1) / 3.0 != 0.1); // the premise
   CHECK(math::is_undefined(analytics::sharpe(tenth)));
 
-  // Equal values with a gap between them: the gap's row must not count as a value. It is zero-filled
-  // for the sums, so a check that read it would find a zero beside the 12.34s and call them dispersed.
+  // The gap's row is zero-filled for the sums; read as a value it would make the 12.34s look dispersed.
   const math::Vector level = series({12.34, missing(), 12.34, 12.34});
   REQUIRE((12.34 + 0.0 + 12.34 + 12.34) / 3.0 != 12.34); // the premise: a nonzero deviation
   CHECK(math::is_undefined(analytics::sharpe(level)));
 }
 
 TEST_CASE("a window of values one ulp apart keeps its dispersion") {
-  // Not every rounding-small deviation is a constant window: these values differ, so the statistics
-  // exist (however large), and the exact check says so.
   const Scalar one = 1.0;
   const Scalar next = std::nextafter(one, 2.0);
   const math::Vector close = series({one, next, one});
   CHECK(observed(analytics::sharpe(close)));
 }
-
-// ---------------------------------------------------------------------------
-// Bootstrap indices
-// ---------------------------------------------------------------------------
 
 TEST_CASE("bootstrap indices are the same on every standard library for a seed and a path") {
   using analytics::BlockScheme;

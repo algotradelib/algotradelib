@@ -32,9 +32,6 @@
 
 namespace algotradelib::alpaca {
 
-// What Alpaca's paper host showed on 2026-11-20 is recorded in labs/atl-thirdparty/README.md; the stored docs are
-// docs/api/alpaca at the workspace root.
-
 /**
  * @brief The Alpaca broker tag: order references are typed by it, so an Alpaca reference works with no other
  *   broker.
@@ -166,8 +163,7 @@ inline std::chrono::hours eastern_offset(std::chrono::system_clock::time_point i
 inline std::chrono::system_clock::time_point eastern_midnight(const Date& date) {
   const auto utc_midnight =
     std::chrono::system_clock::time_point{} + std::chrono::seconds(days_from_civil(date) * 86400);
-  // Local midnight is 04:00Z or 05:00Z, before either change (07:00Z in March, 06:00Z in November), so the offset at
-  // 04:00Z of the date is the one at midnight, change days included.
+  // New York's clock changes at 06:00Z or later, so the offset at 04:00Z is the one at local midnight.
   return utc_midnight - eastern_offset(utc_midnight + std::chrono::hours(4));
 }
 
@@ -235,8 +231,7 @@ inline std::optional<Decimal64> number(const json::object& object, const char* k
       return Decimal64::parse(std::to_string(value->as_uint64()));
     }
     if (value->is_double()) {
-      // The fewest decimal places that give the same double back, found by exact division: no locale, and no
-      // floating-point `std::to_chars`, which older standard libraries and macOS targets lack.
+      // The fewest decimal places that give the same double back, found by exact division.
       const double number = value->as_double();
       double power = 1;
       for (std::uint8_t scale = 0; std::isfinite(number) && scale <= 15; ++scale, power *= 10) {
@@ -843,12 +838,7 @@ public:
           position.unrealized_return_ = detail::required(row, "unrealized_plpc");
           snapshot.positions_.push_back(std::move(position));
         }
-        // **What `qty_available` is evidence of: a treatment, not a measurement**, as KIS states its `ord_psbl_qty`.
-        // Alpaca documents it as the shares "available minus open orders", one row per symbol (the duplicate check
-        // above enforces that). `DEDUCT` is safe whatever Alpaca does: deducting resting sells Alpaca had already
-        // deducted over-refuses a second sell while one rests, where the other error sells the same shares twice.
-        // Observed once on the paper account (2026-11-20): a resting sell lowered `qty_available` by its quantity, and
-        // its cancellation restored it. `verified_` stays false: one observation, and nothing in the library sets it.
+        // Seen on paper: a resting sell already lowers `qty_available`, so this deducts it twice, the safe side.
         snapshot.sellable_basis_ =
           SellableBasis{SellableBasis::Coverage::WHOLE_HOLDING, SellableBasis::RestingTreatment::DEDUCT, false};
         snapshot.received_at_ = clock_();
@@ -1154,7 +1144,7 @@ private:
     CANCEL,
   };
 
-  // A calendar reply that cannot be a calendar.
+  /** @brief The error of a calendar reply that is not a calendar. */
   static BrokerError calendar_error(std::string code, std::string message) {
     BrokerError error;
     error.category_ = ErrorCategory::PROTOCOL;
@@ -1163,8 +1153,7 @@ private:
     return error;
   }
 
-  // A session's bounds from two RFC 3339 members, or none when either is missing or unreadable or they are not in
-  // order.
+  /** @brief A session's hours from two RFC 3339 members, or none when either is unreadable or they are not in order. */
   static std::optional<SessionHours> session(const json::object& row, const char* opens, const char* closes) {
     const auto start = parse_iso8601_timestamp(detail::text(row, opens));
     const auto end = parse_iso8601_timestamp(detail::text(row, closes));
@@ -1174,7 +1163,7 @@ private:
     return SessionHours{*start, *end};
   }
 
-  // The reads made before an order is sent: the asset, the position for a sell, and the clock last.
+  /** @brief Reads the asset, the position for a sell, and last the clock; returns why an order must not be sent. */
   std::optional<BrokerError> refuse_before_order(const OrderRequest& order) {
     const auto& symbol = order.instrument_.symbol_;
     const auto unsent = [](BrokerError error, const char* what) {
@@ -1244,7 +1233,7 @@ private:
     return refuse_unless_core();
   }
 
-  // Reads Alpaca's clock for the New York Stock Exchange and refuses unless its phase is `core`.
+  /** @brief Refuses unless Alpaca's clock gives the New York Stock Exchange's phase as `core`. */
   std::optional<BrokerError> refuse_unless_core() {
     auto reply =
       read_object(send(*trading_, http::verb::get, "/v3/clock?markets=XNYS", {}, network::RateLimitGroup::ACCOUNT));
@@ -1287,7 +1276,7 @@ private:
     return std::nullopt;
   }
 
-  // Sends an order call; never sent again. A seen refusal is `INVALID_ARGUMENT`; anything else unknown.
+  /** @brief Sends an order call once; a known refusal is `INVALID_ARGUMENT`, any other failure an unknown outcome. */
   Result<AlpacaOrderAck> send_order(
     http::verb method, const std::string& target, std::string body, Call call, const std::string& asked_id
   ) {
@@ -1325,7 +1314,7 @@ private:
     return Result<AlpacaOrderAck>(std::move(ack));
   }
 
-  // The error a reply with a failure status carries.
+  /** @brief The error a reply with a failure status carries. */
   BrokerError reply_error(const network::HttpResponse& response, Call call) const {
     BrokerError error;
     const auto status = static_cast<int>(response.result_int());
@@ -1363,15 +1352,13 @@ private:
       // Refusals seen on the paper host: the order was not placed, or not cancelled.
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
     } else {
-      // A code not seen on an order call says nothing of the order (40010001 is also a duplicate client_order_id,
-      // which says the order exists): read it back.
+      // Any other code leaves the outcome unknown: `40010001` can be a duplicate `client_order_id`, whose order exists.
       error.category_ = ErrorCategory::PROTOCOL;
     }
     return error;
   }
 
-  // The continuation a bar page offers: empty when it offers none (absent, null or empty); a token that is not a
-  // string is a malformed reply.
+  /** @brief The next page's token, empty when there is none; throws on one that is not a string. */
   static std::string next_page_token(const json::object& reply) {
     const auto* token = reply.if_contains("next_page_token");
     if (token == nullptr || token->is_null()) {
@@ -1383,8 +1370,7 @@ private:
     return std::string(token->as_string());
   }
 
-  // The failure of a paged bar read that cannot finish: Alpaca sent back the token just used, or offered more after
-  // the budget.
+  /** @brief The error of a bar read that cannot finish: a page token `repeated`, or the page budget ran out. */
   static BrokerError incomplete_bars(int pages, bool repeated) {
     return adapter::incomplete_listing(
       std::string(repeated ? "Alpaca sent back the page token just used" : "Alpaca offered more bars") + " after " +
@@ -1392,13 +1378,13 @@ private:
     );
   }
 
-  // Runs a reader; any failure is the library's error.
+  /** @brief Runs a reader; any failure is the library's error. */
   template <typename T, typename Make>
   Result<T> attempt(Make make, const char* code = "invalid_response") {
     return adapter::attempt<T, Failure>(std::move(make), "Alpaca: ", code);
   }
 
-  // A successful reply's body as JSON, or the error a failed one carries.
+  /** @brief A successful reply's body as JSON, or the error a failed one carries. */
   Result<json::value> read_json(Result<network::HttpResponse> reply) const {
     if (!reply) {
       return Result<json::value>(std::move(reply.error()));
@@ -1420,7 +1406,7 @@ private:
     return Result<json::value>(std::move(value));
   }
 
-  // A successful reply's body as a JSON object, or the error.
+  /** @brief A successful reply's body as a JSON object, or the error. */
   Result<json::object> read_object(Result<network::HttpResponse> reply) const {
     auto value = read_json(std::move(reply));
     if (!value) {
@@ -1436,7 +1422,7 @@ private:
     return Result<json::object>(std::move(value.value().as_object()));
   }
 
-  // GETs JSON, throwing the failure.
+  /** @brief GETs JSON, throwing the failure. */
   json::value get_json(network::AsyncHttpClient& http, const std::string& target, network::RateLimitGroup group) {
     auto value = read_json(send(http, http::verb::get, target, {}, group));
     if (!value) {
@@ -1445,7 +1431,7 @@ private:
     return std::move(value.value());
   }
 
-  // GETs a JSON object, throwing the failure.
+  /** @brief GETs a JSON object, throwing the failure. */
   json::object get_object(network::AsyncHttpClient& http, const std::string& target, network::RateLimitGroup group) {
     auto value = read_object(send(http, http::verb::get, target, {}, group));
     if (!value) {
@@ -1454,7 +1440,7 @@ private:
     return std::move(value.value());
   }
 
-  // The request with both keys; every request is built here.
+  /** @brief Builds a request with both keys. */
   network::HttpRequest make_request(
     http::verb method, std::string target, std::string body, network::RateLimitGroup group
   ) const {
@@ -1470,7 +1456,7 @@ private:
     return request;
   }
 
-  // Sends one request and runs the private loop until it completes.
+  /** @brief Sends one request and waits for its reply. */
   Result<network::HttpResponse> send(
     network::AsyncHttpClient& http, http::verb method, std::string target, std::string body,
     network::RateLimitGroup group
@@ -1486,7 +1472,7 @@ private:
     );
   }
 
-  // The US equity orders among rows, after checking that no id appears twice among all of them.
+  /** @brief The US equity orders among rows; throws when an id appears twice among all of them. */
   static std::vector<OrderSnapshot> orders_of(const json::array& rows) {
     std::set<std::string> seen;
     for (const auto& value : rows) {
@@ -1512,7 +1498,7 @@ private:
     return orders;
   }
 
-  // One order from Alpaca's order object.
+  /** @brief One order from Alpaca's order object. */
   static OrderSnapshot order_of(const json::object& row) {
     OrderSnapshot order;
     order.order_id_ = detail::text(row, "id");

@@ -45,7 +45,7 @@ struct LockIdentity {
 
 namespace file_lock_detail {
 
-// Whether the open descriptor is the file now at the path.
+/** @brief Whether the open descriptor is the file now at the path. */
 template <typename Calls>
 bool same_file(const std::string& path, int fd) {
   struct stat by_fd{};
@@ -54,7 +54,7 @@ bool same_file(const std::string& path, int fd) {
     by_fd.st_ino == by_path.st_ino;
 }
 
-// One try at the lock; a busy file stays open in `fd` for the next. None when another file is now at the path.
+/** @brief Tries the lock once; a busy file stays open in `fd`. Returns nothing if another file is now at the path. */
 template <typename Calls>
 std::optional<LockOutcome> try_lock(const std::string& path, int& fd, LockIdentity& identity) {
   if (fd >= 0) {

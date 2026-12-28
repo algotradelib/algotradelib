@@ -73,7 +73,6 @@ TEST_CASE("a bucket admits a full burst from idle and then paces") {
   REQUIRE(bucket.delay_until(now, 4) == ms(100));
   REQUIRE(bucket.available(now, 4) == 0);
 
-  // One interval later it is admitted, and only one is.
   REQUIRE(bucket.try_acquire(now + ms(100), 4));
   REQUIRE_FALSE(bucket.try_acquire(now + ms(100), 4));
   REQUIRE(bucket.delay_until(now + ms(100), 4) == ms(100));
@@ -125,15 +124,10 @@ TEST_CASE("pacing delays requests past the burst and records the wait", "[rate-l
 
   REQUIRE(completed == 3);
 
-  // Two of the three were held back, counted by the timer that held them. Exactly two arms here
-  // because all three requests are queued before the event loop runs, so nothing arrives to make
-  // `pump()` re-evaluate and rearm mid-wait.
+  // All three are queued before the loop runs, so nothing rearms the timer mid-wait.
   REQUIRE(client->admission_waits() == 2);
 
-  // And time really passed, which is a different claim from the counters below and the reason this
-  // *floor* stays. `delayed_` and `waited_` are what the pacer decided; an admission delay computed
-  // too short would still record two delays and satisfy them, and would not survive this line. Load
-  // can only make a floor truer; an upper bound would fail on a loaded host.
+  // A floor only: an upper bound would fail on a loaded host.
   REQUIRE(elapsed >= std::chrono::milliseconds(40));
 
   const auto* stats = client->rate_limits() ? &client->rate_limits()->stats() : nullptr;
@@ -151,8 +145,7 @@ TEST_CASE(
   ssl::context context(ssl::context::tls_client);
   test::trustLocalhostCertificate(context);
 
-  // A burst of two, one of it reserved for trading, one request a second: the first poll goes at once,
-  // the second waits, and a trading request arriving meanwhile goes on the reserve.
+  // A burst of two, one of it reserved for trading, one request a second.
   network::HttpClientOptions options;
   options.rate_limit_ = RateLimitBudget{2, 1, 1};
   auto client =
@@ -164,8 +157,7 @@ TEST_CASE(
     client->async_request(std::move(request), std::move(handler));
   };
 
-  // The trading request is arranged only once the scenario stands: the first poll has completed (so the
-  // connection is up and no request is on the wire) and, 300ms later, the second is still waiting.
+  // Sent once the first poll has completed and while the second is still waiting.
   net::steady_timer later(ioc);
   send("/first-poll", RateLimitGroup::MARKET_DATA, [&](Result<network::HttpResponse> result) {
     REQUIRE(result);
@@ -191,7 +183,6 @@ TEST_CASE(
   const auto& polling = stats->group(RateLimitGroup::MARKET_DATA);
   REQUIRE(trading.admitted_ == 1);
   REQUIRE(polling.admitted_ == 2);
-  // The reserve worked: the trading request did not wait, and is not recorded as having waited.
   CHECK(trading.delayed_ == 0);
   CHECK(trading.waited_ == std::chrono::nanoseconds::zero());
   CHECK(polling.delayed_ == 1);
@@ -208,7 +199,7 @@ TEST_CASE("a rate-limited response is surfaced with its hints and never retried"
   auto client =
     std::make_shared<network::AsyncHttpClient>(ioc.get_executor(), context, "localhost", server.port(), options);
 
-  // An order POST is the case that matters: a refused order must not be replayed.
+  // A refused order must not be replayed.
   network::HttpRequest request;
   request.method_ = http::verb::post;
   request.target_ = "/rate-limited";
@@ -226,8 +217,7 @@ TEST_CASE("a rate-limited response is surfaced with its hints and never retried"
   REQUIRE(response->result_int() == 429);
   REQUIRE(server.requestCount("/rate-limited") == 1);
 
-  // The transport surfaces the refusal and says only what HTTP says; which headers
-  // carry meaning is the broker's contract, so the broker reads them.
+  // Which headers carry meaning is the broker's contract.
   auto error = broker_detail::http_error(*response);
   REQUIRE(error.category_ == ErrorCategory::RATE_LIMIT);
   REQUIRE_FALSE(error.retry_after_.has_value());
@@ -245,7 +235,6 @@ TEST_CASE("a stated allowance that cannot be adopted leaves the budget in force"
   network::RateLimitController controller(RateLimitBudget{8, 8, 2});
   REQUIRE_THROWS_AS(controller.shrink(0, 3, std::chrono::milliseconds(1)), std::invalid_argument);
   REQUIRE_THROWS_AS(controller.shrink(3, 0, std::chrono::milliseconds(1)), std::invalid_argument);
-  // What `budget()` and `stats()` report is still what the bucket enforces.
   CHECK(controller.budget().burst_ == 8);
   CHECK(controller.budget().per_second_ == 8);
   CHECK(controller.budget().trading_reserve_ == 2);
@@ -258,21 +247,18 @@ TEST_CASE("a stated allowance is adopted and an unstated one is waited out") {
   REQUIRE(controller.budget().per_second_ == 8);
   REQUIRE(controller.stats().broker_rejections_ == 0);
 
-  // A broker that states its allowance is believed over the configured one.
   controller.shrink(3, 3, std::chrono::milliseconds(1));
   REQUIRE(controller.budget().burst_ == 3);
   REQUIRE(controller.budget().per_second_ == 3);
   REQUIRE(controller.budget().trading_reserve_ == 2);
   REQUIRE(controller.stats().broker_rejections_ == 1);
 
-  // A stated allowance below the reserve keeps the reserve usable.
   controller.shrink(1, 1, std::chrono::milliseconds(1));
   REQUIRE(controller.budget().burst_ == 1);
   REQUIRE(controller.budget().trading_reserve_ == 0);
   REQUIRE(usable_burst(controller.budget(), RateLimitGroup::MARKET_DATA) == 1);
 
-  // A refusal that states nothing is waited out, and the configured budget stands.
-  // Reducing a stated budget from a guess would be a silent downgrade.
+  // A refusal that states no allowance.
   network::RateLimitController shared(RateLimitBudget{8, 8, 2});
   shared.hold(std::chrono::milliseconds(1));
   REQUIRE(shared.budget().per_second_ == 8);
@@ -287,12 +273,9 @@ TEST_CASE("a request that would wait past its deadline fails before the wire", "
   test::trustLocalhostCertificate(context);
 
   network::HttpClientOptions options;
-  // Long enough to connect wherever "localhost" is tried first. On GitHub's Windows runner a one-second
-  // timeout failed while connecting, consistent with `::1` (where the server does not listen) being tried
-  // first.
+  // GitHub's Windows runner failed to connect within one second, consistent with trying `::1` first.
   options.timeout_ = std::chrono::seconds(10);
-  // The broker's one-minute hold below starts now, so neither request can start inside a
-  // ten-second deadline.
+  // The one-minute hold below starts now, so neither request can start inside the deadline.
   options.rate_limit_ = RateLimitBudget{1, 1, 0};
   auto client =
     std::make_shared<network::AsyncHttpClient>(ioc.get_executor(), context, "localhost", server.port(), options);
@@ -315,15 +298,12 @@ TEST_CASE("a request that would wait past its deadline fails before the wire", "
 
   ioc.run();
 
-  // Neither reached the wire: the hold is in force from the first evaluation.
   REQUIRE(succeeded == 0);
   REQUIRE(errors.size() == 2);
   for (const auto& error : errors) {
     REQUIRE(error.category_ == ErrorCategory::CANCELLED);
     REQUIRE(error.broker_code_ == "admission_deadline");
-    // And the error says the request never went, which is what stops a runner withholding the
-    // instrument to reconcile an order that was dropped before it was sent. `CANCELLED` alone maps
-    // to `INDETERMINATE`, which would be the wrong answer here in both directions.
+    // Never sent; `CANCELLED` alone would read as indeterminate.
     REQUIRE_FALSE(error.reached_broker_);
   }
   REQUIRE(server.requestCount("/first") == 0);
@@ -349,8 +329,7 @@ TEST_CASE("a full queue sheds with a structured error rather than growing") {
     request.group_ = RateLimitGroup::REFERENCE;
     client->async_request(std::move(request), [&shed](Result<network::HttpResponse> result) {
       if (!result && result.error().broker_code_ == "queue_full") {
-        // Refused at admission, so nothing was sent: `TRANSPORT` would otherwise read as a request
-        // that may be on the wire.
+        // `TRANSPORT` alone would read as possibly sent.
         REQUIRE_FALSE(result.error().reached_broker_);
         ++shed;
       }
@@ -365,12 +344,7 @@ TEST_CASE("a full queue sheds with a structured error rather than growing") {
 }
 
 TEST_CASE("a connection that never opened never sent the order", "[http][tls][provenance]") {
-  // A resolve, connect, or handshake failure happens before `start_write()`, so an order has
-  // certainly not been sent. `TRANSPORT` alone maps to `INDETERMINATE`: the runner would spend the
-  // order's rate-limit slot and withhold the instrument to reconcile an order that does not exist.
-  //
-  // Deterministic without a server: a port nothing is listening on cannot complete a connection,
-  // and the failure therefore cannot happen after a write.
+  // Nothing listens on the port, so the failure comes before any write.
   net::io_context ioc;
   ssl::context context(ssl::context::tls_client);
   test::trustLocalhostCertificate(context);
@@ -393,7 +367,6 @@ TEST_CASE("a connection that never opened never sent the order", "[http][tls][pr
   client->close();
 
   REQUIRE(failure);
-  // A POST is never replayed, so this is the first and only attempt, and it never left.
   REQUIRE_FALSE(failure->reached_broker_);
   REQUIRE(runner::outcome_of(*failure) == runner::SendOutcome::REFUSED_LOCALLY);
 }

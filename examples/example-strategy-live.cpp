@@ -1,8 +1,7 @@
 // One strategy, compiled for KIS and Toss from this one source, bound at a single line in `main`.
 //
-// The point, demonstrated: `trade()` below names no broker. It takes a session
-// by template parameter, and everything broker-specific is either behind a capability gate or
-// inside the adapter. Swapping KIS for Toss changes which overload `main` calls, nothing else.
+// `trade()` below names no broker: it takes a session by template parameter. Swapping KIS for Toss changes
+// which overload `main` calls, nothing else.
 //
 // **It can place real orders.** Three modes, and only the last one trades:
 //
@@ -22,11 +21,9 @@
 // it fetches bars and prints what it would do.
 //
 // **On interrupting it.** A `Ctrl+C` stops this program, and that is all it does. An order the broker
-// already accepted stays live on the exchange, which knows nothing about a process that died -- and an
-// order *in flight* at that moment never reaches the classification that would have recorded its
-// outcome as unknown, because the default signal handler terminates immediately. So after
-// interrupting a `--live` run, read the broker's order list before running it again. This example
-// places at most one order per run, which bounds what can be in doubt to that one.
+// already accepted stays live on the exchange, and an order *in flight* at that moment is not recorded as
+// unknown. So after interrupting a `--live` run, read the broker's order list before running it again.
+// This example places at most one order per run.
 //
 // **On running it again.** Each run reads the open orders before the holdings, so a buy still waiting
 // to fill counts toward the one-share limit. A buy that has filled but does not show in the holdings
@@ -117,22 +114,14 @@ HoldsShares strategy_for(const InstrumentId& instrument) {
 /** @brief Limits an example should not run without. Small on purpose. */
 strategy::RiskLimits example_limits() {
   strategy::RiskLimits limits;
-  // One share of a Korean blue chip is well under this, so a configuration mistake that asked for
-  // a hundred is refused rather than filled.
+  // One share of a Korean blue chip is well under this; a hundred by mistake is refused.
   limits.max_order_notional_ = Decimal64::parse("500000");
   limits.max_position_quantity_ = Decimal64::parse("1");
   limits.max_orders_per_window_ = 2;
   return limits;
 }
 
-/**
- * @brief Runs the strategy against `session`, and names no broker anywhere in its body.
- *
- * This is the portability claim in executable form. The only broker-shaped thing here is the
- * template parameter; the capability gate below is how a broker-specific feature is reached when one
- * is wanted, and it compiles to nothing on the broker that lacks it.
- */
-/** @brief What the session was read for, so the pipeline can be driven without reading it twice. */
+/** @brief What the session was read for, so the pipeline can run without reading it twice. */
 struct MarketState {
   algotradelib::Instrument reference_;
   algotradelib::BarSeries bars_;
@@ -152,27 +141,17 @@ int drive(
   R live_runner
 ) {
   live_runner.context().set_instrument(state.reference_);
-  // A single pass driven by hand, so the phase is this program's to state: only
-  // `runner::PollingLoop` computes one, from a session window and a polled calendar. A program that
-  // runs continuously uses the loop and does not set this at all -- see `example-live-loop.cpp`.
+  // One pass by hand, so this program states the phase; `runner::PollingLoop` derives it (`example-live-loop.cpp`).
   live_runner.context().set_phase(strategy::MarketPhase::OPEN);
 
   strategy::Portfolio<Tag> portfolio;
   portfolio.positions_ = state.holdings_.positions_;
-  // **Stamped with when the broker's answer arrived, and that is not optional.** A runner bound to a
-  // session refuses to size an order against a portfolio it cannot date: an unstamped one reads as
-  // an account nobody has read, and an empty account is the permissive answer to every ceiling.
-  // Copying the rows without the timestamp is the mistake this line exists to prevent.
+  // When the broker's answer arrived: a live runner refuses to size against a portfolio it cannot date.
   portfolio.as_of_ = state.holdings_.received_at_;
-  // **And the orders still open, with when they were listed.** Without them a buy that is still
-  // waiting to fill is invisible, and the runner buys again past `max_position_quantity_`.
+  // Without the open orders the runner buys again past `max_position_quantity_`.
   portfolio.working_ = open_orders.orders_;
   portfolio.working_as_of_ = open_orders.received_at_;
-  // **And with what the broker's sellable figures are evidence of, for the same reason.** A guard
-  // enforcing `enforce_sellable_quantity_` refuses a figure whose coverage nobody stated, so a hand-
-  // built portfolio that copies the rows without this refuses every sell -- and one that invented an
-  // enforceable basis would measure a sale against a number it had not characterized. Copy it; do not
-  // construct it. The limit is on by default, so without this line every sell here would be refused.
+  // Copy the basis, do not construct it: without it the guard refuses every sell.
   portfolio.sellable_basis_ = state.holdings_.sellable_basis_;
   live_runner.context().set_portfolio(std::move(portfolio));
 
@@ -192,8 +171,7 @@ int drive(
     std::cout << "refused by a guard: " << strategy::guard_reason_name(refusal.reason_) << '\n';
   }
   for (const auto& rejection : report.rejected_) {
-    // Not always "could not build": the bucket also holds a broker's refusal and one this binding
-    // made without asking a broker, and the reason on the entry is what says which.
+    // A refusal by the broker or by the binding lands here too; the entry's reason says which.
     std::cout << "not placed: " << strategy::reject_reason_name(rejection.reason_) << '\n';
   }
   for (const auto& held : report.withheld_) {
@@ -253,8 +231,7 @@ int trade(Session& session, const InstrumentId& instrument, Mode mode) {
 
   MarketState state;
 
-  // Reference data first: without a tick grid and a lot size there is nothing reconciliation can
-  // build, and it would refuse every order by name.
+  // Reference data first: without a tick grid and a lot size every order is refused.
   auto reference = session.instrument(instrument);
   if (!reference) {
     std::cerr << "could not read reference data: " << reference.error().message_ << '\n';
@@ -277,8 +254,7 @@ int trade(Session& session, const InstrumentId& instrument, Mode mode) {
   }
   state.bars_ = std::move(bars.value());
 
-  // **Open orders before holdings.** An order that fills between the two reads then shows in the
-  // holdings. Read the other way round, it would be in neither.
+  // Open orders before holdings: an order that fills between the two reads then shows in the holdings.
   algotradelib::WorkingOrders<Tag> open_orders;
   if constexpr (Caps::has_working_orders) {
     auto listed = session.working_orders();
@@ -302,8 +278,7 @@ int trade(Session& session, const InstrumentId& instrument, Mode mode) {
   }
   state.holdings_ = std::move(holdings.value());
 
-  // One line per mode. The factories read the capabilities and the tag off the session, so the two
-  // runners differ in exactly one thing -- where the send goes -- and cannot differ in any other.
+  // The two runners differ only in where the send goes.
   if (mode == Mode::TRADE) {
     const auto status =
       drive<Tag>(instrument, state, open_orders, live::bind(session, strategy_for(instrument), example_limits()));
@@ -334,9 +309,7 @@ int trade_tossinvest(ssl::context& tls, const std::string& symbol, const char* s
   config.from_json_text(env_credentials::login<toss::TossBlockingClient>(false), "environment variables");
   auto client = std::make_shared<toss::TossBlockingClient>(tls, std::move(config));
 
-  // Toss selects an account by sequence number and publishes the list, so an unstated one is
-  // discovered rather than guessed. KIS takes the account from the environment instead, which is
-  // exactly the kind of difference the port leaves to the adapter.
+  // Toss publishes its accounts, so an unstated one is looked up; KIS takes the account from the environment.
   std::int64_t selected = 0;
   if (sequence != nullptr) {
     selected = std::strtoll(sequence, nullptr, 10);
@@ -407,8 +380,7 @@ int main(int argc, char** argv) {
     } else if (argument == "--dry-run") {
       dry = true;
     } else if (argument.rfind("--", 0) == 0) {
-      // An option this program does not know is refused, never read as a positional argument: a
-      // mistyped or unsupported flag beside `--live` must not leave the run trading as if it were absent.
+      // An unknown option is refused: beside `--live` the run must not trade as if it were absent.
       std::cerr
         << "example-strategy-live: unknown option " << argument
         << " (credentials come from the environment or ATL_CREDENTIALS_DIR)\n";

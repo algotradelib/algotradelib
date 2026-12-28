@@ -214,7 +214,7 @@ public:
   }
 
 private:
-  // Every instant any frame reported, ascending and deduplicated.
+  /** @brief Every instant any frame reported, ascending and deduplicated. */
   static std::vector<TimeIndex::Instant> combined_instants(const std::vector<SeriesFrame>& frames) {
     std::size_t total = 0;
     for (const auto& frame : frames) {
@@ -231,7 +231,7 @@ private:
     return all;
   }
 
-  // Only the instants every frame reported.
+  /** @brief Only the instants every frame reported. */
   static std::vector<TimeIndex::Instant> shared_instants(const std::vector<SeriesFrame>& frames) {
     std::vector<TimeIndex::Instant> shared = frames.front().time().stamps();
     std::vector<TimeIndex::Instant> narrowed;
@@ -245,8 +245,7 @@ private:
     return shared;
   }
 
-  // Writes one instrument's column under the chosen alignment, walking both ascending indices
-  // together in one pass.
+  /** @brief Writes one instrument's column under the chosen alignment. */
   static void fill_column(
     Panel& panel, std::size_t column, const SeriesFrame& frame, BarField field, Alignment alignment
   ) {
@@ -264,9 +263,7 @@ private:
       while (at + 1 < source.size() && !(when < source[at + 1])) {
         ++at;
       }
-      // `source[at]` is now the latest instant at or before `when`, unless the source
-      // begins after it — in which case there is nothing observed yet, and carrying
-      // backwards would be inventing a price the instrument never had.
+      // The source begins after `when`: nothing is carried backwards.
       if (when < source[at]) {
         continue;
       }

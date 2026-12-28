@@ -1,11 +1,4 @@
-// Alpaca adapter: paper by default, the calendar's anchor, the refusals before any order request, and the replies.
-//
-// Bodies are trimmed to the fields the adapter reads, with no account number, account id or key. They come from the
-// paper host on 2026-11-20 (labs/atl-thirdparty/tests/alpaca and the reads made for this branch): the asset, the
-// latest trade, daily bars, an open order, the v3 clock (`pre`; `core`, `post` and `closed` are the same body with the
-// phase changed) and the v3 calendar for 2026-11-01 to 2027-01-15, which `calendar_body` rebuilds row by row (checked
-// field for field against the recording). The position rows carry the fields of the row the paper host gave for one
-// SPY share on 2026-11-20 at 09:32 New York (labs/atl-thirdparty/README.md, "Market hours"), every number a string.
+// Replies follow ones the paper host gave on 2026-11-20, trimmed, with no account number, account id or key.
 
 #include <algotradelib/alpaca>
 #include <algotradelib/live>
@@ -85,7 +78,7 @@ alpaca::AlpacaConfig test_config() {
   return config;
 }
 
-// A client on the loopback server, its clock at `now`.
+/** @brief A client on the loopback server, its clock at `now`. */
 struct Loopback {
   Server server;
   ssl::context context{ssl::context::tls_client};
@@ -105,12 +98,14 @@ constexpr const char* kAssetSpy =
   R"({"class":"us_equity","exchange":"ARCA","symbol":"SPY","name":"State Street SPDR S&P 500 ETF Trust",)"
   R"("status":"active","tradable":true})";
 
+/** @brief The v3 clock in `phase`; only `pre` was recorded, the others are the same body with the phase changed. */
 std::string clock_body(const char* phase) {
   return std::string(R"({"clocks":[{"is_market_day":true,"market":{"acronym":"NYSE","mic":"XNYS",)") +
     R"("name":"New York Stock Exchange","timezone":"America/New_York"},"phase":")" + phase +
     R"(","phase_until":"2026-11-20T09:30:00-05:00","timestamp":"2026-11-20T08:14:03.803639012-05:00"}]})";
 }
 
+/** @brief A position with the fields of the row the paper host gave for one SPY share, every number a string. */
 std::string position_row(
   const char* symbol, const char* asset_class, const char* side, const char* qty, const char* available = nullptr
 ) {
@@ -128,8 +123,7 @@ std::string order_row(const char* id, const char* asset_class, const char* statu
     R"(","extended_hours":false})";
 }
 
-// The recorded v3 calendar (`timezone=UTC`) for the dates `first` to `last`: winter time throughout, 2026-11-26,
-// 2026-12-25 and 2027-01-01 closed, 2026-11-27 and 2026-12-24 closing at 13:00 New York.
+/** @brief The v3 calendar (`timezone=UTC`) for `first` to `last`, as recorded for 2026-11-01 to 2027-01-15. */
 std::string calendar_body(const Date& first, const Date& last, const std::string& extra_row = {}) {
   const auto start = alpaca::detail::days_from_civil(first);
   const auto end = alpaca::detail::days_from_civil(last);
@@ -495,7 +489,6 @@ TEST_CASE("Alpaca's seen refusals map to rejected and everything else on an orde
     runner::SendOutcome::REJECTED
   );
 
-  // A placement Alpaca accepts carries only the fields that passed the checks.
   server.script("/v2/orders", 200, R"({"id":"b0b0b0b0-0000-4000-8000-000000000002","client_order_id":"atl-7"})");
   auto limit = order(OrderSide::BUY, "2");
   limit.client_order_id_ = std::string("atl-7");
@@ -624,8 +617,7 @@ TEST_CASE("Alpaca's replies normalize in dollars and its holdings state their co
   // One request, whatever the token offers, unless the caller asks for every page: a live poll stays one request.
   CHECK(server.scriptedCount("/v2/stocks/SPY/bars") == 1);
 
-  // Every page: the token is sent back encoded, an empty page with a new token is followed, and the forming bar on
-  // the first page is still dropped.
+  // The token goes back encoded, an empty page with a new token is followed, and the forming bar is still dropped.
   const auto daily = [](const char* day) {
     return std::string(R"({"c":1,"h":1,"l":1,"o":1,"t":")") + day + R"(T05:00:00Z","v":1})";
   };

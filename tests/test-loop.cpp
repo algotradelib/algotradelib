@@ -632,25 +632,19 @@ struct ForgettingRunner {
 } // namespace
 
 TEST_CASE("a runner that does not say whether it keeps sent orders is held for the listing", "[loop]") {
-  // A wrapper around `runner::Runner` that does not forward the constant must not skip the hold that
-  // waits for a working-order listing to account for what it sent.
   STATIC_REQUIRE(runner::runner_keeps_sent_orders<SilentRunner>::value);
   STATIC_REQUIRE(runner::runner_keeps_sent_orders<KeepingRunner>::value);
   STATIC_REQUIRE_FALSE(runner::runner_keeps_sent_orders<ForgettingRunner>::value);
 }
 
 TEST_CASE("a steady clock returns immediately for a non-positive wait", "[loop][clock]") {
-  // The only property of the real clock worth asserting, and the one a loop that has fallen behind
-  // its cadence depends on: an overdue poll must not pause. Asserting anything about a *positive*
-  // wait would be asserting the scheduler.
   const runner::SteadyClock clock{};
   clock.wait_for(std::chrono::nanoseconds(-1));
   clock.wait_for(std::chrono::nanoseconds::zero());
 }
 
 TEST_CASE("stop intents are ordered by how much they do", "[loop][stop]") {
-  // stop_intent_covers depends on the enumerator order, so the order is asserted rather than
-  // trusted: inserting a new intent in the wrong place would silently break escalation.
+  // `stop_intent_covers` reads the enumerators' order.
   CHECK(runner::stop_intent_covers(StopIntent::FLATTEN, StopIntent::QUIESCE));
   CHECK(runner::stop_intent_covers(StopIntent::FLATTEN, StopIntent::WITHDRAW));
   CHECK(runner::stop_intent_covers(StopIntent::FLATTEN, StopIntent::FLATTEN));
@@ -660,7 +654,6 @@ TEST_CASE("stop intents are ordered by how much they do", "[loop][stop]") {
   CHECK_FALSE(runner::stop_intent_covers(StopIntent::QUIESCE, StopIntent::WITHDRAW));
   CHECK_FALSE(runner::stop_intent_covers(StopIntent::QUIESCE, StopIntent::FLATTEN));
   CHECK_FALSE(runner::stop_intent_covers(StopIntent::WITHDRAW, StopIntent::FLATTEN));
-  // What each intent asks of the closing pass.
   CHECK_FALSE(runner::stop_intent_closes(StopIntent::QUIESCE));
   CHECK(runner::stop_intent_closes(StopIntent::WITHDRAW));
   CHECK(runner::stop_intent_closes(StopIntent::FLATTEN));
@@ -673,7 +666,6 @@ TEST_CASE("a stop source keeps the strongest intent it was asked for", "[loop][s
   StopSource source;
   CHECK_FALSE(source.requested());
   CHECK_FALSE(source.intent().has_value());
-  // The weakest intent is still a request.
   source.request(StopIntent::QUIESCE);
   CHECK(source.requested());
   CHECK(source.intent() == StopIntent::QUIESCE);
@@ -742,8 +734,6 @@ TEST_CASE("a control file names an intent as an operator would write it", "[loop
   }
 
   SECTION("a typo is reported rather than guessed at") {
-    // The important half. Picking the nearest intent on an operator's behalf would choose how much
-    // of their position to close for them.
     write_file(path, "withdaw\n");
     CHECK_FALSE(channel.poll().has_value());
     CHECK(channel.unrecognized() == "withdaw");
@@ -763,10 +753,7 @@ TEST_CASE("a control file names an intent as an operator would write it", "[loop
 }
 
 TEST_CASE("installing the signal stop is explicit and reversible", "[loop][stop][signal]") {
-  // No signal is raised here. The point of keeping StopSource signal-free is that the delivery
-  // mechanism can be verified separately from the behaviour, and the behaviour is what the loop
-  // depends on. Raising a real SIGTERM inside a test process risks killing the test runner if
-  // installation ever regresses, which is a poor trade for what it would prove.
+  // No signal is raised: a real SIGTERM could end the test process.
   REQUIRE(runner::SignalStop::installed() == nullptr);
 
   StopSource source;
@@ -775,16 +762,10 @@ TEST_CASE("installing the signal stop is explicit and reversible", "[loop][stop]
 
   runner::SignalStop::uninstall();
   CHECK(runner::SignalStop::installed() == nullptr);
-  // Uninstalling must not manufacture a stop, or a program handing control back to its host would
-  // quiesce itself on the way.
   CHECK_FALSE(source.requested());
 }
 
 TEST_CASE("an unread buying power blocks sending, and only when asked for", "[loop][gate]") {
-  // The hold exists because sizing a buy against an unknown budget is exactly what the check was
-  // added to stop. It is taken only when the caller asked for the check: a loop with no
-  // buying-power limit configured is an ordinary loop and must not be held for a reading nobody
-  // wants.
   strategy::RiskLimits limits;
   limits.enforce_buying_power_ = true;
 
@@ -846,9 +827,6 @@ TEST_CASE("an unread buying power blocks sending, and only when asked for", "[lo
   }
 
   SECTION("one currency answering does not stand in for another the source was told to ask") {
-    // The gate cannot settle for "some reading exists" when the source knows it was configured for
-    // two: an account trading both would report healthy polls while a budget it was told to watch
-    // had never arrived, and the run would look fine from the outside.
     InertRunner runner_instance(Inert{}, limits);
     InertSource source;
     source.set_buying_power_currencies({algotradelib::Currency::krw(), algotradelib::Currency::usd()});
@@ -899,9 +877,7 @@ TEST_CASE("an unread buying power blocks sending, and only when asked for", "[lo
   }
 
   SECTION("a configured currency whose reading went stale closes it, though another is fresh") {
-    // The case the failed poll leaves behind: USD keeps failing, KRW keeps answering, and the old
-    // USD figure is deliberately kept so the guard has something to refuse against. What must not
-    // happen is the gate staying open on the strength of the currency that did answer.
+    // USD keeps failing and KRW keeps answering; the old USD figure is kept.
     InertRunner runner_instance(Inert{}, limits);
     InertSource source;
     source.set_buying_power_currencies({algotradelib::Currency::krw(), algotradelib::Currency::usd()});
@@ -954,11 +930,7 @@ TEST_CASE("the buying-power poll has its own cadence", "[loop][cadence]") {
 
   loop.run(stop, 3);
   CHECK(source.polls(runner::PollKind::BUYING_POWER) == 3);
-  // And a kind with no interval configured is never polled, which is what keeps an existing
-  // program's request count unchanged on upgrade -- **with one exception, since `PollKind::CALENDAR`
-  // exists.** That cadence is on by default, because the phase the loop derives from it decides
-  // whether anything may be sent at all, so an upgrade does add calendar traffic. It is asserted here
-  // rather than left implied, because the sentence above used to be true of every kind.
+  // The calendar's cadence alone is on by default.
   CHECK(source.polls(runner::PollKind::HOLDINGS) == 0);
   CHECK(source.polls(runner::PollKind::CALENDAR) == 1);
 }
@@ -969,12 +941,9 @@ TEST_CASE("a run reports what it learned about the broker's sellable figure", "[
   InertLoop loop(runner_instance, source, bars_each_iteration(), test_clock());
   StopSource stop;
   runner_instance.probe_sellable_convention();
-  // Served so the run has an established phase, because this test is about the probe's note and a
-  // run that never learns the phase adds a note of its own.
+  // Without a calendar the run would add a note about its phase.
   serve_calendar(runner_instance);
 
-  // A quiet run says nothing rather than reporting "undetermined" on every iteration that never
-  // sold anything: a note nobody needs is how a report stops being read.
   const auto quiet = loop.run(stop, 1);
   CHECK(quiet.notes_.empty());
 
@@ -985,8 +954,7 @@ TEST_CASE("a run reports what it learned about the broker's sellable figure", "[
   position.quantity_ = algotradelib::Decimal64::parse("100");
   position.sellable_quantity_ = algotradelib::Decimal64::parse("100");
   before.positions_.push_back(position);
-  // Stated, because the probe reads the held-to-sellable distance and that only means something when
-  // both numbers cover the same shares. A fixture for a broker that published the figure says so.
+  // The probe compares held with sellable, which must cover the same shares.
   before.sellable_basis_ = algotradelib::SellableBasis{
     algotradelib::SellableBasis::Coverage::WHOLE_HOLDING,
     algotradelib::SellableBasis::RestingTreatment::DEDUCT,
@@ -1009,13 +977,10 @@ TEST_CASE("a run reports what it learned about the broker's sellable figure", "[
   const auto learned = loop.run(stop, 1);
   REQUIRE(learned.notes_.size() == 1);
   CHECK(learned.notes_[0].find("net_of_resting") != std::string::npos);
-  // The counts travel with the verdict, because one observation is evidence rather than proof.
   CHECK(learned.notes_[0].find("1 net") != std::string::npos);
 }
 
 TEST_CASE("an intermittent failure does not accumulate to a shutdown", "[loop][failure]") {
-  // Consecutive, not cumulative: a broker that fails one poll in three is degraded, not down, and
-  // shutting down on the fifth cumulative failure of a long healthy run would be wrong.
   InertRunner runner_instance;
   InertSource source;
   for (int i = 0; i < 4; ++i) {
@@ -1055,8 +1020,6 @@ TEST_CASE("an unrecognized control-file token is reported, not guessed at", "[lo
 }
 
 TEST_CASE("a flatten with nothing held sends nothing", "[loop][stop]") {
-  // A flatten must be safe to issue when already flat, because an operator under pressure will not
-  // check first.
   InertRunner runner_instance;
   runner_instance.context().set_instrument(samsung_reference());
   serve_calendar(runner_instance);
@@ -1075,8 +1038,6 @@ TEST_CASE("a flatten with nothing held sends nothing", "[loop][stop]") {
 }
 
 TEST_CASE("a zero-quantity position is not flattened", "[loop][stop]") {
-  // A closed position can sit in a snapshot with quantity zero. Sending a sell for none of it would
-  // be an order the broker rejects, for no reason.
   InertRunner runner_instance;
   runner_instance.context().set_instrument(samsung_reference());
   serve_calendar(runner_instance);
@@ -1093,15 +1054,7 @@ TEST_CASE("a zero-quantity position is not flattened", "[loop][stop]") {
 }
 
 TEST_CASE("a stop that cannot size a close says so instead of reporting completion", "[loop][stop]") {
-  // A net can be representable while the *magnitude* that would close
-  // it is not: two rows summing to the most negative `Decimal64` have no positive counterpart, so
-  // the size of the buy that would flatten them cannot be stated. That path used to `continue` in
-  // silence, moving no count -- so `closing_complete()` returned true over a position the pass had
-  // never sized, which is the one thing that call promises it will not do.
-  //
-  // It is counted as `closing_unsizable_` and **not** as `closing_contended_`, because contention
-  // means a competing order and its note sends an operator to the order list. Here the holdings
-  // quantities are what could not be established, and the order list has nothing to say about it.
+  // Two rows summing to the most negative `Decimal64`: the size of the buy that closes them cannot be stated.
   InertRunner runner_instance;
   runner_instance.context().set_instrument(samsung_reference());
   serve_calendar(runner_instance, /*trades=*/false);
@@ -1109,8 +1062,6 @@ TEST_CASE("a stop that cannot size a close says so instead of reporting completi
 
   strategy::Portfolio<InertRunner::Tag> portfolio;
   portfolio.as_of_ = base_time();
-  // Sums to the minimum coefficient, which `decimal_add` reaches and `decimal_subtract` cannot
-  // negate.
   for (const char* lot : {"-9223372036854775807", "-1"}) {
     algotradelib::HoldingPosition position;
     position.instrument_ = samsung();
@@ -1128,13 +1079,11 @@ TEST_CASE("a stop that cannot size a close says so instead of reporting completi
 
   const auto report = loop.run(stop, 10);
 
-  // Nothing was sent, and the report does not pretend otherwise.
   CHECK(runner_instance.executor().placed().empty());
   CHECK(report.flattened_ == 0);
   CHECK(report.closing_unsizable_ == 1);
   CHECK(report.closing_contended_ == 0);
   CHECK_FALSE(report.closing_complete());
-  // And the note points at the holdings rather than at the order list.
   bool explained = false;
   for (const auto& note : report.notes_) {
     if (
@@ -1148,11 +1097,7 @@ TEST_CASE("a stop that cannot size a close says so instead of reporting completi
 }
 
 TEST_CASE("a stop counts a working close once for the instrument, not once per lot", "[loop][stop]") {
-  // The other half of the same defect, and it is an under-close rather than a refusal. The
-  // deduction subtracts what is already working on the closing side -- a figure for the whole
-  // instrument -- and subtracting it once per row charged it twice. Rows of +60 and +40 with a
-  // working SELL of 20 sent 40 and 20, so after every one of those filled, 20 of the position was
-  // still held by a pass that reported it had flattened.
+  // Rows of 60 and 40, with a working sell of 20 for the instrument.
   InertRunner runner_instance;
   runner_instance.context().set_instrument(samsung_reference());
   serve_calendar(runner_instance, /*trades=*/false);
@@ -1188,15 +1133,12 @@ TEST_CASE("a stop counts a working close once for the instrument, not once per l
 
   CHECK(report.flattened_ == 1);
   REQUIRE(runner_instance.executor().placed().size() == 1);
-  // 100 held, 20 already working on the closing side, so 80 is what is left to send. Sizing per row
-  // subtracted the 20 twice and sent 40 + 20 = 60.
+  // 100 held, less the 20 already working.
   CHECK(runner_instance.executor().placed().front().quantity_ == algotradelib::Decimal64::parse("80"));
 }
 
 TEST_CASE("a runner halted before the loop starts sends nothing on the first iteration", "[loop][gate]") {
-  // The loop polls and feeds *before* it calls `gate_for`, so a failure installed by recovery
-  // before the first iteration can reach a scheduled event while the guard is still unhalted. The
-  // enforcement therefore has to live in `Runner::settle()` as well, not only in the gate.
+  // The loop polls and feeds before it calls `gate_for`.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.halt_locally("recovery found damage that names no instrument");
@@ -1207,8 +1149,6 @@ TEST_CASE("a runner halted before the loop starts sends nothing on the first ite
   const auto report = loop.run(stop, 1);
   CHECK(report.final_gate_ == strategy::HaltReason::LOCAL_FAILURE);
   CHECK(report.blocked_ == 1);
-  // The order list is never read either: a runner that cannot journal is not sent looking for more
-  // work to fail at.
   CHECK(source.order_list_reads() == 0);
 }
 
@@ -1234,9 +1174,6 @@ algotradelib::PriceLimits band_at_71k() {
 }
 
 TEST_CASE("the policy note describes the runner's policy, not the loop's memory", "[loop][band]") {
-  // A loop borrows a mutable runner and does not own its band policy, so a flag remembered here
-  // could disagree with the real one in both directions -- and the note is read exactly when an
-  // operator is working out why orders went out unclamped.
   SECTION("a maximum stated on the runner before the loop existed is a policy") {
     strategy::RiskLimits any_phase;
     any_phase.permitted_phases_ = std::nullopt;
@@ -1244,9 +1181,7 @@ TEST_CASE("the policy note describes the runner's policy, not the loop's memory"
     LimitSource source;
     arrange_limit_loop(runner_instance);
     source.set_price_limits(band_at_71k());
-    // Stated here rather than through the loop, which is an ordinary thing for a caller who
-    // configured the runner first. The band goes stale during the run, so it is withheld -- and the
-    // note must not then claim nobody stated a policy.
+    // The band goes stale during the run, so it is withheld.
     runner_instance.set_maximum_price_limits_age(std::chrono::hours(6));
     auto schedule = bars_and_band_each_iteration();
     schedule.tick_ = std::chrono::hours(12);
@@ -1305,10 +1240,6 @@ TEST_CASE("the policy note describes the runner's policy, not the loop's memory"
 }
 
 TEST_CASE("a halt an operator set refuses a withdraw's cancellations", "[loop][stop][halt]") {
-  // A withdraw reaches this runner from a signal and from a control file, so a cancellation exempt
-  // from the halt would mean `echo withdraw > /var/run/atl/stop` could send an instruction the
-  // operator's own halt forbade. It is refused, and the report says so rather than reporting a
-  // withdraw that withdrew nothing.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1322,7 +1253,6 @@ TEST_CASE("a halt an operator set refuses a withdraw's cancellations", "[loop][s
   const auto report = loop.run(stop, 1);
 
   CHECK(report.stopped_by_ == StopIntent::WITHDRAW);
-  // Asked for, and refused: nothing was sent.
   CHECK(report.withdrawn_ == 1);
   CHECK(report.closing_refused_ == 1);
   CHECK_FALSE(report.closing_complete());
@@ -1332,10 +1262,6 @@ TEST_CASE("a halt an operator set refuses a withdraw's cancellations", "[loop][s
 }
 
 TEST_CASE("a withdraw that could not be journaled is not a complete stop", "[loop][stop]") {
-  // `closing_complete()` is the one call an operator should not have to second-guess, and a local
-  // failure used to leave every closing count at zero: the cancellation was correctly withheld on
-  // the runner's report, and nothing carried it onto the loop's. `withdrawn_` said one, every
-  // failure count said zero, and the stop reported itself complete having sent nothing.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1350,7 +1276,6 @@ TEST_CASE("a withdraw that could not be journaled is not a complete stop", "[loo
 
   CHECK(report.withdrawn_ == 1);
   CHECK(report.closing_unavailable_ == 1);
-  // Not a guard refusal: no broker was asked, and the two ask for opposite responses.
   CHECK(report.closing_refused_ == 0);
   CHECK_FALSE(report.closing_complete());
   REQUIRE_FALSE(report.notes_.empty());
@@ -1358,8 +1283,6 @@ TEST_CASE("a withdraw that could not be journaled is not a complete stop", "[loo
 }
 
 TEST_CASE("a cancellation lost in transit is not a completed withdrawal", "[loop][stop]") {
-  // The other way a stop can look finished without being finished. The order may now be withdrawn
-  // or may still be resting, so the count that says "this went out" must not include it.
   LosingRunner runner_instance;
   LosingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1379,15 +1302,10 @@ TEST_CASE("a cancellation lost in transit is not a completed withdrawal", "[loop
   CHECK(report.withdrawn_ == 1);
   CHECK(report.closing_indeterminate_ == 1);
   CHECK_FALSE(report.closing_complete());
-  // And the instrument is owed a reconciliation, which is the actual obligation left behind.
   CHECK(runner_instance.ledger().requires_reconcile(samsung()));
 }
 
 TEST_CASE("a cancellation the broker rejected is not a completed withdrawal", "[loop][stop]") {
-  // The third outcome to fall through to `would_cancel_`, and the reason `send_cancel` now switches
-  // over the whole enumeration instead of testing one case at a time. A rejection is an answer about
-  // the request -- it did not go -- so a stop that got one has not done what it was asked, whatever
-  // the order's own state turns out to be.
   RejectingRunner runner_instance;
   RejectingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1410,16 +1328,11 @@ TEST_CASE("a cancellation the broker rejected is not a completed withdrawal", "[
   // A rejection is an answer, so unlike an indeterminate cancellation it owes no reconciliation.
   CHECK_FALSE(runner_instance.ledger().requires_reconcile(samsung()));
   REQUIRE_FALSE(report.notes_.empty());
-  // The note points at the broker's listing rather than naming who decided, because the bucket
-  // also holds a withdrawal the binding itself refused and the consequence is the same.
   CHECK(report.notes_.front().find("read the broker's order list") != std::string::npos);
 }
 
 TEST_CASE("a withdraw pending before the first iteration reads the order list first", "[loop][stop]") {
-  // A process started with `withdraw` in its control file. `gate_for` used to report `STOPPING` before
-  // the startup read, so the closing pass was built from a picture that could not contain an order a
-  // *predecessor* left resting, and the stop could never call itself complete. It now makes the read
-  // the startup gate would have made, and then stops.
+  // As a process started with `withdraw` in its control file.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1441,9 +1354,7 @@ TEST_CASE("a withdraw pending before the first iteration reads the order list fi
 }
 
 TEST_CASE("a flatten pending before the first iteration closes the position", "[loop][stop]") {
-  // The case that had no way out: a flatten in the control file at start closed nothing at all, so an
-  // operator could not finish a flatten that a resting stop had contended. Now it reads the list, and
-  // with nothing resting on the closing side it closes what is held.
+  // As a process started with `flatten` in its control file.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1469,10 +1380,6 @@ TEST_CASE("a flatten pending before the first iteration closes the position", "[
 }
 
 TEST_CASE("a stop whose first order-list read fails is not a complete stop", "[loop][stop]") {
-  // The read is attempted, not assumed. When it fails the picture cannot contain an order a
-  // predecessor left resting, so the pass closes nothing it could double, and says why. And the gate
-  // is `STOPPING`, never `ORDER_LIST_UNREAD`: that hold lets reducing orders through, and once a stop
-  // is pending nothing but the stop's own instructions may go out.
   InertRunner runner_instance;
   InertSource source;
   source.set_order_list(runner::PollOutcome::FAILED);
@@ -1501,7 +1408,6 @@ TEST_CASE("a stop whose first order-list read fails is not a complete stop", "[l
 }
 
 TEST_CASE("a quiesce pending before the first iteration does not read the order list", "[loop][stop]") {
-  // A quiesce sends nothing, so it needs no picture and does not spend the request.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1519,9 +1425,6 @@ TEST_CASE("a quiesce pending before the first iteration does not read the order 
 }
 
 TEST_CASE("a stop with a read list but no holdings snapshot is not complete either", "[loop][stop]") {
-  // The other half of the source. A `WITHDRAW` takes its references from the holdings snapshot and a
-  // `FLATTEN` takes its positions from it, so an epoch-stamped default means the pass does not know
-  // what it owes even though the order list was read.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1541,8 +1444,6 @@ TEST_CASE("a stop with a read list but no holdings snapshot is not complete eith
 }
 
 TEST_CASE("a stop against a stale holdings snapshot is not complete", "[loop][stop]") {
-  // A snapshot older than the configured maximum is the same problem with a timestamp: the working
-  // orders it lists may already be gone and the ones it omits may be resting.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1565,10 +1466,7 @@ TEST_CASE("a stop against a stale holdings snapshot is not complete", "[loop][st
 }
 
 TEST_CASE("a flatten does not withdraw the same order twice", "[loop][stop]") {
-  // The control case for the one above. An instrument that *does* have a position gets a zero
-  // target, and reconciliation withdraws its working order itself -- so the orphan sweep must skip
-  // it. Two withdrawals for one order is worse than none: the second is an order-writing request
-  // against an order that may already be gone.
+  // With a position, reconciliation withdraws the working order itself; the sweep of the others must skip it.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1589,14 +1487,7 @@ TEST_CASE("a flatten does not withdraw the same order twice", "[loop][stop]") {
 }
 
 TEST_CASE("a flatten does not sell a position twice to get out of it", "[loop][stop]") {
-  // Ten held against a working sell for ten, and both ways of handling it are wrong. Letting
-  // reconciliation treat the resting sell as progress sends nothing, and a limit order that may
-  // never fill is not being out of the market. Selling the whole ten anyway ignores that a
-  // cancellation is a *request*: the resting sell can fill while its withdrawal is still pending,
-  // and ten long becomes ten short.
-  //
-  // So the order is withdrawn and nothing is sold, because everything held is already working on
-  // the closing side -- and the pass says it could not prove which way that resolves.
+  // Ten held against a working sell of ten, which can still fill while its withdrawal is pending.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1628,8 +1519,6 @@ TEST_CASE("a flatten does not sell a position twice to get out of it", "[loop][s
 
   CHECK(report.withdrawn_ == 1);
   CHECK(runner_instance.executor().canceled().size() == 1);
-  // Nothing sold: every share held is already working on the closing side, so any size at all is
-  // the over-close.
   CHECK(report.flattened_ == 0);
   CHECK(runner_instance.executor().placed().empty());
   CHECK(report.closing_contended_ == 1);
@@ -1639,8 +1528,7 @@ TEST_CASE("a flatten does not sell a position twice to get out of it", "[loop][s
 }
 
 TEST_CASE("a flatten of a short position is sized the same way", "[loop][stop]") {
-  // The mirror, so the rule is not accidentally written for long positions only: a short of ten
-  // with a working buy for four closes four fewer than it holds.
+  // A short of ten, with a working buy of four.
   InertRunner runner_instance;
   InertSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1710,8 +1598,7 @@ using HistoryOnlyLoop = runner::PollingLoop<InertRunner, HistoryOnlySource, runn
 TEST_CASE(
   "a stop that cannot wait reads the account at once, however recently it was read", "[loop][stop][closing-wait]"
 ) {
-  // The reads' five-second floor belongs to the wait. A source with no working-order listing never
-  // waits, so a holdings read held back for it would be missing from the pass that sizes the close.
+  // A source without a working-order listing never waits, so the reads' five-second floor does not apply.
   struct CountingHistoryOnly : HistoryOnlySource {
     std::size_t holdings_polls_{0};
     runner::PollOutcome poll(runner::PollKind kind, InertRunner& runner_instance) {
@@ -1739,11 +1626,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a flatten sends no close when a sell it cannot see may already be working", "[loop][stop]") {
-  // A double sell, reached through a listing that is *known* to be out of date.
-  // Ten held, an empty working-order list read at startup, a bar that sells all ten, and a stop
-  // before the next working-order poll. The snapshot still shows nothing working, so the
-  // same-side deduction subtracts nothing and the pass would send a second full-size sell. Marking
-  // the report unverified does not recall an instruction that has already gone out.
+  // The bar sells all ten, and the stop comes before the next listing, so the snapshot shows nothing working.
   SellingRunner runner_instance;
   SellingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1773,8 +1656,6 @@ TEST_CASE("a flatten sends no close when a sell it cannot see may already be wor
   stop.request(StopIntent::FLATTEN);
   const auto report = loop.run(stop, 1);
 
-  // No second sell. That is the whole assertion: the report can say what it likes afterwards, but
-  // the order would already be at the broker.
   CHECK(runner_instance.executor().placed().size() == 1);
   CHECK(report.flattened_ == 0);
   CHECK(report.closing_contended_ == 1);
@@ -1785,9 +1666,7 @@ TEST_CASE("a flatten sends no close when a sell it cannot see may already be wor
 }
 
 TEST_CASE("a flatten on a source that cannot list orders sends no close", "[loop][stop]") {
-  // The other route to the same exposure: a broker whose order-list read is order *history*, which
-  // never populates `working_`. A resting sell is simply invisible, so the deduction has nothing to
-  // subtract and a full-size close could double up with it.
+  // A read of order history never fills `working_`, so a resting sell cannot be seen.
   InertRunner runner_instance;
   HistoryOnlySource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1809,8 +1688,7 @@ TEST_CASE("a flatten on a source that cannot list orders sends no close", "[loop
 }
 
 TEST_CASE("a withdraw places nothing, whatever the strategy asks on the way out", "[loop][stop]") {
-  // `WITHDRAW` promises no placements at all. A strategy's `on_stop` is the one route that could
-  // have produced one, since the loop itself queues only cancellations.
+  // `on_stop` is the one route a placement could come from.
   ClosingRunner runner_instance;
   ClosingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1828,16 +1706,8 @@ TEST_CASE("a withdraw places nothing, whatever the strategy asks on the way out"
   CHECK(report.closing_placed_ == 0);
   CHECK(report.stop_handler_refused_ == 1);
   CHECK(report.stop_handler_sent_ == 0);
-  // The position is untouched, which is what a withdraw means.
   CHECK(report.flattened_ == 0);
 }
-
-// --- The market phase, live ---------------------------------------------------------------
-//
-// Everything below this line is about one defect: nothing outside `backtest/` once called `Context::set_phase`, so a live run held whatever the caller set at
-// startup. `on_phase` never fired, a strategy that flattens from it was inert live, and a caller who set
-// nothing was refused every order. The tests above used to *conceal* that by setting `OPEN` by hand;
-// they now install a calendar, so they exercise the mechanism instead.
 
 /** Records every phase it is told about, in order. */
 struct RecordsPhases {
@@ -1871,8 +1741,7 @@ TEST_CASE("a calendar that keeps failing gives up like any other poll", "[loop][
 }
 
 TEST_CASE("a calendar missing today because its row was unreadable names the cause", "[loop][phase][calendar]") {
-  // Readable days either side, and today's row dropped: the calendar spans today and does not cover
-  // it. The note names the date, as before, and now also that the broker's row for it was unreadable.
+  // Readable days either side, and today's row dropped.
   PhaseRunner runner_instance;
   PhaseSource source;
   const auto session = strategy::SessionWindow::krx();
@@ -1932,8 +1801,7 @@ TEST_CASE(
   "a source stating calendar sessions takes the phase from them and refuses an opening order without them",
   "[loop][phase][calendar]"
 ) {
-  // `base_time()` is 09:00 KST on a day `krx_calendar` lists open, so the KRX window says open from there to 15:30:
-  // the refusals below are at 10:00, where only the stated path or the guard can refuse.
+  // 09:00 KST on a listed open day: by the KRX window alone the refusals at 10:00 below would not happen.
   auto calendar = krx_calendar(/*trades=*/true);
 
   SECTION("open inside the filled regular session, outside the KRX window") {
@@ -1968,14 +1836,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a source that writes the calendar mid-poll is reported, since it cannot be stopped", "[loop][phase]") {
-  // **The limit of the mechanism, made visible.** A source can replace the
-  // calendar and then feed the runner inside one `poll`, and no loop code runs in between, so that
-  // order is settled against the phase as it stood when the poll began. Re-deriving the phase before
-  // every poll cannot fix it and this test does not pretend otherwise -- the order goes out under the
-  // stale phase, which is asserted rather than hidden.
-  //
-  // What the loop owes is to notice. `PollKind::CALENDAR` states the contract, `SessionSource`
-  // satisfies it, and a source that does not gets a line in the report naming the poll.
+  // The source replaces the calendar and feeds inside one `poll`, so the order goes out under the earlier phase.
   SendingRunner runner_instance;
   FeedingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -1992,24 +1853,16 @@ TEST_CASE("a source that writes the calendar mid-poll is reported, since it cann
 
   const auto report = loop.run(stop, 1);
 
-  // The order went out under the phase as it stood before the poll. This is the documented limit.
   CHECK(source.placed() == 1);
   CHECK(source.refused() == 0);
-  // And the report says which poll did it, exactly once.
   CHECK(report.sends_under_a_revised_phase_ == 1);
   REQUIRE_FALSE(report.notes_.empty());
   CHECK(report.notes_[0].find("bars poll changed the market phase and sent a request") != std::string::npos);
-  // And it names the check rather than the verdict: the loop observed co-occurrence, not causation.
   CHECK(report.notes_[0].find("check whether that request used the earlier phase") != std::string::npos);
 }
 
 TEST_CASE("a run delta that cannot be represented is counted, not dropped", "[loop]") {
-  // `since` once skipped a currency whose own subtraction failed, so a run
-  // reported absence where a charge had been observed -- the third shape of the same
-  // wrong-answer: a figure missing rather than nil, with nothing saying which.
-  //
-  // Five quintillion won, corrected away, then restated at a tenth of a won: both additions
-  // succeed and the two scales cannot be aligned to subtract.
+  // Five quintillion won, corrected away, then restated at a tenth of a won: the scales cannot be aligned to subtract.
   algotradelib::runner::ChargedCosts before;
   before.add(
     before.commission_,
@@ -2026,7 +1879,6 @@ TEST_CASE("a run delta that cannot be represented is counted, not dropped", "[lo
   );
 
   const auto delta = after.since(before);
-  // The amount cannot be stated, and the run says so rather than reading as a quiet nil.
   CHECK_FALSE(delta.commission_in(algotradelib::Currency::krw()));
   CHECK(delta.unrepresentable_sums_ == 1);
 }
@@ -2034,11 +1886,7 @@ TEST_CASE("a run delta that cannot be represented is counted, not dropped", "[lo
 TEST_CASE(
   "a run that has never read its holdings does not size an entry against an empty account", "[loop][gate][portfolio]"
 ) {
-  // The measurement behind the portfolio-absence gate. A live loop with the
-  // default configuration -- no `maximum_portfolio_age_`, and no holdings cadence -- reaches a bar,
-  // runs `on_bar`, reconciles a target against a `Portfolio` that was never populated, and sends.
-  // An empty portfolio is the permissive answer for every ceiling and for the target subtraction,
-  // so what goes out is sized as though the account held nothing.
+  // No `maximum_portfolio_age_` and no holdings cadence, so the portfolio is never read.
   SendingRunner runner_instance;
   FeedingSource source;
   runner_instance.context().set_instrument(samsung_reference());
@@ -2050,13 +1898,9 @@ TEST_CASE(
   const auto report = loop.run(stop, 2);
 
   CHECK(report.order_list_read_);
-  // Shape and multiplicity, not "a refusal occurred somewhere": one bar per iteration, two
-  // iterations, and nothing may leave the process in either of them, in either direction.
+  // One bar in each of two iterations.
   CHECK(source.placed() == 0);
   CHECK(source.canceled() == 0);
-  // Reported as a plan held back on the snapshot rather than as a guard refusal, because the runner
-  // decides it where the instruction is decided -- the loop's hold is not yet installed at every
-  // point a source can settle one.
   CHECK(source.withheld_plans() == 2);
   CHECK(source.last_withheld() == runner::WithheldPlanReason::PORTFOLIO_ABSENT);
   CHECK(report.final_gate_ == strategy::HaltReason::PORTFOLIO_ABSENT);
@@ -2225,8 +2069,7 @@ void hold_ten(SellingRunner& runner_instance) {
 } // namespace
 
 TEST_CASE("a flatten waits for the reads that account for this runner's last order", "[loop][stop][closing-wait]") {
-  // Ten held, a bar that sells all ten, and a flatten before the order list or holdings are read again. Built
-  // at once, the closing pass cannot tell whether the ten are still there and closes nothing. It waits instead.
+  // Ten held, a bar that sells all ten, and a flatten before the order list or holdings are read again.
   SellingRunner runner_instance;
   hold_ten(runner_instance);
   AccountingSource source;
@@ -2263,7 +2106,6 @@ TEST_CASE("a flatten waits for the reads that account for this runner's last ord
     CHECK(report.flattened_ == 0);
     CHECK_FALSE(report.closing_complete());
     CHECK(runner_instance.executor().placed().size() == 1);
-    // Read again every few seconds while it waited, not once.
     CHECK(source.holdings_polls_ >= 6);
     bool said = false;
     for (const auto& note : report.notes_) {
@@ -2321,8 +2163,6 @@ TEST_CASE("a flatten whose picture is already verified does not wait", "[loop][s
 TEST_CASE(
   "a flatten pending at start reads the order list again when the first read fails", "[loop][stop][closing-wait]"
 ) {
-  // A process started with `flatten` in its control file made one attempt at the order list and, when that
-  // failed, ended with the position held. The wait gives it the iterations to try again.
   SellingRunner runner_instance;
   hold_ten(runner_instance);
   AccountingSource source;
@@ -2335,9 +2175,7 @@ TEST_CASE(
 
   const auto report = loop.run(stop, 0);
   CHECK(source.order_list_reads_ == 2);
-  // The first iteration reads as any other: the order list, refused, and the ordinary working-order
-  // poll beside it. The wait then asks the endpoint once more, five seconds later, and the read that
-  // succeeds is not followed by a poll of the same endpoint.
+  // The first iteration's order list, refused, and its ordinary poll; then the wait's own read, five seconds later.
   REQUIRE(source.working_endpoint_asked_.size() == 3);
   CHECK(source.working_polls_ == 1);
   CHECK(source.working_endpoint_asked_[1] == source.working_endpoint_asked_[0]);
@@ -2365,8 +2203,7 @@ TEST_CASE(
   stop.request(StopIntent::FLATTEN);
 
   const auto report = loop.run(stop, 0);
-  // At the start, every five seconds while the wait lasts, and once more as its limit passes: a
-  // rate-limited read is not asked again at every one-second tick.
+  // At the start, every five seconds while the wait lasts, and once more as its limit passes.
   CHECK(source.order_list_reads_ == 7);
   CHECK(source.shortest_gap(2) >= std::chrono::seconds(5));
   CHECK_FALSE(report.order_list_read_);
@@ -2378,8 +2215,6 @@ TEST_CASE(
 TEST_CASE(
   "with no wait set, a flatten reads the order list at once whenever it was last asked", "[loop][stop][closing-wait]"
 ) {
-  // The five-second floor belongs to the wait. Without one the pass is built in this iteration, so a
-  // read held back would simply be missing from it.
   SellingRunner runner_instance;
   hold_ten(runner_instance);
   AccountingSource source;
@@ -2402,8 +2237,7 @@ TEST_CASE(
 TEST_CASE(
   "a stop whose account is read and coherent acts in the iteration that takes it up", "[loop][stop][closing-wait]"
 ) {
-  // Whatever the cadences, a zero interval included, and whether the stop was pending when the
-  // iteration began or arrived after its reads: nothing is missing, so nothing is waited for.
+  // The stop is pending when the iteration begins, or arrives after its reads.
   for (const auto interval : {std::chrono::seconds(0), std::chrono::seconds(1), std::chrono::seconds(60)}) {
     for (const bool pending_at_start : {false, true}) {
       SellingRunner runner_instance;
@@ -2436,8 +2270,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a slow holdings call does not keep a stop whose account is coherent waiting", "[loop][stop][closing-wait]") {
-  // A holdings call that takes two seconds, on cadences of a second or none: the reads of the stop's
-  // iteration are enough, and it does not wait for others.
+  // A holdings call that takes two seconds, on cadences of a second or none.
   for (const auto interval : {std::chrono::seconds(1), std::chrono::seconds(0)}) {
     SellingRunner runner_instance;
     hold_ten(runner_instance);
@@ -2509,8 +2342,7 @@ TEST_CASE(
   }
 
   SECTION("the wall clock set forward or back does not change how long it waits") {
-    // Measured on the wall clock, a step forward would end the wait at once and a step back would
-    // stretch it by the step.
+    // On the wall clock a step forward would end the wait, and a step back would stretch it.
     AccountingLoop loop(runner_instance, source, slow_account_reads(), test_clock());
     source.clock_ = &loop.clock();
     source.jumping_clock_ = &loop.clock();
@@ -2523,9 +2355,7 @@ TEST_CASE(
       CHECK(report.closing_waited_ < std::chrono::seconds(36));
     }
     SECTION("back") {
-      // The stamps the pass is verified by are wall-clock stamps, so a step back can also end the wait
-      // early (a listing read after the step looks older than the holdings read before it). What is
-      // asserted here is only that the wait does not outlast its limit.
+      // A step back can also end the wait early, as the listing then looks older than the holdings before it.
       source.jump_ = -std::chrono::hours(2);
       const auto report = loop.run(stop, 0);
       CHECK(report.closing_waited_ < std::chrono::seconds(36));
@@ -2559,8 +2389,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a target left queued while a stop waits is not sent with the closing orders", "[loop][stop][closing-wait]") {
-  // The closing instructions are settled with the loop's own hold lifted. A source that queued an
-  // instruction during a read, without settling it, would have it settled in that window.
+  // The closing orders are settled with the loop's own hold lifted.
   SellingRunner runner_instance;
   hold_ten(runner_instance);
   AccountingSource source;
@@ -2576,8 +2405,7 @@ TEST_CASE("a target left queued while a stop waits is not sent with the closing 
   const auto report = loop.run(stop, 0);
   REQUIRE(source.queued_a_buy_);
   CHECK(report.closing_complete());
-  // The one sell the bar placed before the stop, and nothing since: the queued buy was settled under
-  // the hold and refused.
+  // The bar's own sell, placed before the stop.
   REQUIRE(runner_instance.executor().placed().size() == 1);
   CHECK(runner_instance.executor().placed().front().side_ == algotradelib::OrderSide::SELL);
   CHECK(report.stop_handler_sent_ == 0);
@@ -2613,8 +2441,6 @@ TEST_CASE(
   CHECK(runner_instance.guard().halted(strategy::HaltReason::STOPPING));
   CHECK(runner_instance.executor().placed().size() == 1);
 }
-
-// --- `on_start`, live -------------------------------------------------------------------------
 
 namespace {
 
@@ -2699,7 +2525,6 @@ TEST_CASE("a source that feeds while reading the order list meets a started stra
 }
 
 TEST_CASE("an order on_start asks for on a cold start is not sent", "[loop][start]") {
-  // The account has not been read: what on_start decides meets the holds standing before any read.
   BuysAtStartRunner runner_instance;
   runner_instance.context().set_instrument(samsung_reference());
   runner_instance.context().set_last_price(samsung(), algotradelib::Decimal64::parse("70000"));
@@ -2716,7 +2541,6 @@ TEST_CASE("an order on_start asks for on a cold start is not sent", "[loop][star
 
   CHECK(runner_instance.started());
   CHECK(runner_instance.executor().placed().empty());
-  // Withheld for the account never read, before the guard is asked.
   CHECK(runner_instance.plans_withheld() == 1);
   CHECK(runner_instance.orders_guard_refused() == 0);
 }
@@ -2907,7 +2731,6 @@ TEST_CASE("the data poll has its own cadence and each record is known when the l
   const auto report = loop.run(stop, 4);
   CHECK(report.attempted(runner::PollKind::DATA) == 2);
   CHECK(asked == std::vector<std::chrono::system_clock::time_point>{base_time(), base_time() + 2s});
-  // Stamped at the loop's reading, whatever the source knew.
   CHECK(runner_instance.strategy().now_at_record_ == asked);
   CHECK(runner_instance.strategy().latest_ == std::optional<int>(2));
 }
@@ -3010,7 +2833,7 @@ private:
 
 } // namespace
 
-// As on main: a loop over a source without a stream instantiates explicitly.
+// A loop over a source without a stream instantiates explicitly.
 template class algotradelib::runner::PollingLoop<RecordsRunner, BarPerPoll, runner::ManualClock>;
 
 TEST_CASE(
@@ -3040,8 +2863,7 @@ TEST_CASE(
 
   const auto report = loop.run(stop, 5);
 
-  // Iterations at 0 s and 10 s; batches at 1 s (both) and 2 s (the failed listing, no holdings); nothing from the
-  // notices between 2 s and 10 s; the stop raised at the wait after 10 s ends it before the due batch.
+  // Iterations at 0 s and 10 s, batches at 1 s and 2 s; the listing fails at 2 s, so that batch reads no holdings.
   CHECK(source.polls(runner::PollKind::WORKING_ORDERS) == 4);
   CHECK(source.polls(runner::PollKind::HOLDINGS) == 3);
   CHECK(source.polls(runner::PollKind::BARS) == 2);

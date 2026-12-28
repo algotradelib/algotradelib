@@ -1,7 +1,4 @@
 // expect: this source's stream carries no books
-// Deliberately does not compile. `session-source-refuses-a-book-reader-without-books` builds this file and passes only
-// when the diagnostic is SessionSource's assertion: a strategy reading the top of the book polled through a source
-// whose stream carries no books would take every bar without one.
 #include <algotradelib/live>
 #include <algotradelib/mock>
 

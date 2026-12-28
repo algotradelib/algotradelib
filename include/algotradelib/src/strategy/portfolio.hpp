@@ -40,7 +40,7 @@ inline bool order_is_open(OrderStatus status) {
 
 namespace portfolio_detail {
 
-// Adds a position row's quantity to a running net quantity; `false` if the sum does not fit.
+/** @brief Adds a position row's quantity to a running net quantity; `false` if the sum does not fit. */
 inline bool add_net(Decimal64& total, const HoldingPosition& position) {
   const auto sum = decimal_add(total, position.quantity_);
   if (!sum) {
@@ -50,8 +50,7 @@ inline bool add_net(Decimal64& total, const HoldingPosition& position) {
   return true;
 }
 
-// Adds what a working row still has to fill, if it is open and on `side`; a row reporting more filled than
-// ordered, or a sum that does not fit, adds nothing.
+/** @brief Adds what an open row on `side` still has to fill; nothing if it is overfilled or the sum does not fit. */
 template <typename Working>
 void add_working(Decimal64& total, const Working& order, OrderSide side) {
   if (order.order_.side_ != side || !order_is_open(order.order_.status_)) {
@@ -233,15 +232,12 @@ public:
         seen = true;
         continue;
       }
-      // A second row of the same instrument. Figures are never summed, and a disagreement makes even
-      // the first row's figure uninterpretable, since nothing says which lot a sale draws from.
-      // First, a basis that disagrees.
+      // Rows of one instrument are never summed, and rows that disagree leave no usable basis.
       if (basis.coverage_ != reading.basis_.coverage_ || basis.resting_ != reading.basis_.resting_) {
         return SellableReading{reading.quantity_, SellableBasis{}};
       }
-      // Then figures that disagree under one basis: two rows claiming the limit for the same shares
-      // with different numbers contradict each other. (KIS pages can repeat a `pdno`.)
-      // Compared as numbers: `operator==` also compares the scale, and "70" beside "70.0" is one figure.
+      // KIS pages can repeat a `pdno`; two different figures for the same shares contradict each other.
+      // Compared as numbers: `operator==` also compares the scale.
       if (
         reading.quantity_ && position.sellable_quantity_ &&
         (decimal_less(*position.sellable_quantity_, *reading.quantity_) ||

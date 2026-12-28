@@ -193,9 +193,8 @@ public:
     const bool extends = lane.seen_ && !lane.lost_ && readable && same(*start, lane.cumulative_) &&
       same(*buy_before, lane.buy_) && same(*sell_before, lane.sell_);
     advance(lane, minute);
-    // Ordering, auctions included, against the two retained rows (the furthest last execution today and the previous
-    // row): a smaller end needs an earlier or equal minute, an equal end the same minute, a larger end a later or equal
-    // minute. On an unqualified lane a merged row cannot be bounded at all. Either disqualifies the lane for the day.
+    // A smaller end needs an earlier or equal minute, an equal end the same one, a larger end a later or equal one.
+    // A contradiction disqualifies the lane for the day.
     const auto contradicts = [&](const Decimal64& end, std::int64_t at) {
       if (decimal_less(row.cumulative_, end)) {
         return at < minute;
@@ -234,8 +233,7 @@ public:
         });
       }
     } else {
-      // A row that does not extend the chain may contradict what closed any minute not yet decided: withhold them all
-      // and start a new chain, bounded only by a non-auction row or a start at day volume zero.
+      // A row that does not extend the chain withholds every minute not yet decided and starts a new chain.
       const bool anchored = !lane.seen_ && readable && same(*start, zero) && same(*buy_before, zero) &&
         same(*sell_before, zero) && !row.may_hold_several_ && !row.auction_;
       if (!anchored) {
@@ -407,7 +405,7 @@ private:
 
   struct Lane {
     std::array<Cell, ring_minutes> ring_{};
-    // The newest minute stamped today; the ring holds the `ring_minutes` ending with it.
+    /** @brief The newest minute stamped today; the ring holds the `ring_minutes` ending with it. */
     std::int64_t head_{none};
     Date day_;
     bool seen_{false};
@@ -417,14 +415,18 @@ private:
     Decimal64 cumulative_;
     Decimal64 buy_;
     Decimal64 sell_;
-    // The previous row's minute, and the first minute not closed.
+    /** @brief The previous row's minute. */
     std::int64_t last_{none};
+    /** @brief The first minute not closed. */
     std::int64_t open_from_{none};
-    // The furthest last execution seen today: its cumulative volume and its minute.
+    /** @brief The minute of the furthest last execution seen today. */
     std::int64_t front_{none};
+    /** @brief The cumulative volume of the furthest last execution seen today. */
     Decimal64 front_end_;
     MergeQualification merges_{MergeQualification::NONE};
-    // The chain holds a non-auction row (or started at day volume zero), so its later minutes can close.
+    /**
+     * @brief Whether the chain holds a non-auction row or started at day volume zero, so its later minutes can close.
+     */
     bool bounded_{false};
   };
 
@@ -440,7 +442,7 @@ private:
     return static_cast<std::size_t>(((minute % ring) + ring) % ring);
   }
 
-  // The cell of `minute`, or `nullptr` outside the ring; `L` is `Lane` or `const Lane`.
+  /** @brief The cell of `minute`, or `nullptr` outside the ring; `L` is `Lane` or `const Lane`. */
   template <typename L>
   static auto at(L& lane, std::int64_t minute) -> decltype(&lane.ring_[0]) {
     if (lane.head_ == none || minute > lane.head_ || minute <= lane.head_ - ring) {
@@ -450,7 +452,7 @@ private:
     return cell.minute_ == minute ? &cell : nullptr;
   }
 
-  // Moves the ring forward to `minute`, the minutes passed over starting empty.
+  /** @brief Moves the ring forward to `minute`, the minutes passed over starting empty. */
   static void advance(Lane& lane, std::int64_t minute) {
     if (lane.head_ != none && minute <= lane.head_) {
       return;
@@ -463,7 +465,7 @@ private:
     lane.head_ = minute;
   }
 
-  // Applies `apply` to the ring's cells from `from` through `to`.
+  /** @brief Applies `apply` to the ring's cells from `from` through `to`. */
   template <typename Apply>
   static void for_each(Lane& lane, std::int64_t from, std::int64_t to, Apply apply) {
     if (lane.head_ == none) {
@@ -478,7 +480,7 @@ private:
     }
   }
 
-  // Breaks every minute of the ring whose verdict has not been taken, closed or not.
+  /** @brief Breaks every minute of the ring whose verdict has not been taken. */
   static void withhold(Lane& lane) {
     for (auto& cell : lane.ring_) {
       cell.broken_ = cell.broken_ || !cell.asked_;

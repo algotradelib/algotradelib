@@ -23,13 +23,16 @@ namespace backtest {
 
 namespace bootstrap_detail {
 
-// A refusal naming the function.
+/** @brief A refusal naming the function. */
 inline std::invalid_argument refusal(const char* who, const char* why) {
   return std::invalid_argument(std::string(who) + ": " + why);
 }
 
-// The checks before the identity draw: two prices or more (`few`), the indices, and without `any_sign` every price
-// above zero (`sign`). Returns whether `indices` is the identity draw.
+/**
+ * @brief Checks a draw's arguments and returns whether `indices` is the identity draw.
+ *
+ * `few` and `sign` are the messages for too few prices and for a price not above zero.
+ */
 inline bool identity_draw(
   std::size_t count, const std::vector<std::size_t>& indices, const std::vector<Decimal64>& prices, bool any_sign,
   const char* who, const char* few, const char* sign
@@ -52,13 +55,13 @@ inline bool identity_draw(
   return identity;
 }
 
-// A price grid in whole units of `10^-scale_`, checked aligned, and the rounding of a path's level onto it.
+/** @brief A price grid in whole units of `10^-scale_`, and the rounding of a path's level onto it. */
 class Grid {
 public:
-  // A value in grid units is refused at or beyond 2^53, where a double would no longer hold every integer.
+  /** @brief Values at or beyond `2^53` grid units are refused: a double no longer holds every integer there. */
   static constexpr std::int64_t LIMIT = std::int64_t{1} << 53;
 
-  // The bands at their own scale; `rule` must outlive the grid.
+  /** @brief Builds the bands at their own scale; `rule` must outlive the grid. */
   Grid(const PriceRule& rule, bool any_sign, const char* who) : rule_(rule), any_sign_(any_sign), who_(who) {
     if (!rule.grid_known()) {
       throw refusal(who_, "the price grid is unknown");
@@ -66,7 +69,7 @@ public:
     build();
   }
 
-  // The bands again, at a scale covering the values'.
+  /** @brief Rebuilds the bands at a scale covering the values'. */
   void widen(const std::vector<Decimal64>& values) {
     for (const auto& value : values) {
       scale_ = std::max(scale_, value.scale());
@@ -87,7 +90,7 @@ public:
     }
   }
 
-  // The nearest grid price, a tie going up; below the first band only unconstrained with `any_sign`.
+  /** @brief The nearest grid price, a tie going up; below the first band only unconstrained with `any_sign`. */
   Decimal64 round(double level, const char* zero) const {
     constexpr auto limit = static_cast<double>(LIMIT);
     std::size_t band = 0;
@@ -124,7 +127,7 @@ public:
   }
 
 private:
-  // The bands in units, checked aligned; one unit unconstrained.
+  /** @brief Builds the bands in units, checked aligned; one unit when unconstrained. */
   void build() {
     grid_.clear();
     if (rule_.kind_ == PriceRule::Kind::UNCONSTRAINED) {
@@ -151,7 +154,7 @@ private:
   std::vector<std::pair<std::int64_t, std::int64_t>> grid_;
 };
 
-// Whether a join declares `static constexpr bool any_sign = true`; `false` when it declares nothing.
+/** @brief Whether a join declares `static constexpr bool any_sign = true`; `false` when it declares nothing. */
 template <typename Join, typename = void>
 struct has_any_sign : std::false_type {};
 
@@ -279,7 +282,6 @@ std::vector<Decimal64> resample_closes(
     closes.size(), indices, closes, any_sign, "resample_closes",
     "needs two closes or more, and at most one index per return", "a close at or below zero"
   );
-  // The bands checked aligned at their own scale, then at the closes'.
   bootstrap_detail::Grid grid(rule, any_sign, "resample_closes");
   if (identity) {
     return closes;

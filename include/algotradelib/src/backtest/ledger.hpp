@@ -280,10 +280,7 @@ public:
    * @throws std::bad_alloc If an allocation fails; the ledger is then unchanged.
    */
   bool apply(const Execution& execution_in, const Currency& currency_in) {
-    // **Owned copies first.** The execution passed in may be one of `executions()`, which reserving room
-    // below can move, and `currency_in` may be its currency (or a position's, which opening a lot can move);
-    // every read below is of these copies. A ledger that keeps no history copies only the currency: nothing
-    // it changes can hold an execution.
+    // Copies first: the arguments may refer into this ledger's own lists, which growing below can move.
     std::optional<Execution> recorded;
     if (history_ == ExecutionHistory::KEEP) {
       recorded.emplace(execution_in);
@@ -293,7 +290,6 @@ public:
     const auto& fill = execution.fill_;
     const auto zero = Decimal64(0, 0);
 
-    // Signed quantity: a sale reduces the position.
     const auto signed_quantity =
       fill.side_ == OrderSide::BUY ? std::optional<Decimal64>(fill.quantity_) : decimal_subtract(zero, fill.quantity_);
     if (!signed_quantity) {
@@ -304,7 +300,6 @@ public:
     if (!gross) {
       return false;
     }
-    // Cash out on a buy, in on a sale, and commission out either way.
     const auto cash_change =
       fill.side_ == OrderSide::BUY ? decimal_subtract(zero, *gross) : std::optional<Decimal64>(*gross);
     if (!cash_change) {
@@ -314,7 +309,6 @@ public:
     if (!after_commission) {
       return false;
     }
-    // Both the broker's commission and the institution fee leave cash.
     const auto after_fees =
       execution.institution_fee_ ? decimal_subtract(*after_commission, *execution.institution_fee_) : after_commission;
     if (!after_fees) {
@@ -325,12 +319,11 @@ public:
       return false;
     }
 
-    // Read, never opened. Opening the lot here is what made an early return leave a trace.
+    // Read, never opened: an early return must leave no trace.
     const auto* existing = find(fill.instrument_);
     const auto held = existing != nullptr ? existing->quantity_ : zero;
     const auto average = existing != nullptr ? existing->average_purchase_price_ : zero;
 
-    // A non-flat position cannot change currency; refuse rather than relabel it.
     if (existing != nullptr && held.coefficient() != 0 && !(existing->market_value_.currency_ == currency)) {
       return false;
     }
@@ -340,7 +333,6 @@ public:
       return false;
     }
 
-    // Realized profit exists only on the part that closed, and only against the old average.
     std::optional<Decimal64> realized_total;
     if (closing->coefficient() != 0) {
       const auto moved = decimal_subtract(fill.price_, average);
@@ -351,7 +343,7 @@ public:
       if (!banked) {
         return false;
       }
-      // Closing a short banks the opposite sign: it profits when the price fell.
+      // Closing a short profits when the price fell.
       if (decimal_less(held, zero)) {
         banked = decimal_subtract(zero, *banked);
         if (!banked) {
@@ -374,8 +366,7 @@ public:
       return false;
     }
 
-    // The average price follows only the part that opened or added. A position crossing flat takes the
-    // fill price outright, because nothing of the old basis survives.
+    // A position crossing flat takes the fill price outright.
     auto new_average = average;
     if (resulting->coefficient() == 0) {
       new_average = zero;
@@ -388,22 +379,18 @@ public:
       }
       new_average = *blended;
     }
-    // Reducing without crossing leaves the average alone: selling half a position does not change
-    // what the remaining half cost.
+    // Reducing without crossing leaves the average alone.
 
     const auto cash_total = decimal_add(cash_in(currency).value_or(zero), *after_tax);
     if (!cash_total) {
       return false;
     }
 
-    // Room in `held_` for this lot is made before anything changes, so the insert below cannot allocate,
-    // whatever the list's history (a copy holds no spare room).
+    // Room first, so that the insert below cannot allocate.
     if (resulting->coefficient() != 0 && held_.size() == held_.capacity()) {
       held_.reserve(std::max<std::size_t>(8, 2 * held_.capacity()));
     }
-    // **And every other allocation, so that a failed one leaves the ledger as it was.** A currency seen for
-    // the first time gets its cash and realized entries' room here, and the execution (copied above) is given
-    // room now; after `find_or_open` below (which undoes itself if it fails), nothing allocates.
+    // Every other allocation too: after `find_or_open`, which undoes itself on failure, nothing allocates.
     reserve_entry(cash_, currency);
     if (realized_total) {
       reserve_entry(realized_, currency);
@@ -412,7 +399,7 @@ public:
       executions_.reserve(std::max<std::size_t>(8, 2 * executions_.capacity()));
     }
 
-    // --- No arithmetic below can fail, and nothing below returns false -----------------------
+    // No arithmetic below can fail, and nothing below returns false.
     auto* lot = find_or_open(fill.instrument_);
     if ((lot->quantity_.coefficient() != 0) != (resulting->coefficient() != 0)) {
       const auto at = static_cast<std::size_t>(lot - positions_.data());
@@ -426,12 +413,7 @@ public:
     lot->average_purchase_price_ = new_average;
     lot->quantity_ = *resulting;
     lot->last_price_ = fill.price_;
-    // **The currency is recorded here because this is the only place it is known.** `mark` is not
-    // told one and neither is `equity_in`'s caller beyond the currency it is asking about, so a
-    // position that never wrote its own currency down cannot be told apart from one denominated in
-    // whatever the caller happened to ask for. `Currency` default-constructs to KRW
-    // (`Currency`'s default constructor), which makes the untold case silently *answer* rather than be absent --
-    // a USD position would read as Korean won to anything summing per currency.
+    // The currency is recorded here because `mark` is not told one, and `Currency` default-constructs to KRW.
     lot->market_value_ = Money{*valued, currency};
     set_amount(cash_, currency, *cash_total);
     if (realized_total) {
@@ -462,7 +444,6 @@ public:
    *   `Backtester` halts the replay with `mark_not_representable`); `true` otherwise.
    */
   bool mark(const InstrumentId& instrument, const Decimal64& price) {
-    // An instrument has at most one lot: `find_or_open` opens one only when none matches.
     const auto slot = slot_of(instrument);
     return slot ? mark_lot(*slot, price) : true;
   }
@@ -488,12 +469,7 @@ public:
    */
   bool mark_lot(std::size_t lot, const Decimal64& price) {
     auto& position = positions_[lot];
-    // **Both fields move or neither does, and the caller is told which.** Two earlier versions
-    // each lost one half of that. Advancing the price and leaving the old `market_value_`
-    // handed a strategy reading `positions()` or `snapshot()` a stale number presented as
-    // current, with no error anywhere; skipping the row silently declined to apply a price the
-    // caller asked for. The currency is the one `apply` recorded -- a lot exists only because a
-    // fill opened it -- and it is the half nothing can invalidate.
+    // The price and the value move together or not at all.
     const auto valued = decimal_multiply(position.quantity_, price);
     if (!valued) {
       return false;
@@ -520,20 +496,17 @@ public:
   strategy::Portfolio<BrokerTag> snapshot(std::chrono::system_clock::time_point as_of) const {
     strategy::Portfolio<BrokerTag> portfolio;
     portfolio.positions_ = positions_;
-    // Every held share is sellable: a model consistent with crediting sales on the fill (no
-    // settlement); `ReportCaveats` discloses it.
+    // Every held share is sellable: sales are credited on the fill, with no settlement.
     for (auto& position : portfolio.positions_) {
       position.sellable_quantity_ = position.quantity_;
     }
-    // The basis a producer of sellable figures must state: whole holding, deduct resting, unverified.
     portfolio.sellable_basis_ = SellableBasis{
       SellableBasis::Coverage::WHOLE_HOLDING,
       SellableBasis::RestingTreatment::DEDUCT,
       false,
     };
     portfolio.cash_ = cash_;
-    // Buying power modelled as this ledger's cash, stamped at the snapshot time; the report states
-    // the model.
+    // Buying power is modelled as this ledger's cash.
     portfolio.buying_power_.reserve(cash_.size());
     for (const auto& amount : cash_) {
       portfolio.buying_power_.push_back(BuyingPower{amount, as_of});
@@ -618,10 +591,8 @@ public:
    */
   std::optional<Decimal64> equity_in(const Currency& currency) const {
     auto total = cash_in(currency).value_or(Decimal64(0, 0));
-    // The lots with a non-zero quantity, in the order of `positions_`.
     for (const auto at : held_) {
       const auto& lot = positions_[at];
-      // Only positions in `currency` (recorded on `market_value_` by `apply`); no conversion.
       if (!(lot.market_value_.currency_ == currency)) {
         continue;
       }
@@ -640,14 +611,13 @@ public:
   }
 
 private:
-  // Returns the position in `instrument`, or nothing, **without creating one**.
+  /** @brief Returns the position in `instrument`, or null. */
   const HoldingPosition* find(const InstrumentId& instrument) const {
     const auto slot = slot_of(instrument);
     return slot ? &positions_[*slot] : nullptr;
   }
 
-  // Returns where `instrument`'s lot is in `positions_`: by the index once the ledger holds more than
-  // `id_detail::scan_limit` lots, by a scan before that.
+  /** @brief Returns where `instrument`'s lot is in `positions_`. */
   std::optional<std::size_t> slot_of(const InstrumentId& instrument) const {
     if (!index_.empty()) {
       return index_.find(instrument, lot_ids());
@@ -660,7 +630,7 @@ private:
     return std::nullopt;
   }
 
-  // The id at a position of `positions_`, for the index.
+  /** @brief The id at a position of `positions_`, for the index. */
   struct LotIds {
     const std::vector<HoldingPosition>* positions_;
     const InstrumentId& operator()(std::size_t at) const noexcept {
@@ -680,8 +650,7 @@ private:
     opened.quantity_ = Decimal64(0, 0);
     opened.average_purchase_price_ = Decimal64(0, 0);
     opened.last_price_ = Decimal64(0, 0);
-    // Room in the lists kept beside `positions_` first, so that after the lot is added nothing below can leave
-    // them disagreeing with it.
+    // Room in the parallel lists first, so that nothing after the lot is added can fail.
     grow_for(lots_, positions_.size() + 1);
     grow_for(changed_, positions_.size() + 1);
     positions_.push_back(std::move(opened));
@@ -690,9 +659,7 @@ private:
     if (index_.empty() && positions_.size() <= id_detail::scan_limit) {
       return &positions_.back();
     }
-    // Past `id_detail::scan_limit` lots the index holds every lot: built whole at the first one past it,
-    // extended after that. If it cannot be, the lot comes out again, so the two never disagree. Lots are never
-    // removed or reordered, so a position stays valid.
+    // If the index cannot hold the lot, the lot comes out again, so the two never disagree.
     try {
       if (index_.empty()) {
         id_detail::PositionTable built;
@@ -712,7 +679,7 @@ private:
     return &positions_.back();
   }
 
-  // Returns how much of `held` this trade closes, which is zero when it only adds.
+  /** @brief Returns how much of `held` this trade closes; zero when it only adds. */
   static std::optional<Decimal64> closed_quantity(const Decimal64& held, const Decimal64& traded) {
     const auto zero = Decimal64(0, 0);
     const bool long_held = decimal_less(zero, held);
@@ -729,7 +696,7 @@ private:
     return decimal_less(*magnitude_held, *magnitude_traded) ? *magnitude_held : *magnitude_traded;
   }
 
-  // Returns whether the trade opened from flat or crossed through it.
+  /** @brief Whether the trade opened from flat or crossed through it. */
   static bool crossed_or_opened(const Decimal64& held, const Decimal64& resulting) {
     const auto zero = Decimal64(0, 0);
     if (held.coefficient() == 0) {
@@ -738,13 +705,13 @@ private:
     return decimal_less(zero, held) != decimal_less(zero, resulting);
   }
 
-  // Returns whether the trade added to a position rather than reducing it.
+  /** @brief Whether the trade added to a position rather than reducing it. */
   static bool adding(const Decimal64& held, const Decimal64& traded) {
     const auto zero = Decimal64(0, 0);
     return decimal_less(zero, held) == decimal_less(zero, traded);
   }
 
-  // Returns the average of two lots by magnitude, which is what adding to a position produces.
+  /** @brief Returns the average price of two lots, weighted by magnitude. */
   static std::optional<Decimal64> weighted_average(
     const Decimal64& held, const Decimal64& held_price, const Decimal64& traded, const Decimal64& traded_price
   ) {
@@ -764,15 +731,15 @@ private:
     if (!total_cost || !total_quantity || total_quantity->coefficient() == 0) {
       return std::nullopt;
     }
-    // Four places, which holds a tick on every grid this library knows and more than a price needs.
+    // Four places hold a tick on every grid this library knows.
     return decimal_divide(*total_cost, *total_quantity, 4);
   }
 
-  // Writes `total` as the whole amount held in `currency`, appending the entry when there is none.
-  //
-  // Takes the **total** rather than a change, because the addition is the fallible half and `apply`
-  // has already done it before committing anything. What is left cannot fail, which is what lets
-  // `apply` promise the ledger is either wholly updated or untouched.
+  /**
+   * @brief Writes `total` as the whole amount held in `currency`, appending the entry when there is none.
+   *
+   * It must not fail, since `apply` has begun to commit: `reserve_entry` makes the room first.
+   */
   static void set_amount(std::vector<Money>& amounts, const Currency& currency, const Decimal64& total) {
     for (auto& amount : amounts) {
       if (amount.currency_ == currency) {
@@ -784,49 +751,51 @@ private:
   }
 
   std::vector<HoldingPosition> positions_;
-  // Where each instrument's lot is in `positions_`; empty until the ledger holds more than
-  // `id_detail::scan_limit` lots.
+  /** @brief Where each instrument's lot is; empty until the ledger holds more than `id_detail::scan_limit` lots. */
   id_detail::PositionTable index_;
   std::vector<Money> cash_;
   std::vector<Money> realized_;
   std::vector<Execution> executions_;
   ExecutionHistory history_{ExecutionHistory::KEEP};
-  // Where the lots with a non-zero quantity are in `positions_`, ascending; `apply` keeps it.
+  /** @brief Where the lots with a non-zero quantity are in `positions_`, ascending. */
   std::vector<std::size_t> held_;
 
-  // What the ledger keeps about each lot, beside `positions_` and in the same order.
+  /** @brief What the ledger tracks about each lot, in the order of `positions_`. */
   struct LotTrack {
-    // Listed in `changed_`.
+    /** @brief Whether the lot is listed in `changed_`. */
     bool changed_{false};
-    // The value `running_` counts for this lot: its market value, while it is held in `own_`.
+    /** @brief The value `running_` counts for this lot: its market value, while it is held in `own_`. */
     std::optional<Decimal64> counted_;
   };
   std::vector<LotTrack> lots_;
-  // The lots changed since the last `update` or `clear_changed`, in its first `changed_count_` places. As
-  // long as `positions_`, so that listing a lot never allocates.
+  /**
+   * @brief The lots changed since the last `update` or `clear_changed`, in its first `changed_count_` places.
+   *
+   * As long as `positions_`, so that listing a lot never allocates.
+   */
   std::vector<std::size_t> changed_;
   std::size_t changed_count_{0};
 
-  // The running equity in `own_` that `equity()` returns, and what proves it equal to `equity_in`'s.
+  /** @brief The running equity in `own_`. */
   struct Running {
-    // False when an update did not fit and counting everything again did not either.
+    /** @brief False when the totals do not fit. */
     bool valid_{false};
-    // The cash plus every counted value.
+    /** @brief The cash plus every counted value. */
     Decimal64 total_;
-    // The magnitudes of the cash and of every counted value, added up.
+    /** @brief The sum of the magnitudes of the cash and every counted value. */
     Decimal64 bound_;
-    // The largest scale among the cash and the counted values seen since the last `recount`; never lowered between.
+    /** @brief The largest scale among the cash and the counted values since the last `recount`. */
     std::uint8_t scale_{0};
-    // The cash counted in `total_`.
+    /** @brief The cash counted in `total_`. */
     Decimal64 cash_;
-    // How many lots are counted: those held (non-zero quantity) in `own_`, whatever their value.
+    /** @brief How many lots are counted: those held in `own_`, whatever their value. */
     std::size_t counted_{0};
   };
-  // The constructor's currency.
+  /** @brief The constructor's currency. */
   Currency own_;
   Running running_;
 
-  // Makes room for `currency`'s entry in `amounts` if it has none, so `set_amount` will not allocate.
+  /** @brief Makes room for `currency`'s entry if it has none, so `set_amount` does not allocate. */
   static void reserve_entry(std::vector<Money>& amounts, const Currency& currency) {
     for (const auto& amount : amounts) {
       if (amount.currency_ == currency) {
@@ -836,7 +805,7 @@ private:
     amounts.reserve(amounts.size() + 1);
   }
 
-  // Makes room for `size` entries, doubling, so opening lots one at a time does not copy every list each time.
+  /** @brief Makes room for `size` entries, at least doubling when it grows. */
   template <typename T>
   static void grow_for(std::vector<T>& list, std::size_t size) {
     if (list.capacity() < size) {
@@ -844,7 +813,7 @@ private:
     }
   }
 
-  // Lists lot `at` as changed; never allocates, since `changed_` has a place for every lot.
+  /** @brief Lists lot `at` as changed; never allocates. */
   void note_changed(std::size_t at) noexcept {
     if (!lots_[at].changed_) {
       lots_[at].changed_ = true;
@@ -856,7 +825,7 @@ private:
     return value.coefficient() < 0 ? decimal_subtract(Decimal64(0, 0), value) : std::optional<Decimal64>(value);
   }
 
-  // Returns whether a non-negative `value` still fits when written at `scale`.
+  /** @brief Whether a non-negative `value` still fits when written at `scale`. */
   static bool fits_at(const Decimal64& value, std::uint8_t scale) noexcept {
     auto coefficient = value.coefficient();
     for (auto step = value.scale(); step < scale; ++step) {
@@ -868,7 +837,7 @@ private:
     return true;
   }
 
-  // Replaces `before` with `after` in the running totals, or marks them invalid if that does not fit.
+  /** @brief Replaces `before` with `after` in the running totals, or marks them invalid if that does not fit. */
   void replace_counted(const std::optional<Decimal64>& before, const std::optional<Decimal64>& after) noexcept {
     std::optional<Decimal64> total = running_.total_;
     std::optional<Decimal64> bound = running_.bound_;
@@ -891,7 +860,7 @@ private:
     running_.bound_ = *bound;
   }
 
-  // Brings lot `at`'s counted value up to date.
+  /** @brief Brings lot `at`'s counted value up to date. */
   void retrack(std::size_t at) noexcept {
     const auto& lot = positions_[at];
     std::optional<Decimal64> value;
@@ -914,7 +883,7 @@ private:
     }
   }
 
-  // Brings the counted cash up to date.
+  /** @brief Brings the counted cash up to date. */
   void retrack_cash(const Decimal64& cash) noexcept {
     if (running_.valid_) {
       replace_counted(running_.cash_, cash);
@@ -925,8 +894,7 @@ private:
     }
   }
 
-  // Leaves a ledger whose contents were moved out consistent with what it now holds (no lots, and whatever
-  // cash a moved-from vector keeps): nothing listed as changed, the running equity counted again.
+  /** @brief Makes a moved-from ledger consistent: no lots, nothing changed, the running equity counted again. */
   void forget_tracking() noexcept {
     lots_.clear();
     changed_.clear();
@@ -934,7 +902,7 @@ private:
     recount();
   }
 
-  // Counts everything again: at construction, and after an update that did not fit.
+  /** @brief Counts the running equity again, from the cash and every held lot. */
   void recount() noexcept {
     Running fresh;
     fresh.cash_ = cash_in(own_).value_or(Decimal64(0, 0));

@@ -34,12 +34,7 @@ namespace runner {
 
 namespace runner_detail {
 
-// Whether an executor can ask the broker what may be sold of one instrument.
-//
-// Detected rather than required, for the same reason the strategy's handlers are: a dry runner, a
-// replay's queueing executor and a test double have no broker to ask, and none of them should have
-// to grow a method that returns nothing. An executor bound to a broker whose holdings already carry
-// the figure declares it too and answers nothing, so the runner's own condition stays one test.
+/** @brief Whether `Executor` can ask the broker what may be sold of an instrument (`sellable_quantity`). */
 template <typename Executor, typename = void>
 struct fills_sellable : std::false_type {};
 
@@ -48,20 +43,14 @@ struct fills_sellable<
   Executor, std::void_t<decltype(std::declval<Executor&>().sellable_quantity(std::declval<const InstrumentId&>()))>
 > : std::true_type {};
 
-// Whether `Executor` states what its sellable *inquiry* answer is evidence of.
-//
-// Detected rather than required, and the default is what matters: an executor that answers a
-// sellable quantity and says nothing about its basis is treated as having established nothing, so
-// the guard refuses rather than measuring a sell against a figure nobody characterized. A consumer's
-// own executor gets that default without being told it exists, which is the point -- the alternative
-// default would silently enforce against whatever its author happened to return.
+/** @brief Whether `Executor` states what its sellable answer is evidence of; one that does not establishes nothing. */
 template <typename Executor, typename = void>
 struct states_sellable_basis : std::false_type {};
 
 template <typename Executor>
 struct states_sellable_basis<Executor, std::void_t<decltype(Executor::sellable_inquiry_basis())>> : std::true_type {};
 
-// Returns what `Executor`'s inquiry answer is evidence of, or an unestablished basis.
+/** @brief What `Executor`'s sellable answer is evidence of, or an unestablished basis. */
 template <typename Executor>
 constexpr SellableBasis sellable_inquiry_basis_of() {
   if constexpr (states_sellable_basis<Executor>::value) {
@@ -71,12 +60,7 @@ constexpr SellableBasis sellable_inquiry_basis_of() {
   }
 }
 
-// Whether `Executor` can say which reference the broker issued for the order it just accepted.
-//
-// Detected rather than required, for the same reason as above: a dry runner and a replay's
-// queueing executor have no broker to have been answered by. A reservation written without one is
-// still worth writing -- a limit that ignored the order would be the worse failure -- but it cannot
-// be cancelled by reference until a listing supplies one.
+/** @brief Whether `Executor` reports the reference of the order it just sent (`last_ref`). */
 template <typename Executor, typename = void>
 struct reports_last_ref : std::false_type {};
 
@@ -84,11 +68,7 @@ template <typename Executor>
 struct reports_last_ref<Executor, std::void_t<decltype(std::declval<const Executor&>().last_ref())>> : std::true_type {
 };
 
-// Whether `Executor` decides which venue an order that names none is sent to.
-//
-// Detected rather than required: only a broker binding routes, and a dry runner, an observer and a
-// replay's queueing executor send the planned venue as it stands. `live::SessionExecutor` answers
-// with its `default_route()`, and a `JournalingExecutor` forwards its inner executor's answer.
+/** @brief Whether `Executor` decides the venue of an order that names none (`requested_route`). */
 template <typename Executor, typename = void>
 struct resolves_route : std::false_type {};
 
@@ -97,19 +77,9 @@ struct resolves_route<
   Executor, std::void_t<decltype(std::declval<const Executor&>().requested_route(Venue::UNSPECIFIED))>
 > : std::true_type {};
 
-// Whether `Executor` can say **why** the last instruction failed.
-//
-// Detected rather than required, on the same terms as the two above: a dry runner refuses nothing
-// and a replay's queueing executor has no broker to be refused by, so neither should have to grow a
-// method that answers nothing. An executor that binds a session declares
-// `const std::optional<BrokerError>& last_error() const` and its refusals then reach
-// `Runner::last_broker_refusal`, where a report can carry the broker's own code and message instead
-// of a count with nothing to chase.
-//
-// **The *shape* is detected, not the name.** An earlier version asked only whether `last_error()`
-// was a valid expression, which would have selected this branch for any executor that happened to
-// have a method of that name -- one returning `std::optional<std::string>`, say -- and then failed
-// to compile on `broker_code_`. A name is not a contract; the return type is.
+/**
+ * @brief Whether `Executor` states why the last instruction failed (`last_error()`, a `std::optional<BrokerError>`).
+ */
 template <typename Executor, typename = void>
 struct states_last_error : std::false_type {};
 
@@ -121,8 +91,7 @@ struct states_last_error<
   >
 > : std::true_type {};
 
-// Whether `Executor` journals what it sends (`JournalingExecutor`); a runner sending through one to a
-// broker is serialized unless told otherwise (`Runner::allow_overlapping_orders`).
+/** @brief Whether `Executor` journals what it sends, as `JournalingExecutor` does. */
 template <typename Executor, typename = void>
 struct journals : std::false_type {};
 
@@ -130,8 +99,7 @@ template <typename Executor>
 struct journals<Executor, std::void_t<decltype(std::declval<const Executor&>().journal_failures())>> : std::true_type {
 };
 
-// Whether `Executor` writes what serialization needs: the holding an order was decided against, the
-// line it wrote for the order, and a line the runner builds (a discharge or a hold).
+/** @brief Whether `Executor` can serialize orders: it takes an order's baseline, and has `last_entry` and `record`. */
 template <typename Executor, typename = void>
 struct serializes : std::false_type {};
 
@@ -147,8 +115,7 @@ struct serializes<
   >
 > : std::true_type {};
 
-// Whether `Executor` can keep a run budget's records in its journal: it stamps a run's placements (`set_run`)
-// and names a ledger line (`next_run_id`), as `JournalingExecutor` does. A live budgeted runner needs it.
+/** @brief Whether `Executor` can keep a run budget's records in its journal (`set_run`, `next_run_id`). */
 template <typename Executor, typename = void>
 struct can_journal_run : std::false_type {};
 
@@ -160,14 +127,14 @@ struct can_journal_run<
   >
 > : std::true_type {};
 
-// `Caps::has_base_fee` (`BrokerCaps`), false for a capability set that does not declare it.
+/** @brief `Caps::has_base_fee`, or false where `Caps` does not declare it. */
 template <typename Caps, typename = void>
 struct takes_base_fee : std::false_type {};
 
 template <typename Caps>
 struct takes_base_fee<Caps, std::void_t<decltype(Caps::has_base_fee)>> : std::bool_constant<Caps::has_base_fee> {};
 
-// Whether `Executor` takes an order's settlement with its closing line (`JournalingExecutor::record`).
+/** @brief Whether `Executor` takes an order's settlement with its closing line (`record`). */
 template <typename Executor, typename = void>
 struct records_settlement : std::false_type {};
 
@@ -179,7 +146,7 @@ struct records_settlement<
   ))>
 > : std::true_type {};
 
-// Whether `Executor` sends a market buy by amount, stating the baseline as for any order (`JournalingExecutor`).
+/** @brief Whether `Executor` sends a market buy by amount, with the baseline (`JournalingExecutor`). */
 template <typename Executor, typename = void>
 struct places_amounts : std::false_type {};
 
@@ -192,24 +159,27 @@ struct places_amounts<
   ))>
 > : std::true_type {};
 
-// What an owed order keeps where a buy's fee can come out of what it bought (`BrokerCaps::has_base_fee`); empty
-// elsewhere, so an order is laid out as without it.
+/** @brief What an owed order keeps where a buy's fee can come out of what it bought; empty elsewhere. */
 template <bool BaseFee>
 struct BaseFeeState {
   struct Settled {
-    // What the row that settled it said.
+    /** @brief What the history row that settled the order said. */
     OrderSettlement row_;
-    // What holdings must show of a buy whose fee was in the coin.
+    /** @brief What holdings must show of a buy whose fee was taken in the coin. */
     std::optional<Decimal64> net_;
   };
-  // Made when a row settles the order, so an order in flight carries a pointer.
+  /** @brief Set once a history row settles the order. */
   std::shared_ptr<const Settled> settled_by_;
-  // Whether the history is asked for it at once, and how often it was.
+  /** @brief Whether the history is asked for the order at once. */
   bool early_read_{false};
+  /** @brief How often it was asked for early. */
   int early_reads_{0};
 
-  // Takes what an ended row said. `false`, changing nothing, for a buy's fill whose fee is not stated yet or, with
-  // `why` set, cannot be right.
+  /**
+   * @brief Takes what an ended row said.
+   *
+   * Returns `false`, changing nothing, while a buy's fee is not stated, or, with `why` set, when it cannot be right.
+   */
   bool settle(const OrderSnapshot& row, std::string_view base, std::string& why) {
     const auto& filled = row.execution_.filled_quantity_;
     const auto& fee = row.execution_.commission_;
@@ -236,8 +206,7 @@ struct BaseFeeState {
 template <>
 struct BaseFeeState<false> {};
 
-// Where a buy can be sent by amount (`Runner::sends_amounts`), whether an owed order was: its quantity is an
-// estimate then, and only its own ended row says what it filled.
+/** @brief Whether an owed order was sent by amount, so that its quantity is an estimate. */
 template <bool Amounts>
 struct AmountState {
   bool sent_{false};
@@ -248,14 +217,14 @@ struct AmountState<false> {
   static constexpr bool sent_{false};
 };
 
-// Whether what an owed order filled is known only once its own ended row is read.
+/** @brief Whether an order by amount still waits for its own ended row. */
 template <typename Entry>
 constexpr bool awaits_own_row(const Entry& entry) noexcept {
   return entry.by_amount_.sent_ && !entry.settled_;
 }
 
-// The instrument of an intent kept for later, which is one of two where an amount can be sent.
 using OrderOrAmount = std::variant<strategy::OrderIntent, strategy::AmountIntent>;
+/** @brief The instrument of an intent kept for later. */
 inline const InstrumentId& instrument_of(const strategy::OrderIntent& intent) {
   return intent.instrument();
 }
@@ -267,7 +236,7 @@ inline const InstrumentId& instrument_of(const OrderOrAmount& kept) {
   return order != nullptr ? order->instrument() : std::get<strategy::AmountIntent>(kept).instrument_;
 }
 
-// The order intent kept, or null for an amount.
+/** @brief The order intent kept, or null for an amount. */
 inline const strategy::OrderIntent* order_of(const strategy::OrderIntent& intent) {
   return &intent;
 }
@@ -275,7 +244,7 @@ inline const strategy::OrderIntent* order_of(const OrderOrAmount& kept) {
   return std::get_if<strategy::OrderIntent>(&kept);
 }
 
-// What holdings must show of an order: what it is expected to fill, less a fee taken from it.
+/** @brief What holdings must show of an order: its expected fill, less a fee taken from it. */
 template <typename Entry>
 const Decimal64& expected_in_holdings(const Entry& entry) {
   if constexpr (std::is_base_of_v<BaseFeeState<true>, Entry>) {
@@ -286,7 +255,7 @@ const Decimal64& expected_in_holdings(const Entry& entry) {
   return entry.expected_;
 }
 
-// How a replay books its executions in a budgeted runner's run (`RunLedger`); defined after `Runner`.
+/** @brief How a replay books its executions in a budgeted runner's run. */
 struct ReplayAccess;
 
 } // namespace runner_detail
@@ -396,7 +365,6 @@ struct DryRunReport {
    * @return `true` if every bucket except `log_` is empty.
    */
   bool quiet() const noexcept {
-    // Every outcome bucket belongs here; one left out would report as silence.
     return would_place_.empty() && would_cancel_.empty() && rejected_.empty() && refused_.empty() &&
       withheld_.empty() && withheld_plans_.empty() && indeterminate_.empty() && unresolved_cancel_.empty() &&
       unavailable_.empty() && unavailable_cancel_.empty() && refused_cancel_.empty() && indeterminate_cancel_.empty() &&
@@ -803,9 +771,7 @@ public:
    * is newer than the holdings.
    */
   void observe_sellable_convention() {
-    // Skipped, not forgotten, while the listing is newer than the holdings: the resting quantity
-    // and the sellable figure would come from two moments, and a sell starting to rest between them
-    // reads as a figure that did not move. The baseline stays the last paired reading.
+    // Skipped while the listing is newer: a sell that starts to rest between the reads looks like an unmoved figure.
     if (probing_sellable_ && !context_.portfolio().listing_newer_than_holdings()) {
       sellable_probe_.observe(context_.portfolio());
     }
@@ -902,7 +868,6 @@ public:
    */
   void set_maximum_price_limits_age(std::optional<std::chrono::nanoseconds> age) {
     maximum_price_limits_age_ = age;
-    // This call is now the whole policy, so it also withdraws "any age".
     allow_unbounded_price_limits_age_ = false;
   }
 
@@ -1125,7 +1090,6 @@ public:
       if (!run_record(line) || !run_->book_released(placement_id, filled, amount, fee)) {
         return false;
       }
-      // The old run's last booking lets a new run waiting on it open.
       open_new_run_once_closed();
       return true;
     } else {
@@ -1306,15 +1270,12 @@ public:
       if (found == unconfirmed_.end() || (serialized() && !order_id)) {
         return;
       }
-      // The row first: it is recognized by the reference about to change, and left behind it would be
-      // counted beside the rebuilt one.
+      // Before the reference changes: the row is recognized by it.
       drop_reserved_row(*found);
       if (order_id) {
-        // The primary part only: a broker's row is matched on it everywhere, and the listing that
-        // carries the order supplies the rest of the reference.
+        // The primary part only: a listing supplies the rest of the reference.
         found->ref_.primary_ = *order_id;
         found->row_.ref_.primary_ = *order_id;
-        // Named now, so a fresh start: a hand-cleared hold may have let it miss its history meanwhile.
         found->history_missed_ = false;
         if (found->unexplained_since_) {
           found->unexplained_since_ = freshness_instant();
@@ -1497,7 +1458,7 @@ public:
         }
         set_boundary(instrument, line.recorded_at_, /*strict=*/true);
         drop_reserved_row(*at);
-        // Released with no booking: the run stays unsettled until `book_run_fill`, as its journal now reads.
+        // The run stays unsettled until `book_run_fill`.
         if (run_ && at->run_order_) {
           run_->release(run_placement_of(*at));
         }
@@ -1532,7 +1493,7 @@ public:
         return;
       }
       restore_from(replay);
-      // The run opens before anything can account for a restored order, so a run's order is booked.
+      // Before anything can account for a restored order, so a run's order is booked.
       if constexpr (keeps_run_in_journal) {
         if (guard_.limits().run_budget_) {
           open_run_from(replay);
@@ -1614,8 +1575,7 @@ public:
    * @return The earliest such order's send instant, or `std::nullopt` if none needs history.
    */
   std::optional<std::chrono::system_clock::time_point> unconfirmed_awaiting_evidence() {
-    // Against the portfolio as it stands: a listing just installed may carry, or no longer carry, an
-    // order, and no pass has run since.
+    // A listing may have replaced the rows since the last pass.
     confirm_reservations();
     std::optional<std::chrono::system_clock::time_point> earliest;
     const auto now = freshness_instant();
@@ -1633,7 +1593,7 @@ public:
       }
     }
     if constexpr (settles_base_fee) {
-      // Buys off the book that holdings show in part: a fee taken from the coin may be all they lack.
+      // A fee taken from the coin may be all that holdings lack.
       if (!earliest && serialized() && !run_writes_closed() && !deferred_awaiting_evidence()) {
         for (auto& entry : unconfirmed_) {
           if (
@@ -1716,7 +1676,7 @@ public:
       if (!entry.consulted_) {
         continue;
       }
-      // An entry not yet named matches no row: a row whose number is missing would read as equal.
+      // A row whose number is missing would match an unnamed entry.
       if (entry.ref_.primary_.empty()) {
         continue;
       }
@@ -1734,20 +1694,15 @@ public:
           entry.expected_ = row->execution_.filled_quantity_;
         }
         entry.settled_ = true;
-        // Holdings get a full timeout from here to show it (`confirm_reservations`).
         entry.unexplained_since_ = now;
       }
     }
-    // Past the timeout and the history had no answer: noted, and judged by `confirm_reservations` against
-    // the next holdings read, as a settled order is. Marking here, on the clock, marked a fill one
-    // holdings read early on a loop polling slower than the timeout (the listing, and so this history,
-    // is read before holdings in each iteration).
+    // Judged at the next holdings read: each iteration reads the history before holdings.
     for (auto& entry : unconfirmed_) {
       if (entry.consulted_ && !entry.settled_ && timed_out(entry, now)) {
         entry.history_missed_ = true;
       }
     }
-    // Retires what the history just settled, and withholds what the holdings in hand already condemn.
     confirm_reservations();
   }
 
@@ -1791,8 +1746,6 @@ public:
    */
   Report retry_retained_targets() {
     const auto batch = begin_batch();
-    // Once per iteration, so the context shows what this iteration's holdings confirmed even when no
-    // pass runs (`unconfirmed_orders`).
     confirm_reservations();
     if (guard_.halted(strategy::HaltReason::OPERATOR) || guard_.halted(strategy::HaltReason::LOCAL_FAILURE)) {
       retained_targets_.erase(
@@ -1806,14 +1759,10 @@ public:
       );
       kept_intents_.clear();
     }
-    // **A statement still queued is newer than anything retained.** Releasing retained work appends it to
-    // the queue, behind what a caller driving the runner itself has queued, where it would be settled as
-    // the latest word on its instrument. So what a queued target or order speaks about is forgotten first,
-    // as `settle` would forget it (a `CancelIntent` names an order, not an instrument, and forgets nothing).
+    // What is still queued is newer, and a release would be appended behind it.
     for (const auto& queued : context_.queued()) {
       forget_retained(instruction_instrument(queued));
     }
-    // Nor while the account is older than the age allows, so an intent the age withholds is not lost.
     if (
       (retained_targets_.empty() && kept_intents_.empty()) ||
       context_.portfolio().as_of_ == std::chrono::system_clock::time_point{} ||
@@ -1826,7 +1775,6 @@ public:
     std::vector<RetainedTarget> kept;
     bool released = false;
     const auto as_of = context_.portfolio().as_of_;
-    // Kept because the broker could not be reached: not offered again until it has answered since.
     const auto awaiting_broker = [&](const auto& entry) {
       return entry.after_ && !(*entry.after_ < as_of);
     };
@@ -1842,8 +1790,6 @@ public:
       released = true;
     }
     retained_targets_ = std::move(kept);
-    // Kept intents follow, in order, once the phase permits; each goes out only if the holding it was
-    // decided against is unchanged (and, for a stop, no stop has come to rest meanwhile).
     std::vector<KeptIntent> released_intents;
     if (phase_permits && !kept_intents_.empty()) {
       auto intents = std::move(kept_intents_);
@@ -1856,8 +1802,7 @@ public:
         const auto* intent = runner_detail::order_of(entry.intent_);
         const auto held = context_.portfolio().net_quantity_of(runner_detail::instrument_of(entry.intent_));
         const auto gap = held ? decimal_subtract(*held, entry.held_) : std::nullopt;
-        // A weight is planned again as the position it states, against the holding at release, so
-        // the book it was decided against does not bind it.
+        // A weight is planned again against the holding at release, so a changed holding does not stop it.
         const bool weight = intent != nullptr && strategy::size_kind_is_target(intent->size().kind());
         const bool same_book = weight || (gap && gap->coefficient() == 0);
         const bool stop_now_rests = intent != nullptr && intent->trigger() && stop_listed(intent->instrument());
@@ -1865,7 +1810,6 @@ public:
           ++kept_intents_dropped_;
           continue;
         }
-        // Under the intraday policy the intent is also kept, to go back as it was if the plan is withheld.
         if (intraday_live_) {
           released_intents.push_back(entry);
         }
@@ -1885,7 +1829,7 @@ public:
     if (!released) {
       return Report{};
     }
-    // Last in the pass, so a plan withheld for the account's age puts its intent back (`keep_withheld_intent`).
+    // Last in the queue, where `keep_withheld_intent` looks for them.
     releasing_intents_ = std::move(released_intents);
     struct ForgetReleased {
       std::vector<KeptIntent>* releasing_;
@@ -2141,8 +2085,7 @@ public:
     started_ = true;
     const auto batch = begin_batch();
     dispatch::start(strategy_, context_);
-    // A pass only for what `on_start` asked for: a settlement with nothing to place still observes
-    // and confirms, and moving that one step earlier would change a run whose `on_start` asks nothing.
+    // An empty pass would still observe and confirm.
     if (context_.queued().empty()) {
       return Report{};
     }
@@ -2263,7 +2206,7 @@ public:
   }
 
 private:
-  // A strategy reading the top takes no live bar until something said whether books come; compiled away otherwise.
+  /** @brief Throws `std::logic_error` if the strategy reads the top of the book and nothing said whether books come. */
   void refuse_bar_without_books() const {
     if constexpr (reads_top_of_book) {
       if (!books_stated_) {
@@ -2283,7 +2226,7 @@ private:
     return handle_bar(event);
   }
 
-  // The rest of `feed_bar`, once the context holds the bar.
+  /** @brief The rest of `feed_bar`, once the context holds the bar. */
   Report handle_bar(const strategy::BarEvent& event) {
     confirm_reservations();
     dispatch::bar(strategy_, context_, event);
@@ -2521,9 +2464,7 @@ private:
     if (batch_session_) {
       batch_session_->phase_ = phase;
     }
-    // A DAY order does not outlive its session, whatever its history row says afterwards: a broker may
-    // leave an expired order's remainder on the row (KIS reads it from `rmn_qty`), so the row's filled
-    // quantity is taken as final once the session has closed (`confirm_from_history`).
+    // KIS leaves an expired DAY order's remainder on its row (`rmn_qty`), so its fill is final once the session closed.
     if (strategy::market_phase_session_ended(phase)) {
       for (auto& entry : unconfirmed_) {
         if (time_in_force_expires_at_close(entry.row_.order_.time_in_force_)) {
@@ -2536,7 +2477,7 @@ private:
     return settle();
   }
 
-  // Caches a bar in its series, or with no bar history kept, refuses it unless later than its series' last.
+  /** @brief Records a bar in its series; with no bar history kept, refuses one not later than the series' last. */
   void record_bar(const strategy::BarEvent& event) {
     if constexpr (records_bar_history) {
       context_.record_bar(event);
@@ -2546,39 +2487,24 @@ private:
     }
   }
 
-  // Drains the queue and turns it into a report.
-  //
-  // **Cancellations are collected before any order is placed**, across the whole queue, rather than
-  // per instruction. That is the sequencing `Plan` documents as the caller's obligation, and here
-  // is the caller: a replacement placed before its predecessor is withdrawn is briefly a double
-  // position, while cancelling first leaves the instrument unrepresented for a moment instead.
-  //
-  // A guard refusal drops that instruction and nothing else. One instrument breaching a position
-  // ceiling must not silence the rest of a cross-sectional rebalance.
+  /**
+   * @brief Plans and sends what the strategy queued, and returns the report.
+   *
+   * All cancellations are sent before any order; a guard refusal drops only its own instruction.
+   */
   Report settle() {
-    // Before anything is planned, because this pass has not yet added anything of its own: the
-    // probe must not read this runner's intentions as the broker's report. The portfolio can still
-    // carry a reservation an *earlier* pass persisted, which is why those rows are marked and why
-    // the probe skips them rather than relying on when it is called.
+    // First: the probe must read the broker's report, not the rows `confirm_reservations` puts back.
     observe_sellable_convention();
-    // After the probe, which must read the broker's report rather than this runner's rows, and before
-    // anything is planned: whatever replaced `working_` since the last pass, each order this runner
-    // sent is counted again at what nothing yet explains (`unconfirmed_orders`).
     confirm_reservations();
 
     Report report;
     cancel_closing_run_orders(report);
-    // Nothing asked for: no plan, no check and no send, only the lines logged. An intraday batch still reads its clock.
     if (context_.queued().empty() && !batch_session_) {
       kept_this_pass_.clear();
       report.log_ = context_.log().take();
       return report;
     }
-    // **One index of the portfolio's rows for a pass with many instructions**, so each target finds its own
-    // rows instead of scanning all of them (`strategy::PortfolioRows`). It describes the portfolio as it is
-    // now; `plan_for` uses it only while the context's portfolio has been neither replaced nor edited since
-    // (an executor's cancellation can replace it), and scans otherwise. Built before the instructions are
-    // taken, so a failed allocation leaves them queued; cleared on every way out of the pass.
+    // Built before the instructions are taken, so a failed allocation leaves them queued.
     std::optional<strategy::PortfolioRows> rows;
     if (context_.queued().size() > id_detail::scan_limit) {
       rows.emplace(context_.portfolio());
@@ -2594,18 +2520,13 @@ private:
     pass_rows_ = rows ? &*rows : nullptr;
     auto instructions = context_.drain();
     kept_this_pass_.clear();
-    // A batch whose session has ended is discarded whole.
     if (batch_crossed()) {
       instructions.clear();
     }
     drop_superseded_deferred(instructions);
     std::vector<strategy::PlannedOrder> pending;
-    // The instruction each pending order came from, aligned with `pending`, so a phase refusal can
-    // keep the target that produced it (`retain_for_phase`). Points into `instructions`, which lives
-    // for the whole pass.
+    // The instruction behind each pending order, aligned with `pending`.
     std::vector<const Queued*> origin;
-    // Whether a later instruction of this pass speaks about `source`'s instrument (`source` is one of
-    // `instructions`): the latest statement wins.
     const auto restated_later = [&instructions](const Queued& source) {
       const auto instrument = instruction_instrument(source);
       const auto* const end = instructions.data() + instructions.size();
@@ -2617,27 +2538,11 @@ private:
       return false;
     };
 
-    // **One withdrawal per order per pass.** A strategy that clears what is resting and then states
-    // a target asks twice for the same order: the explicit `CancelIntent` goes out, and then
-    // `plan_for` reconciles the target against `context_.portfolio()` -- which does not carry the
-    // cancellation just sent -- and plans a withdrawal for the same row. Two requests, and a broker
-    // answering the second with "already cancelled" then reads as a rejected withdrawal in the
-    // report.
-    //
-    // **Only the duplicate send is suppressed; the picture planning reads is untouched.** Removing
-    // the row from that view is the tempting fix and it is unsafe: `SendOutcome::ACCEPTED` on a
-    // withdrawal means the broker took the *request*, and `PENDING_CANCEL` counts as open in
-    // `strategy::order_is_open`. Sizing a replacement against an emptied book would place a fresh
-    // order of the full target while the original may still fill -- doubling a position to save a
-    // request. Reconciliation keeps treating a possibly-working order as working, which is the
-    // right answer until a listing says otherwise.
-    //
-    // Keyed on *attempted*, not on accepted: no outcome here means the order is gone, and a
-    // withdrawal that was refused locally will be refused the same way a second time.
+    // One withdrawal per order per pass: a broker refuses the second.
+    // The row stays in the view: an accepted withdrawal is only a request, and the order may still fill.
     std::vector<OrderRef<Tag>> attempted;
     const auto attempt_cancel = [this, &attempted, &report](const OrderRef<Tag>& ref) {
-      // An unaddressed reference is exempt. Two of them compare equal, so deduping would collapse
-      // two distinct unsendable withdrawals into one report entry and hide the second.
+      // Two empty references compare equal but are two cancellations.
       if (!ref.primary_.empty() || !ref.secondary_.empty()) {
         for (const auto& seen : attempted) {
           if (seen == ref) {
@@ -2648,19 +2553,13 @@ private:
       }
       send_cancel(ref, report, /*fenced=*/true);
     };
-    // Serialized: the instruments a plan in this pass places on, so a second plan for one of them is
-    // withheld before its withdrawals go out (`serial_hold`).
     std::vector<InstrumentId> claimed;
-    // Intents withheld for the account, kept once planning is over.
     std::vector<KeptIntent> kept_after_pass;
 
     for (const auto& instruction : instructions) {
       if (batch_crossed()) {
         break;
       }
-      // **A later target or order replaces a retained target**: the strategy has spoken again about this
-      // instrument, and replaying what it said before would override it. A withheld target is retained
-      // again below, as the latest. A `CancelIntent` names an order, not an instrument, and leaves it.
       forget_retained(instruction_instrument(instruction));
       if (const auto* cancel = std::get_if<strategy::CancelIntent<Tag>>(&instruction)) {
         attempt_cancel(cancel->ref_);
@@ -2668,43 +2567,12 @@ private:
       }
 
       const auto planned = plan_for(instruction);
-      // **Checked before a single cancellation goes out, and on the plan rather than on its parts.**
-      //
-      // `plan_for` derives both halves from `context_.portfolio()`: which rows oppose the target, and
-      // what remains to be placed. So a plan is only as good as the snapshot under it, and the
-      // cancellations are sent below -- before the guard has seen the placements at all. Deciding the
-      // halves separately is how a reprice becomes a bare withdrawal.
-      //
-      // Only a plan that would cancel something is stopped. One that only places is left to the guard
-      // exactly as before, so a direct `OrderIntent` keeps reporting as a refusal rather than quietly
-      // changing bucket.
+      // Before any cancellation goes out, or a reprice could become a bare withdrawal.
       const bool would_cancel = !planned.cancel_.empty();
       if (const auto reason = plan_withhold_reason(would_cancel)) {
-        // **A missing account stops the whole plan; a hold on placements stops only a plan that
-        // would also withdraw something.**
-        //
-        // The difference is which of the two the *guard* can be relied on to catch. A held placement
-        // is refused by `RiskGuard` a few lines below, with the hold named on its own report entry,
-        // and that is the better result -- so a plan with nothing to cancel is left to it. What the
-        // guard cannot catch is data: a snapshot nobody has read is not a hold, and the loop's hold
-        // for it is not yet installed at every point an instruction can be settled. A source's
-        // `read_order_list` runs before `PollingLoop` installs any hold and is handed a mutable
-        // runner, so a target settled inside that call reaches here with the guard clear. Deciding
-        // absence and staleness here, on the snapshot itself, is what makes the rule hold at every
-        // send site rather than at most of them.
-        // A missing-account reason is only ever returned when it should stop this plan, so it needs
-        // no second test here. A hold on placements stops only a plan that would also withdraw
-        // something: a placement-only plan is left to `RiskGuard` below, which refuses it with the
-        // hold named on its own report entry, and that is the better result.
+        // A held plan that only places is left to the guard, which reports the hold per order.
         const bool data_is_missing = *reason != WithheldPlanReason::PLACEMENT_HELD;
         if (data_is_missing || would_cancel) {
-          // The whole plan, before any of its parts were counted separately. **Four reasons reach
-          // here** and this counts them together: an account never read, one older than the stated
-          // maximum, one read before the listing it would be reconciled with, and a hold refusing
-          // placements for a plan that also wanted to withdraw something -- the last two on a perfectly
-          // fresh portfolio. Counted at all because the loop's own gate
-          // does not always describe it: with `allow_absent_portfolio` the gate can be open while this
-          // fires.
           ++plans_withheld_;
           std::string detail = withhold_detail(*reason);
           if (data_is_missing) {
@@ -2732,12 +2600,7 @@ private:
           continue;
         }
       }
-      // **Serialized: decided on the plan, before any of its withdrawals go.** A plan whose placement will
-      // be withheld must not withdraw first: a reprice would become a bare withdrawal, and a protective
-      // order could be withdrawn with its replacement left waiting. A plan that only withdraws is not
-      // held.
-      // A target behind a resting stop places later: its plan withdraws the stop and waits
-      // (`STOP_ORDER_RESTING`), so it is decided here too, or the stop could go with nothing to follow it.
+      // Decided before any withdrawal goes, or a stop could go with nothing to follow it.
       const bool defers = !planned.cancel_.empty() &&
         std::any_of(planned.rejected_.begin(), planned.rejected_.end(), [](const strategy::Rejection& rejection) {
           return rejection.reason_ == strategy::RejectReason::STOP_ORDER_RESTING;
@@ -2777,8 +2640,7 @@ private:
           claimed.push_back(instruction_instrument(instruction));
         }
       }
-      // **Serialized: a target that could only withdraw an order this runner still owes is kept**, and its
-      // withdrawals go out all the same (`withdraws_owed`). Nothing is reported as withheld: nothing was.
+      // The withdrawals still go out, so nothing is reported as withheld.
       if (serialized() && planned.place_.empty() && !defers && withdraws_owed(instruction, planned.cancel_)) {
         retain_withheld(instruction, /*for_phase=*/false, context_.portfolio().as_of_, /*until_accounted=*/true);
       }
@@ -2787,10 +2649,6 @@ private:
       }
       defer_if_waiting_on_stop(instruction, planned);
       for (const auto& rejection : planned.rejected_) {
-        // Reconciliation's own refusal: it could not build a valid instruction at all, which is a
-        // different fact from a broker saying no. **Not a diagnosis**: the same bucket holds a
-        // quantity that rounded away on the lot, which is a deliberate drop. The reason is on the
-        // entry.
         ++orders_unbuildable_;
         last_unbuildable_ = rejection;
         report.rejected_.push_back(rejection);
@@ -2804,38 +2662,15 @@ private:
       kept_intents_.end(), std::make_move_iterator(kept_after_pass.begin()),
       std::make_move_iterator(kept_after_pass.end())
     );
-    // Placements below change the portfolio (`persist_reservation`), so the index ends with the planning.
+    // Placements change the portfolio, so the index ends here.
     pass_rows_ = nullptr;
 
     strategy::GuardInputs inputs;
-    // When the order actually goes out (`send_instant`): a target kept at a ledger mark, or one
-    // released at a holdings read, is sent between bars, and a send recorded at the bar that decided it
-    // would already look a window old to the next bar.
+    // The send's instant, not the bar's: a kept target goes out between bars.
     inputs.now_ = send_instant();
     inputs.phase_ = context_.phase();
 
-    // **Every order in this pass is checked against a view that already contains the orders this
-    // pass has sent.** Without that, a limit is re-evaluated from the same starting point for every
-    // order, and two orders that each fit can breach it together: with a hundred sellable and no
-    // resting order, two sells of sixty both pass and twenty shares are sold that were not there.
-    //
-    // A copy per pass, mutated as orders are accepted, closes that within one `settle`.
-    // `persist_reservation` closes the same hazard *across* passes: always for a runner that sends to
-    // a broker listing working orders, and otherwise for the limits that read what is outstanding.
-    // Nothing has to recognise its own order in a later listing: a working-order poll assigns
-    // `working_` wholesale (a holdings poll keeps it), so the broker's own answer replaces the
-    // reservation when it arrives. Between a placement and that poll, the context portfolio is
-    // therefore the broker's last report **plus** what this runner has sent since -- which is what a
-    // target and a limit have to size against, and why the rows are marked so that anything inferring
-    // the broker's behaviour from the listing can tell them apart.
-    //
-    // **Copied only when it can differ from the context's.** Until this pass places an order or asks the
-    // executor anything, the view is the context's portfolio as it stands, so orders are checked against the
-    // portfolio itself. The copy is taken before the first call out to the executor that could change that:
-    // a sellable inquiry (an executor may publish a new portfolio while answering), or a send with more
-    // orders to check after it, taken before the send so it is followed by no more allocation than a
-    // reservation. Each placed order is reserved in it. A pass with one order to place and no inquiry, or
-    // none -- most passes -- copies nothing.
+    // The context's portfolio plus what this pass sent; copied only before the first call that can change it.
     std::optional<strategy::Portfolio<Tag>> reserved_view;
     const auto view = [&]() -> const strategy::Portfolio<Tag>& {
       return reserved_view ? *reserved_view : context_.portfolio();
@@ -2853,10 +2688,6 @@ private:
           guard_.limits().enforce_buying_power_, amount...
         );
       };
-    // Resolved once for the pass. The currencies and marks do not move as orders are accepted --
-    // only quantities do, and the guard reads those from the view -- and resolving per order would
-    // repeat a map lookup per instrument for every instrument. Built only when the ceiling is on, so
-    // a caller who has not asked for it pays nothing.
     if (!pending.empty() && guard_.limits().max_gross_exposure_) {
       inputs.exposure_basis_ = exposure_basis_for(view(), pending);
     }
@@ -2866,14 +2697,6 @@ private:
     for (std::size_t at = 0; at < pending.size(); ++at) {
       auto& order = pending[at];
       const auto& source_instruction = *origin[at];
-      // Checked before the guards, because an unresolved instrument is a safety hold rather than a
-      // limit breach: reporting a notional ceiling for an order that was never going to be sent
-      // would point an operator at the wrong problem.
-      // Checked before the ledger and before the guards, and checked *per order* rather than once
-      // at the top. A journal that failed on the first order of a batch will fail on the second, so
-      // a batch that carried on would produce one unexplained refusal per instrument. This is also
-      // what makes the condition hold for a direct `feed()`, which never reaches `PollingLoop`'s
-      // gate at all.
       if (guard_.halted(strategy::HaltReason::LOCAL_FAILURE)) {
         ++instructions_unavailable_;
         report.unavailable_.push_back(
@@ -2886,16 +2709,8 @@ private:
         continue;
       }
       if (ledger_.requires_reconcile(order.instrument_)) {
-        // The indeterminacy ledger, not a guard: this instrument has an outcome nobody knows, so
-        // nothing further goes out for it until a listing settles the question. Counted apart from
-        // every other origin because the operator's response is to reconcile rather than to relax a
-        // limit or fix a price.
         ++orders_reconcile_withheld_;
         std::string detail(ledger_.detail(order.instrument_));
-        // **Serialized: the target is kept**, as at the gate below, and planned again at a later holdings
-        // read: withheld again while the instrument is marked, sent once a listing has settled it. Not when
-        // a later instruction of this pass spoke about the instrument: every instruction is planned before
-        // any order is sent, so keeping this one here would undo the later one.
         if (
           serialized() && !restated_later(source_instruction) &&
           retain_withheld(source_instruction, /*for_phase=*/false, context_.portfolio().as_of_)
@@ -2906,9 +2721,7 @@ private:
         continue;
       }
 
-      // **Serialized, again at the send**: an order placed earlier in this pass on the same instrument is
-      // an order not yet accounted for. The baseline is taken here, once, and the same value goes to the
-      // journal and to the order's record (`track_unconfirmed`).
+      // Again at the send: an earlier order in this pass may hold the instrument.
       std::optional<Decimal64> baseline;
       if (serialized()) {
         if (auto hold = serial_hold(order.instrument_, {})) {
@@ -2925,29 +2738,17 @@ private:
       fill_sellable_if_needed(reserved_view, pending.size() - at, order);
 
       inputs.reference_price_ = context_.last_price(order.instrument_);
-      // The currency the order is priced in, which only the reference data knows. A buying-power
-      // limit is per currency, and an unresolved instrument leaves it absent rather than defaulting
-      // to one: guessing here would spend one currency's budget on another's order.
       const auto* reference = context_.find_instrument(order.instrument_);
       inputs.order_currency_ = reference ? std::optional<Currency>(reference->currency_) : std::nullopt;
       if (run_) {
-        // Per order, every order: a figure left from the previous one would bound this one's sell.
         inputs.run_holding_ =
           order.side_ == OrderSide::SELL ? run_holding_for(view(), order.instrument_) : std::nullopt;
       }
-      // `evaluate` rather than `check`, for one fact `check` drops: whether the phase limit admitted
-      // this order only because it closes a position. Nothing downstream can recover that -- the
-      // order, the portfolio and the report all look the same either way -- and it is the one thing
-      // an operator needs to see, because it is this library sending into a session the operator's
-      // own limits said not to trade in.
+      // `evaluate`, not `check`, which drops `admitted_outside_phase_`.
       auto decision = with_amount(source_instruction, [&](const auto*... amount) {
         return guard_.evaluate(order, view(), inputs, amount...);
       });
       if (decision.rejection_) {
-        // **Counted here and not at the send site, because there is no send.** A buy left above a
-        // withheld ceiling is the larger notional, so every limit that multiplies quantity by price
-        // sees a bigger number than the clamped order would have shown it. (A sell left below a
-        // withheld floor is the smaller notional; these limits are not what stops that one.)
         if (order.price_would_have_been_clamped_) {
           ++unclamped_orders_refused_;
         }
@@ -2959,17 +2760,13 @@ private:
         continue;
       }
 
-      // The copy later orders are checked against, taken before this one is sent (see above).
+      // Before the send, so the copy cannot fail after it.
       if (!reserved_view && at + 1 < pending.size()) {
         reserved_view = context_.portfolio();
         reserved_view->working_.reserve(reserved_view->working_.size() + pending.size() - at);
       }
 
-      // **The route it is sent with, written into the order before anything records it.** A
-      // strategy names no venue, and a binding may send one anyway (`SessionExecutor::default_route`).
-      // Resolved here rather than only at the wire so the journal line, the row `reserve` keeps --
-      // which `cancel_all` and every other instruction built from it restate -- and the report all
-      // name the venue the broker was asked for, not the blank the strategy left.
+      // Resolved here, so the journal, the reserved row and the report name the venue the broker is asked for.
       order.venue_ = requested_route(order.venue_);
       if (batch_crossed()) {
         break;
@@ -2977,26 +2774,9 @@ private:
       const auto outcome = with_amount(source_instruction, [&](const auto*... amount) {
         return place_order(order, baseline, amount...);
       });
-      // **Counted where the outcome is known, not where the exception was granted.** An admitted
-      // order can still be refused by the sellable check, a buying-power limit or either ceiling and
-      // never leave the process, so counting at the guard would report a proxy for the harm rather
-      // than the harm. `REJECTED` counts: the request went out and the broker answered it, which is
-      // exactly the nightly-rejection case this exception was chosen knowing about, and a witness
-      // that stayed at zero through every one of them would be silent in the case it exists for.
-      // `REFUSED_LOCALLY` and `UNAVAILABLE` do not: nothing was sent. This is the same division
-      // `note_sent` already makes, for the same reason.
       if (decision.admitted_outside_phase_ && send_outcome_reached_broker(outcome)) {
         ++sends_outside_permitted_phase_;
       }
-      // **Split on whether a broker was asked, which is the division `send_outcome_reached_broker`
-      // already makes.** `REJECTED` means the exchange saw this price and refused it.
-      // `REFUSED_LOCALLY` means the binding did -- and that is a price-dependent refusal too: a
-      // limit price no adapter will send is a limit price the withheld band might have moved into
-      // range. The concrete case is a sell at zero that `Price::checked` admits
-      // because zero sits on a stated grid. Counting only the first left that invisible.
-      // `INDETERMINATE` is excluded because it is not a refusal at all -- the request may well be
-      // resting -- and `UNAVAILABLE` because it is local machinery being unavailable, which no price
-      // affects.
       if (order.price_would_have_been_clamped_) {
         if (outcome == SendOutcome::REJECTED) {
           ++unclamped_orders_rejected_;
@@ -3004,18 +2784,12 @@ private:
           ++unclamped_orders_refused_;
         }
       }
-      // After every send, not only after a refusal. A terminal journal write that fails leaves the
-      // broker's own outcome intact -- the send happened, and saying otherwise would be a lie -- but
-      // it still means the journal is broken, and the runner must stop.
+      // After every outcome: a journal write can fail after the broker answered.
       note_executor_failure(send_outcome_is_local_failure(outcome));
       switch (outcome) {
         case SendOutcome::ACCEPTED:
-          // Counted against the rate limit only once the instruction actually went, so an order a
-          // guard refused or the ledger withheld does not spend budget.
           guard_.note_sent(inputs.now_);
           ++placements_at_broker_;
-          // And it is working now, as far as anything later in this pass is concerned, and its
-          // money is spent. An `INDETERMINATE` send is counted the same way below, with no reference.
           spend_run_cash(order, inputs);
           with_amount(source_instruction, [&](const auto*... amount) {
             reserve_for_later(at, order, last_ref(), amount...);
@@ -3027,24 +2801,16 @@ private:
           }
           break;
         case SendOutcome::REJECTED:
-          // A refusal is an answer: the order does not exist, so nothing needs reconciling. It
-          // still consumed a request, which is what the broker will have counted.
+          // The broker counts a refused request too.
           guard_.note_sent(inputs.now_);
           ++orders_broker_refused_;
-          // An exit the phase limit let out of session, refused by a broker not taking orders then:
-          // the target waits for the session instead of for its next bar, which may be a day away.
-          // Not one refused for an opposite order on the instrument: the session opening says nothing
-          // about that order, and the carried send could revive a superseded target or spend a request.
+          // Not one refused for an opposite order: the session opening says nothing about that order.
           if (decision.admitted_outside_phase_) {
             if (keep_for_phase_ && !last_error_is(broker_refused_for_opposing_order)) {
               retain_for_phase(source_instruction, /*broker_answered=*/true);
             }
           } else if (last_error_is(broker_rate_limited)) {
-            // **Turned away for the broker's rate limit, which is about the moment.** Kept as an
-            // unreachable send is, and offered again after a newer holdings read: dropped, a daily
-            // strategy's opening order or protective stop refused once at a busy open waited a day
-            // (in a simulated run, one `EGW00201` at 09:00 moved a buy to the next session and left a position
-            // without its stop all day). The broker processed nothing, so a retry cannot double it.
+            // A rate-limited request (KIS `EGW00201`) was not processed, so a retry cannot double it.
             retain_for_phase(source_instruction, /*broker_answered=*/true, context_.portfolio().as_of_);
           }
           note_broker_refusal(order);
@@ -3054,22 +2820,12 @@ private:
           break;
         case SendOutcome::INDETERMINATE:
           guard_.note_sent(inputs.now_);
-          // Counted like an acceptance for the purpose below: the order may exist, and a listing
-          // read before this moment cannot show it either way.
+          // The order may exist, and no listing read before now can show it.
           ++placements_at_broker_;
           ledger_.mark(order.instrument_, "an order request has an unknown outcome");
           ++orders_indeterminate_;
           note_run_unknown(order, inputs);
-          // **Counted as if accepted, until the sweep says what became of it.** The ledger
-          // withholds the instrument meanwhile; but once a sweep finds the order in the broker's
-          // listing it clears the ledger, and a market order that filled is then in no listing while
-          // holdings may not show it yet, so a target sent it again (twice the target, in one
-          // process). Reserved and tracked here with the holding at send as the baseline, and handed
-          // its reference by `resolve_indeterminate_placement`. **No reference** is passed on purpose:
-          // `last_ref()` still names the previous accepted order, and a row carrying it could be
-          // withdrawn in that order's place.
-          // A serialized runner records it whatever its executor reports: it owns the instrument until
-          // accounted for.
+          // No reference: `last_ref()` still names the previous accepted order.
           if constexpr (keeps_sent_orders_until_listed) {
             if (serialized() || runner_detail::reports_last_ref<Executor>::value) {
               with_amount(source_instruction, [&](const auto*... amount) {
@@ -3082,29 +2838,14 @@ private:
           report.indeterminate_.push_back(std::move(order));
           break;
         case SendOutcome::REFUSED_LOCALLY:
-          // **No `note_sent`**: the binding refused it, so no request went out and the broker
-          // counted nothing. Spending rate-limit budget here would refuse a later order that would
-          // have been allowed, for a request nobody made. Reported as a rejection because that is
-          // what it is from the order's point of view -- it does not exist, and nothing needs
-          // reconciling -- and the runner keeps trading, because the next instruction may be
-          // perfectly sendable. The reason is carried on the entry itself rather than left to
-          // `last_error()`: a later accepted order in the same pass clears that, so a report can
-          // outlive the only record of which refusal this was.
+          // Nothing was sent, so no `note_sent`: the broker counted nothing.
           ++orders_binding_refused_;
           if (decision.admitted_outside_phase_) {
             if (keep_for_phase_) {
               retain_for_phase(source_instruction);
             }
           } else if (last_error_is(broker_unreachable)) {
-            // **The broker could not be reached, so the decision is kept rather than lost.** Dropped,
-            // a daily strategy's target or protective stop released at the open into a dropped
-            // connection waited for its next bar, a day away (in a simulated run, a 30-minute outage at 09:00 moved a
-            // buy to the next session and left a position without its stop all day). Kept as a phase
-            // refusal is -- discarded by a stop, an operator's halt or a local failure, replaced by a
-            // later statement, an intent checked against the book -- and offered again only after a
-            // holdings read newer than this one, which is the evidence the broker answers again: a
-            // retry every tick into a dead connection would wait out a connect timeout per instrument
-            // per iteration, and hold up a stop behind it.
+            // Offered again only after newer holdings: each retry into a dead connection waits out a timeout.
             retain_for_phase(source_instruction, /*broker_answered=*/false, context_.portfolio().as_of_);
           }
           report.rejected_.push_back(
@@ -3112,10 +2853,7 @@ private:
           );
           break;
         case SendOutcome::UNAVAILABLE:
-          // No `note_sent`: nothing went out, so the broker counted nothing and no rate-limit
-          // budget was spent. The ledger is not marked either -- an instruction that was never
-          // attempted leaves no doubt about the position, and withholding the instrument would be
-          // withholding it for the wrong reason.
+          // Nothing was sent: no `note_sent`, and no ledger mark.
           ++instructions_unavailable_;
           report.unavailable_.push_back(
             WithheldOrder{
@@ -3130,31 +2868,13 @@ private:
       }
     }
 
-    // The pass's instructions die with it; so do the pointers kept to deduplicate them.
+    // These point into the pass's instructions.
     kept_this_pass_.clear();
     report.log_ = context_.log().take();
     return report;
   }
 
-  // Sends one cancellation, and marks the instrument when its outcome is unknown.
-  //
-  // A cancellation that fails in transit leaves the same question an order does -- the order may
-  // now be withdrawn or may still be resting -- so it obliges the same reconciliation. A
-  // cancellation is not gated by the ledger, because withdrawing an order is the one action that
-  // cannot make an unresolved position worse.
-  // Asks the broker what may be sold, but only when nothing else can answer.
-  //
-  // Four conditions, and every one of them is there to avoid a request:
-  //
-  // - the executor can ask at all -- a dry run and a replay cannot, and compile to nothing here;
-  // - the caller enforces the limit, so nobody pays for a figure no check reads;
-  // - the order is a sell, since the figure says nothing about buying;
-  // - and the snapshot has not already answered, which at a `HOLDINGS` broker it always has.
-  //
-  // The answer is written to the context's portfolio as well as to this pass's copy, so a later
-  // pass in the same holdings cycle reuses it rather than asking again. The next holdings poll
-  // replaces the positions wholesale and the figure goes with them, which is the right lifetime: it
-  // is exactly as fresh as the position it describes.
+  /** @brief Asks the broker what a sell may sell, when that limit is enforced and the portfolio lacks the figure. */
   void fill_sellable_if_needed(
     std::optional<strategy::Portfolio<Tag>>& reserved_view, std::size_t orders_left, const strategy::PlannedOrder& order
   ) {
@@ -3172,8 +2892,7 @@ private:
       }
       const auto answered = executor_.sellable_quantity(order.instrument_);
       if (!answered) {
-        // Left absent, so the guard refuses for the reason it already has. Reporting a failure to
-        // establish the figure as a sellable quantity of zero would be a different claim.
+        // Left absent, not zero, so the guard refuses.
         return;
       }
       write_sellable(*reserved_view, order.instrument_, *answered);
@@ -3187,8 +2906,7 @@ private:
     }
   }
 
-  // Sends one order, stating the baseline to the journal in serialized mode; a buy by amount as its estimated
-  // quantity where nothing reaches a broker (`plan_for` refuses it elsewhere).
+  /** @brief Sends one order, with its baseline when serialized. */
   template <typename... Amount>
   SendOutcome place_order(
     const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline,
@@ -3207,7 +2925,7 @@ private:
     return executor_.place(order);
   }
 
-  // Calls `call` with the amount `instruction` spends, null for another; with nothing where no amount can be sent.
+  /** @brief Calls `call` with the amount `instruction` spends, or null. */
   template <typename Call>
   static auto with_amount([[maybe_unused]] const Queued& instruction, Call&& call) {
     if constexpr (sends_amounts) {
@@ -3217,7 +2935,7 @@ private:
     }
   }
 
-  // Returns the venue the executor sends an order asking for `asked` to; `asked` where it does not route.
+  /** @brief The venue the executor sends an order asking for `asked` to; `asked` where it does not route. */
   Venue requested_route(Venue asked) const {
     if constexpr (runner_detail::resolves_route<Executor>::value) {
       return executor_.requested_route(asked);
@@ -3226,10 +2944,7 @@ private:
     }
   }
 
-  // Returns the reference the broker issued for the order just accepted, where there is one.
-  //
-  // Nothing where the executor has no broker to have been answered by, which is every dry run and
-  // every replay.
+  /** @brief The broker's reference for the order just accepted, if the executor reports one. */
   std::optional<OrderRef<Tag>> last_ref() const {
     if constexpr (runner_detail::reports_last_ref<Executor>::value) {
       return executor_.last_ref();
@@ -3238,100 +2953,88 @@ private:
     }
   }
 
-  // What a run's order filled, taken from a dated history row of its own (serialized mode, a run budget).
+  /** @brief What a run's order filled and cost, from its own dated history row. */
   struct RunBooking {
-    // Equals `expected_` when taken, and checked again when the order is accounted for.
+    /** @brief The quantity booked, equal to the order's `expected_` when taken. */
     Decimal64 filled_;
-    // The row's `filled_amount_`, else its average price times `filled_`, in the run's currency.
+    /** @brief The row's filled amount, else its average price times `filled_`. */
     Money amount_;
-    // As the row states them, if it does.
+    /** @brief The commission, if the row states it. */
     std::optional<Money> commission_;
+    /** @brief The tax, if the row states it. */
     std::optional<Money> tax_;
   };
 
-  // A run order's booking as its `CONFIRMED` line writes it, and the note when its fees are above the estimate.
+  /** @brief A run order's booking for its `CONFIRMED` line, with a note when its fees exceed the estimate. */
   struct RunBooked {
     std::shared_ptr<const RunRecord> record_;
     std::string note_;
   };
 
-  // `has_base_fee` where the runner can account for one order at a time, the only one that settles such a fee.
+  /** @brief Whether the runner settles a buy's fee taken from what it bought. */
   static constexpr bool settles_base_fee =
     has_base_fee && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
 
-  // The same for a buy sent by amount.
   static constexpr bool settles_amounts =
     sends_amounts && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
 
-  // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
-  // shown in full; see `unconfirmed_orders`.
+  /** @brief A sent order that holdings do not show in full yet; see `unconfirmed_orders`. */
   struct Unconfirmed : runner_detail::BaseFeeState<settles_base_fee> {
-    // Empty while the order's outcome is unknown; see `resolve_indeterminate_placement`.
+    /** @brief Empty while the order's outcome is unknown. */
     OrderRef<Tag> ref_;
     InstrumentId instrument_;
     OrderSide side_{OrderSide::BUY};
-    // What it fills: the order's quantity, or less once its history says so (see `expected_in_holdings`).
+    /** @brief What it should fill: its quantity, or less once its history says so. */
     Decimal64 expected_;
-    // The instrument's net holding when it was sent.
+    /** @brief The instrument's net holding when it was sent. */
     Decimal64 baseline_;
-    // The reserved row as `reserve` wrote it; rebuilt with the residual quantity.
+    /** @brief The reserved row `reserve` wrote for it. */
     WorkingOrder<Tag> row_;
     std::chrono::system_clock::time_point sent_at_{};
-    // Whether any listing has carried it, and whether the latest one does.
+    /** @brief Whether any listing has carried it. */
     bool listed_{false};
+    /** @brief Whether the latest listing carries it. */
     bool listed_now_{false};
-    // Whether this runner's withdrawal of it was accepted.
+    /** @brief Whether the broker accepted this runner's withdrawal of it. */
     bool withdrawn_{false};
-    // Whether a terminal history row has capped `expected_`.
+    /** @brief Whether an ended history row has capped `expected_`. */
     bool settled_{false};
-    // Whether it is a DAY order and the session it was sent in has closed since.
+    /** @brief Whether it is a DAY order whose session has closed since. */
     bool session_ended_{false};
-    // Whether the current `confirm_from_history` looked for it.
+    /** @brief Whether the current `confirm_from_history` looked for it. */
     bool consulted_{false};
-    // Whether the history, read past the timeout, had no terminal row for it.
+    /** @brief Whether the history, read past the timeout, had no ended row for it. */
     bool history_missed_{false};
-    // The quantity nothing explains, as of the last rebuild, and since when some has been.
+    /** @brief The quantity nothing explains, as of the last rebuild. */
     Decimal64 residual_;
+    /** @brief Since when some quantity has been unexplained. */
     std::optional<std::chrono::system_clock::time_point> unexplained_since_;
-    // Serialized mode (`serialized`). The order's journal line, whose id names it to a sweep and to the
-    // line that accounts for it.
+    /** @brief The order's journal line, in serialized mode. */
     std::optional<JournalEntry> journal_;
-    // Whether `ref_` came from the broker's own acceptance, so a cancellation can be built from it; a
-    // restored order or one a sweep named carries the order id alone.
+    /** @brief Whether `ref_` is the broker's own from acceptance, so a cancellation can be built from it. */
     bool broker_ref_{false};
-    // Restored from the journal at startup: its history is read once even though no listing carried it.
+    /** @brief Whether it was restored from the journal, so its history is read once even if no listing carried it. */
     bool restored_{false};
-    // Only an operator may account for it (`release_obligations`).
+    /** @brief Whether only an operator may account for it (`release_obligations`). */
     bool operator_only_{false};
-    // Whether its timeout was counted, which happens once (and, for one not yet named, marked the ledger).
+    /** @brief Whether its timeout was counted. */
     bool noticed_{false};
-    // Whether its name is the broker's own: given at acceptance, or confirmed by a dated history row of
-    // its send. A name a sweep gave from a listing may belong to another day's order.
+    /** @brief Whether acceptance or a dated history row confirmed its name; a listed one may be another day's order. */
     bool identified_{false};
-    // Here it takes no room, with or without amounts.
     runner_detail::AmountState<settles_amounts> by_amount_;
-    // The holdings read it was decided against; an older one says nothing about it.
+    /** @brief When the holdings it was decided against were read. */
     std::chrono::system_clock::time_point baseline_at_{};
-    // Why it is held for an operator, while that hold's `HELD` line is not yet written.
+    /** @brief Why it is held for an operator, until its `HELD` line is written. */
     std::string unwritten_hold_;
-    // A run budget's order (serialized mode): its fill is booked in the run's ledger when it is accounted for.
+    /** @brief Whether it is a run budget's order, booked in the run's ledger. */
     bool run_order_{false};
-    // Holdings show what it filled but no history row has booked it yet, so it is not yet accounted for.
+    /** @brief Whether holdings show its fill but no history row has booked it yet. */
     bool awaiting_booking_{false};
-    // What it filled and for how much, from its own history row; cleared whenever `expected_` changes.
+    /** @brief What it filled and cost; cleared whenever `expected_` changes. */
     std::optional<RunBooking> booking_;
   };
 
-  // ---------------------------------------------------------------------------------------------------
-  // Serialized mode (`serialized`): one order per instrument until holdings or its own history account
-  // for it. In file order: tracking (`track_serialized`), confirmation (`confirm_serialized`), the gate
-  // (`serial_hold`), evidence (`examine_evidence`), the journal writes (`discharge`, `persist_hold`) and
-  // restore (`restore_from`). Confirmation and the gate use these only when `serialized()`;
-  // `release_obligations` uses some whenever `can_serialize`.
-  // ---------------------------------------------------------------------------------------------------
-
-  // `track_unconfirmed` for a serialized runner: every order, named or not, with the baseline the send
-  // stated and the journal line it wrote. The gate guaranteed the holdings.
+  /** @brief `track_unconfirmed` for a serialized runner: every order, named or not, with its baseline. */
   void track_serialized(
     const strategy::PlannedOrder& order, const std::optional<OrderRef<Tag>>& ref, bool indeterminate,
     const Decimal64& baseline
@@ -3352,7 +3055,6 @@ private:
     entry.sent_at_ = freshness_instant();
     entry.residual_ = order.quantity_;
     entry.journal_ = executor_.last_entry();
-    // A serialized runner's run is open only from its journal, and its executor stamped this order's lines.
     entry.run_order_ = run_.has_value();
     if (entry.sent_at_ != std::chrono::system_clock::time_point{}) {
       entry.unexplained_since_ = entry.sent_at_;
@@ -3360,7 +3062,7 @@ private:
     unconfirmed_.push_back(std::move(entry));
   }
 
-  // Whether a reserved row carries the reference the broker gave when it accepted the order.
+  /** @brief Whether a reserved row carries the reference the broker gave at acceptance. */
   bool cancellable_reservation(const WorkingOrder<Tag>& working) const {
     if (working.ref_.primary_.empty()) {
       return false;
@@ -3373,13 +3075,11 @@ private:
     return true;
   }
 
-  // The serialized half of `confirm_reservations`: one order per instrument, so no group arithmetic.
-  //
-  // Each order is accounted for, with a `CONFIRMED` line written first, when it is named, no listing
-  // shows it open, and either its history capped what it filled at zero, or a holdings read shows
-  // exactly its baseline plus what it filled. Holdings past that hold it for an operator. Anything else
-  // rebuilds its reserved row from what nothing explains yet; a timeout is counted once and releases
-  // nothing (only an order not yet named marks the ledger).
+  /**
+   * @brief Accounts for each serialized order holdings or history explain, and rebuilds the reserved row of the rest.
+   *
+   * Holdings or a listing that show more than an order can explain hold it for an operator; a timeout releases nothing.
+   */
   void confirm_serialized(strategy::Portfolio<Tag>& portfolio, std::chrono::system_clock::time_point now) {
     const auto zero = Decimal64::parse("0");
     const auto epoch = std::chrono::system_clock::time_point{};
@@ -3390,9 +3090,9 @@ private:
       auto& entry = *at;
       persist_hold(entry);
       entry.awaiting_booking_ = false;
-      // An actual read, and not one older than the read the order was decided against.
+      // A read older than the one the order was decided against says nothing.
       const bool read = portfolio.as_of_ != epoch && !(portfolio.as_of_ < entry.baseline_at_);
-      // What a listing still shows of it: that part cannot have reached holdings.
+      // What is still listed cannot have reached holdings.
       Decimal64 listed = zero;
       entry.listed_now_ = false;
       std::optional<Decimal64> listed_filled;
@@ -3403,9 +3103,7 @@ private:
           decimal_subtract(working->order_.quantity_, working->order_.execution_.filled_quantity_).value_or(zero);
         listed_filled = working->order_.execution_.filled_quantity_;
       }
-      // A listing of its own reporting more filled than it was for, or than its history said it ended with,
-      // contradicts what is known: held for an operator before the listing can move on and the contradiction
-      // be forgotten. (Holding is the safe direction, so an undated row may prove it.)
+      // Held at once: the next listing may no longer show the contradiction.
       if (
         listed_filled && !entry.operator_only_ &&
         ((!entry.by_amount_.sent_ && decimal_less(entry.row_.order_.quantity_, *listed_filled)) ||
@@ -3418,7 +3116,6 @@ private:
             (entry.settled_ ? "its history said it ended with (" + entry.expected_.str() + ")" : "it was for")
         );
       }
-      // The holding, and its movement in the order's direction since the baseline, from an actual read.
       std::optional<Decimal64> held;
       std::optional<Decimal64> moved;
       if (read) {
@@ -3434,8 +3131,6 @@ private:
         !entry.operator_only_ && is_named && entry.identified_ && !entry.listed_now_ &&
         !runner_detail::awaits_own_row(entry)
       ) {
-        // A run's order is accounted for only with what it cost, prepared here once: until a history row
-        // books it, it stays owed.
         const bool ending =
           entry.expected_.coefficient() == 0 || (moved && equal(*moved, runner_detail::expected_in_holdings(entry)));
         const auto booked = ending && run_ && entry.run_order_ ? run_booking_of(entry) : std::nullopt;
@@ -3469,7 +3164,6 @@ private:
         }
       }
 
-      // What nothing explains yet: what it expects, less what holdings show of it, less what is listed.
       Decimal64 covered = zero;
       const auto fillable = decimal_subtract(runner_detail::expected_in_holdings(entry), listed).value_or(zero);
       if (!entry.operator_only_ && moved && decimal_less(zero, *moved) && decimal_less(zero, fillable)) {
@@ -3477,14 +3171,13 @@ private:
       }
       auto residual = decimal_subtract(fillable, covered).value_or(runner_detail::expected_in_holdings(entry));
       const bool explained = !decimal_less(zero, residual);
-      // Waiting for its booking or its own row, it is not explained: its clock runs and its timeout is counted below.
       if (explained && !entry.awaiting_booking_ && !runner_detail::awaits_own_row(entry)) {
         mark_explained(entry);
         ++at;
         continue;
       }
       entry.residual_ = explained ? zero : residual;
-      // Not from the epoch: a restored order's clock starts with the first real instant.
+      // A restored order's clock starts with the first real instant, not the epoch.
       if (!entry.unexplained_since_ && now != epoch) {
         entry.unexplained_since_ = now;
       }
@@ -3507,10 +3200,7 @@ private:
         (!entry.awaiting_booking_ || entry.history_missed_) && timed_out(entry, now) &&
         portfolio.as_of_ - *entry.unexplained_since_ > confirmation_timeout_
       ) {
-        // A notice, not a release: the order still holds its instrument, and later evidence can still
-        // account for it. A named one marks no ledger: the gate already withholds the instrument while it
-        // is owed, and a mark would outlive the holdings that account for it. An unnamed one is accounted
-        // for only by an operator.
+        // A named one marks no ledger: the mark would outlive the holdings that account for it.
         entry.noticed_ = true;
         ++orders_unconfirmed_timed_out_;
         if (!is_named) {
@@ -3521,7 +3211,7 @@ private:
           );
         }
       }
-      // Not shown while the ledger holds an order not yet named; see the overlapping branch.
+      // Beside the broker's own row for the same order it would count twice.
       if (!is_named && ledger_.requires_reconcile(entry.instrument_)) {
         ++at;
         continue;
@@ -3533,16 +3223,15 @@ private:
     }
   }
 
-  // The instant after which a holdings read may size the next order on an instrument (serialized
-  // mode): the read that accounted for its last order (that read itself qualifies), or the instant an
-  // operator released it or a previous process confirmed it (only a later read qualifies).
+  /** @brief When an instrument's last order was accounted for; an older holdings read cannot size the next one. */
   struct Boundary {
     InstrumentId instrument_;
     std::chrono::system_clock::time_point at_{};
+    /** @brief Whether the read must be later than `at_`, not equal to it. */
     bool strict_{false};
   };
 
-  // Records `instrument`'s boundary, replacing an earlier one.
+  /** @brief Records `instrument`'s boundary, keeping the later one. */
   void set_boundary(const InstrumentId& instrument, std::chrono::system_clock::time_point at, bool strict) {
     for (auto& boundary : boundaries_) {
       if (boundary.instrument_ == instrument) {
@@ -3556,7 +3245,7 @@ private:
     boundaries_.push_back(Boundary{instrument, at, strict});
   }
 
-  // Why the holdings in hand cannot be the baseline of an order on `instrument`, or nothing.
+  /** @brief Why the holdings in hand cannot be the baseline of an order on `instrument`, or nothing. */
   std::optional<std::string> baseline_missing(const InstrumentId& instrument) const {
     const auto& portfolio = context_.portfolio();
     if (portfolio.as_of_ == std::chrono::system_clock::time_point{}) {
@@ -3579,8 +3268,11 @@ private:
     return std::nullopt;
   }
 
-  // Why a serialized runner may not place on `instrument` now, or nothing; `claimed` lists the
-  // instruments an earlier plan in this pass places on.
+  /**
+   * @brief Why a serialized runner may not place on `instrument` now, or nothing.
+   *
+   * `claimed`: the instruments an earlier plan in this pass places on.
+   */
   std::optional<std::string> serial_hold(
     const InstrumentId& instrument, const std::vector<InstrumentId>& claimed
   ) const {
@@ -3620,15 +3312,13 @@ private:
     return entry.ref_.primary_.empty() ? std::string() : " (" + entry.ref_.primary_ + ")";
   }
 
-  // Whether a history row's status ends the original order, so its filled quantity is final.
-  // `CANCEL_REJECTED` and `REPLACE_REJECTED` say a request about it failed, not that it ended.
+  /** @brief Whether a status ends the order itself; a replacement, or a refused change, does not. */
   static bool ends_the_order(OrderStatus status) noexcept {
     switch (status) {
       case OrderStatus::FILLED:
       case OrderStatus::CANCELED:
       case OrderStatus::REJECTED:
         return true;
-      // Not an end of this order: a replacement or a refused change leaves it, or its successor, to settle.
       case OrderStatus::UNKNOWN:
       case OrderStatus::PENDING:
       case OrderStatus::PENDING_CANCEL:
@@ -3642,18 +3332,22 @@ private:
     return false;
   }
 
-  // The rows that are `entry`'s own order: its number, instrument and side, dated within the tolerance of
-  // its send. An undated row is nobody's in particular.
+  /**
+   * @brief Whether `row` is `entry`'s own order: same number, instrument and side, and dated near its send.
+   *
+   * An undated row is not: brokers reuse order numbers on other days.
+   */
   bool own_row(const OrderSnapshot& row, const Unconfirmed& entry) const {
     return row.order_id_ == entry.ref_.primary_ && row.instrument_ == entry.instrument_ && row.side_ == entry.side_ &&
       row.ordered_at_ && !(*row.ordered_at_ < entry.sent_at_ - order_time_tolerance_) &&
       !(entry.sent_at_ + order_time_tolerance_ < *row.ordered_at_);
   }
 
-  // The history row that settles a serialized order: every row with its number, instrument and side (and,
-  // where dated, inside its window) is dated, ended it, and filled the same, no more than it was for.
-  // Otherwise none: an undated row may be another day's order, and `CANCEL_REJECTED` beside `CANCELED`
-  // means the pages disagree about whether it ended.
+  /**
+   * @brief The history row that settles a serialized order, or null if any is undated, not ended or disagrees.
+   *
+   * `CANCEL_REJECTED` beside `CANCELED` leaves it unsettled: the history's pages can disagree on whether it ended.
+   */
   const OrderSnapshot* ended_row_for(const std::vector<OrderSnapshot>& evidence, const Unconfirmed& entry) const {
     const OrderSnapshot* found = nullptr;
     for (const auto& row : evidence) {
@@ -3677,7 +3371,7 @@ private:
     return found;
   }
 
-  // What a serialized order owes: held for an operator, unknown, or named and waiting.
+  /** @brief What a serialized order owes: held for an operator, unnamed, or named and waiting. */
   static ObligationState state_of(const Unconfirmed& entry) noexcept {
     return entry.operator_only_ ?
       ObligationState::OPERATOR :
@@ -3686,13 +3380,11 @@ private:
       ObligationState::NAMED;
   }
 
-  // Takes in everything history rows say about each named order, before anything can account for it,
-  // whether or not this read was scheduled for it:
-  // - a row of its own confirms a name a sweep gave it;
-  // - a row of its own reporting more filled than it was for, or, once its final quantity is known, a
-  //   different final quantity or more filled than it, holds it for an operator;
-  // - rows that all say it ended (`ended_row_for`) cap what holdings must show, unless a listing still
-  //   shows it open.
+  /**
+   * @brief Takes in what history rows say of each named order: confirms its name and caps its fill once it ended.
+   *
+   * A row that contradicts what is known holds the order for an operator.
+   */
   void examine_evidence(const std::vector<OrderSnapshot>& evidence) {
     if (run_writes_closed()) {
       return;
@@ -3745,20 +3437,17 @@ private:
           entry.expected_ = row->execution_.filled_quantity_;
           entry.settled_ = true;
           entry.booking_.reset();
-          // Holdings get a full timeout from here to show it (`confirm_serialized`).
           entry.unexplained_since_ = now;
         }
       }
-      // On every read, settled or not, after the cap: the booking is for the quantity it finally filled.
+      // After the cap: the booking is for the final quantity.
       if (run_ && entry.run_order_) {
         take_run_booking(evidence, entry);
       }
     }
   }
 
-  // `confirm_from_history` for a serialized runner: what the rows say is taken in before anything can
-  // account for an order (`examine_evidence`); then, as for an overlapping runner, an order consulted past
-  // the timeout with no answer is noted for the next holdings read.
+  /** @brief `confirm_from_history` for a serialized runner; notes an order read past the timeout with no answer. */
   void confirm_serialized_from_history(const std::vector<OrderSnapshot>& evidence) {
     if (run_writes_closed()) {
       return;
@@ -3775,17 +3464,16 @@ private:
     confirm_reservations();
   }
 
-  // `awaits_evidence` for a serialized runner.
+  /** @brief `awaits_evidence` for a serialized runner. */
   bool awaits_evidence_serialized(const Unconfirmed& entry, std::chrono::system_clock::time_point now) const {
     if (run_writes_closed()) {
       return false;
     }
-    // An unnamed order waits for a sweep or an operator, and a held one for the operator: no history row
-    // can be matched to the first or account for the second.
+    // History can neither match an unnamed order nor account for a held one.
     if (entry.operator_only_ || entry.ref_.primary_.empty()) {
       return false;
     }
-    // A name a sweep gave needs a row of the order's own day, however much of it holdings already show.
+    // A name a sweep gave needs a row of the order's own day, however much of it holdings show.
     if (!entry.identified_) {
       return true;
     }
@@ -3794,7 +3482,6 @@ private:
         return !entry.listed_now_ && !entry.history_missed_;
       }
     }
-    // Its booking comes only from its own history row, until the history has had no answer past the timeout.
     if (entry.awaiting_booking_) {
       return !entry.history_missed_;
     }
@@ -3813,7 +3500,7 @@ private:
     return !entry.listed_now_ && (entry.listed_ || entry.withdrawn_ || entry.restored_);
   }
 
-  // The line that accounts for, or holds, an order (serialized mode).
+  /** @brief The journal line that accounts for an order, or holds it. */
   static JournalEntry closing_line(
     const Unconfirmed& entry, JournalOutcome outcome, std::optional<Decimal64> holding, std::string detail
   ) {
@@ -3826,9 +3513,11 @@ private:
     return line;
   }
 
-  // Writes one of this runner's own lines (a closing line, a hold, a release, a run's record): refused while the
-  // run's writes are closed, except a run's opening lines before the run is open, never after a failed write. A
-  // failure halts and stops a budgeted run's writes.
+  /**
+   * @brief Writes one of this runner's own journal lines; a failure halts the runner and stops a budgeted run's writes.
+   *
+   * Refused while the run's writes are closed, except its `opening` lines.
+   */
   bool run_record([[maybe_unused]] JournalEntry& line, [[maybe_unused]] bool opening = false) {
     if constexpr (can_serialize) {
       if (run_journal_latched_ || (!opening && run_writes_closed())) {
@@ -3843,11 +3532,9 @@ private:
     return false;
   }
 
-  // The end of `discharge` with `has_base_fee`: hands a journal that takes it what the history row said too. A
-  // template, so no other runner has the function.
+  /** @brief The end of `discharge` with `has_base_fee`: writes the line with what the history row said. */
   template <typename Entry>
   bool discharge_settled(JournalEntry& line, const Entry& entry, const std::optional<RunBooked>& booked) {
-    // As `run_record`, which hands the line alone.
     if (run_journal_latched_ || run_writes_closed()) {
       return false;
     }
@@ -3863,14 +3550,13 @@ private:
     return true;
   }
 
-  // Writes the line accounting for `entry`, with a run order's booking as confirmation prepared it; on failure
-  // the runner stops sending and `entry` stays.
+  /** @brief Writes the line accounting for `entry`; on failure the runner stops sending and `entry` stays owed. */
   bool discharge(
     [[maybe_unused]] const Unconfirmed& entry, [[maybe_unused]] std::optional<Decimal64> holding,
     [[maybe_unused]] std::string detail, [[maybe_unused]] const std::optional<RunBooked>& booked = std::nullopt
   ) {
     if constexpr (can_serialize) {
-      // A run's order is never accounted for without its booking, which rides on this line: one append.
+      // A run's order is never closed without its booking, which rides on this line.
       if (run_ && entry.run_order_ && !booked) {
         return false;
       }
@@ -3899,9 +3585,7 @@ private:
     return false;
   }
 
-  // Holds `entry` for an operator. In memory at once, whatever the journal does: a contradiction is never
-  // forgotten. Durably as soon as the `HELD` line is written; until then the runner stops sending, and every
-  // refresh writes it again (`persist_hold`).
+  /** @brief Holds `entry` for an operator at once; the runner stops sending until its `HELD` line is written. */
   void hold_for_operator(Unconfirmed& entry, const std::string& detail) {
     entry.operator_only_ = true;
     entry.unwritten_hold_ = detail;
@@ -3909,7 +3593,7 @@ private:
     persist_hold(entry);
   }
 
-  // Writes the `HELD` line of a hold not yet in the journal; on failure the runner stops sending.
+  /** @brief Writes a hold's `HELD` line if the journal lacks it; on failure the runner stops sending. */
   void persist_hold([[maybe_unused]] Unconfirmed& entry) {
     if constexpr (can_serialize) {
       if (entry.unwritten_hold_.empty()) {
@@ -3925,9 +3609,7 @@ private:
     }
   }
 
-  // The unnamed order a serialized sweep answered: the one whose journal line is `journal_id`, or none. A
-  // guess could name another order, and a late answer to one already accounted for finds nothing. Never one sent by
-  // amount: a sweep matches the quantity, which is an estimate.
+  /** @brief The unnamed order whose journal line is `journal_id`, never one sent by amount, or the end. */
   typename std::vector<Unconfirmed>::iterator unnamed_by_journal_id(const std::string& journal_id) {
     return std::find_if(unconfirmed_.begin(), unconfirmed_.end(), [&](const Unconfirmed& entry) {
       return !journal_id.empty() && entry.journal_ && entry.journal_->id_ == journal_id &&
@@ -3935,13 +3617,12 @@ private:
     });
   }
 
-  // Restores what a journal left unaccounted for; see `restore_obligations`.
+  /** @brief Restores what a journal left unaccounted for; see `restore_obligations`. */
   void restore_from(const JournalReplay& replay) {
     const auto same = [](const std::optional<Decimal64>& a, const std::optional<Decimal64>& b) {
       return a.has_value() == b.has_value() && (!a || (!decimal_less(*a, *b) && !decimal_less(*b, *a)));
     };
-    // Every line repeats the instruction, and the run it belongs to; a `CONFIRMED` or `HELD` line carries
-    // another holding.
+    // The holding is not compared: a `CONFIRMED` or `HELD` line carries another one.
     const auto same_instruction = [&](const JournalEntry& a, const JournalEntry& b) {
       return a.instrument_ == b.instrument_ && a.side_ == b.side_ && a.type_ == b.type_ &&
         a.time_in_force_ == b.time_in_force_ && a.session_ == b.session_ && a.venue_ == b.venue_ &&
@@ -3952,14 +3633,13 @@ private:
       JournalEntry line_;
       std::chrono::system_clock::time_point sent_at_{};
       std::string name_;
-      // Whether the name came with the broker's acceptance rather than from a sweep.
+      // Whether the broker's acceptance named it, not a sweep.
       bool accepted_{false};
       bool done_{false};
       bool operator_only_{false};
       std::string why_;
     };
     std::vector<Fold> folds;
-    // Each id's fold, so a long journal is read in one pass.
     std::unordered_map<std::string, std::size_t> fold_of;
     for (const auto& line : replay.entries_) {
       if (line.action_ != JournalAction::PLACE || line.instrument_.symbol_.empty()) {
@@ -3993,7 +3673,6 @@ private:
         case JournalOutcome::RESOLVED:
           if (!line.order_id_.empty()) {
             fold->name_ = line.order_id_;
-            // The broker's reply named it (`ACCEPTED`), not a sweep (`RESOLVED`).
             fold->accepted_ = journal_outcome_answers_send(line.outcome_);
           }
           break;
@@ -4016,7 +3695,7 @@ private:
     }
 
     std::vector<Unconfirmed> restored;
-    // Why each restored order is held for an operator, aligned with `restored`.
+    // Why each is held for an operator, aligned with `restored`.
     std::vector<std::string> why;
     for (auto& fold : folds) {
       if (fold.done_) {
@@ -4030,7 +3709,7 @@ private:
       entry.expected_ = fold.line_.quantity_;
       entry.baseline_ = fold.line_.baseline_.value_or(Decimal64::parse("0"));
       entry.sent_at_ = fold.sent_at_;
-      // On the shared clock (`serialized`): a holdings read older than the order's own line says nothing.
+      // A holdings read older than the order's own line says nothing.
       entry.baseline_at_ = fold.sent_at_;
       entry.identified_ = fold.accepted_;
       entry.residual_ = fold.line_.quantity_;
@@ -4045,7 +3724,6 @@ private:
             entry.by_amount_.sent_ = true;
           }
           if (!fold.accepted_) {
-            // A sweep that named it matched an estimate.
             entry.ref_.primary_.clear();
           }
           if (!entry.operator_only_ && !(settles_amounts && fold.accepted_)) {
@@ -4056,7 +3734,6 @@ private:
           }
         }
       }
-      // The reserved row, rebuilt from the journal's record of the order.
       strategy::PlannedOrder order;
       order.instrument_ = fold.line_.instrument_;
       order.side_ = fold.line_.side_;
@@ -4094,12 +3771,12 @@ private:
       unconfirmed_.push_back(std::move(restored[at]));
     }
   }
-  // Remembers an order the broker just accepted, so a listing that lacks it cannot retire its
-  // reservation; see `unconfirmed_orders`. Called right after `persist_reservation` wrote its row.
-  //
-  // `indeterminate`: an order whose request failed in transit, tracked with no reference until a sweep
-  // names it (`resolve_indeterminate_placement`); one sent by amount is held for an operator at once, since a
-  // sweep matches the quantity.
+  /**
+   * @brief Tracks the order `persist_reservation` just wrote, so a listing that lacks it cannot retire its reservation.
+   *
+   * A market order that filled at once is in no listing, and holdings can lag it.
+   * `indeterminate`: its outcome is unknown and it has no reference yet; one sent by amount is held for an operator.
+   */
   template <typename... Amount>
   void track_unconfirmed(
     [[maybe_unused]] const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<OrderRef<Tag>>& ref,
@@ -4126,13 +3803,7 @@ private:
     }
   }
 
-  // `track_unconfirmed` without serialization.
-  //
-  // Only an order with a broker reference and a portfolio that has been read: without a reference no
-  // listing or history row can be matched to it, and without a read portfolio there is no baseline. Those
-  // keep the old behaviour, where the next listing retires the row. An order of unknown outcome shows no
-  // row while the indeterminacy ledger withholds its instrument (nothing can be placed there anyway, and a
-  // resting order's own listed row would be counted twice) and does not time out; only holdings can cover it.
+  /** @brief `track_unconfirmed` without serialization; needs holdings read, and a reference unless `indeterminate`. */
   void track_overlapping(
     const strategy::PlannedOrder& order, const std::optional<OrderRef<Tag>>& ref, bool indeterminate
   ) {
@@ -4162,32 +3833,30 @@ private:
     unconfirmed_.push_back(std::move(entry));
   }
 
-  // Records that the broker accepted this runner's withdrawal of `ref`, if it is a sent order still counted.
+  /** @brief Records that the broker accepted the withdrawal of `ref`, if that order is still tracked. */
   void note_withdrawal_accepted(const OrderRef<Tag>& ref) {
     for (auto& entry : unconfirmed_) {
-      // The primary part alone, as everywhere a broker's own row is matched to the order.
+      // The primary part alone, as everywhere a broker's own row is matched.
       if (!entry.ref_.primary_.empty() && entry.ref_.primary_ == ref.primary_) {
         entry.withdrawn_ = true;
       }
     }
   }
 
-  // Whether some of `entry`'s quantity has been unexplained for longer than the confirmation timeout.
+  /** @brief Whether some of `entry`'s quantity has been unexplained for longer than the confirmation timeout. */
   bool timed_out(const Unconfirmed& entry, std::chrono::system_clock::time_point now) const {
     return entry.unexplained_since_ && now - *entry.unexplained_since_ > confirmation_timeout_;
   }
 
-  // How far a broker's order time may stand from this runner's own record of the order. Order numbers
-  // repeat only across days, so an hour tells two orders apart and
-  // still allows for a clock that is off.
+  /** @brief How far a broker's order time may stand from this runner's; order numbers repeat only across days. */
   static constexpr std::chrono::hours order_time_tolerance_{1};
 
-  // The history row that answers for an order: a row with its number and instrument (and side, if
-  // given) whose order time, where stated, is within `[earliest, latest]`. Null if there is none, or if
-  // two such rows disagree on what filled or on whether the order is still open (with `ends_only`, on
-  // whether it ended): a number reused on another day must not answer for this order, and when the rows
-  // cannot tell which is which, neither does. Rows that agree are one answer (a dated read can return an
-  // undated row once per day).
+  /**
+   * @brief The history row with this number, instrument, side and time window, or null if there is none.
+   *
+   * Null too if two rows disagree on what filled or whether the order is open (with `ends_only`, whether it ended).
+   * A dated read can return one undated row once per day, so rows that agree are one answer.
+   */
   static const OrderSnapshot* history_row_for(
     const std::vector<OrderSnapshot>& evidence, const std::string& order_id, const InstrumentId& instrument,
     std::optional<OrderSide> side, std::optional<std::chrono::system_clock::time_point> earliest,
@@ -4217,19 +3886,13 @@ private:
     return found;
   }
 
-  // Whether only the broker's history can settle `entry` now; see `unconfirmed_awaiting_evidence`.
+  /** @brief Whether only the broker's history can settle `entry` now; see `unconfirmed_awaiting_evidence`. */
   bool awaits_evidence(const Unconfirmed& entry, std::chrono::system_clock::time_point now) const {
     return serialized() ? awaits_evidence_serialized(entry, now) : awaits_evidence_overlapping(entry, now);
   }
 
   bool awaits_evidence_overlapping(const Unconfirmed& entry, std::chrono::system_clock::time_point now) const {
-    // A settled entry has had its answer: what it filled is known, and only holdings remain to show it.
-    // One the history had no answer for past the timeout waits on holdings too, without a read per poll.
-    // One with no reference yet never times out *while the ledger holds its instrument*: a sweep will
-    // name the order or forget it (`resolve_indeterminate_placement`). Once something else lifted the
-    // hold -- an operator clearing an `ambiguous` sweep by hand -- it is an ordinary entry again: its
-    // history read finds no row, and a holdings read a timeout on withholds the instrument, counted,
-    // rather than leaving an order that may never have existed reserved for the rest of the run.
+    // An unnamed order does not time out while the ledger holds its instrument: a sweep names or forgets it.
     if (
       entry.residual_.coefficient() == 0 || entry.settled_ || entry.history_missed_ || entry.operator_only_ ||
       (entry.ref_.primary_.empty() && ledger_.requires_reconcile(entry.instrument_))
@@ -4242,13 +3905,13 @@ private:
     return !entry.listed_now_ && (entry.listed_ || entry.withdrawn_ || entry.restored_);
   }
 
-  // Whether `working` is this runner's reserved row for `entry`.
+  /** @brief Whether `working` is this runner's reserved row for `entry`. */
   static bool is_reserved_row_of(const WorkingOrder<Tag>& working, const Unconfirmed& entry) {
     return working.reserved_ && working.ref_.primary_ == entry.ref_.primary_ &&
       working.order_.instrument_ == entry.instrument_ && working.order_.side_ == entry.side_;
   }
 
-  // The broker's own open row for `entry`'s order in `portfolio` (never a reservation), or none.
+  /** @brief The broker's own open row for `entry`'s order in `portfolio`, never a reservation, or null. */
   static const WorkingOrder<Tag>* broker_row_for(const strategy::Portfolio<Tag>& portfolio, const Unconfirmed& entry) {
     if (entry.ref_.primary_.empty()) {
       return nullptr;
@@ -4265,7 +3928,7 @@ private:
     return nullptr;
   }
 
-  // Puts `entry`'s reserved row back into `portfolio` for the quantity nothing explains yet.
+  /** @brief Puts `entry`'s reserved row back into `portfolio` for the `residual` quantity. */
   static void rebuild_residual_row(
     strategy::Portfolio<Tag>& portfolio, const Unconfirmed& entry, const Decimal64& residual
   ) {
@@ -4275,16 +3938,14 @@ private:
     portfolio.working_.push_back(std::move(row));
   }
 
-  // Marks `entry` fully explained by holdings and listing; a later gap starts over, with a fresh timeout and
-  // a fresh history read.
+  /** @brief Marks `entry` fully explained; a later gap gets a fresh timeout and history read. */
   static void mark_explained(Unconfirmed& entry) {
     entry.residual_ = Decimal64::parse("0");
     entry.unexplained_since_.reset();
     entry.history_missed_ = false;
   }
 
-  // The newest unnamed order on `instrument` and `side`: the sweep answers the order just sent, and an
-  // older one still unnamed is left over from a hold cleared by hand without naming it.
+  /** @brief The newest unnamed order on `instrument` and `side`, or the end. */
   typename std::vector<Unconfirmed>::iterator newest_unnamed(const InstrumentId& instrument, OrderSide side) {
     const auto newest = std::find_if(unconfirmed_.rbegin(), unconfirmed_.rend(), [&](const Unconfirmed& entry) {
       return entry.ref_.primary_.empty() && entry.instrument_ == instrument && entry.side_ == side;
@@ -4292,7 +3953,7 @@ private:
     return newest == unconfirmed_.rend() ? unconfirmed_.end() : std::prev(newest.base());
   }
 
-  // Removes `entry`'s reserved row from the context portfolio.
+  /** @brief Removes `entry`'s reserved row from the context's portfolio. */
   void drop_reserved_row(const Unconfirmed& entry) {
     auto portfolio = context_.portfolio();
     portfolio.working_.erase(
@@ -4307,21 +3968,16 @@ private:
     context_.set_portfolio(std::move(portfolio));
   }
 
-  // Rebuilds the reserved row of every sent order still counted, and forgets those holdings confirm.
-  //
-  // Run before every handler and every pass, so whatever replaced `working_` since -- a listing, or a
-  // source of the caller's own -- the strategy and the guard see each order's unexplained quantity.
-  // `confirm_serialized` and `confirm_overlapping` say when an order counts as confirmed.
+  /** @brief Rebuilds the reserved row of every order still owed and forgets the accounted for, before every pass. */
   void confirm_reservations() {
     if constexpr (keeps_sent_orders_until_listed) {
       open_new_run_once_closed();
-      // Closed, nothing is accounted for and no reserved row is stripped: the run's writes have stopped.
+      // The run's writes have stopped, so nothing can be accounted for.
       if (unconfirmed_.empty() || run_writes_closed()) {
         return;
       }
       const auto now = freshness_instant();
       auto portfolio = context_.portfolio();
-      // Every row this list owns comes out first, and the residual goes back in below.
       portfolio.working_.erase(
         std::remove_if(
           portfolio.working_.begin(), portfolio.working_.end(),
@@ -4345,22 +4001,16 @@ private:
     }
   }
 
-  // The overlapping half of `confirm_reservations`: orders grouped per instrument, credited in the order
-  // they were sent.
-  //
-  // - **covered**: holdings movement since the first unconfirmed order's baseline on the instrument, in
-  //   the orders' direction, credited in the order they were sent, each up to what it expects. Orders
-  //   on both sides of one instrument are credited only when holdings equal the baseline plus all of
-  //   them, since a movement could be either side's;
-  // - **listed**: what a listing still shows remaining for the same reference, instrument and side;
-  // - the row is put back with `expected - covered - listed`, when that is positive, and **never
-  //   spends buying power again** -- the pass that sent the order already did;
-  // - the entry ends once `covered` reaches what it expects.
+  /**
+   * @brief Credits holdings movement to each instrument's orders in the order sent, and retires those fully covered.
+   *
+   * Orders on both sides of an instrument are credited only when holdings show all of them.
+   * The others keep a row for what neither holdings nor the listing explains.
+   */
   void confirm_overlapping(strategy::Portfolio<Tag>& portfolio, std::chrono::system_clock::time_point now) {
     const auto zero = Decimal64::parse("0");
     std::vector<bool> retire(unconfirmed_.size(), false);
-    // Settled by history, or past the timeout with no history answer, and still not in a holdings
-    // read taken a full timeout later: withheld, with what holdings did show credited to it.
+    // Still unexplained a full timeout after the history settled or missed it.
     std::vector<bool> expired(unconfirmed_.size(), false);
     std::vector<bool> done(unconfirmed_.size(), false);
     for (std::size_t first = 0; first < unconfirmed_.size(); ++first) {
@@ -4378,12 +4028,12 @@ private:
           mixed = mixed || unconfirmed_[at].side_ != direction;
         }
       }
-      // `a` signed in the group's direction: what a buy adds to a long holding, a sell takes away.
+      // `quantity` signed in the group's direction.
       const auto signed_in = [&](const Unconfirmed& entry, const Decimal64& quantity) {
         return entry.side_ == direction ? quantity : decimal_subtract(zero, quantity).value_or(zero);
       };
 
-      // What a listing still shows of each order: that part cannot have reached holdings.
+      // What is still listed cannot have reached holdings.
       std::vector<Decimal64> listed(group.size(), zero);
       std::vector<Decimal64> fillable(group.size(), zero);
       for (std::size_t at = 0; at < group.size(); ++at) {
@@ -4399,8 +4049,7 @@ private:
         fillable[at] = decimal_less(zero, left) ? left : zero;
       }
 
-      // The holdings movement since the group's baseline -- the first entry's, which a retirement
-      // below advances -- in the group's direction.
+      // From the first entry's baseline, which a retirement below advances.
       std::optional<Decimal64> moved;
       if (const auto held = portfolio.net_quantity_of(instrument)) {
         moved = direction == OrderSide::BUY ?
@@ -4409,24 +4058,18 @@ private:
       }
       std::vector<Decimal64> covered(group.size(), zero);
       if (moved && !mixed) {
-        // Credited in the order they were sent, each up to the part no listing still shows.
         auto left = *moved;
         for (std::size_t at = 0; at < group.size() && decimal_less(zero, left); ++at) {
           covered[at] = decimal_less(left, fillable[at]) ? left : fillable[at];
           left = decimal_subtract(left, covered[at]).value_or(zero);
         }
       } else if (moved) {
-        // Both sides: a movement could be either side's, so it counts only when it is exactly what
-        // all of them would make. A resting order a listing shows in full adds nothing, so a
-        // protective stop does not hold up the buy beside it.
+        // Either side may have moved holdings, so only the exact total of all orders counts.
         std::optional<Decimal64> total = zero;
         for (std::size_t at = 0; at < group.size() && total; ++at) {
           total = decimal_add(*total, signed_in(unconfirmed_[group[at]], fillable[at]));
         }
-        // A sum of zero is no evidence: two opposite orders that have not filled at all look like
-        // two that both have. They wait for their history, and once it has said what each one
-        // filled, holdings that did not move are evidence after all. That includes the resting order
-        // above, which waits for no history (it once held them up until they timed out).
+        // No movement is no evidence until every fill is known: two filled opposite orders look like two unfilled ones.
         bool all_settled = true;
         for (std::size_t at = 0; at < group.size(); ++at) {
           all_settled = all_settled && (unconfirmed_[group[at]].settled_ || fillable[at].coefficient() == 0);
@@ -4439,8 +4082,7 @@ private:
         }
       }
 
-      // Retired entries advance the baseline the rest are measured from, so the movement that
-      // confirmed one is never counted again for the next.
+      // Advanced, so a movement that confirmed one order is not counted again for the next.
       std::optional<Decimal64> advanced = unconfirmed_[first].baseline_;
       for (std::size_t at = 0; at < group.size(); ++at) {
         auto& entry = unconfirmed_[group[at]];
@@ -4463,17 +4105,11 @@ private:
         if (!entry.unexplained_since_) {
           entry.unexplained_since_ = now;
         }
-        // Judged by the holdings read, not the clock: the listing (and so the history) is polled
-        // before holdings in each iteration, and on a loop polling slower than the timeout the
-        // clock alone marked a fill one holdings read before it would have shown.
+        // Judged by the holdings read, not the clock: each iteration reads the history before holdings.
         if (
           (entry.settled_ || entry.history_missed_) && timed_out(entry, now) &&
           portfolio.as_of_ - *entry.unexplained_since_ > confirmation_timeout_
         ) {
-          // A holdings answer read a whole timeout after the quantity became unexplained (or after the
-          // history settled it) does not show it, and the history either said what it filled or had
-          // nothing to say: an outside trade, a disagreement or an order nobody here can account for.
-          // Withheld for the operator.
           ++orders_unconfirmed_timed_out_;
           if (entry.settled_) {
             ledger_.mark(
@@ -4500,9 +4136,7 @@ private:
           }
           continue;
         }
-        // Not shown while the ledger holds an order not yet named: no placement on the instrument can
-        // go out then, and beside the broker's own row for the same order a resting one would count
-        // twice, so a target would withdraw the real one. The sweep that lifts the hold names it.
+        // Beside the broker's own row it would count twice, and a target would withdraw the real one.
         if (entry.ref_.primary_.empty() && ledger_.requires_reconcile(entry.instrument_)) {
           continue;
         }
@@ -4522,46 +4156,11 @@ private:
     }
   }
 
-  // Carries this pass's reservation into the next one.
-  //
-  // **The in-pass view dies with the pass**, so without this a second pass before the next poll
-  // starts from the broker's last word again and can re-spend what the first pass already
-  // committed. The fix needs no matcher, because a working-order poll *replaces* what it
-  // refreshes: `poll_working_orders` assigns `working_` wholesale, so an untracked reservation
-  // written here is discarded the moment the broker's own listing arrives. (A holdings poll does not: it refreshes
-  // positions and keeps `working_`.) Nothing has to recognise its own order in a listing -- which is
-  // the half of reserve-and-match that carries a matcher's failure modes.
-  //
-  // **Always, for a runner that sends to a broker which lists working orders.** Target
-  // reconciliation reads the same portfolio, and an order this runner just sent has to count as
-  // working there, whatever the limits: a target restated on the next pass would otherwise be sent
-  // again. It was once scoped to the limits below, and the cold start showed the cost --
-  // `SessionSource` then fed a whole history read one pass per bar before the next listing, so a
-  // target strategy under default limits sent one order per history bar (`tests/test-live.cpp`,
-  // `[own-orders]`). It now feeds history through `feed_warmup`, which sends nothing; the reservation
-  // still covers every other pass before a listing (a runner fed by hand, two names in one bar
-  // poll, or bar polls that come faster than the listing's). A listing and holdings bound its life
-  // (`unconfirmed_orders`), so the loop holds such a run while no listing will come -- the source
-  // publishes none, no working-order cadence is set, or the last listing is older than the portfolio
-  // age policy (`PollingLoop::gate_for`).
-  //
-  // **Scoped to the limits that read it everywhere else.** A dry run, `live::bind_observer` and a
-  // custom executor that reaches no broker write a row with no broker reference: a later target
-  // that opposes it would ask to withdraw an order identified by nothing, and a dry run has no
-  // listing to replace the row at all. A broker that publishes no working-order inquiry never
-  // replaces it either. For them the reservation persists only for the limits that size against
-  // what is outstanding, as before. `max_position_quantity_` is one of those limits: its ceiling
-  // counts same-side working orders, so an accepted order that stopped being visible at the end of a
-  // pass would let the next bar place another of the same size.
-  //
-  // A custom executor that reaches a broker but reports no reference (`reports_last_ref`) is still
-  // counted as keeping its orders: a duplicate order is the worse failure, and the listing the loop
-  // insists on retires the unaddressable row.
-  //
-  // A listing replaces `working_` wholesale, and so used to retire the row whether or not it carried the
-  // order -- a market order that filled at once is in no listing, and holdings lagging the fill did not
-  // show it either. For a runner that keeps sent orders until listed, the row is now rebuilt
-  // before every pass from what nothing explains yet (`track_unconfirmed`, `unconfirmed_orders`).
+  /**
+   * @brief Adds a sent order's reserved row to the context's portfolio, so later passes count it.
+   *
+   * Always where sent orders are kept until listed; elsewhere only for a stop or a limit that counts open orders.
+   */
   template <typename... Amount>
   void persist_reservation(
     const strategy::PlannedOrder& order, const std::optional<Decimal64>& reference_price,
@@ -4570,37 +4169,25 @@ private:
     const bool sells = guard_.limits().enforce_sellable_quantity_ && order.side_ == OrderSide::SELL;
     const bool buys = guard_.limits().enforce_buying_power_ && order.side_ == OrderSide::BUY;
     const bool capped = guard_.limits().max_position_quantity_.has_value();
-    // The exposure ceiling reads what is outstanding for the same reason the position ceiling does,
-    // so it needs the reservation for the same reason. Left out, a caller enabling only this limit
-    // would get the within-pass fix and not the across-pass one: ten bought on each of two bars,
-    // with no poll between, passes twice against a ceiling one of them should have reached. That is
-    // precisely the omission `max_position_quantity_` once had.
     const bool exposed = guard_.limits().max_gross_exposure_.has_value();
-    // A run budget reserves open buys and bounds sells by open sells, for the same reason: on every side, so
-    // two bars cannot each pass what fits once.
     const bool budgeted = guard_.limits().run_budget_.has_value();
-    // A stop is read by target reconciliation whatever the limits, which refuses a target while one
-    // rests (`RejectReason::STOP_ORDER_RESTING`). Not persisted, a stop placed on this pass would be
-    // invisible to a target on the next one until a working-order poll listed it -- and "flatten"
-    // would then go out beside the stop, both of them sells.
+    // Reconciliation refuses a target while a stop rests, so the stop must show before a listing has it.
     const bool conditional = carries_trigger_price(order.type_);
-    // A broker that will list the order back, reached by this runner: the listing and holdings
-    // account for the row (`track_unconfirmed`), so the reservation is always written. See above for
-    // why every other runner keeps the scoping.
     if (!keeps_sent_orders_until_listed && !sells && !buys && !capped && !exposed && !budgeted && !conditional) {
       return;
     }
-    // **In place, all or nothing.** `reserve` builds the row in a local first, so the append is its first
-    // write to the portfolio, and the append either happens whole or leaves the rows as they were; what
-    // follows it (lowering one buying power) is decimal arithmetic and assignment, which cannot throw.
-    // Copying the whole portfolio to add one row cost a copy of every position per order placed.
+    // In place: the append is the only step that can throw, and it leaves the rows whole.
     reserve(
       context_detail::PortfolioAccess::for_runner_edit(context_), order, reference_price, currency, ref,
       guard_.limits().enforce_buying_power_, amount...
     );
   }
 
-  // Opens a new run with the budget as its cash, after checking what a budgeted runner needs.
+  /**
+   * @brief Opens a new run with the budget as its cash; a live run opens at recovery instead.
+   *
+   * Throws `std::invalid_argument` if the budget or its fees cannot be used.
+   */
   void open_run() {
     const auto& limits = guard_.limits();
     const auto zero = Decimal64::parse("0");
@@ -4621,8 +4208,6 @@ private:
       throw std::invalid_argument("RiskLimits::run_fees_ must not state a negative rate or minimum");
     }
     if constexpr (runner_detail::sends_to_a_broker<Executor>::value) {
-      // A live run's cash lives in its journal, read at recovery (`open_run_from`); a runner that cannot keep it
-      // there is refused rather than half-served.
       if constexpr (!keeps_run_in_journal) {
         throw std::invalid_argument(
           "RiskLimits::run_budget_ over an executor that sends to a broker needs a serialized runner that keeps its "
@@ -4635,17 +4220,14 @@ private:
     run_.emplace(*limits.run_budget_);
   }
 
-  // The run's cash less what its open buys commit, for one pass; an order of unknown outcome, or a row that
-  // cannot be valued, leaves `run_cash_` absent, and every budgeted buy in the pass is refused.
-  //
-  // In a replay the queue's rows are the run's open orders. Anywhere else no listing carries this runner's
-  // orders (a dry run's rows are replaced by the next working-order poll), so what its accepted buys commit is
-  // kept in `run_committed_`, its own reserved rows are skipped, and the broker's open buys still count. A live
-  // run keeps its orders as obligations instead (`run_reserved`), restored from its journal after a restart, so
-  // neither `run_committed_` nor `run_unknown_` is read for it.
+  /**
+   * @brief Sets the run's cash less what its open buys commit, for one pass.
+   *
+   * Left absent, which refuses every budgeted buy, while an outcome is unknown or a row cannot be valued.
+   */
   void run_pass_inputs(const strategy::Portfolio<Tag>& view, strategy::GuardInputs& inputs) {
     if (serialized()) {
-      // A live run: its own orders, from what it sent, never the account's listing; nothing once its writes stop.
+      // Only what the run sent, never the account's listing.
       const auto reserved = run_->settled() && !run_journal_latched_ && !run_closing_ ? run_reserved() : std::nullopt;
       const auto left = reserved ? decimal_subtract(run_->cash().amount_, *reserved) : std::nullopt;
       if (left) {
@@ -4653,7 +4235,6 @@ private:
       }
       return;
     }
-    // An unknown outcome holds every buy until the indeterminacy ledger no longer withholds its instrument.
     run_unknown_.erase(
       std::remove_if(
         run_unknown_.begin(), run_unknown_.end(),
@@ -4683,7 +4264,7 @@ private:
       if (!run_rows_listed_ && working.reserved_) {
         continue;
       }
-      // From reference data, never the row's own currency, which may be a default-constructed KRW.
+      // Never the row's own currency: unset, it reads as KRW.
       const auto* reference = context_.find_instrument(working.order_.instrument_);
       if (!reference) {
         return;
@@ -4709,8 +4290,7 @@ private:
     inputs.run_cash_ = Money{cash, run_->currency()};
   }
 
-  // The run's shares of an instrument less every open sell of the view on it, or nothing if a row's remainder
-  // is negative or the arithmetic does not fit.
+  /** @brief The run's shares of an instrument less every open sell on it, or nothing if they cannot be computed. */
   std::optional<Decimal64> run_holding_for(const strategy::Portfolio<Tag>& view, const InstrumentId& instrument) const {
     if (serialized()) {
       return run_holding_serialized(instrument);
@@ -4736,8 +4316,7 @@ private:
     return held;
   }
 
-  // A live run's shares of an instrument less every sell of the run on it not yet booked, whole; nothing while a
-  // placement on it is held or released unbooked, or a sell of the run on it is unnamed or held.
+  /** @brief A live run's shares of an instrument less its unbooked sells, or nothing while an order is uncertain. */
   std::optional<Decimal64> run_holding_serialized(const InstrumentId& instrument) const {
     if (run_journal_latched_ || run_closing_ || !run_->settled_on(instrument)) {
       return std::nullopt;
@@ -4758,9 +4337,11 @@ private:
     return held;
   }
 
-  // What a live run's open buys reserve: each buy of the run not yet booked, whole, at its own limit price plus
-  // both estimates (a partial fill is booked only when the order is accounted for, so its filled part stays
-  // reserved). Nothing while an order of the run is unnamed or held, or a buy cannot be valued.
+  /**
+   * @brief What a live run's unbooked buys reserve, whole and with fees.
+   *
+   * Nothing while an order of the run is unnamed or held, or a buy cannot be valued.
+   */
   std::optional<Decimal64> run_reserved() const {
     const auto& fees = *guard_.limits().run_fees_;
     const auto zero = Decimal64::parse("0");
@@ -4788,7 +4369,7 @@ private:
     return total;
   }
 
-  // A run's order as its ledger records it: its journal id, instrument, side and the quantity it was sent for.
+  /** @brief A run's order as its ledger records it. */
   static RunPlacement run_placement_of(const Unconfirmed& entry) {
     RunPlacement placement;
     placement.id_ = entry.journal_ ? entry.journal_->id_ : std::string();
@@ -4798,9 +4379,11 @@ private:
     return placement;
   }
 
-  // What a dated history row of a run's own order says it filled and cost, or nothing: an amount not above zero
-  // (KIS writes zero on an unfilled row), an average price not above zero, an amount or a fee in another
-  // currency than the run's (see `has_base_fee`), or a fee below zero.
+  /**
+   * @brief What a run order's history row says it filled and cost, or nothing if a figure cannot be used.
+   *
+   * KIS writes an amount of zero on an unfilled row.
+   */
   std::optional<RunBooking> run_booking_from(const OrderSnapshot& row, const Decimal64& filled) const {
     const auto zero = Decimal64::parse("0");
     const auto& execution = row.execution_;
@@ -4819,7 +4402,7 @@ private:
       return std::nullopt;
     }
     if constexpr (settles_base_fee) {
-      // A fee outside the run's currency takes none of its cash: kept in the coin a buy bought, zero in any other.
+      // A fee outside the run's currency takes no cash: kept in the coin a buy bought, zero in any other.
       const auto& fee = execution.commission_;
       if (fee && !(fee->currency_ == currency) && !decimal_less(fee->amount_, zero) && !execution.tax_) {
         const bool in_base = fee->currency_.str() == CapsType::base_currency(row.instrument_);
@@ -4834,8 +4417,7 @@ private:
     return RunBooking{filled, *amount, execution.commission_, execution.tax_};
   }
 
-  // Takes a run order's booking from its own dated history rows that filled exactly what it now expects; two
-  // that disagree, or one that disagrees with the booking held, clear it.
+  /** @brief Takes a run order's booking from its history rows that filled what it expects; a disagreement clears it. */
   void take_run_booking(const std::vector<OrderSnapshot>& evidence, Unconfirmed& entry) const {
     if (entry.expected_.coefficient() == 0) {
       return;
@@ -4868,9 +4450,11 @@ private:
     }
   }
 
-  // The booking of a run's order, or nothing if it cannot be booked yet: an order that filled with no booking
-  // held for exactly what it filled, a fee estimate that does not fit, or a fill the run's ledger refuses. A fee
-  // the row states is booked as stated, each component on its own; a missing one is estimated from `run_fees_`.
+  /**
+   * @brief A run order's booking, or nothing while its fill has none or the run's ledger refuses it.
+   *
+   * A fee the row does not state is estimated from `run_fees_`.
+   */
   std::optional<RunBooked> run_booking_of(const Unconfirmed& entry) const {
     const auto zero = Decimal64::parse("0");
     const auto& fees = *guard_.limits().run_fees_;
@@ -4912,9 +4496,8 @@ private:
       }
       record->amount_ = booking.amount_;
       record->fee_ = *fee;
-      // Estimated where the schedule supplied a component this side bears: a buy bears no tax.
+      // A buy bears no tax, so a missing one is not an estimate.
       record->fee_estimated_ = !booking.commission_ || (entry.side_ == OrderSide::SELL && !booking.tax_);
-      // Booked exactly, never covered by a margin; the operator is told on the line.
       const auto estimate =
         estimated_commission && estimated_tax ? decimal_add(*estimated_commission, *estimated_tax) : std::nullopt;
       if (estimate && decimal_less(*estimate, *fee)) {
@@ -4928,7 +4511,7 @@ private:
     return booked;
   }
 
-  // A ledger line id no line of the journal carries.
+  /** @brief A ledger line id that no line of the journal carries. */
   std::string next_ledger_id() {
     std::string id;
     if constexpr (keeps_run_in_journal) {
@@ -4940,7 +4523,7 @@ private:
     return id;
   }
 
-  // A run budget's ledger line; an opening's id, generated at recovery, names its run.
+  /** @brief A run budget's ledger line; an empty `id` is generated. */
   JournalEntry ledger_line(std::shared_ptr<RunRecord> record, std::string detail, std::string id = {}) {
     JournalEntry line;
     line.id_ = id.empty() ? next_ledger_id() : std::move(id);
@@ -4955,7 +4538,7 @@ private:
     return line;
   }
 
-  // Records why the run did not open, and halts: the run's buys and sells stay refused.
+  /** @brief Records why the run did not open, and halts. */
   void refuse_run(RunRecoverySummary& summary, RunRefusal refusal, const std::string& cause, const char* state) {
     for (auto& entry : unconfirmed_) {
       entry.run_order_ = false;
@@ -4970,7 +4553,7 @@ private:
     halt_locally("the run budget's run did not open: " + summary.refused_);
   }
 
-  // Marks the run open, and every later placement of the executor as the run's.
+  /** @brief Marks the run open, and the executor's later placements as the run's. */
   void run_opened(RunRecoverySummary& summary) {
     executor_.set_run(run_->id());
     summary.opened_ = true;
@@ -4979,17 +4562,17 @@ private:
     run_recovery_ = summary;
   }
 
-  // Opens a budgeted serialized runner's run from its journal, as `set_run_opening` said; see
-  // `restore_obligations`. Resumes the journal's run when stated; otherwise opens a new one, closing the old run
-  // first (`open_new_run_once_closed`). Every line is written before the run changes in memory; whenever it does not
-  // open a run the run's buys and sells are refused, and it halts the runner except for `RunRefusal::NO_RUN`.
+  /**
+   * @brief Opens a serialized runner's run from its journal, as `set_run_opening` said; see `restore_obligations`.
+   *
+   * If no run opens, its orders are refused and the runner halts, except for `RunRefusal::NO_RUN`.
+   */
   void open_run_from([[maybe_unused]] const JournalReplay& replay) {
     if constexpr (keeps_run_in_journal) {
       RunRecoverySummary summary;
       const auto opening = run_opening_.value_or(RunOpening{});
       const char* reconcile = "reconcile the journal, or start on a new journal";
-      // **Nothing is folded, opened or written from a journal not read whole**: a line it could not read may be
-      // the run's opening, a deposit or a booking, and opening again would spend a budget twice.
+      // A line it could not read may be the run's opening: opening again would spend a budget twice.
       if (!replay.intact()) {
         return refuse_run(summary, RunRefusal::DAMAGED, "the order journal was not read whole", reconcile);
       }
@@ -5009,14 +4592,12 @@ private:
         return refuse_run(summary, RunRefusal::LEDGER, folded.failure_, reconcile);
       }
       if (!folded.run_) {
-        // A run's lines with no opening: the opening was lost, not a journal without a run.
         for (const auto& entry : replay.entries_) {
           if (entry.run_) {
             return refuse_run(summary, RunRefusal::LEDGER, "the run's lines have no opening", reconcile);
           }
         }
         if (opening.resume_) {
-          // **Not damage**: nothing to spend or sell (figures absent), and the journal writes as without a budget.
           run_absent_ = true;
           summary.refusal_ = RunRefusal::NO_RUN;
           summary.refused_ = "no run to resume in this journal: start without resume to open a new run";
@@ -5026,13 +4607,10 @@ private:
         return open_new_run(summary);
       }
       auto run = std::move(*folded.run_);
-      // The restored orders of the journal's run are its own, reserved and booked as it goes on, or as it closes.
       for (auto& entry : unconfirmed_) {
         entry.run_order_ = entry.journal_ && journal_run_of(*entry.journal_) == run.id();
       }
       if (!opening.resume_) {
-        // **The old run closes first**: its orders are cancelled (or waited for) and booked to it as they end,
-        // and the new run opens once none is owed. Until then it spends nothing.
         run_.emplace(std::move(run));
         run_closing_ = true;
         summary.closing_ = true;
@@ -5048,7 +4626,7 @@ private:
           "state run_budget_ in the run's currency"
         );
       }
-      // **The whole list is checked before any line is written**, against a copy, in order.
+      // The whole list is checked on a copy before any line is written.
       const auto reserved = run.settled() ? run_reserved() : std::nullopt;
       auto after = run;
       std::vector<RunTransfer> applied;
@@ -5099,7 +4677,7 @@ private:
     }
   }
 
-  // Writes a new run's opening, labelled by the library, and opens it with `run_budget_`.
+  /** @brief Writes a new run's opening line and opens it with `run_budget_`. */
   void open_new_run(RunRecoverySummary summary) {
     auto record = std::make_shared<RunRecord>();
     record->kind_ = RunRecordKind::OPEN;
@@ -5115,9 +4693,7 @@ private:
     run_opened(summary);
   }
 
-  // While the old run closes: opens the new run once none of the old run's orders is owed and its ledger is
-  // settled (none held, or released and not yet booked by `book_run_fill`), never while locally halted or after a
-  // failed write. Its remaining shares are the account's.
+  /** @brief Opens the new run once the old one owes no order and its ledger is settled. */
   void open_new_run_once_closed() {
     if constexpr (keeps_run_in_journal) {
       if (
@@ -5134,12 +4710,10 @@ private:
     }
   }
 
-  // While the old run closes, cancels each of its orders a listing still shows, once, unless the opening said
-  // to wait for them.
+  /** @brief While the old run closes, cancels each of its listed orders once, unless told to wait for them. */
   void cancel_closing_run_orders([[maybe_unused]] Report& report) {
     if constexpr (keeps_run_in_journal) {
-      // Not while a withdrawal could not be sent (`send_cancel`'s gates): the one attempt is kept for a cancellation
-      // that reaches the broker, and is taken again once the hold lifts.
+      // Each order gets one attempt, kept for when a cancellation can be sent.
       if (
         !run_closing_ || run_opening_.value_or(RunOpening{}).wait_for_open_orders_ ||
         guard_.halted(strategy::HaltReason::LOCAL_FAILURE) || run_writes_closed() ||
@@ -5147,9 +4721,8 @@ private:
       ) {
         return;
       }
-      // Collected first: a cancellation's outcome may change what is owed. The broker row's own reference, whole:
-      // a restored order knows only its number, and a broker may need more to cancel it (KIS's branch, Kiwoom's
-      // symbol); the journal id only keeps each to one attempt.
+      // Collected first: a cancellation's outcome may change what is owed.
+      // The listed row's whole reference: a number alone does not cancel at KIS (branch) or Kiwoom (symbol).
       std::vector<OrderRef<Tag>> refs;
       for (const auto& entry : unconfirmed_) {
         const auto* row = entry.run_order_ && entry.journal_ ? broker_row_for(context_.portfolio(), entry) : nullptr;
@@ -5168,8 +4741,7 @@ private:
     }
   }
 
-  // Takes a placed buy's cost out of the pass's run cash, so a later buy in the pass cannot spend it again, and,
-  // where no listing keeps the order, into `run_committed_` for later passes.
+  /** @brief Takes a placed buy's cost out of the pass's run cash, and of later passes' where no listing keeps it. */
   void spend_run_cash(const strategy::PlannedOrder& order, strategy::GuardInputs& inputs) {
     if (!run_ || order.side_ != OrderSide::BUY) {
       return;
@@ -5187,48 +4759,24 @@ private:
     inputs.run_cash_->amount_ = *left;
   }
 
-  // An order of the run whose outcome is unknown: a buy commits its cost, and every buy is refused, from the rest
-  // of this pass on, until the indeterminacy ledger no longer withholds the instrument.
+  /** @brief Notes a run order of unknown outcome: every buy is refused until its instrument is reconciled. */
   void note_run_unknown(const strategy::PlannedOrder& order, strategy::GuardInputs& inputs) {
     if (!run_) {
       return;
     }
     spend_run_cash(order, inputs);
-    // A live run's unnamed order holds every buy as an obligation, which its journal restores (`run_reserved`).
     if (!serialized()) {
       run_unknown_.push_back(order.instrument_);
     }
     inputs.run_cash_.reset();
   }
 
-  // Resolves what every instrument the exposure ceiling must value is denominated in, and marked at.
-  //
-  // **This is the half `RiskGuard` cannot do**, which is why the guard takes it as an input rather
-  // than deriving it. A position states its own currency and last price; a working order on an
-  // instrument with no position states neither, and an opening buy is exactly that case. The runner
-  // is where reference data and the quote cache live, so it is where the lookup belongs -- the same
-  // reasoning that puts `order_currency_` here.
-  //
-  // **An instrument this cannot resolve is left out, and leaving it out is how the refusal
-  // happens.** `projected_gross_exposure` returns nothing when the basis does not cover something
-  // the portfolio holds or has working, and the guard turns that into `VALUE_NOT_KNOWN`. Inventing
-  // a currency or a price here would be a silent pass, which this check exists to prevent.
-  //
-  // **Only fields somebody explicitly set are read**, which rules out the position's own
-  // `market_value_.currency_` as a fallback however tempting it is. `Currency` default-constructs to
-  // KRW and `HoldingPosition::last_price_` to zero, so an untouched position does not read as
-  // unresolved -- it reads as Korean won marked at nothing, resolves, and contributes zero to the
-  // sum. That is the silent omission this refusal exists to prevent, wearing the costume of an
-  // answer. It is the same trap `backtest::ReplayLedger` was in.
-  //
-  // So: the currency comes from registered reference data, which is also where `order_currency_`
-  // comes from, so the two cannot disagree about one instrument. The mark comes from the quote cache
-  // or from a position's `last_price_` **when that price is not zero** -- a mark of zero is not a
-  // valuation, and accepting one would value the position at nothing.
-  //
-  // The cost, and it is the intended direction: an account holding an instrument the caller never
-  // registered refuses every order while the ceiling is on. Visible and diagnosable, rather than a
-  // ceiling quietly measuring part of the portfolio.
+  /**
+   * @brief The currency and price of every instrument the exposure ceiling must value.
+   *
+   * One without reference data or a positive price is left out, and the guard refuses with `VALUE_NOT_KNOWN`.
+   * The position's own currency is not used: unset, it reads as KRW.
+   */
   std::vector<strategy::InstrumentBasis> exposure_basis_for(
     const strategy::Portfolio<Tag>& view, const std::vector<strategy::PlannedOrder>& pending
   ) const {
@@ -5242,9 +4790,7 @@ private:
       instruments.push_back(id);
     };
     for (const auto& position : view.positions_) {
-      // Flat rows carry no exposure and are skipped for the reason `projected_gross_exposure` gives:
-      // a replay keeps a lot after it returns to flat, and requiring a mark for one would let a
-      // closed position refuse orders in an instrument it has nothing to do with.
+      // A replay keeps a flat lot, which needs no mark.
       if (position.quantity_.coefficient() == 0) {
         continue;
       }
@@ -5275,19 +4821,10 @@ private:
         continue;
       }
 
-      // **Positive, not merely non-zero.** `Context::set_last_price` stores whatever a bar or quote
-      // carried, with no validation, so a malformed price reaches here from market data rather than
-      // only from a caller mistake. A negative mark would make an instrument's exposure negative and
-      // let it offset real holdings until the ceiling passed anything at all; zero values the
-      // position at nothing, which is the silent omission this resolution exists to refuse. Either
-      // leaves the instrument unresolved, and the guard turns that into `VALUE_NOT_KNOWN`.
+      // `set_last_price` stores a price unchecked, and a negative mark would offset real holdings.
       const auto zero = Decimal64::parse("0");
       const auto quoted = context_.last_price(id);
-      // **A quote that is present and not a price leaves the instrument unresolved**, rather than
-      // falling through to the position's older mark. Falling back would be the quiet outcome: the
-      // ceiling would answer from a stale figure while the current quote said something impossible,
-      // and nothing would report that the data was wrong. Absent is a different thing from invalid,
-      // and only absent gets the fallback.
+      // Only an absent quote falls back to the position's older price, not an impossible one.
       if (quoted && !decimal_less(zero, *quoted)) {
         continue;
       }
@@ -5303,53 +4840,25 @@ private:
     return basis;
   }
 
-  // Writes a sellable quantity onto the position for `instrument`, when there is one.
+  /** @brief Writes a sellable quantity onto `instrument`'s position, if there is one. */
   static void write_sellable(
     strategy::Portfolio<Tag>& portfolio, const InstrumentId& instrument, const Decimal64& quantity
   ) {
     for (auto& position : portfolio.positions_) {
       if (position.instrument_ == instrument) {
         position.sellable_quantity_ = quantity;
-        // **The inquiry is its own reading, so it carries its own basis -- on this row only.** The
-        // holdings poll that built this portfolio established nothing about a figure it never
-        // reported, and the inquiry answered for *this* instrument and no other. Writing the basis to
-        // the portfolio would let one instrument's declaration certify every other row's figure: a
-        // populated but undeclared quantity on another instrument would become enforceable, and a
-        // wrong-sized sell of it would reach the wire. An executor that declares nothing leaves this
-        // unestablished, and the guard then refuses.
+        // On this row only: the inquiry answered for no other instrument.
         position.sellable_basis_ = runner_detail::sellable_inquiry_basis_of<Executor>();
         return;
       }
     }
   }
 
-  // Records an accepted order in `view` so the rest of the pass sizes against it.
-  //
-  // Written as a working order because that is what it now is, and because the alternative --
-  // adjusting the position -- would be a lie: nothing has filled.
-  //
-  // **It carries the reference the broker just issued**, and that is not cosmetic. No guard reads a
-  // reference, but reconciliation does: a row opposing the next target is put on the cancel list by
-  // its `ref_`, and a synthetic row with an empty one would have the runner ask a broker to
-  // withdraw an order identified by nothing. The shape and the amendable quantity are filled for
-  // the same reason -- `cancel_all` builds the instruction from them, and a broker that requires a
-  // quantity would be sent zero. An order just accepted and unfilled is amendable in full.
-  //
-  // Where the executor could not supply a reference -- a dry run, a replay, a custom executor
-  // that does not report one, or an order whose reply was lost (passed no reference on purpose: the
-  // executor's last one belongs to an earlier order) -- the row is still written, because a limit
-  // that ignored the order would be the worse failure. Whether such a row can still be withdrawn is the executor's
-  // question, not this one's: a replay's engine matches a cancellation on instrument and side and
-  // needs no reference at all, while `live::SessionExecutor` refuses to send one to a broker.
-  //
-  // `spends` decides whether a buy also draws down the published buying-power reading, and it is
-  // the caller's buying-power check rather than anything this function can see. The two were once
-  // entangled: a caller who had enabled only the position ceiling watched
-  // `portfolio().buying_power_in()` fall after a buy, which is a public figure a strategy is free
-  // to size its next order from -- a behaviour change well past enforcing a ceiling.
-  //
-  // An order sent by `amount` spends the amount. A reading that cannot be lowered by it goes, so a later buy is
-  // refused rather than checked against cash already spent.
+  /**
+   * @brief Adds a sent order to `view` as a working order, so the rest of the pass counts it.
+   *
+   * `spends`: a buy lowers the buying power too; a reading an order by `amount` cannot lower is removed.
+   */
   template <typename... Amount>
   static void reserve(
     strategy::Portfolio<Tag>& view, const strategy::PlannedOrder& order,
@@ -5362,18 +4871,9 @@ private:
     working.order_.status_ = OrderStatus::PENDING;
     working.order_.type_ = order.type_;
     working.order_.session_ = order.session_;
-    // The venue this runner asked the order to be routed to, which is
-    // `PlannedOrder::venue_` -- already resolved against the binding's default
-    // route before the send -- and **not** the instrument's: the instrument's is
-    // identity, and an order whose identity carried a route would stop matching
-    // its own holding. A broker's own listing fills this field from what it
-    // routed the order to; until one arrives, this row is what `cancel_all`
-    // reads, and leaving it `UNSPECIFIED` would withdraw the order at the
-    // broker's default venue rather than at the one it went to.
+    // The venue it was routed to, not the instrument's: a cancellation is sent there.
     working.order_.venue_ = order.venue_;
     working.order_.price_ = order.price_;
-    // A stop's trigger, so the reserved row has the shape the broker's listing will report --
-    // `cancel_all` restates it and `OrderUpdateWatch` compares it.
     working.order_.trigger_price_ = order.trigger_price_;
     working.order_.time_in_force_ = order.time_in_force_;
     working.order_.quantity_ = order.quantity_;
@@ -5382,17 +4882,10 @@ private:
     if (ref) {
       working.ref_ = *ref;
     }
-    // Marked as ours. A limit sizing against what is outstanding must count it; anything inferring
-    // the broker's own behaviour from the listing must not, because this row is arithmetic rather
-    // than something the broker said.
     working.reserved_ = true;
     view.working_.push_back(std::move(working));
 
-    // A buy also spends money that the rest of the pass may not spend again. The estimate is the
-    // same one the guard checked the order against -- its own price, or the last quote for a market
-    // order -- and it is an *estimate*: a market order fills where it fills, and commission is not
-    // in it. Under-reserving would be the dangerous direction, and neither of those makes the
-    // reservation smaller than the order's stated cost.
+    // An estimate: a market order may fill higher, and commission is not in it.
     if (!spends || order.side_ != OrderSide::BUY || !currency) {
       return;
     }
@@ -5419,20 +4912,7 @@ private:
     }
   }
 
-  // Returns why a plan derived from the current portfolio must not be acted on, or nothing.
-  //
-  // **The policy is evaluated here, against the snapshot in hand, rather than being pushed in as a
-  // verdict somebody else computed earlier.** A `bool` set by the loop would be a judgement about
-  // whatever portfolio was current when the loop last looked, and the loop looks at points a source
-  // callback can get between: `PollingLoop::gate_for` calls `read_order_list` -- which is handed a
-  // mutable runner and can feed -- before it ever reaches its own age check. A plan settled inside
-  // that call would be checked against a stale verdict. Asking the question at settlement time makes
-  // the answer structurally current, and there is no invalidation protocol to get wrong.
-  // Drops the deferred targets `instructions` supersede.
-  //
-  // Every pass, so a target or order the strategy states for an instrument -- in answer to an order
-  // update, a bar, anything -- replaces the fallback before `retry_deferred` could release it. See
-  // `deferred_targets` for the whole contract.
+  /** @brief Drops the deferred targets that `instructions` replace; see `deferred_targets`. */
   void drop_superseded_deferred(const std::vector<Queued>& instructions) {
     if (deferred_targets_.empty()) {
       return;
@@ -5458,13 +4938,16 @@ private:
     }
   }
 
-  // The release loop behind `retry_deferred` and `retry_deferred_on_one_snapshot`. `evidence` is the
-  // broker's history, or null for a caller whose own ledger decided every stop.
+  /**
+   * @brief Releases the deferred targets whose stops are done, and drops those whose stop filled.
+   *
+   * `evidence`: the broker's history, or null where the caller's own ledger decided every stop.
+   */
   Report release_deferred(const std::vector<OrderSnapshot>* evidence) {
     const auto batch = begin_batch();
     bool released = false;
     for (auto at = deferred_targets_.begin(); at != deferred_targets_.end();) {
-      // Serialized, a stop this runner placed is not done until it is accounted for (`serialized`).
+      // Serialized, a stop this runner placed is not done until it is accounted for.
       if (stop_listed(at->target_.instrument_) || obligation_state(at->target_.instrument_) != ObligationState::NONE) {
         ++at;
         continue;
@@ -5473,9 +4956,7 @@ private:
         bool decided = true;
         bool filled = false;
         for (const auto& stop : at->stops_) {
-          // Matched to the order time its listing showed, where it showed one. Without it (KIS lists no
-          // time), a row of another day under the same number cannot be told apart unless two rows
-          // disagree.
+          // KIS lists no order time, so a row of another day under the same number may match.
           std::optional<std::chrono::system_clock::time_point> earliest;
           std::optional<std::chrono::system_clock::time_point> latest;
           if (stop.ordered_at_) {
@@ -5510,13 +4991,10 @@ private:
       at = deferred_targets_.erase(at);
       released = true;
     }
-    // **Nothing released, nothing settled.** A pass has effects of its own -- it observes the
-    // sellable convention from the portfolio -- and this runs on every working-order poll.
+    // A pass with nothing released would still observe and confirm.
     if (!released) {
       return Report{};
     }
-    // Exempt from `PORTFOLIO_SUPERSEDED` for this pass only; see `plan_withhold_reason`. Scoped, so a
-    // settle that throws cannot leave the exemption on for every plan after it.
     struct Exempt {
       bool& flag_;
       explicit Exempt(bool& flag) : flag_(flag) {
@@ -5531,7 +5009,7 @@ private:
     return settle();
   }
 
-  // Drops the retained target on `instrument`, if there is one.
+  /** @brief Drops the retained target and every kept intent on `instrument`. */
   void forget_retained(const InstrumentId& instrument) {
     if (instrument.symbol_.empty()) {
       return;
@@ -5545,7 +5023,6 @@ private:
       ),
       retained_targets_.end()
     );
-    // Every kept intent for the instrument, not the first: a later statement supersedes all of them.
     kept_intents_.erase(
       std::remove_if(
         kept_intents_.begin(), kept_intents_.end(),
@@ -5557,21 +5034,12 @@ private:
     );
   }
 
-  // Keeps a target withheld for want of a trustworthy account, to plan again once there is one.
-  //
-  // Withheld because the account was never read, is too old, or predates the listing: each is a fact
-  // about the data, and the next holdings read can change it. One per instrument, the latest kept, as
-  // for `deferred_targets_`. Returns false, retaining nothing:
-  //
-  // - for anything but a `TargetPosition`. An `OrderIntent` states a quantity against the picture that
-  //   was wrong, and replaying it later would act on a decision nobody re-made. (An intent the market
-  //   phase stopped is a different case -- the picture was right, the hour was not -- and is kept by
-  //   `keep_intent_for_phase`, with its holding checked at release.)
-  // - while a stop, an operator's halt or a local failure holds. What a strategy says then -- `on_stop`
-  //   included -- must not be replayed once the hold lifts.
-  //
-  // `until_accounted` keeps it past later holdings reads too, until the instrument owes no order; see
-  // `withdraws_owed`.
+  /**
+   * @brief Keeps a withheld target, the latest per instrument, to plan again later.
+   *
+   * Returns `false` for anything but a `TargetPosition`, and while a stop, an operator's halt or a local failure holds.
+   * `until_accounted`: kept until the instrument owes no order.
+   */
   bool retain_withheld(
     const Queued& instruction, bool for_phase = false,
     std::optional<std::chrono::system_clock::time_point> after = std::nullopt, bool until_accounted = false
@@ -5586,8 +5054,6 @@ private:
     ) {
       return false;
     }
-    // The latest statement wins, and so does its reason: a target retained for the account and then
-    // restated and refused for the phase waits for the phase.
     for (auto& kept : retained_targets_) {
       if (kept.target_.instrument_ == target->instrument_) {
         kept = RetainedTarget{*target, for_phase, after, until_accounted};
@@ -5598,17 +5064,11 @@ private:
     return true;
   }
 
-  // Whether a serialized target's plan, which places nothing, withdraws an order this runner still owes on
-  // the target's instrument: its reserved row, or the broker's own row for it.
-  //
-  // Such an order has often filled already, so the withdrawal is refused and the picture the plan was made
-  // from is the stale one. The withdrawal is still sent (the order may be resting), and the target is kept
-  // until every order on the instrument is accounted for, then planned again against holdings that show
-  // what it did. Not planned again before that: a second withdrawal of a finished or already withdrawn
-  // order is refused, and a broker's refusal can read as an unknown outcome that holds the instrument.
-  //
-  // Compared by the order's id, instrument and side, as `is_reserved_row_of` and `broker_row_for` do: a
-  // restored order carries the id alone, while the row the broker lists carries its whole reference.
+  /**
+   * @brief Whether a target's plan cancels an order this runner still owes, so the target must wait for it.
+   *
+   * A second withdrawal of a finished order is refused, which can read as an unknown outcome.
+   */
   bool withdraws_owed(const Queued& instruction, const std::vector<OrderRef<Tag>>& cancel) const {
     const auto* target = std::get_if<strategy::TargetPosition>(&instruction);
     if (target == nullptr || cancel.empty() || unconfirmed_.empty()) {
@@ -5633,19 +5093,14 @@ private:
     return false;
   }
 
-  // Whether this runner owes an order on `instrument` (sent, and not yet accounted for).
+  /** @brief Whether this runner owes an order on `instrument` (sent, and not yet accounted for). */
   bool owes(const InstrumentId& instrument) const {
     return std::any_of(unconfirmed_.begin(), unconfirmed_.end(), [&](const Unconfirmed& entry) {
       return entry.instrument_ == instrument;
     });
   }
 
-  // Keeps a target whose order the market phase stopped, for the first permitted phase.
-  //
-  // Two routes reach it, both only for a runner that sends to a broker: the phase limit refused an
-  // order that opens or grows a position, or it admitted one that reduces a position outside the
-  // phase and the broker (or the binding) refused it -- which is what a broker not taking orders at
-  // midnight does. See `retry_retained_targets`.
+  /** @brief Keeps an instruction whose order the market phase stopped, for the first permitted phase. */
   void retain_for_phase(
     const Queued& instruction, bool broker_answered = false,
     std::optional<std::chrono::system_clock::time_point> after = std::nullopt
@@ -5662,11 +5117,7 @@ private:
     }
   }
 
-  // Whether the error behind the placement just refused satisfies `predicate` (`broker_unreachable`,
-  // `broker_rate_limited`).
-  //
-  // Read immediately after the send, which is the only moment `last_error()` is this order's. An
-  // executor that states no error has said nothing about why, so its refusals stay final.
+  /** @brief Whether the last placement's error satisfies `predicate`; call it before the next send clears the error. */
   template <typename Predicate>
   bool last_error_is(Predicate predicate) const {
     if constexpr (runner_detail::states_last_error<Executor>::value) {
@@ -5678,16 +5129,11 @@ private:
     }
   }
 
-  // Keeps an order intent whose order the market phase stopped, for the first permitted phase.
-  //
-  // The intent half of `retain_for_phase`: a daily strategy's protective stop, decided on the bar fed
-  // at midnight and refused by a broker not taking orders then, would otherwise be restated at the
-  // next midnight and refused again, and the position would never be protected live. Kept once per
-  // instruction (one instruction can produce two refused orders), in the order stated, with the
-  // instrument's holding at this moment, which `retry_retained_targets` checks before releasing it;
-  // any intent carrying a trigger, a stop buy as much as a stop sell, is also dropped there when a stop
-  // rests on the instrument. **Not** while a stop, an operator's halt or a local failure holds; **not** an intent carrying an
-  // idempotency key that a broker answered, because a second order would reuse the key.
+  /**
+   * @brief Keeps an order intent the market phase stopped, once per instruction, with the holding at this moment.
+   *
+   * Not while a stop, an operator's halt or a local failure holds, nor one with an idempotency key a broker answered.
+   */
   template <typename Intent = strategy::OrderIntent>
   void keep_intent_for_phase(
     const Queued& instruction, bool broker_answered,
@@ -5724,9 +5170,12 @@ private:
     kept_intents_.push_back(KeptIntent{*intent, *held, after});
   }
 
-  // Keeps an intent whose plan is withheld for the account: a released one as it was kept, a fresh one only when
-  // time alone made the account stale; whether it did.
   struct KeptIntent;
+  /**
+   * @brief Keeps an intent whose plan is withheld for the account, and returns whether it did.
+   *
+   * A fresh one is kept only when time alone made the account stale.
+   */
   template <typename Intent = strategy::OrderIntent>
   bool keep_withheld_intent(
     const Queued& instruction, const std::vector<Queued>& instructions, WithheldPlanReason reason,
@@ -5763,7 +5212,7 @@ private:
     return true;
   }
 
-  // Returns whether the portfolio lists an open stop order on `instrument`.
+  /** @brief Whether the portfolio lists an open stop order on `instrument`. */
   bool stop_listed(const InstrumentId& instrument) const {
     for (const auto& working : context_.portfolio().working_) {
       if (
@@ -5776,7 +5225,7 @@ private:
     return false;
   }
 
-  // Keeps a target whose plan is waiting on a stop's withdrawal; see `deferred_targets`.
+  /** @brief Keeps a target whose plan waits on a stop's withdrawal; see `deferred_targets`. */
   void defer_if_waiting_on_stop(const Queued& instruction, const strategy::Plan<Tag>& planned) {
     const auto* target = std::get_if<strategy::TargetPosition>(&instruction);
     if (target == nullptr) {
@@ -5786,8 +5235,7 @@ private:
       if (rejection.reason_ != strategy::RejectReason::STOP_ORDER_RESTING) {
         continue;
       }
-      // The stops it waits on, as the listing shows them now -- `PENDING_CANCEL` included, since that
-      // is exactly a stop whose outcome is not yet known.
+      // `PENDING_CANCEL` included: the stop's outcome is not known yet.
       DeferredTarget deferred;
       deferred.target_ = *target;
       deferred.deferred_at_ = context_.now();
@@ -5812,65 +5260,51 @@ private:
     }
   }
 
+  /**
+   * @brief Why a plan made from the current portfolio must not be acted on, or nothing.
+   *
+   * Asked at every plan: a source's `read_order_list` can feed the runner before the loop checks the account's age.
+   */
   std::optional<WithheldPlanReason> plan_withhold_reason(bool would_cancel) const {
     const auto& portfolio = context_.portfolio();
-    // **A picture the library can prove is mis-ordered, so no opt-out reaches it.** The opt-outs below
-    // accept an account nobody read or one read too long ago; this one was read, recently, and before
-    // the listing it would be reconciled with -- which is the order in which a fill between the two
-    // reads makes a position vanish. Exempt only while a deferred target is being released: that
-    // release fires on the stop's own history showing it ended unfilled, so the listing change behind
-    // it is by construction not a fill.
+    // No opt-out reaches this: a fill between the two reads makes a position vanish.
+    // A deferred release is exempt: its stop's history showed that nothing filled.
     if (!releasing_deferred_ && portfolio.listing_newer_than_holdings()) {
       return WithheldPlanReason::PORTFOLIO_SUPERSEDED;
     }
-    // A default-constructed `Portfolio` carries the epoch, and no broker reports a snapshot taken in
-    // 1970. The same sentinel the loop uses; both writers of `as_of_` in this library stamp it.
+    // The epoch means never read.
     const bool never_read = portfolio.as_of_ == std::chrono::system_clock::time_point{};
     const bool too_old = !never_read && maximum_portfolio_age_ &&
       (intraday_live_ ? account_too_old() : freshness_instant() - portfolio.as_of_ > *maximum_portfolio_age_);
 
     if (never_read || too_old) {
-      // **A plan that would withdraw something is stopped whatever was opted out of.** The opt-outs
-      // say the operator accepts *sizing* against an account this library cannot vouch for. They do
-      // not say it should withdraw orders it cannot account for, and the two are not the same
-      // concession: an account that merely looks flat makes a resting protective order look opposed.
+      // No opt-out allows a withdrawal: an account that looks flat makes a protective order look opposed.
       if (would_cancel) {
         return never_read ? WithheldPlanReason::PORTFOLIO_ABSENT : WithheldPlanReason::PORTFOLIO_STALE;
       }
-      // A placement is the half the opt-outs are about, and it is also the half a driving loop's
-      // hold would otherwise catch -- so it is stopped here only for a run that asked for the
-      // account to be known.
       if (require_known_portfolio_ && !(never_read && allow_absent_portfolio_)) {
         return never_read ? WithheldPlanReason::PORTFOLIO_ABSENT : WithheldPlanReason::PORTFOLIO_STALE;
       }
-      // **Falls through rather than returning.** An opted-out placement still has to face the hold
-      // check below: returning early here was a defect, because it let a plan out under an operator's
-      // halt on the strength of an unrelated opt-out.
+      // No early return: an opted-out placement still meets the hold below.
     }
-    // Any placement hold, not an enumerated few: the harm is that the replacement will be refused
-    // while the withdrawal has already gone, and every reason that refuses a placement does that.
+    // Any hold that refuses the replacement: the withdrawal would already have gone.
     if (guard_.blocking_reason()) {
       return WithheldPlanReason::PLACEMENT_HELD;
     }
     return std::nullopt;
   }
 
-  // Returns the instant a snapshot's age is measured against.
-  //
-  // The later of the decision instant and the last clock reading a loop supplied, so neither can be
-  // used to make an old snapshot look fresh: a late bar cannot rewind the clock, and a loop that has
-  // not spoken yet cannot erase the decision instant.
+  /** @brief The instant a snapshot's age is measured at: the later of the decision and the last clock reading. */
   std::chrono::system_clock::time_point freshness_instant() const {
     return observed_at_ > context_.now() ? observed_at_ : context_.now();
   }
 
-  // Whether the account is older than the age allows at `planning_instant()`.
+  /** @brief Whether the account is older than the age allows at `planning_instant()`. */
   bool account_too_old() const {
     return account_too_old_at(planning_instant());
   }
 
-  // Whether the account is older than the age allows at `at`: under the intraday policy, by the older of the
-  // holdings and the listing; otherwise by the holdings.
+  /** @brief Whether the account is too old at `at`; intraday, by the older of holdings and listing. */
   bool account_too_old_at(std::chrono::system_clock::time_point at) const {
     const auto& portfolio = context_.portfolio();
     const bool listing_older = intraday_live_ && portfolio.working_as_of_ != std::chrono::system_clock::time_point{} &&
@@ -5879,14 +5313,17 @@ private:
     return maximum_portfolio_age_ && at - read_at > *maximum_portfolio_age_;
   }
 
-  // Restores the enclosing batch's session and queue when a batch ends; a nested batch left by an exception drops
-  // what it queued.
+  /**
+   * @brief Restores the enclosing batch's session and queue at the end of a batch.
+   *
+   * An exception drops what a nested batch queued.
+   */
   struct BatchScope {
     std::optional<strategy::MarketSession>* slot_;
     std::optional<strategy::MarketSession> previous_;
     Context* context_{nullptr};
     decltype(std::declval<Context&>().drain()) held_{};
-    // Counted when a queue is held, the only use of it.
+    /** @brief The uncaught exceptions when a queue was set aside. */
     int exceptions_{0};
 
     BatchScope(std::optional<strategy::MarketSession>* slot, std::optional<strategy::MarketSession> previous)
@@ -5914,7 +5351,7 @@ private:
     }
   };
 
-  // Hides `ctx.depth` for one history dispatch, so no book-derived state forms on bars from before it arrived.
+  /** @brief Hides `ctx.depth` for one history dispatch. */
   class DepthHidden {
   public:
     explicit DepthHidden(Context& context) noexcept
@@ -5930,8 +5367,11 @@ private:
     bool was_;
   };
 
-  // Under the intraday policy, opens a batch whose session is the event's, else the session now; a batch nested in
-  // another sets the enclosing queue aside until it ends.
+  /**
+   * @brief Under the intraday policy, opens a batch in the event's session, else the session now.
+   *
+   * A batch nested in another sets the enclosing queue aside until it ends.
+   */
   [[nodiscard]] BatchScope begin_batch(const strategy::MarketSession* of_event = nullptr) {
     BatchScope scope(&batch_session_, batch_session_);
     if (batch_session_) {
@@ -5950,7 +5390,7 @@ private:
     return scope;
   }
 
-  // Suspends the enclosing batch for `on_stop` and its pass; what a crossed batch queued is discarded.
+  /** @brief Suspends the enclosing batch for `on_stop` and its pass; what a crossed batch queued is discarded. */
   [[nodiscard]] BatchScope suspend_batch() {
     if (batch_crossed()) {
       static_cast<void>(context_.drain());
@@ -5960,12 +5400,12 @@ private:
     return scope;
   }
 
-  // Whether the session has changed since the current batch began; never in a closing pass.
+  /** @brief Whether the session has changed since the current batch began; never in a closing pass. */
   bool batch_crossed() const {
     return !closing_pass_ && batch_session_ && session_clock_ && session_clock_() != *batch_session_;
   }
 
-  // The instant a plan's account is aged against: the freshness instant, or the wall clock when later.
+  /** @brief The instant a plan's account is aged at: the freshness instant, or, intraday, the wall clock when later. */
   std::chrono::system_clock::time_point planning_instant() const {
     const auto at = freshness_instant();
     if (!intraday_live_ || !wall_clock_) {
@@ -5975,14 +5415,12 @@ private:
     return now > at ? now : at;
   }
 
-  // Returns the instant a send is counted at in the order-rate window: the later of the decision
-  // instant and the loop's reading, or the decision instant alone where no loop has given a reading.
-  // A replay never does, and its decisions may all lie before the epoch an unset reading equals.
+  /** @brief The instant a send counts at in the order-rate window; the decision instant if no loop gave a reading. */
   std::chrono::system_clock::time_point send_instant() const {
     return observed_at_ == std::chrono::system_clock::time_point{} ? context_.now() : freshness_instant();
   }
 
-  // Returns the detail recorded with a withheld plan, naming the hold where there is one.
+  /** @brief The detail recorded with a withheld plan, naming the hold where there is one. */
   std::string withhold_detail(WithheldPlanReason reason) const {
     if (reason != WithheldPlanReason::PLACEMENT_HELD) {
       return {};
@@ -5991,7 +5429,7 @@ private:
     return holding ? std::string(strategy::halt_reason_name(*holding)) : std::string{};
   }
 
-  // Returns the instrument an instruction is about, for reporting a plan that was not acted on.
+  /** @brief The instrument an instruction is about. */
   static InstrumentId instruction_instrument(const Queued& instruction) {
     if (const auto* target = std::get_if<strategy::TargetPosition>(&instruction)) {
       return target->instrument_;
@@ -6007,7 +5445,7 @@ private:
     return InstrumentId{};
   }
 
-  // Returns the tag an instruction carries, so a withheld plan can be attributed to it.
+  /** @brief The tag an instruction carries. */
   static std::string instruction_tag(const Queued& instruction) {
     if (const auto* target = std::get_if<strategy::TargetPosition>(&instruction)) {
       return target->tag_;
@@ -6023,42 +5461,25 @@ private:
     return {};
   }
 
-  // `fenced`: checked against the batch's session (an old run's cleanup is not).
+  /**
+   * @brief Sends one cancellation, and marks the instrument when its outcome is unknown.
+   *
+   * `fenced`: checked against the batch's session.
+   */
   void send_cancel(const OrderRef<Tag>& ref, Report& report, bool fenced = false) {
-    // Gated like a placement, and in the same order. A cancellation is the one instruction that
-    // cannot make an unresolved *position* worse, which is why the ledger does not gate it -- but it
-    // still goes through the journal, and a journal that cannot record it must not let it be sent
-    // unrecorded.
-    // A budgeted run's stopped journal too: after a failed write it may end in a torn line (`run_writes_closed`).
+    // A cancellation needs a journal that can record it, but the ledger never holds one.
     if (guard_.halted(strategy::HaltReason::LOCAL_FAILURE) || run_writes_closed()) {
       ++instructions_unavailable_;
       report.unavailable_cancel_.push_back(ref);
       return;
     }
-    // And a halt stops this runner *sending*, which a cancellation is -- but only a halt that is
-    // about this instruction. The argument for refusing here is `StopIntent` reaching this runner
-    // from a signal and from a file: exempting cancellations wholesale would let
-    // `echo withdraw > /var/run/atl/stop` send an instruction that an operator's own halt forbade,
-    // and a kill switch a control file can partly bypass is not one. An operator who wants out
-    // resumes first, which is one deliberate act and is visible in the report either way.
-    //
-    // **That argument covers the holds somebody set, and not the holds that merely mean this runner
-    // is uninformed.** Refusing to withdraw a resting order because the *holdings* poll failed is
-    // worse than the exposure it guards: the order keeps resting and can fill, and the reference it
-    // would be withdrawn by came from a working-order read that succeeded. So the question asked is
-    // `InstructionClass::WITHDRAWAL`, and `strategy::halt_blocks` holds the division and its
-    // reasoning. The row is still resolved below, and a reference the snapshot cannot place is
-    // reported rather than sent blind.
+    // Only holds about withdrawals: a failed holdings poll must not keep an order resting (`halt_blocks`).
     if (const auto holding = guard_.blocking_reason_for(strategy::InstructionClass::WITHDRAWAL)) {
       ++cancels_refused_;
       report.refused_cancel_.push_back(RefusedCancel<Tag>{ref, *holding});
       return;
     }
-    // Resolved against the portfolio first, because building a cancellation needs the order's own
-    // quantity on a broker that requires one. A reference not in the snapshot means the snapshot is
-    // stale, and sending a cancellation for an order the runner cannot describe is exactly the kind
-    // of blind instruction that should be visible instead.
-    // The broker's own row first: a reserved row for the same order is this runner's arithmetic.
+    // The broker's own row first, over this runner's reserved one.
     const WorkingOrder<Tag>* working = nullptr;
     for (const auto& row : context_.portfolio().working_) {
       if (row.ref_ == ref && (working == nullptr || (working->reserved_ && !row.reserved_))) {
@@ -6070,15 +5491,12 @@ private:
       report.unresolved_cancel_.push_back(ref);
       return;
     }
-    // **Serialized: a reserved row whose reference the broker did not give is not sent.** A restored
-    // order, or one a sweep named, carries the order id alone, which some brokers cannot cancel by; and a
-    // row with no id addresses nothing. Refused as the binding would, before anything is sent.
+    // A restored or swept order carries its number alone, which some brokers cannot cancel by.
     if (working->reserved_ && serialized() && !cancellable_reservation(*working)) {
       ++cancels_rejected_;
       report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
       return;
     }
-    // After the row is resolved: not sent once the batch's session has ended.
     if (fenced && batch_crossed()) {
       ++instructions_unavailable_;
       report.unavailable_cancel_.push_back(ref);
@@ -6086,75 +5504,46 @@ private:
     }
     const auto outcome = executor_.cancel(*working);
     note_executor_failure(send_outcome_is_local_failure(outcome));
-    // Switched over rather than tested one outcome at a time, deliberately. Three different outcomes
-    // once fell through to `would_cancel_` -- the bucket that says the
-    // broker withdrew the order -- because each fix handled the case it was told about and left the
-    // rest. A switch with no default makes the next added enumerator a compile error in the library's
-    // test and example builds (`-Werror=switch`), which is the only version of this that stays fixed.
+    // No default, so a new outcome fails to compile (`-Werror=switch`).
     switch (outcome) {
       case SendOutcome::ACCEPTED:
-        // The broker took the request. Whether the order stops working is a later fact, which only
-        // its own listing reports: cancellation is asynchronous, and a broker that answers here can
-        // still reject the withdrawal afterwards.
-        //
-        // **Counted against the rate limit, like a placement.** A withdrawal is a request the
-        // broker counted, and a window that does not see it is not the window the operator
-        // configured -- a `WITHDRAW` over thirty resting orders is thirty requests the guard was
-        // blind to, and the next placement is then checked against a window it believes is empty.
-        // It is still never *refused* by that limit: `send_cancel` calls no `check`, because a rate
-        // limit must never be the reason an order cannot be withdrawn.
+        // Accepted is only a request: a listing shows whether the order stopped.
+        // Counted in the rate window, which itself never refuses a cancellation.
         guard_.note_sent(send_instant());
-        // A sent order still counted may have filled before the withdrawal; its history decides.
         note_withdrawal_accepted(ref);
         if (lists_sends_) {
           report.would_cancel_.push_back(ref);
         }
         return;
       case SendOutcome::REJECTED:
-        // The broker refused the request, which is an answer: nothing needs reconciling. It is not
-        // a withdrawal that happened, and it is not proof the order is working either -- a fill is
-        // one of the ordinary reasons a withdrawal is refused. It still spent a request.
+        // A fill is an ordinary reason for this refusal, so the order may no longer be working.
         guard_.note_sent(send_instant());
         ++cancels_rejected_;
         report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/true});
         return;
       case SendOutcome::INDETERMINATE:
-        // Marked *and* reported apart from `would_cancel_`. The mark was always here; reporting it
-        // as a withdrawal that happened was not right beside it, because the order may still be
-        // resting and a caller reading `would_cancel_` would believe it is not.
         ledger_.mark(working->order_.instrument_, "a cancellation request has an unknown outcome");
-        // Counted like an acceptance, for the same reason a placement is: the request may well have
-        // reached the broker, and a window that assumes it did not is the one that under-counts.
         guard_.note_sent(send_instant());
         ++cancels_indeterminate_;
         report.indeterminate_cancel_.push_back(ref);
         return;
       case SendOutcome::REFUSED_LOCALLY:
-        // No `note_sent`, for the reason the placement path gives: nothing was sent, so the broker
-        // counted nothing, and a rate limit must never become the reason a later order cannot go.
-        // Reported beside the broker's own refusals because what it means for the order is the
-        // same -- it was not withdrawn -- while `by_broker_` on the entry says which of the two
-        // it was. Not `last_error()`: a later instruction in the same pass clears that.
+        // Nothing was sent, so no `note_sent`.
         ++cancels_rejected_;
         report.rejected_cancel_.push_back(RejectedCancel<Tag>{ref, /*by_broker=*/false});
         return;
       case SendOutcome::UNAVAILABLE:
-        // Not reported as a withdrawal that happened, because it did not. A cancellation nobody
-        // sent must not read as one the broker has.
         ++instructions_unavailable_;
         report.unavailable_cancel_.push_back(ref);
         return;
     }
   }
 
-  // Plans a weight-sized intent as the target position it states (`strategy::weight_target`).
-  //
-  // **A resting stop refuses it, and nothing is withdrawn.** Target reconciliation withdraws a
-  // resting stop when a trade is needed and waits for the stop's own history before trading, which
-  // only a `TargetPosition` in the instruction stream can do (`defer_if_waiting_on_stop`); a weight
-  // intent is not one, and an intent has never touched a stop. So a weight on an instrument with a
-  // stop resting is refused `STOP_ORDER_RESTING` and the stop stays -- unless the holding already
-  // meets it, when nothing is traded or withdrawn at all.
+  /**
+   * @brief Plans a weight-sized intent as the target it states.
+   *
+   * A resting stop refuses it, unless the holding already meets it.
+   */
   strategy::Plan<Tag> plan_weight(const strategy::OrderIntent& intent, const strategy::ReconcileInputs& inputs) const {
     strategy::Plan<Tag> plan;
     const auto converted = strategy::weight_target(intent, inputs);
@@ -6167,9 +5556,7 @@ private:
       return plan;
     }
     if (stop_listed(intent.instrument())) {
-      // Met already: nothing to trade, and the stop protects what the weight means to hold, which
-      // is `STOP_ORDER_RESTING`'s own rule for a met target. Unlike a target, nothing else on the
-      // instrument is withdrawn either.
+      // Already met: the stop protects the holding, and stays.
       const auto held = context_.portfolio().net_quantity_of(intent.instrument());
       const auto gap = held ? decimal_subtract(*held, converted.target_->target_quantity_) : std::nullopt;
       if (gap && gap->coefficient() == 0) {
@@ -6183,12 +5570,7 @@ private:
     return strategy::reconcile(*converted.target_, context_.portfolio(), inputs);
   }
 
-  // Reconciles one queued instruction against the current portfolio.
-  //
-  // The reference data is borrowed from the context (`find_instrument`) for the duration of the
-  // call, as `ReconcileInputs` borrows it in turn, rather than copied: an `Instrument` carries a tick
-  // table, and copying one per instruction per bar would pay repeatedly for a value that does not
-  // change. Nothing a plan does changes the context's reference data.
+  /** @brief Reconciles one queued instruction against the current portfolio. */
   strategy::Plan<Tag> plan_for(const Queued& instruction) {
     const auto id = instruction_instrument(instruction);
     const auto* reference = context_.find_instrument(id);
@@ -6202,8 +5584,7 @@ private:
     inputs.portfolio_value_currency_ = portfolio_value_currency_;
     inputs.tolerance_ = tolerance_;
     inputs.reserved_rows_are_unconfirmed_ = keeps_sent_orders_until_listed;
-    // The pass's index of the rows, while it still describes the portfolio; once anything replaced or edited
-    // the portfolio, the rest of the pass scans.
+    // The index no longer describes a portfolio replaced or edited since.
     if (
       pass_rows_ != nullptr &&
       (context_detail::PortfolioAccess::replacements(context_) != rows_replacements_ ||
@@ -6218,10 +5599,7 @@ private:
         return strategy::reconcile(*target, context_.portfolio(), inputs);
       }
       if (const auto* intent = std::get_if<strategy::OrderIntent>(&instruction)) {
-        // **A weight is a holding, so it is planned as the position it states.** Reconciled as an
-        // order it would buy the whole allocation again at every rebalance, which is what
-        // `SizeKind::TARGET_WEIGHT` promises it does not do; as a target it is diffed against the
-        // position and the working orders, like any target.
+        // Reconciled as an order, a weight would buy the whole allocation at every rebalance.
         if (strategy::size_kind_is_target(intent->size().kind())) {
           return plan_weight(*intent, inputs);
         }
@@ -6245,9 +5623,7 @@ private:
       return strategy::Plan<Tag>{};
     }();
 
-    // Counted per plan rather than per order, and counted even when the plan placed nothing: the
-    // figure answers "how often did this run decline to use a band it was holding", which is a fact
-    // about the policy. Whether it cost anything is the other counter's question.
+    // Counted even when the plan places nothing.
     if (band.withheld_) {
       ++price_bands_withheld_;
       mark_withheld_band(plan, *band.withheld_);
@@ -6255,22 +5631,15 @@ private:
     return plan;
   }
 
-  // Records what the broker said about `order`, where the executor can say.
-  //
-  // Called at the `REJECTED` outcome and nowhere else, which is the only moment the answer is this
-  // order's: `SessionExecutor::last_error()` is cleared by the next accepted instruction in the same
-  // pass, so reading it later would attribute somebody else's silence to this refusal -- or nothing
-  // at all.
+  /**
+   * @brief Records what the broker said about `order`; call it at its `REJECTED`, before the next send clears the
+   *   error.
+   */
   void note_broker_refusal(const strategy::PlannedOrder& order) {
     if constexpr (runner_detail::states_last_error<Executor>::value) {
       const auto& error = executor_.last_error();
       if (!error) {
-        // **Cleared, not left alone.** An executor may answer `REJECTED` and state nothing; the
-        // counter still moves, and a record kept from an *earlier* refusal would then be handed to
-        // the next run as though it described this one -- the wrong instrument under the wrong tag.
-        // `SessionExecutor` always states something on this path, so this is about a binding
-        // somebody else writes: the contract is "the last refusal, or nothing", never "the last
-        // refusal that happened to come with words".
+        // Cleared: an executor may refuse and state nothing, and an older refusal is not this one.
         last_broker_refusal_.reset();
         return;
       }
@@ -6285,21 +5654,13 @@ private:
     }
   }
 
-  // A band and what its age is measured from; see `set_price_limits`.
+  /** @brief A price band and when it was received; see `set_price_limits`. */
   struct DatedBand {
-    // The band as the broker published it.
+    /** @brief The band as the broker published it. */
     PriceLimits limits_;
-    // When this runner was told about it, which is all an unstamped band has.
+    /** @brief When this runner was given the band. */
     std::chrono::system_clock::time_point received_at_{};
-    // Returns the instant the band's age is measured from; see `set_price_limits`.
-    //
-    // **The exchange's stamp may only make a band look older, never fresher.** It is there to catch
-    // a successful fetch of a week-old band, which is an ageing question; a stamp *later* than the
-    // moment this process received it answers nothing -- it is two clocks disagreeing, by ordinary
-    // skew at best and by a broker's bug at worst -- and taking it at face value would let a band
-    // date itself into the future and outlive any stated maximum. Capping it at the receipt instant
-    // keeps the case it exists for and gives the other one no purchase, with no invented tolerance
-    // for how far apart two clocks may be.
+    /** @brief The instant the band's age is measured from: the exchange's stamp, but never later than the receipt. */
     std::chrono::system_clock::time_point as_of() const noexcept {
       if (!limits_.exchange_time_) {
         return received_at_;
@@ -6307,19 +5668,15 @@ private:
       return *limits_.exchange_time_ < received_at_ ? *limits_.exchange_time_ : received_at_;
     }
   };
-  // Which band a plan may use, and which it was denied; see `band_for`.
+  /** @brief The band a plan may use, or the one it was denied; see `band_for`. */
   struct BandDecision {
-    // The band to clamp with, when there is one this runner will stand behind.
+    /** @brief The band to clamp with, if any. */
     std::optional<PriceLimits> applied_;
-    // The band that was held back, when one was, so the decision can be counted.
+    /** @brief The band held back, if any. */
     std::optional<PriceLimits> withheld_;
   };
 
-  // Returns the band to apply to `id`'s prices, and separately the one that was held back.
-  //
-  // Exactly one of the two is filled when a band is registered, and neither when none is. The
-  // withheld half exists so the decision can be counted and reported: a band silently dropped is
-  // the same failure as a band silently applied.
+  /** @brief The band to apply to `id`'s prices, or the one held back; neither when none is registered. */
   BandDecision band_for(const InstrumentId& id) const {
     BandDecision decision;
     const auto found = price_limits_.find(id);
@@ -6327,18 +5684,10 @@ private:
       return decision;
     }
     if (!maximum_price_limits_age_ && !allow_unbounded_price_limits_age_) {
-      // No policy stated. Not applied, and deliberately not the same as an absent band: the caller
-      // asked for clamping and is getting none, which `price_bands_withheld` reports and a driving
-      // loop names in its notes.
       decision.withheld_ = found->second.limits_;
       return decision;
     }
-    // **A band dated after the instant it is being aged at is not applied, whatever the policy.**
-    // `as_of` can no longer exceed the receipt stamp, so the only way here is a caller moving
-    // `set_observed_at` backwards -- reporting day 20, registering a band, then reporting day 10.
-    // The subtraction below would then be negative and pass every positive maximum, so a band from
-    // the caller's own future would clamp. A duration this runner cannot compute is not an age, and
-    // a band whose age is unknown is the case the whole policy exists for.
+    // `set_observed_at` may have moved back, and a negative age would pass every maximum.
     if (found->second.as_of() > freshness_instant()) {
       decision.withheld_ = found->second.limits_;
       return decision;
@@ -6351,12 +5700,7 @@ private:
     return decision;
   }
 
-  // Marks the orders in `plan` whose price the band that was **not** applied would have moved.
-  //
-  // A statement about the planned price, not a prediction about the wire: clamping happens before
-  // tick rounding (`reconcile_detail::prepare_price`), so a bound that binds here could in principle
-  // round back to the same price. What the flag says is the checkable thing -- this order's price
-  // lies outside the withheld band on the side the clamp corrects.
+  /** @brief Marks the orders in `plan` whose price the `withheld` band would have clamped. */
   static void mark_withheld_band(strategy::Plan<Tag>& plan, const PriceLimits& withheld) {
     for (auto& order : plan.place_) {
       if (!order.price_) {
@@ -6372,67 +5716,57 @@ private:
 
   Strategy strategy_;
   strategy::RiskGuard guard_;
-  // Placements sent that may have left an order resting; see `placements_at_broker`.
+  /** @brief Placements that may have left an order at the broker. */
   std::size_t placements_at_broker_{0};
-  // Orders sent under a phase the limits did not permit; see `sends_outside_permitted_phase`.
+  /** @brief Orders sent in a phase the limits do not permit. */
   std::size_t sends_outside_permitted_phase_{0};
-  // How old a snapshot may be before a plan derived from it is withheld; see the setter.
+  /** @brief How old a snapshot may be before a plan made from it is withheld. */
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
-  // The last wall-clock instant a driving loop reported; see `set_observed_at`.
+  /** @brief The last clock reading a loop reported (`set_observed_at`). */
   std::chrono::system_clock::time_point observed_at_{};
   bool intraday_live_{false};
   std::function<strategy::MarketSession()> session_clock_;
   std::optional<strategy::MarketSession> batch_session_;
   bool closing_pass_{false};
   bool keep_for_phase_{true};
-  // The session last reported (`note_session`).
+  /** @brief The session last reported (`note_session`). */
   std::optional<strategy::MarketSession> session_;
   std::function<std::chrono::system_clock::time_point()> wall_clock_;
-  // Whether the caller stated this runner may act with no snapshot at all; see the setter.
+  /** @brief Whether the runner may act with no snapshot at all. */
   bool allow_absent_portfolio_{false};
-  // Whether a placement needs a portfolio that has actually been read; see the setter.
-  //
-  // Defaulted from the executor: a runner that can reach a broker requires it, and one that cannot
-  // does not. That is what makes the rule hold for a live runner assembled by hand rather than only
-  // for one the binding factories produced.
+  /** @brief Whether a placement needs a portfolio that has been read; by default, if the executor sends to a broker. */
   bool require_known_portfolio_{runner_detail::sends_to_a_broker<Executor>::value};
   bool probing_sellable_{false};
   strategy::SellableConventionProbe<Tag> sellable_probe_;
   Context context_;
-  // Records the first local failure, keeping it rather than overwriting with a later one.
+  /** @brief Halts for a local failure, keeping the first reason. */
   void note_local_failure(std::string detail) {
-    // The *first* reason is kept, not the latest: a storage failure cascades, and the reason the
-    // cascade started is the one an operator needs. Taking the hold again would only replace it.
     if (!guard_.halted(strategy::HaltReason::LOCAL_FAILURE)) {
       guard_.halt(strategy::HaltReason::LOCAL_FAILURE, std::move(detail));
     }
   }
 
-  // Makes the executor's own local failure sticky on the runner, if it reported one.
-  //
-  // Called after every send rather than only after a refusal, because the two are not the same
-  // event. A *pre-send* journal write that fails produces `UNAVAILABLE` and nothing was sent. A
-  // *terminal* journal write that fails happens after the broker has already answered: the send
-  // really did happen, so the outcome passed back stays the broker's, and only this call records
-  // that the journal is no longer trustworthy.
+  /**
+   * @brief Halts if the executor reports a new local failure, or `refused` to send without counting one.
+   *
+   * Call it after every send, whatever the outcome.
+   */
   void note_executor_failure(bool refused) {
     const auto failures = executor_journal_failures();
     if (failures > acknowledged_journal_failures_) {
-      // A placement's or a cancellation's line may be on disk whole, in part, or not at all.
+      // The line may be on disk whole, in part, or not at all.
       note_run_journal_write_failed();
       auto detail = executor_journal_error();
       note_local_failure(detail.empty() ? std::string("the order journal could not be written") : std::move(detail));
       return;
     }
     if (refused && failures == 0) {
-      // An executor with no journal behind it can still refuse locally, and it reports no count.
-      // Nothing to acknowledge, so a refusal always halts and a resume that does not fix the cause
-      // simply halts again on the next send -- which is the truthful outcome.
+      // An executor with no journal reports no count but can still refuse.
       note_local_failure("local machinery refused to send");
     }
   }
 
-  // Returns how many journal writes the executor has had fail, or zero when it cannot say.
+  /** @brief How many of the executor's journal writes have failed, or zero when it cannot say. */
   std::size_t executor_journal_failures() const {
     return executor_journal_failures_impl(0);
   }
@@ -6446,7 +5780,7 @@ private:
     return 0;
   }
 
-  // Returns what the executor says went wrong, or empty when it reports nothing or cannot.
+  /** @brief What the executor says went wrong with its journal, or empty. */
   std::string executor_journal_error() const {
     return executor_journal_error_impl(0);
   }
@@ -6463,92 +5797,90 @@ private:
 
   Executor executor_;
   IndeterminacyLedger ledger_;
-  // The run's cash and own shares, only with `RiskLimits::run_budget_`; a runner that keeps its run in a journal
-  // opens it at recovery (`open_run_from`).
+  /** @brief The run's cash and own shares, only with `RiskLimits::run_budget_`. */
   std::optional<RunLedger> run_;
-  // What the run's accepted buys commit where no listing keeps them (see `run_pass_inputs`); empty once the sum
-  // does not fit, which refuses every later buy.
+  /**
+   * @brief What the run's accepted buys commit where no listing keeps them; empty, refusing buys, if it does not fit.
+   */
   std::optional<Decimal64> run_committed_{Decimal64(0, 0)};
-  // Whether a replay's queue rows carry the run's open orders (`runner_detail::ReplayAccess::rows_listed`).
+  /** @brief Whether a replay's queue rows carry the run's open orders. */
   bool run_rows_listed_{false};
-  // Whether a report lists the orders and cancellations sent (`runner_detail::ReplayAccess::omit_send_lists`).
+  /** @brief Whether a report lists the orders and cancellations sent. */
   bool lists_sends_{true};
-  // The instruments of the run's orders of unknown outcome, while the indeterminacy ledger withholds them.
+  /** @brief The instruments of the run's orders of unknown outcome, until reconciled. */
   std::vector<InstrumentId> run_unknown_;
   std::optional<RunOpening> run_opening_;
   std::optional<RunRecoverySummary> run_recovery_;
-  // A resume found an intact journal with no run: nothing is spent or sold, and the journal writes as without a budget.
+  /** @brief Whether a resume found an intact journal with no run; nothing is spent or sold. */
   bool run_absent_{false};
-  // A new run waits while `run_` is the old run, closing: its orders are booked to it, and it spends nothing.
+  /** @brief Whether `run_` is the old run, still closing: its orders are booked to it, and it spends nothing. */
   bool run_closing_{false};
-  // The old run's orders whose cancellation was sent, by journal id, so each is sent once per process.
+  /** @brief The old run's orders whose cancellation was sent, by journal id, so each is sent once per process. */
   std::vector<std::string> run_cancels_sent_;
-  // Set at a budgeted runner's first failed journal write, for the process's life (`run_writes_closed`).
+  /** @brief Whether a budgeted runner's journal write has failed; never cleared. */
   bool run_journal_latched_{false};
-  // Every ledger-shaped id the journal holds, so a generated one never repeats it.
+  /** @brief Every ledger id the journal holds, so a generated one never repeats it. */
   std::unordered_set<std::string> run_ids_;
   std::size_t acknowledged_journal_failures_{0};
   std::map<InstrumentId, DatedBand> price_limits_;
-  // How old a band may be before it is not applied; see `set_maximum_price_limits_age`.
+  /** @brief How old a band may be and still be applied. */
   std::optional<std::chrono::nanoseconds> maximum_price_limits_age_;
-  // Whether the caller stated this runner applies a band of any age; see the setter.
+  /** @brief Whether a band of any age is applied. */
   bool allow_unbounded_price_limits_age_{false};
-  // Plans built while a band was held and not applied; see `price_bands_withheld`.
+  /** @brief Plans built while a band was held back. */
   std::size_t price_bands_withheld_{0};
-  // Sent orders a broker refused after a withheld band would have moved them; see the accessor.
+  /** @brief Orders the broker refused with a price a withheld band would have clamped. */
   std::size_t unclamped_orders_rejected_{0};
-  // Orders nothing sent to a broker while carrying an unclamped price; see the accessor.
+  /** @brief Orders refused before sending with a price a withheld band would have clamped. */
   std::size_t unclamped_orders_refused_{0};
-  // Instructions that failed by each origin, and refusals a broker made; see the accessors.
+  /** @brief Orders reconciliation could not build. */
   std::size_t orders_unbuildable_{0};
-  // @copydoc Runner::orders_unbuildable_
+  /** @brief Orders held back because their instrument was in the ledger. */
   std::size_t orders_reconcile_withheld_{0};
-  // @copydoc Runner::orders_unbuildable_
+  /** @brief Orders the risk guard refused. */
   std::size_t orders_guard_refused_{0};
-  // @copydoc Runner::orders_unbuildable_
+  /** @brief Orders the binding refused to send. */
   std::size_t orders_binding_refused_{0};
-  // @copydoc Runner::orders_unbuildable_
+  /** @brief Orders the broker refused. */
   std::size_t orders_broker_refused_{0};
-  // @copydoc Runner::orders_unbuildable_
+  /** @brief Orders with an unknown outcome. */
   std::size_t orders_indeterminate_{0};
-  // Withdrawals that failed, by origin; see `cancels_rejected`.
+  /** @brief Cancellations the broker or the binding refused. */
   std::size_t cancels_rejected_{0};
-  // @copydoc Runner::cancels_rejected_
+  /** @brief Cancellations a hold refused. */
   std::size_t cancels_refused_{0};
-  // @copydoc Runner::cancels_rejected_
+  /** @brief Cancellations naming an order the portfolio does not list. */
   std::size_t cancels_unresolved_{0};
-  // @copydoc Runner::cancels_rejected_
+  /** @brief Cancellations with an unknown outcome. */
   std::size_t cancels_indeterminate_{0};
-  // Plans held back whole, for any of three reasons; see `plans_withheld`.
+  /** @brief Plans held back whole. */
   std::size_t plans_withheld_{0};
   std::size_t warmup_instructions_discarded_{0};
-  // Whether `expect_books` or `allow_undefined_book` was called.
+  /** @brief Whether `expect_books` or `allow_undefined_book` was called. */
   bool books_stated_{false};
-  // Whether `start` has run; see `start`.
+  /** @brief Whether `start` has run. */
   bool started_{false};
-  // A stop a deferred target waits on, with the order time its listing showed (if any) to tell it from
-  // another day's order under the same number, and its listed time in force.
+  /** @brief A stop a deferred target waits on, with the order time its listing showed, if any. */
   struct DeferredStop {
     OrderRef<Tag> ref_;
     std::optional<std::chrono::system_clock::time_point> ordered_at_;
     TimeInForce time_in_force_{TimeInForce::UNKNOWN};
   };
-  // One target waiting for a stop's withdrawal, and when a listing first showed the stop gone.
+  /** @brief A target waiting for its stops' withdrawal. */
   struct DeferredTarget {
-    // The target, exactly as the strategy stated it.
     strategy::TargetPosition target_;
-    // The stops it waits on, whose own history rows decide its release.
+    /** @brief The stops it waits on, whose own history rows decide its release. */
     std::vector<DeferredStop> stops_;
-    // When it was deferred, which bounds the history that can hold those rows.
+    /** @brief When it was deferred, which bounds the history read for those rows. */
     std::chrono::system_clock::time_point deferred_at_{};
   };
-  // Targets waiting for a stop's withdrawal; see `deferred_targets`.
+  /** @brief Targets waiting for a stop's withdrawal; see `deferred_targets`. */
   std::vector<DeferredTarget> deferred_targets_;
 
   std::vector<Unconfirmed> unconfirmed_;
-  // Serialized mode; see `serialized`.
+  /** @brief Whether this runner can serialize its orders; see `serialized`. */
   static constexpr bool can_serialize = keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
-  // Whether a run budget's run can live in this runner's journal; a live budgeted runner needs it.
+  /** @brief Whether a run budget's run can live in this runner's journal. */
   static constexpr bool keeps_run_in_journal =
     journals_to_a_broker && can_serialize && runner_detail::can_journal_run<Executor>::value;
   bool overlapping_{false};
@@ -6557,44 +5889,45 @@ private:
   std::size_t orders_awaiting_confirmation_{0};
   std::chrono::nanoseconds confirmation_timeout_{std::chrono::minutes(10)};
   std::size_t orders_unconfirmed_timed_out_{0};
-  // Targets withheld for want of a trustworthy account, one per instrument; see `retry_retained_targets`.
-  // A retained target, and whether it waits for the market phase rather than for the account.
+  /** @brief A retained target, and whether it waits for the market phase rather than for the account. */
   struct RetainedTarget {
     strategy::TargetPosition target_;
     bool for_phase_{false};
-    // Kept because the broker could not be reached: planned again only after a later holdings read.
+    /** @brief Planned again only after a holdings read later than this. */
     std::optional<std::chrono::system_clock::time_point> after_;
-    // Kept behind an order it could only withdraw: planned again only once the instrument owes no order.
+    /** @brief Whether it is planned again only once the instrument owes no order. */
     bool until_accounted_{false};
   };
+  /** @brief Withheld targets, one per instrument; see `retry_retained_targets`. */
   std::vector<RetainedTarget> retained_targets_;
-  // An order intent kept for the phase, and the instrument's net holding when it was kept.
+  /** @brief An order intent kept for later, and the instrument's net holding when it was kept. */
   struct KeptIntent {
     std::conditional_t<sends_amounts, runner_detail::OrderOrAmount, strategy::OrderIntent> intent_;
     Decimal64 held_;
-    // As for `RetainedTarget::after_`.
+    /** @brief As for `RetainedTarget::after_`. */
     std::optional<std::chrono::system_clock::time_point> after_;
   };
   std::vector<KeptIntent> kept_intents_;
-  // The intents `retry_retained_targets` released into the pass in progress.
+  /** @brief The intents `retry_retained_targets` released into the pass in progress. */
   std::vector<KeptIntent> releasing_intents_;
   std::size_t kept_intents_dropped_{0};
-  // The instructions kept for the phase in the current pass, so each is kept once.
+  /** @brief The instructions kept for the phase in the current pass, so each is kept once. */
   std::vector<const Queued*> kept_this_pass_;
-  // The index of the portfolio's rows for the planning loop of the pass in progress, or null (`settle`), and the
-  // context's counts of portfolio replacements and edits when it was built.
+  /** @brief The index of the portfolio's rows while a pass plans, or null. */
   const strategy::PortfolioRows* pass_rows_{nullptr};
+  /** @brief The context's count of portfolio replacements when `pass_rows_` was built. */
   std::uint64_t rows_replacements_{0};
+  /** @brief The context's count of portfolio edits when `pass_rows_` was built. */
   std::uint64_t rows_edits_{0};
-  // True only inside a deferred release's settle, which `plan_withhold_reason` exempts.
+  /** @brief Whether a deferred target is being released, which `plan_withhold_reason` exempts. */
   bool releasing_deferred_{false};
-  // How many were ever deferred; see `targets_deferred`.
+  /** @brief How many targets were ever deferred. */
   std::size_t targets_deferred_{0};
-  // How many were dropped after a fill; see `deferred_dropped_after_fill`.
+  /** @brief How many deferred targets were dropped after a fill. */
   std::size_t deferred_dropped_after_fill_{0};
-  // Instructions local machinery was unavailable to send; see the accessor.
+  /** @brief Instructions not sent because local machinery was unavailable. */
   std::size_t instructions_unavailable_{0};
-  // What the broker said about the most recent order it refused; see the accessor.
+  /** @brief What the broker said about the most recent order it refused. */
   std::optional<BrokerRefusal> last_broker_refusal_;
   std::optional<strategy::Rejection> last_unbuildable_;
   std::optional<Decimal64> portfolio_value_;
@@ -6606,27 +5939,27 @@ private:
 
 namespace runner_detail {
 
-// How a replay books its executions in a budgeted runner's run (`backtest::Backtester`).
+/** @brief How a replay books its executions in a budgeted runner's run (`backtest::Backtester`). */
 struct ReplayAccess {
-  // Whether the runner keeps a run.
+  /** @brief Whether the runner keeps a run. */
   template <typename R>
   static bool has_run(const R& runner) noexcept {
     return runner.run_.has_value();
   }
 
-  // Whether a target waits on a stop's cancellation; `Runner::deferred_targets` copies them.
+  /** @brief Whether a target waits on a stop's cancellation. */
   template <typename R>
   static bool has_deferred(const R& runner) noexcept {
     return !runner.deferred_targets_.empty();
   }
 
-  // Says the replay's queue rows carry the runner's open orders, so the runner keeps no commitment of its own.
+  /** @brief Says the replay's queue rows carry the runner's open orders, so it keeps no commitment of its own. */
   template <typename R>
   static void rows_listed(R& runner) noexcept {
     runner.run_rows_listed_ = true;
   }
 
-  // Feeds a bar whose series, price and time the replay has already put in the runner's context.
+  /** @brief Feeds a bar whose series, price and time the replay has already put in the runner's context. */
   template <typename R>
   static typename R::Report feed_recorded(R& runner, const strategy::BarEvent& event) {
     runner.refuse_bar_without_books();
@@ -6634,13 +5967,13 @@ struct ReplayAccess {
     return runner.handle_bar(event);
   }
 
-  // Leaves `would_place_` and `would_cancel_` out of the runner's reports, for a caller that reads neither.
+  /** @brief Leaves `would_place_` and `would_cancel_` out of the runner's reports. */
   template <typename R>
   static void omit_send_lists(R& runner) noexcept {
     runner.lists_sends_ = false;
   }
 
-  // Books one execution in the runner's run, which must be open; `false` if `RunLedger::book` refuses it.
+  /** @brief Books one execution in the runner's run, which must be open; `false` if `RunLedger::book` refuses it. */
   template <typename R>
   static bool book(
     R& runner, const InstrumentId& instrument, OrderSide side, const Decimal64& filled, const Money& amount,
@@ -6649,13 +5982,13 @@ struct ReplayAccess {
     return runner.run_->book(instrument, side, filled, amount, fee);
   }
 
-  // A copy of the runner's run, if it keeps one, for a replay to book a batch of executions into before any is final.
+  /** @brief A copy of the runner's run, if it keeps one. */
   template <typename R>
   static std::optional<RunLedger> run_copy(const R& runner) {
     return runner.run_;
   }
 
-  // Replaces the runner's run, which must be open, with a copy `run_copy` returned and the replay booked.
+  /** @brief Replaces the runner's run, which must be open, with a copy the replay booked into. */
   template <typename R>
   static void install_run(R& runner, RunLedger&& run) {
     *runner.run_ = std::move(run);

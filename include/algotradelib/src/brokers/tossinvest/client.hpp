@@ -386,9 +386,6 @@ public:
         net::post(
           self->strand_,
           [self, instrument = std::move(instrument), count, completion = std::move(completion)]() mutable {
-            // Toss caps this at fifty prints; asking for more would be answered with
-            // fifty anyway, so the cap is applied here rather than silently by the
-            // broker.
             const int wanted = count < 1 ? 1 : (count > trade_limit_ ? trade_limit_ : count);
             self->start_market_read(
               std::move(instrument),
@@ -831,8 +828,7 @@ private:
   friend struct TossClientTestAccess;
   friend class TossBlockingClient;
 
-  // Which order instruction a reply answers. Known where the request is built and carried to the
-  // parser with it; never recovered from the reply.
+  /** @brief Which order instruction a reply answers, as stated by the request's builder. */
   enum class OrderOperation { UNCLASSIFIED, PLACE, REPLACE, CANCEL };
 
   net::strand<net::any_io_executor> strand_;
@@ -841,15 +837,10 @@ private:
   TossRest token_;
   bool refreshing_{false};
   std::deque<TokenHandler> token_waiters_;
-  // Set by a blocking client with a token store, which prepares every token under the store's lock.
+  /** @brief Whether a blocking client's token store prepares every token, under the store's lock. */
   bool store_managed_{false};
 
-  // One bar request spanning however many pages Toss needs to answer it.
-  //
-  // `descending_` accumulates pages exactly as Toss sends them — newest first,
-  // each page older than the last — and is reversed once when the operation
-  // finishes. Reversing per page, or inserting at the front, would do the same
-  // work repeatedly for no benefit.
+  /** @brief One bar request spanning however many Toss pages it needs; `descending_` holds the bars newest first. */
   struct BarOperation {
     BarQuery query_;
     Currency currency_;
@@ -867,18 +858,13 @@ private:
     }
   };
 
-  // Largest number of bars Toss returns in one page.
+  /** @brief Largest number of bars Toss returns in one page. */
   static constexpr int bar_page_limit_ = 200;
 
-  // Most pages one bar request may consume.
-  //
-  // A bound is needed because a broker that kept returning a cursor would
-  // otherwise page forever. Fifty pages is 10,000 bars, far beyond any window a
-  // caller asks for in one call, so reaching it means something is wrong rather
-  // than that the caller was unlucky.
+  /** @brief Most pages one bar request may consume. */
   static constexpr int bar_page_budget_ = 50;
 
-  // Validates a bar request and starts paging.
+  /** @brief Validates a bar request and starts paging. */
   void start_bars(BarQuery query, BarsHandler completion) {
     if (auto invalid = validate_bar_query(query)) {
       deliver(std::move(completion), Result<BarSeries>(std::move(*invalid)));
@@ -895,7 +881,7 @@ private:
     }));
   }
 
-  // Returns an error when Toss cannot answer the request as described.
+  /** @brief Returns an error when Toss cannot answer the request as described. */
   static std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
     if (!broker_detail::valid_symbol(query.instrument_.symbol_)) {
       return adapter::local_refusal("invalid_instrument", "bar request requires a symbol");
@@ -906,7 +892,7 @@ private:
     return unsupported_bar_interval(query.interval_);
   }
 
-  // Sends the next page of a bar request.
+  /** @brief Sends the next page of a bar request. */
   void request_bars(const std::shared_ptr<BarOperation>& operation) {
     const int outstanding = operation->query_.count_ - static_cast<int>(operation->descending_.size());
     const int wanted = outstanding > bar_page_limit_ ? bar_page_limit_ : outstanding;
@@ -920,7 +906,6 @@ private:
     }
 
     network::HttpRequest request;
-    // Bars are the traffic a trading reserve exists to hold back.
     request.group_ = network::RateLimitGroup::MARKET_DATA;
     request.method_ = http::verb::get;
     request.target_ = std::move(target);
@@ -932,7 +917,7 @@ private:
     });
   }
 
-  // Accumulates one page and either continues or finishes the request.
+  /** @brief Accumulates one page and either continues or finishes the request. */
   void handle_bars_page(const std::shared_ptr<BarOperation>& operation, Result<network::HttpResponse> result) {
     std::optional<std::string> cursor;
     auto appended =
@@ -957,14 +942,11 @@ private:
     request_bars(operation);
   }
 
-  // Parses one page into the operation, or returns the error that ends it.
-  //
-  // A page that parses but contains no bar also ends the request: a broker that
-  // returns an empty page while still reporting a cursor would otherwise be paged
-  // forever.
-  //
-  // Takes the accumulation and cursor by reference rather than an operation, so the
-  // normalization is a pure function of a response and can be tested as one.
+  /**
+   * @brief Appends one page's bars to `into` and sets `cursor`, or returns the error that ends the request.
+   *
+   * A page with no bar clears the cursor, which ends the request.
+   */
   static std::optional<BrokerError> parse_bars_page(
     Result<network::HttpResponse> result, const BarQuery& query, std::vector<Bar>& into,
     std::optional<std::string>& cursor, Currency& currency
@@ -993,8 +975,6 @@ private:
           throw std::runtime_error("candle entry is not an object");
         }
         const auto& row = value.as_object();
-        // The currency belongs to the series, so it is read once and then checked:
-        // a page that changed currency mid-series would not be one series.
         const auto stated = Currency(broker_detail::json_string(row, "currency"));
         if (into.empty() && before == 0) {
           currency = stated;
@@ -1022,12 +1002,7 @@ private:
     }
   }
 
-  // Normalizes one Toss candle.
-  //
-  // Toss stamps a one-minute bar at the instant it closed, aggregating
-  // `[t - 1m, t)`, and a one-day bar at local midnight, which is its open. The
-  // convention travels in the bar, because reading one as the other is a lookahead
-  // no timestamp can reveal.
+  /** @brief Normalizes one Toss candle: a one-minute bar is stamped at its close, a one-day bar at its open. */
   static Bar parse_bar(const json::object& row, const BarQuery& query) {
     static_cast<void>(query);
     Bar bar;
@@ -1044,16 +1019,11 @@ private:
     return bar;
   }
 
-  // Reverses the accumulation and trims to the requested count.
-  //
-  // Paging runs backwards from the newest bar, so an overshoot is always at the
-  // old end; the newest `count_` bars are what the caller asked for.
+  /** @brief Delivers the series, oldest bar first and trimmed to the newest `count_` bars. */
   void finish_bars(const std::shared_ptr<BarOperation>& operation, const std::optional<std::string>& cursor) {
     BarSeries series;
     series.instrument_ = operation->query_.instrument_;
     series.interval_ = operation->query_.interval_;
-    // Toss stamps a one-minute bar at the instant it closed, aggregating
-    // `[t - 1m, t)`, and a one-day bar at local midnight, which is its open.
     series.stamp_ = operation->query_.interval_ == BarInterval{1, BarUnit::MINUTE} ? BarStamp::CLOSE : BarStamp::OPEN;
     series.currency_ = operation->currency_;
     series.adjusted_ = operation->query_.adjusted_;
@@ -1070,11 +1040,7 @@ private:
     deliver(std::move(operation->completion_), Result<BarSeries>(std::move(series)));
   }
 
-  // Returns the `result` member of a market-data response, or the error ending it.
-  //
-  // Toss wraps every market-data answer in `result`, sometimes as an object and
-  // sometimes as a bare array, so the shape check belongs to each parser while the
-  // status, envelope, and JSON handling belong here once.
+  /** @brief Returns the `result` member of a market-data response, or the error ending it. */
   static Result<json::value> market_result(Result<network::HttpResponse> response) {
     if (!response) {
       return Result<json::value>(std::move(response.error()));
@@ -1098,13 +1064,11 @@ private:
     return Result<json::value>(std::move(*payload));
   }
 
-  // Normalizes Toss's reference data for one instrument.
-  //
-  // The identity comes from the instrument the caller asked about rather than from
-  // the response's symbol, so the country and venue the caller stated survive.
-  //
-  // `price_rule_` is the library's own grid, not Toss's: Toss names a tick only when it refuses an
-  // off-tick price, so the rule is chosen from the market rather than normalized from a field.
+  /**
+   * @brief Normalizes Toss's reference data, keeping the instrument the caller asked about.
+   *
+   * `price_rule_` is the library's own: Toss names a tick only when it refuses a price off it.
+   */
   static Result<Instrument> parse_instrument(InstrumentId requested, Result<network::HttpResponse> result) {
     auto payload = market_result(std::move(result));
     if (!payload) {
@@ -1131,11 +1095,6 @@ private:
       if (const auto value = row.if_contains("isCommonShare"); value && value->is_bool()) {
         instrument.common_share_ = value->as_bool();
       }
-      // **A listing date the broker stated and this library cannot read is recorded as unreadable,
-      // and the row survives.** This used to fail the whole read, because `Instrument` then had
-      // nowhere to record damage and an empty `delisted_on_` read as "still listed". `StatedDate`
-      // is that place, and it has no spelling of the old reading, so the refusal would now only
-      // cost the currency and the price grid of an instrument that is otherwise fully described.
       instrument.listed_on_ = stated_calendar_date(row, "listDate");
       instrument.delisted_on_ = stated_calendar_date(row, "delistDate");
       instrument.shares_outstanding_ = nullable_decimal(row, "sharesOutstanding");
@@ -1155,7 +1114,7 @@ private:
     }
   }
 
-  // Maps Toss's security type, tolerating a value this library has not normalized.
+  /** @brief Maps Toss's security type, tolerating a value this library has not normalized. */
   static SecurityType normalized_security_type(std::string_view code) {
     if (code == "STOCK") {
       return SecurityType::STOCK;
@@ -1187,11 +1146,7 @@ private:
     return SecurityType::UNKNOWN;
   }
 
-  // Maps Toss's listing status, tolerating an unfamiliar value.
-  //
-  // Named apart from the order-status mapper on purpose: a listing status and an
-  // order status are unrelated vocabularies that happen to share a broker field
-  // name, and overloading on return type alone would not compile anyway.
+  /** @brief Maps Toss's listing status, tolerating an unfamiliar value. */
   static InstrumentStatus normalized_listing_status(std::string_view code) {
     if (code == "SCHEDULED") {
       return InstrumentStatus::SCHEDULED;
@@ -1205,12 +1160,9 @@ private:
     return InstrumentStatus::UNKNOWN;
   }
 
-  // Reads a listing or delisting date as one of three answers.
-  //
-  // `null` or absent is **not stated** -- Toss documents a `null` `listDate` as 정보 미제공,
-  // information not provided, and a `null` `delistDate` as the value an active instrument carries --
-  // a `YYYY-MM-DD` of digits forming a real date is **stated**, and anything else, including a value
-  // that is not a string, is **unreadable**.
+  /**
+   * @brief Reads a listing or delisting date: absent or `null` is not stated, anything but a real date is unreadable.
+   */
   static StatedDate stated_calendar_date(const json::object& row, std::string_view key) {
     const auto bound = calendar_bound(row, key);
     if (bound.unreadable_) {
@@ -1219,7 +1171,7 @@ private:
     return bound.date_ ? StatedDate::stated(*bound.date_) : StatedDate{};
   }
 
-  // Validates the request and asks for the calendar of one market.
+  /** @brief Validates the request and asks for the calendar of one market. */
   void start_calendar(Country country, std::optional<Date> from, CalendarHandler completion) {
     if (from && !is_valid_date(*from)) {
       auto error = adapter::local_refusal("invalid_date", "calendar request requires a valid Gregorian date");
@@ -1235,7 +1187,6 @@ private:
           return;
         }
         network::HttpRequest request;
-        // The calendar is reference data, the lowest-priority traffic there is.
         request.group_ = network::RateLimitGroup::REFERENCE;
         request.method_ = http::verb::get;
         request.target_ = std::string("/api/v1/market-calendar/") + std::string(market_code(country));
@@ -1253,20 +1204,11 @@ private:
     ));
   }
 
-  // Normalizes Toss's calendar into the three days it reports.
-  //
-  // A day is a trading day when Toss reports trading hours for it. The two markets name the hours
-  // differently: KR has one `integrated` field, null "둘 다 휴장이면", when both KRX and NXT are
-  // closed; US has four sessions, all null on a holiday, of which `regularMarket` is the exchange's
-  // own. So the presence of those hours *is* the answer. The hours themselves are dropped here, not
-  // filled in `TradingDay`, so this adapter does not declare `BrokerCaps::has_calendar_sessions`.
-  //
-  // A `today` without that field at all is refused, not read as closed: reading the KR field on a
-  // US reply reported every US trading day as closed.
-  //
-  // The two days either side are reported as business days, which is why they are
-  // recorded as open without consulting their hours: Toss has already answered the
-  // question by calling them that.
+  /**
+   * @brief Normalizes Toss's calendar into the three days it reports; the hours are not kept.
+   *
+   * Today is open if its market's hours are not `null`; a `today` without the field is refused.
+   */
   static Result<TradingCalendar> parse_calendar(Country country, Result<network::HttpResponse> result) {
     auto payload = market_result(std::move(result));
     if (!payload) {
@@ -1293,7 +1235,7 @@ private:
     }
   }
 
-  // Reads one reported day, deciding whether the market opens on it.
+  /** @brief Reads one reported day, deciding whether the market opens on it. */
   static void append_calendar_day(
     const json::object& object, std::string_view key, std::string_view hours_key, bool business_day,
     TradingCalendar& calendar
@@ -1305,9 +1247,7 @@ private:
     const auto& row = value->as_object();
     const auto date = parse_calendar_date(broker_detail::json_string(row, "date"));
     if (!date) {
-      // A reported day whose date cannot be read produces no row and is counted, as KIS's are --
-      // failing the response would lose `today` over a damaged neighbour. A day field that is absent
-      // or not an object is not a reported day, and is skipped above without a count.
+      // Counted, not refused: `today` must survive a damaged neighbour.
       ++calendar.unreadable_days_;
       return;
     }
@@ -1325,14 +1265,7 @@ private:
     calendar.days_.push_back(day);
   }
 
-  // Parses a `YYYY-MM-DD` calendar date, or nothing when the text is not one.
-  //
-  // **Every character of every field must be a digit, and that is not pedantry.** `std::stoi` takes
-  // a numeric prefix, so a shape check alone let `20x6-01-01` through as the year 20 -- a date that
-  // is valid, plausible and not the one the broker sent, which is worse than no date at all because
-  // nothing downstream can see that it is wrong. It also threw on `x026-01-01`, turning one bad
-  // field into a failure of whatever response carried it. Reading the digits here makes both cases
-  // the same answer: this text is not a date, said once, where a caller can act on it.
+  /** @brief Parses a `YYYY-MM-DD` calendar date, or nothing if the text is not one. */
   static std::optional<Date> parse_calendar_date(std::string_view text) {
     if (text.size() != 10 || text[4] != '-' || text[7] != '-') {
       return std::nullopt;
@@ -1361,20 +1294,13 @@ private:
     return is_valid_date(date) ? std::optional<Date>(date) : std::nullopt;
   }
 
-  // A date bound as the wire gave it: absent, readable, or stated and unreadable.
+  /** @brief A date bound as the wire gave it: absent, readable, or stated and unreadable. */
   struct CalendarBound {
     std::optional<Date> date_;
     bool unreadable_{false};
   };
 
-  // Reads an optional date bound, holding "the broker said nothing" apart from "the broker said
-  // something unreadable".
-  //
-  // Absent and JSON `null` are the first: `null` is Toss's own spelling for a rate with no scheduled
-  // change in that direction, and reading it as damage would refuse every open-ended rate it
-  // publishes. Anything else that does not yield a date is the second -- including a value that is
-  // not a string at all, which is a bound stated in a form nothing here can read rather than a bound
-  // withheld.
+  /** @brief Reads an optional date bound; absent or `null` is not stated (a rate with no scheduled change). */
   static CalendarBound calendar_bound(const json::object& row, std::string_view key) {
     CalendarBound bound;
     const auto value = row.if_contains(key);
@@ -1390,16 +1316,13 @@ private:
     return bound;
   }
 
-  // Most executions Toss returns in one request.
+  /** @brief Most executions Toss returns in one request. */
   static constexpr int trade_limit_ = 50;
 
-  // Most instruments Toss quotes in one request.
+  /** @brief Most instruments Toss quotes in one request. */
   static constexpr int price_batch_limit_ = 200;
 
-  // Issues one authenticated market-data GET for a single instrument.
-  //
-  // The three single-instrument reads differ only in their path and their parser,
-  // so the token handling, the traffic class, and the validation live here once.
+  /** @brief Issues one authenticated market-data GET for a single instrument and hands the response to `parse`. */
   template <typename Handler, typename Parse>
   void start_market_read(InstrumentId instrument, std::string prefix, Handler completion, Parse parse) {
     using ResultType = decltype(parse(InstrumentId{}, Result<network::HttpResponse>(BrokerError{})));
@@ -1418,7 +1341,6 @@ private:
           return;
         }
         network::HttpRequest request;
-        // Market data is the traffic the trading reserve holds back.
         request.group_ = network::RateLimitGroup::MARKET_DATA;
         request.method_ = http::verb::get;
         request.target_ = prefix + broker_detail::query_encode(instrument.symbol_);
@@ -1434,11 +1356,7 @@ private:
     ));
   }
 
-  // Normalizes Toss's price bounds.
-  //
-  // Both bounds are null in a market without a price limit, and the absence is
-  // preserved: a bound of zero would read as "this instrument may not trade above
-  // nothing", which is not what an unlimited market means.
+  /** @brief Normalizes Toss's price limits; both are `null` in a market without one, and stay absent. */
   static Result<PriceLimits> parse_price_limits(InstrumentId instrument, Result<network::HttpResponse> result) {
     static_cast<void>(instrument);
     auto payload = market_result(std::move(result));
@@ -1463,7 +1381,7 @@ private:
     }
   }
 
-  // Normalizes Toss's recent executions.
+  /** @brief Normalizes Toss's recent executions. */
   static Result<std::vector<TradePrint>> parse_trades(InstrumentId instrument, Result<network::HttpResponse> result) {
     static_cast<void>(instrument);
     auto payload = market_result(std::move(result));
@@ -1498,7 +1416,7 @@ private:
     }
   }
 
-  // Validates a batch and requests every instrument's price in one call.
+  /** @brief Validates a batch and requests every instrument's price in one call. */
   void start_prices(std::vector<InstrumentId> instruments, PricesHandler completion) {
     if (instruments.empty()) {
       auto error = adapter::local_refusal("empty_batch", "a batch price request needs at least one instrument");
@@ -1553,12 +1471,7 @@ private:
     ));
   }
 
-  // Normalizes a batch of quotes, keeping the caller's instrument identities.
-  //
-  // Toss answers with a symbol per row, so each row is matched back to the
-  // instrument the caller asked about rather than being rebuilt from the symbol
-  // alone, which would lose the country and venue the caller stated. A row for a
-  // symbol that was not asked for is a protocol error.
+  /** @brief Normalizes a batch of quotes, keeping the caller's instruments; a symbol not asked for is an error. */
   static Result<std::vector<QuoteSnapshot>> parse_prices(
     const std::vector<InstrumentId>& requested, Result<network::HttpResponse> result
   ) {
@@ -1601,7 +1514,7 @@ private:
     }
   }
 
-  // Returns a protocol error naming the response that could not be read.
+  /** @brief Returns a protocol error naming the response that could not be read. */
   static BrokerError market_error(const char* code, const std::exception& cause) {
     BrokerError error;
     error.category_ = ErrorCategory::PROTOCOL;
@@ -1610,7 +1523,7 @@ private:
     return error;
   }
 
-  // Validates the instrument and requests its book.
+  /** @brief Validates the instrument and requests its book. */
   void start_depth(InstrumentId instrument, DepthHandler completion) {
     if (!broker_detail::valid_symbol(instrument.symbol_)) {
       auto error = adapter::local_refusal("invalid_instrument", "order book request requires a symbol");
@@ -1626,7 +1539,6 @@ private:
           return;
         }
         network::HttpRequest request;
-        // The book is polling traffic, held back by the trading reserve.
         request.group_ = network::RateLimitGroup::MARKET_DATA;
         request.method_ = http::verb::get;
         request.target_ = "/api/v1/orderbook?symbol=" + broker_detail::query_encode(instrument.symbol_);
@@ -1642,8 +1554,7 @@ private:
     ));
   }
 
-  // Normalizes one Toss order book (`detail::read_book`, which the book stream shares), stamped with the instrument
-  // asked for.
+  /** @brief Normalizes one Toss order book, stamped with the instrument asked for. */
   static Result<DepthSnapshot> parse_depth(InstrumentId instrument, Result<network::HttpResponse> result) {
     if (!result) {
       return Result<DepthSnapshot>(std::move(result.error()));
@@ -1700,8 +1611,6 @@ private:
   void start_buying_power(Currency currency, std::int64_t account_sequence, BuyingPowerHandler completion) {
     auto invalid = validate_account_sequence(account_sequence);
     if (!invalid && !priced_currency(currency)) {
-      // Refused here rather than sent: the endpoint answers for the currencies Toss prices, and a
-      // request for any other is a condition the caller stated that cannot be honored.
       invalid = adapter::local_refusal(
         "unsupported_currency", "Toss prices buying power in KRW and USD only, not " + currency.str()
       );
@@ -1724,7 +1633,6 @@ private:
 
   void request_buying_power(Currency currency, std::int64_t account_sequence, BuyingPowerHandler completion) {
     network::HttpRequest request;
-    // The same class as holdings: an account read, above polling and below trading.
     request.group_ = network::RateLimitGroup::ACCOUNT;
     request.method_ = http::verb::get;
     request.target_ = "/api/v1/buying-power?currency=" + currency.str();
@@ -1840,9 +1748,7 @@ private:
     ));
   }
 
-  // Lets a request through with a valid token, and otherwise requests one, unless a store manages the
-  // token: one requested here, mid-call, would bypass the store's lock, so the call fails locally instead.
-  // With a store, the token's validity is read once and nothing past this branch reads it again.
+  /** @brief Runs the handler with a valid token held, requesting one if needed (an error with a token store). */
   void ensure_token(TokenHandler handler) {
     if (store_managed_) {
       if (token_.valid()) {
@@ -1855,7 +1761,7 @@ private:
     request_token(std::move(handler));
   }
 
-  // Requests a token unless the held one is valid, coalescing concurrent waiters.
+  /** @brief Requests a token unless the held one is valid; concurrent callers wait for one request. */
   void request_token(TokenHandler handler) {
     if (token_.valid()) {
       std::move(handler)(std::nullopt);
@@ -1867,7 +1773,6 @@ private:
     }
     refreshing_ = true;
     network::HttpRequest request;
-    // Every other request waits behind a token refresh, including a cancellation.
     request.group_ = network::RateLimitGroup::AUTH;
     request.method_ = http::verb::post;
     request.target_ = "/oauth2/token";
@@ -1906,12 +1811,7 @@ private:
       }
     }
     if (failure) {
-      // **The waiters asked for something else.** A token refresh that fails is handed to every
-      // caller waiting behind it -- an order, a cancellation, an inquiry -- and none of those
-      // requests was sent. Left unmarked, an authentication failure reads to a runner as the broker
-      // refusing an order it never received: a request counted against the rate window, and a later
-      // valid order refused once credentials recover. What failed was the token request, and that
-      // is not the instruction this error is about to describe.
+      // None of the waiters' own requests was sent.
       failure->reached_broker_ = false;
     }
     auto waiters = std::move(token_waiters_);
@@ -1927,7 +1827,6 @@ private:
 
   void request_quote(InstrumentId instrument, QuoteHandler completion) {
     network::HttpRequest request;
-    // Quote polling is the traffic a reserve exists to hold back.
     request.group_ = network::RateLimitGroup::MARKET_DATA;
     request.method_ = http::verb::get;
     request.target_ = "/api/v1/prices?symbols=" + broker_detail::query_encode(instrument.symbol_);
@@ -1949,7 +1848,6 @@ private:
 
   void request_accounts(AccountsHandler completion) {
     network::HttpRequest request;
-    // Account discovery runs before a session is bound.
     request.group_ = network::RateLimitGroup::ACCOUNT;
     request.method_ = http::verb::get;
     request.target_ = "/api/v1/accounts";
@@ -1966,7 +1864,6 @@ private:
 
   void request_holdings(std::int64_t account_sequence, HoldingsHandler completion) {
     network::HttpRequest request;
-    // Holdings rank above polling but may not spend the trading reserve.
     request.group_ = network::RateLimitGroup::ACCOUNT;
     request.method_ = http::verb::get;
     request.target_ = "/api/v1/holdings";
@@ -2074,15 +1971,12 @@ private:
     }
   }
 
-  // Returns whether Toss prices buying power in `currency`.
+  /** @brief Returns whether Toss prices buying power in `currency`. */
   static bool priced_currency(const Currency& currency) {
     return currency == Currency::krw() || currency == Currency::usd();
   }
 
-  // Normalizes one buying-power reading.
-  //
-  // The currency comes from the response rather than from the request, so a broker answering in a
-  // currency other than the one asked for is carried as it answered rather than relabelled.
+  /** @brief Normalizes one buying-power reading, in the currency the response states. */
   static Result<BuyingPower> parse_buying_power(Result<network::HttpResponse> result) {
     auto payload = account_payload(result);
     if (!payload) {
@@ -2098,7 +1992,7 @@ private:
         Decimal64::parse(broker_detail::json_string(output, "cashBuyingPower")),
         Currency(broker_detail::json_string(output, "currency")),
       };
-      // Toss states no timestamp for this figure, so the honest stamp is when it arrived.
+      // Toss states no timestamp for this figure.
       power.received_at_ = std::chrono::system_clock::now();
       return Result<BuyingPower>(std::move(power));
     } catch (const std::exception& exception) {
@@ -2106,7 +2000,7 @@ private:
     }
   }
 
-  // Normalizes one instrument's sellable quantity, which Toss may report fractionally.
+  /** @brief Normalizes one instrument's sellable quantity, which Toss may report fractionally. */
   static Result<Decimal64> parse_sellable_quantity(Result<network::HttpResponse> result) {
     auto payload = account_payload(result);
     if (!payload) {
@@ -2123,12 +2017,11 @@ private:
     }
   }
 
-  // Normalizes the account's commission schedule.
-  //
-  // A row for a market this library does not normalize is **skipped rather than refused**: the
-  // schedule is a list of what the broker charges where, and one unfamiliar market must not deny a
-  // caller the rate for the market they trade. That is the same rule the holdings and order paths
-  // follow for an unrecognized row.
+  /**
+   * @brief Normalizes the account's commission schedule.
+   *
+   * An unfamiliar market keeps its code in `other_`; a row whose market cannot be stored is counted in `dropped_`.
+   */
   static Result<CommissionSchedule> parse_commissions(Result<network::HttpResponse> result) {
     auto payload = account_payload(result);
     if (!payload) {
@@ -2152,34 +2045,14 @@ private:
         } else if (market == "US") {
           rate.country_ = Country::US;
         } else if (const auto preserved = market.empty() ? std::nullopt : Code<16>::try_make(market)) {
-          // Toss's own specification requires a client to accept unknown values of this enum, so a
-          // new market is a normal thing to be sent. Preserved rather than dropped: a caller can
-          // see what the broker charges there even though nothing here can price it, and a
-          // schedule that quietly omitted the row would be a successful, incomplete answer.
-          //
-          // The empty string is excluded before `try_make` sees it, and that exclusion is load
-          // bearing: an empty code stores successfully, and an empty `other_` is how a row says it
-          // names a *normalized* market -- so a row with no market at all would become a rate for
-          // whatever `country_` defaults to, which is a Korean commission the broker never
-          // published.
+          // An empty code would store as a normalized market, and so as a Korean rate.
           rate.other_ = *preserved;
         } else {
-          // Not storable, so it cannot be reported under any market honestly. One such row must not
-          // fail the whole schedule, which is the rule every other listing here follows -- but it
-          // is counted, so a caller can see the schedule is incomplete rather than reading a
-          // silently shortened list as the whole answer.
           ++schedule.dropped_;
           continue;
         }
         rate.rate_ = Decimal64::parse(broker_detail::json_string(row, "commissionRate"));
-        // `venue_` stays neutral and `institution_rate_` stays empty, and both are the honest
-        // reading rather than defaults nobody chose. Toss's schema is
-        // `[marketCountry, commissionRate, startDate, endDate]`: it names no venue, so the rate
-        // applies whatever venue a fill reached; and it states one rate without saying whether an
-        // institution charge sits inside it, which is exactly what an empty `institution_rate_`
-        // means. A zero there would claim Toss charges no institution fee, which it never said.
-        // Null means open-ended in that direction, which is how Toss publishes a rate with no
-        // scheduled change. It is deliberately not read as "today".
+        // `venue_` and `institution_rate_` stay empty: Toss names no venue and no institution charge.
         const auto from = calendar_bound(row, "startDate");
         const auto until = calendar_bound(row, "endDate");
         rate.from_ = from.date_;
@@ -2187,16 +2060,12 @@ private:
         rate.from_unreadable_ = from.unreadable_;
         rate.until_unreadable_ = until.unreadable_;
         if (rate.from_unreadable_ || rate.until_unreadable_) {
-          // Counted per row rather than per bound: what a caller does about it -- refetch, or state
-          // the rates by hand -- is the same one decision whichever end of the window was lost.
           ++schedule.unreadable_bounds_;
         }
         schedule.rates_.push_back(std::move(rate));
       }
       schedule.received_at_ = std::chrono::system_clock::now();
       schedule.origin_ = CommissionOrigin::BROKER_PUBLISHED;
-      // The broker is the source, so the tariff needs nothing from the caller -- but the report
-      // prints this string, and "which tariff is this" has a real answer here worth printing.
       schedule.tariff_ = "tossinvest published commission schedule";
       return Result<CommissionSchedule>(std::move(schedule));
     } catch (const std::exception& exception) {
@@ -2204,11 +2073,7 @@ private:
     }
   }
 
-  // Returns the `result` field of an account response, or the error that stopped it.
-  //
-  // The three account-capacity reads share one envelope, so they share one unwrapping: transport
-  // failure, unparseable body, and a non-2xx status all become the error they are, and only a
-  // successful response yields a payload.
+  /** @brief Returns the `result` field of an account response, or the error that stopped it. */
   static Result<json::value> account_payload(Result<network::HttpResponse>& result) {
     if (!result) {
       return Result<json::value>(std::move(result.error()));
@@ -2232,7 +2097,7 @@ private:
     return Result<json::value>(std::move(*payload));
   }
 
-  // Builds the protocol error an account-capacity parse failure reports.
+  /** @brief Builds the protocol error an account-capacity parse failure reports. */
   static BrokerError account_error(std::string code, const std::exception& exception) {
     BrokerError error;
     error.category_ = ErrorCategory::PROTOCOL;
@@ -2275,10 +2140,7 @@ private:
       }
       append_totals(output, snapshot.totals_);
       snapshot.received_at_ = std::chrono::system_clock::now();
-      // Left unestablished deliberately: a Toss holdings row carries no sellable quantity at all
-      // (`sellable_source` is `INQUIRY`), so this read establishes nothing about a figure it never
-      // reported. The inquiry that does report one carries its own basis --
-      // `traits_detail::Normalizers::sellable_inquiry_basis`.
+      // Unestablished: a Toss holdings row carries no sellable quantity.
       snapshot.sellable_basis_ = SellableBasis{};
       return Result<HoldingsSnapshot>(std::move(snapshot));
     } catch (const std::exception& exception) {
@@ -2290,11 +2152,7 @@ private:
     }
   }
 
-  // Returns the venue that identifies an instrument at Toss.
-  //
-  // One function with two callers — the holdings parse and the order parse —
-  // because those two disagreed, and an `InstrumentId` compares its venue. Toss
-  // publishes no per-order venue, so this is about identity only.
+  /** @brief Returns the venue that identifies an instrument at Toss, which publishes none per order. */
   static Venue instrument_venue(Country country) {
     switch (country) {
       case Country::KR:
@@ -2305,7 +2163,7 @@ private:
     return Venue::UNSPECIFIED;
   }
 
-  // Whether Toss trades `country`'s listings through this client. Each answer below follows from it.
+  /** @brief Whether Toss trades `country`'s listings through this client. */
   static constexpr bool trades_country(Country country) noexcept {
     switch (country) {
       case Country::KR:
@@ -2315,7 +2173,7 @@ private:
     return false;
   }
 
-  // The path segment Toss names a market by (`/api/v1/market-calendar/{KR,US}`).
+  /** @brief The path segment Toss names a market by (`/api/v1/market-calendar/{KR,US}`). */
   static constexpr std::string_view market_code(Country country) noexcept {
     switch (country) {
       case Country::KR:
@@ -2326,7 +2184,7 @@ private:
     return "";
   }
 
-  // The session a calendar day's open and close are read from: KR's integrated session, US's regular one.
+  /** @brief The session a calendar day's hours are read from: KR's integrated session, US's regular one. */
   static constexpr std::string_view calendar_hours_field(Country country) noexcept {
     switch (country) {
       case Country::KR:
@@ -2337,7 +2195,7 @@ private:
     return "";
   }
 
-  // Whether Toss takes a limit price in `country` only as a whole number of its currency's units (won).
+  /** @brief Whether Toss takes a limit price in `country` only as a whole number of its currency's units (won). */
   static constexpr bool prices_in_whole_units(Country country) noexcept {
     switch (country) {
       case Country::KR:
@@ -2446,8 +2304,6 @@ private:
     result.http_status_ = status;
     result.category_ = status == 429 ? ErrorCategory::RATE_LIMIT : ErrorCategory::PROTOCOL;
     if (result.category_ == ErrorCategory::RATE_LIMIT) {
-      // Both hints Toss documents on a refusal, read in the one place a refusal is
-      // built so no call site can forget one of them.
       result.retry_after_ = retry_after(response);
       result.rate_limit_ = reported_rate_limit(response);
     }
@@ -2470,7 +2326,7 @@ private:
     return result;
   }
 
-  // Returns an error when the account sequence cannot address a Toss account.
+  /** @brief Returns an error when the account sequence cannot address a Toss account. */
   static std::optional<BrokerError> validate_account_sequence(std::int64_t account_sequence) {
     if (account_sequence > 0) {
       return std::nullopt;
@@ -2478,7 +2334,7 @@ private:
     return adapter::local_refusal("invalid_account", "Toss account sequence must be positive");
   }
 
-  // Returns an error when an order identifier is empty.
+  /** @brief Returns an error when an order identifier is empty. */
   static std::optional<BrokerError> validate_order_id(std::string_view order_id) {
     if (!order_id.empty()) {
       return std::nullopt;
@@ -2486,12 +2342,7 @@ private:
     return adapter::local_refusal("invalid_order_reference", "Toss order identifier must not be empty");
   }
 
-  // Returns an error when a client order identifier cannot be used as an
-  // idempotency key.
-  //
-  // Toss accepts at most thirty-six characters drawn from letters, digits,
-  // hyphen, and underscore. A key rejected on the wire would silently remove
-  // the very guarantee the caller asked for, so it is checked here first.
+  /** @brief Refuses a client order identifier Toss does not take: 1 to 36 letters, digits, `-` or `_`. */
   static std::optional<BrokerError> validate_client_order_id(std::string_view client_order_id) {
     bool valid = !client_order_id.empty() && client_order_id.size() <= 36;
     for (const char ch : client_order_id) {
@@ -2508,11 +2359,7 @@ private:
     );
   }
 
-  // Returns an error when a quantity is not a positive whole number of shares, or, where
-  // `fraction_allowed`, a positive quantity of at most six decimal places.
-  //
-  // The raw scale is checked rather than a normalized one, because the request sends
-  // `quantity.str()`, which keeps it.
+  /** @brief Refuses a quantity that is not above zero with no decimal places, or at most six if `fraction_allowed`. */
   static std::optional<BrokerError> validate_quantity(const Decimal64& quantity, bool fraction_allowed = false) {
     const auto max_scale = fraction_allowed ? 6 : 0;
     if (quantity.coefficient() > 0 && quantity.scale() <= max_scale) {
@@ -2525,7 +2372,7 @@ private:
     );
   }
 
-  // Returns an error when a price does not match its order type.
+  /** @brief Returns an error when a price does not match its order type. */
   static std::optional<BrokerError> validate_price(OrderType type, const std::optional<Decimal64>& price) {
     if (type == OrderType::LIMIT) {
       if (!price) {
@@ -2542,24 +2389,15 @@ private:
       }
       return std::nullopt;
     }
-    // A backstop, not a branch describing a reachable state: both callers judge
-    // the basis first (`validate_order_shape`, `validate_amendment_shape`), so
-    // this fires only for a caller added without one. It stays because
-    // returning `nullopt` for an unjudged basis would let the order through.
+    // Not reached by the callers, which judge the basis first; `nullopt` would let the order through.
     return adapter::local_refusal("unsupported_order", "Toss orders currently support limit and market orders only");
   }
 
-  // Returns an error when Toss cannot express this order shape.
-  //
-  // Toss publishes two price bases (`LIMIT`, `MARKET`), one execution condition
-  // (day-valid), and three sessions, of which two are restricted. Everything
-  // else this library can name is KIS's, and is rejected here rather than
-  // approximated: a fill-or-kill order downgraded to a day order is a different
-  // order, and a mid-price order has no Toss spelling at all.
-  //
-  // The restrictions are the spec's own, checked before I/O so a caller learns
-  // the rule without spending an order on it: the closing auction is US limit
-  // orders only, and the opening auction is Korean orders only.
+  /**
+   * @brief Returns an error when Toss cannot express this order shape.
+   *
+   * Toss takes day-valid limit and market orders; the closing auction is US limit only, the opening auction KR only.
+   */
   static std::optional<BrokerError> validate_order_shape(
     OrderType type, TimeInForce time_in_force, OrderSession session, Country country
   ) {
@@ -2596,7 +2434,7 @@ private:
     }
   }
 
-  // Returns an error when the order cannot be represented as a Toss order.
+  /** @brief Returns an error when the order cannot be represented as a Toss order. */
   static std::optional<BrokerError> validate_order(const OrderRequest& order) {
     if (
       order.order_amount_ &&
@@ -2613,9 +2451,7 @@ private:
     if (!broker_detail::valid_symbol(order.instrument_.symbol_)) {
       return adapter::local_refusal("invalid_instrument", "Toss order symbol contains unsupported characters");
     }
-    // The identity venue Toss's own parses write, so an order is the same
-    // `InstrumentId` as its holding and `Portfolio::working_quantity` finds it.
-    // Anything else on the instrument means routing, and Toss routes nowhere.
+    // Any other identity would not match the order's own holding, and its resting quantity would read as zero.
     if (order.instrument_.venue_ != instrument_venue(order.instrument_.country_)) {
       return adapter::local_refusal(
         "invalid_instrument",
@@ -2633,32 +2469,22 @@ private:
         return error;
       }
     }
-    // Toss's trigger orders are a separate conditional-order API this client does not use, and
-    // `make_place_order_request` has no field for a trigger, so one stated here would be dropped
-    // and the order acknowledged as a plain limit. The session refuses it too, but a caller of
-    // this client does not go through the session.
     if (order.trigger_price_) {
       return adapter::local_refusal(
         "unsupported_trigger_price", "this Toss client does not place conditional orders, so it takes no trigger price"
       );
     }
-    // The shape is judged before the price, because whether a price is required
-    // at all is a fact about the basis. Judged after, a mid-price order was
-    // refused by `validate_price` as "limit and market orders only" -- the right
-    // outcome under a code that names the wrong field, and it made
-    // `validate_order_shape`'s own basis check unreachable from this path.
+    // Before the price: whether one is required depends on the basis.
     if (
       auto error = validate_order_shape(order.type_, order.time_in_force_, order.session_, order.instrument_.country_)
     ) {
       return error;
     }
-    // The shape check above refuses every session without a code; this keeps the two from drifting, before
-    // any token is asked for.
+    // Not reached while the shape check above refuses every session without a code.
     if (session_code(order.session_)[0] == '\0') {
       return adapter::local_refusal("unsupported_session", "Toss publishes no order code for this trading session");
     }
-    // Toss's one fractional quantity (`createOrder`, `fractionalQuantityUsSellOnly`). The hours of it and of
-    // an amount, the regular session until an hour before the close, are left to Toss's own `422`.
+    // Toss's one fractional quantity (`createOrder`, `fractionalQuantityUsSellOnly`).
     const bool fraction_allowed =
       order.instrument_.country_ == Country::US && order.type_ == OrderType::MARKET && order.side_ == OrderSide::SELL;
     if (auto error = order.order_amount_ ? std::nullopt : validate_quantity(order.quantity_, fraction_allowed)) {
@@ -2673,16 +2499,7 @@ private:
     return std::nullopt;
   }
 
-  // Returns Toss's wire code for a normalized price basis.
-  //
-  // This used to read `type == MARKET ? "MARKET" : "LIMIT"`, which was
-  // harmless while those were the only two bases and is not now: it would send
-  // a mid-price or best-limit amendment to Toss as a plain limit order, which
-  // is a silent downgrade, which this library refuses, and is invisible in the
-  // request. Every caller validates the basis first, so the remaining cases
-  // cannot be reached from outside this class; reaching one means a new body
-  // was built without a validation step, which is a defect here rather than a
-  // caller's bad input.
+  /** @brief Returns Toss's `orderType` code; callers validate the basis first. */
   static const char* order_type_code(OrderType type) {
     switch (type) {
       case OrderType::MARKET:
@@ -2695,11 +2512,7 @@ private:
     throw std::logic_error("Toss order body built from an unvalidated price basis");
   }
 
-  // Returns an error when Toss cannot express an amendment's price basis.
-  //
-  // A modification states a basis and Toss accepts two of them. The placement
-  // path checks this inside `validate_order_shape`; the modification path had
-  // no check at all, so the basis reached `order_type_code` unexamined.
+  /** @brief Returns an error when Toss cannot express an amendment's price basis. */
   static std::optional<BrokerError> validate_amendment_shape(OrderType type) {
     if (type == OrderType::LIMIT || type == OrderType::MARKET) {
       return std::nullopt;
@@ -2707,17 +2520,7 @@ private:
     return adapter::local_refusal("unsupported_order_type", "Toss modifies an order to a limit or market basis only");
   }
 
-  // Returns Toss's `timeInForce` wire value for a normalized session.
-  //
-  // Toss spells the session on the field it calls `timeInForce`: its own spec
-  // defines `OPG` as 국내 시가단일가 and `CLS` as the closing auction, which are
-  // sessions rather than validity conditions. This library keeps the two facts
-  // apart -- KIS spells both inside one `ORD_DVSN` and would otherwise have to
-  // put the same fact in a different field -- so the mapping to Toss's wire
-  // shape happens here, at the adapter boundary, which is where a vendor
-  // spelling belongs.
-  //
-  // A session Toss takes no order in has no code (`""`); `validate_order` refuses it before any I/O.
+  /** @brief Returns the `timeInForce` value Toss names a session by, or `""` for a session it takes no order in. */
   static const char* session_code(OrderSession session) {
     switch (session) {
       case OrderSession::REGULAR:
@@ -2737,8 +2540,7 @@ private:
     return "";
   }
 
-  // The condition of an order Toss lists, from its session. Toss publishes no execution condition of its
-  // own, so every session it names is day-valid; an unread one leaves the condition unknown too.
+  /** @brief Returns a listed order's condition from its session: day-valid, or unknown if the session is. */
   static TimeInForce read_time_in_force(OrderSession session) {
     switch (session) {
       case OrderSession::UNKNOWN:
@@ -2756,7 +2558,7 @@ private:
     return TimeInForce::UNKNOWN;
   }
 
-  // Builds the authenticated Toss order-placement POST request.
+  /** @brief Builds the authenticated Toss order-placement POST request. */
   static network::HttpRequest make_place_order_request(
     std::int64_t account_sequence, std::string_view access_token, const OrderRequest& order
   ) {
@@ -2784,7 +2586,6 @@ private:
     }
 
     network::HttpRequest request;
-    // An order is what the reserve is held for.
     request.group_ = network::RateLimitGroup::TRADING;
     request.method_ = http::verb::post;
     request.target_ = "/api/v1/orders";
@@ -2797,7 +2598,7 @@ private:
     return request;
   }
 
-  // Builds the authenticated Toss order-modification POST request.
+  /** @brief Builds the authenticated Toss order-modification POST request. */
   static network::HttpRequest make_replace_order_request(
     std::int64_t account_sequence, std::string_view access_token, const TossAmendment& amendment
   ) {
@@ -2813,7 +2614,6 @@ private:
     }
 
     network::HttpRequest request;
-    // A modification carries an order instruction and ranks with one.
     request.group_ = network::RateLimitGroup::TRADING;
     request.method_ = http::verb::post;
     request.target_ = "/api/v1/orders/" + broker_detail::query_encode(amendment.order_id_) + "/modify";
@@ -2826,12 +2626,11 @@ private:
     return request;
   }
 
-  // Builds the authenticated Toss order-cancellation POST request.
+  /** @brief Builds the authenticated Toss order-cancellation POST request. */
   static network::HttpRequest make_cancel_order_request(
     std::int64_t account_sequence, std::string_view access_token, std::string_view order_id
   ) {
     network::HttpRequest request;
-    // A cancellation is the request that must never queue behind polling.
     request.group_ = network::RateLimitGroup::TRADING;
     request.method_ = http::verb::post;
     request.target_ = "/api/v1/orders/" + broker_detail::query_encode(order_id) + "/cancel";
@@ -2844,7 +2643,7 @@ private:
     return request;
   }
 
-  // Builds a Toss order-list request from the supplied filters.
+  /** @brief Builds a Toss order-list request from the supplied filters. */
   static network::HttpRequest make_orders_request(std::string_view access_token, const TossOrderQuery& query) {
     bool open = false;
     switch (query.scope_) {
@@ -2865,9 +2664,7 @@ private:
     if (query.to_) {
       target += "&to=" + iso_date(*query.to_);
     }
-    // Toss documents that an OPEN listing returns every pending order and
-    // ignores paging, so the paging parameters are omitted rather than sent
-    // and silently discarded.
+    // Toss ignores paging on an OPEN listing.
     if (!open) {
       if (query.cursor_) {
         target += "&cursor=" + broker_detail::query_encode(*query.cursor_);
@@ -2878,7 +2675,6 @@ private:
     }
 
     network::HttpRequest request;
-    // Order listings are account monitoring, not order submission.
     request.group_ = network::RateLimitGroup::ACCOUNT;
     request.method_ = http::verb::get;
     request.target_ = std::move(target);
@@ -2889,12 +2685,11 @@ private:
     return request;
   }
 
-  // Builds a Toss request for one order by broker identifier.
+  /** @brief Builds a Toss request for one order by broker identifier. */
   static network::HttpRequest make_order_request(
     std::int64_t account_sequence, std::string_view access_token, std::string_view order_id
   ) {
     network::HttpRequest request;
-    // A single-order inquiry is account monitoring.
     request.group_ = network::RateLimitGroup::ACCOUNT;
     request.method_ = http::verb::get;
     request.target_ = "/api/v1/orders/" + broker_detail::query_encode(order_id);
@@ -2905,7 +2700,7 @@ private:
     return request;
   }
 
-  // Validates and starts one Toss order submission.
+  /** @brief Validates and starts one Toss order submission. */
   void start_place_order(std::int64_t account_sequence, OrderRequest order, OrderAckHandler completion) {
     auto invalid = validate_account_sequence(account_sequence);
     if (!invalid) {
@@ -2929,7 +2724,7 @@ private:
     ));
   }
 
-  // Validates and starts one Toss order modification.
+  /** @brief Validates and starts one Toss order modification. */
   void start_replace_order(std::int64_t account_sequence, TossAmendment amendment, OrderAckHandler completion) {
     auto invalid = validate_account_sequence(account_sequence);
     if (!invalid) {
@@ -2962,7 +2757,7 @@ private:
     ));
   }
 
-  // Validates and starts one Toss order cancellation.
+  /** @brief Validates and starts one Toss order cancellation. */
   void start_cancel_order(std::int64_t account_sequence, std::string order_id, OrderAckHandler completion) {
     auto invalid = validate_account_sequence(account_sequence);
     if (!invalid) {
@@ -2986,7 +2781,7 @@ private:
     ));
   }
 
-  // Sends an order-writing request and dispatches its parsed acknowledgement.
+  /** @brief Sends an order-writing request and dispatches its parsed acknowledgement. */
   void request_order_ack(network::HttpRequest request, OrderOperation operation, OrderAckHandler completion) {
     send(
       std::move(request),
@@ -3001,7 +2796,7 @@ private:
     );
   }
 
-  // Validates and starts one filtered Toss order listing.
+  /** @brief Validates and starts one filtered Toss order listing. */
   void start_orders(TossOrderQuery query, OrderPageHandler completion) {
     if (auto invalid = validate_account_sequence(query.account_sequence_)) {
       complete_order_page(std::move(completion), Result<OrderPage>(std::move(*invalid)));
@@ -3047,7 +2842,7 @@ private:
     ));
   }
 
-  // Validates and starts an inquiry for one Toss order.
+  /** @brief Validates and starts an inquiry for one Toss order. */
   void start_order(std::int64_t account_sequence, std::string order_id, OrderHandler completion) {
     auto invalid = validate_account_sequence(account_sequence);
     if (!invalid) {
@@ -3077,16 +2872,13 @@ private:
     ));
   }
 
-  // Parses a Toss order-instruction response into an acknowledgement.
-  //
-  // `409 opposite-pending-order-exists` answering a placement or an amendment is Toss's documented
-  // refusal while an opposite order on the instrument is open or being cancelled: `INVALID_ARGUMENT`,
-  // with `opposing_order_pending_` set. Matched on the status and the whole code, and only for a
-  // placement or an amendment: a cancellation's replies take the general rule. The two `422` codes of a
-  // fractional placement outside its hours are refusals too. The general rule makes any other
-  // refusal with a JSON body `PROTOCOL`, except a 429, which is `RATE_LIMIT`; the other 409 on a placement
-  // (`request-in-progress`: the earlier request with the same client order id may still be placed) is
-  // `PROTOCOL` too.
+  /**
+   * @brief Parses a Toss order-instruction response into an acknowledgement.
+   *
+   * On a placement or an amendment, `409` `opposite-pending-order-exists` sets `opposing_order_pending_`.
+   * It and a placement's two `422` outside-regular-hours codes are `INVALID_ARGUMENT`; any other `409` is not, since
+   * after `request-in-progress` the order may still be placed.
+   */
   static Result<OrderAck> parse_order_ack(
     Result<network::HttpResponse> result, OrderOperation operation = OrderOperation::UNCLASSIFIED
   ) {
@@ -3139,7 +2931,7 @@ private:
     }
   }
 
-  // Parses one Toss order-list response and its continuation cursor.
+  /** @brief Parses one Toss order-list response and its continuation cursor. */
   static Result<OrderPage> parse_orders(Result<network::HttpResponse> result) {
     if (!result) {
       return Result<OrderPage>(std::move(result.error()));
@@ -3186,7 +2978,7 @@ private:
     }
   }
 
-  // Parses a Toss single-order response into a normalized snapshot.
+  /** @brief Parses a Toss single-order response into a normalized snapshot. */
   static Result<OrderSnapshot> parse_order(Result<network::HttpResponse> result) {
     if (!result) {
       return Result<OrderSnapshot>(std::move(result.error()));
@@ -3215,15 +3007,11 @@ private:
     }
   }
 
-  // Normalizes one Toss order object.
-  //
-  // Toss reports a currency rather than a market country, so the instrument's
-  // country is taken from that currency. This is a stated broker fact, not an
-  // inference from the symbol's shape.
-  //
-  // Unrecognized order-type, validity, and status codes become their `UNKNOWN`
-  // value. Toss's specification requires clients to tolerate them, so one
-  // unfamiliar order must not fail an entire listing.
+  /**
+   * @brief Normalizes one Toss order object; its country follows from its currency.
+   *
+   * An unfamiliar order type, validity or status becomes `UNKNOWN`.
+   */
   static OrderSnapshot parse_order_object(const json::object& row) {
     const auto currency = Currency(broker_detail::json_string(row, "currency"));
 
@@ -3238,10 +3026,7 @@ private:
 
     OrderSnapshot order;
     order.order_id_ = broker_detail::json_string(row, "orderId");
-    // `instrument_venue`, not `UNSPECIFIED`: `parse_position` writes `COMBINED`
-    // for the same Korean instrument, and an order and its holding must be the
-    // same `InstrumentId`, or `Portfolio::working_quantity` finds nothing for a
-    // Korean Toss order.
+    // The venue its holding carries, so that both are one `InstrumentId`.
     order.instrument_ = InstrumentId{
       country,
       instrument_venue(country),
@@ -3251,10 +3036,6 @@ private:
     order.type_ = normalized_order_type(broker_detail::json_string(row, "orderType"));
     const auto time_in_force = broker_detail::json_string(row, "timeInForce");
     order.session_ = normalized_session(time_in_force);
-    // Toss publishes no execution condition of its own, so every order it
-    // recognizes is day-valid. A `timeInForce` it does not recognize leaves the
-    // condition unknown as well as the session, rather than asserting `DAY`
-    // about a value this library could not read.
     order.time_in_force_ = read_time_in_force(order.session_);
     if (const auto code = Code<8>::try_make(time_in_force)) {
       order.shape_code_ = *code;
@@ -3262,9 +3043,6 @@ private:
     order.status_ = normalized_status(broker_detail::json_string(row, "status"));
     order.price_ = nullable_decimal(row, "price");
     order.quantity_ = Decimal64::parse(broker_detail::json_string(row, "quantity"));
-    // An amount-based order states dollars and lets the fill decide the
-    // quantity: without the field the snapshot says an order of some quantity
-    // and cannot say what was actually committed.
     order.order_amount_ = nullable_rounded_decimal(row, "orderAmount");
     order.currency_ = currency;
     order.ordered_at_ = optional_timestamp(row, "orderedAt");
@@ -3285,7 +3063,7 @@ private:
     return order;
   }
 
-  // Maps a Toss order-type code onto a normalized order type.
+  /** @brief Maps a Toss order-type code onto a normalized order type. */
   static OrderType normalized_order_type(std::string_view code) {
     if (code == "LIMIT") {
       return OrderType::LIMIT;
@@ -3296,7 +3074,7 @@ private:
     return OrderType::UNKNOWN;
   }
 
-  // Maps a Toss validity code onto a normalized validity condition.
+  /** @brief Maps a Toss `timeInForce` code onto a normalized session. */
   static OrderSession normalized_session(std::string_view code) {
     if (code == "DAY") {
       return OrderSession::REGULAR;
@@ -3310,7 +3088,7 @@ private:
     return OrderSession::UNKNOWN;
   }
 
-  // Maps a Toss status code onto a normalized lifecycle state.
+  /** @brief Maps a Toss status code onto a normalized lifecycle state. */
   static OrderStatus normalized_status(std::string_view code) {
     if (code == "PENDING") {
       return OrderStatus::PENDING;
@@ -3345,7 +3123,7 @@ private:
     return OrderStatus::UNKNOWN;
   }
 
-  // Maps a Toss side code or rejects an invalid broker response.
+  /** @brief Maps a Toss side code; throws on any other. */
   static OrderSide normalized_order_side(std::string_view code) {
     if (code == "BUY") {
       return OrderSide::BUY;
@@ -3356,12 +3134,7 @@ private:
     throw std::runtime_error("invalid Toss order side code");
   }
 
-  // Reads a decimal string field that Toss may omit entirely.
-  //
-  // Toss marks an order's price as neither required nor always present, unlike
-  // the execution amounts, which are always sent and merely nullable. Those
-  // keep the stricter `optional_decimal`, so a genuinely missing execution
-  // field is still reported as a protocol error.
+  /** @brief Reads a decimal string field that Toss may omit or send as `null`, such as an order's price. */
   static std::optional<Decimal64> nullable_decimal(const json::object& object, std::string_view key) {
     const auto value = object.if_contains(key);
     if (!value || value->is_null()) {
@@ -3373,13 +3146,11 @@ private:
     return Decimal64::parse(std::string_view(value->as_string()));
   }
 
-  // Reads a nullable decimal string field that Toss computes, rounding a fraction too long for
-  // `Decimal64`.
-  //
-  // Toss has sent `orderAmount` with twenty fractional digits, which `Decimal64::parse` refuses, and
-  // the refusal failed every order list holding such an order. The fraction is rounded half to even
-  // to the 18 significant digits a `Decimal64` always holds. The integer part is never rounded: a value
-  // whose integer part does not fit is still refused.
+  /**
+   * @brief Reads a nullable decimal string field that Toss computes, rounding a fraction too long for `Decimal64`.
+   *
+   * Toss has sent `orderAmount` with twenty fractional digits (observed, undocumented).
+   */
   static std::optional<Decimal64> nullable_rounded_decimal(const json::object& object, std::string_view key) {
     const auto value = object.if_contains(key);
     if (!value || value->is_null()) {
@@ -3391,12 +3162,11 @@ private:
     return rounded_decimal(std::string_view(value->as_string()));
   }
 
-  // Parses a decimal exactly, or, when only its fraction is too long to fit, to the nearest value
-  // with 18 significant digits (ties to even).
-  //
-  // The digits are counted from the first nonzero one, so the leading zeros of an amount below one
-  // cost no precision. A value that cannot keep 18 significant digits within `Decimal64`'s scale, or
-  // whose integer part does not fit, is refused rather than rounded towards zero.
+  /**
+   * @brief Parses a decimal; a fraction too long to fit is rounded to 18 significant digits, ties to even.
+   *
+   * Throws if the integer part does not fit or 18 digits need too large a scale.
+   */
   static Decimal64 rounded_decimal(std::string_view text) {
     try {
       return Decimal64::parse(text);
@@ -3454,7 +3224,7 @@ private:
     }
   }
 
-  // Reads a nullable decimal string field as an amount in `currency`.
+  /** @brief Reads a nullable decimal string field as an amount in `currency`. */
   static std::optional<Money> optional_money(
     const json::object& object, std::string_view key, const Currency& currency
   ) {
@@ -3465,7 +3235,7 @@ private:
     return Money{*amount, currency};
   }
 
-  // Reads a nullable ISO 8601 timestamp field.
+  /** @brief Reads a nullable ISO 8601 timestamp field. */
   static std::optional<std::chrono::system_clock::time_point> optional_timestamp(
     const json::object& object, std::string_view key
   ) {
@@ -3483,7 +3253,7 @@ private:
     return parsed;
   }
 
-  // Reads a nullable `YYYY-MM-DD` calendar date field.
+  /** @brief Reads a nullable `YYYY-MM-DD` calendar date field. */
   static std::optional<Date> optional_date(const json::object& object, std::string_view key) {
     const auto value = object.if_contains(key);
     if (!value || value->is_null()) {
@@ -3509,22 +3279,18 @@ private:
     return date;
   }
 
-  // Formats a calendar date as Toss's `YYYY-MM-DD` filter bound.
+  /** @brief Formats a calendar date as Toss's `YYYY-MM-DD` filter bound. */
   static std::string iso_date(const Date& date) {
     char buffer[11];
     std::snprintf(buffer, sizeof(buffer), "%04d-%02u-%02u", date.year_, date.month_, date.day_);
     return std::string(buffer);
   }
 
-  // Sends a request that carries the access token, and forgets that token if Toss refuses it.
-  //
-  // Toss answers 401 to a token that has expired or been revoked, and issuing a token revokes the
-  // one issued before it with the same key ("새로 발급된 토큰으로 대체되어 더 이상 유효하지 않은
-  // 토큰입니다"), so another program using the key ends this one's token. Kept, it would be sent
-  // until its stated expiry and every request would fail; forgotten, the next request asks for a new
-  // one. The refused request is not sent again. Only the token the request carried is forgotten: a
-  // late refusal of an older token leaves a newer one alone, so a token one program takes refuses the
-  // other's requests that carry the old token and starts no chain of refreshes.
+  /**
+   * @brief Sends a request with the access token, and forgets that token if Toss answers 401.
+   *
+   * The refused request is not sent again.
+   */
   template <typename Handler>
   void send(network::HttpRequest request, Handler handler) {
     std::string authorization;
@@ -3538,8 +3304,7 @@ private:
       [self = shared_from_this(), authorization = std::move(authorization),
         handler = std::move(handler)](Result<network::HttpResponse> result) mutable {
         if (result && result.value().result_int() == 401) {
-          // Queued before the handler runs; every operation starts with a post to the strand, so
-          // the next one finds the token gone.
+          // Queued before the handler runs, so the next operation, which starts with a post, finds the token gone.
           net::post(self->strand_, [self, authorization = std::move(authorization)] {
             self->forget_refused_token(authorization);
           });
@@ -3549,18 +3314,14 @@ private:
     );
   }
 
-  // Forgets the held token if it is the one a refused request carried (its `Authorization` value).
+  /** @brief Forgets the held token if it is the one a refused request carried (its `Authorization` value). */
   void forget_refused_token(const std::string& authorization) {
     if (!token_.access_token_.empty() && authorization == "Bearer " + token_.access_token_) {
       token_ = TossRest{};
     }
   }
 
-  // Dispatches one result through its associated executor, exactly once.
-  //
-  // Every operation's result passes through here, which makes it the one place a
-  // broker's own rate-limit refusal can be fed back into this connection's pacer
-  // without each operation having to remember to do it.
+  /** @brief Delivers `result` to `handler` on its executor, else the strand, exactly once, after `note_rate_limit`. */
   template <typename Handler, typename T>
   void deliver(Handler handler, Result<T> result) {
     if (!result) {
@@ -3572,12 +3333,9 @@ private:
     });
   }
 
-  // Corrects this connection's pacing from a Toss rate-limit refusal.
-  //
-  // Toss documents a token bucket and reports `X-RateLimit-Limit` with its
-  // refusal, so the allowance it is enforcing is known and is applied directly.
-  // The headers are documented on the refusal rather than promised on every
-  // response, so an absent one only holds admission rather than guessing an allowance.
+  /**
+   * @brief Corrects this connection's pacing from a rate-limit refusal, by its `X-RateLimit-Limit` if it states one.
+   */
   void note_rate_limit(const BrokerError& error) {
     adapter::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
@@ -3586,12 +3344,12 @@ private:
     deliver(std::move(handler), std::move(result));
   }
 
-  // Dispatches an order-list result through its associated executor.
+  /** @brief Dispatches an order-list result through its associated executor. */
   void complete_order_page(OrderPageHandler handler, Result<OrderPage> result) {
     deliver(std::move(handler), std::move(result));
   }
 
-  // Dispatches a single-order result through its associated executor.
+  /** @brief Dispatches a single-order result through its associated executor. */
   void complete_order(OrderHandler handler, Result<OrderSnapshot> result) {
     deliver(std::move(handler), std::move(result));
   }
@@ -3945,7 +3703,7 @@ public:
 private:
   friend struct TossClientTestAccess;
 
-  // Runs one call: with a store, prepares the token first and discards one Toss refused during the call.
+  /** @brief Runs one call: with a store, prepares the token first and discards one Toss refused during the call. */
   template <typename T, typename Start>
   Result<T> run(Start start, std::string_view operation) {
     return broker_detail::run_with_store<T>(ioc_, store_.get(), identity_, *client_, std::move(start), operation);

@@ -359,10 +359,7 @@ inline bool row_corresponds(const OpenInstruction& instruction, const OrderSnaps
   if (row.side_ != entry.side_) {
     return false;
   }
-  // A known basis on both sides must agree. An `UNKNOWN` on either side is not
-  // a disagreement and is not a correspondence either: it is a row this
-  // library could not classify, and `row_might_correspond` below is what stops
-  // it being read as absence.
+  // `UNKNOWN` neither matches nor disagrees; `row_might_correspond` keeps it from counting as absence.
   if (!shape_detail::both_known(row.type_, entry.type_)) {
     return false;
   }
@@ -410,10 +407,7 @@ inline bool row_might_correspond(
   const OpenInstruction& instruction, const OrderSnapshot& row, const MatchWindow& window
 ) {
   const auto& entry = instruction.entry_;
-  // Anything that positively disagrees rules the row out however much else is
-  // silent -- an unknown-code row at a venue the instruction did not use is not
-  // this order, and letting it force an ambiguity would stall recovery for
-  // nothing.
+  // One disagreement rules the row out, however much else is silent.
   for (
     const auto evidence : {
       attribute_evidence(row.type_, entry.type_),
@@ -436,8 +430,7 @@ inline bool row_might_correspond(
     evidence_leaves_open(route_evidence(instruction, row)) ||
     evidence_leaves_open(time_evidence(instruction, row, window));
   if (!anything_silent) {
-    // Everything comparable was compared, so `row_corresponds` has already
-    // given the definitive answer and this predicate has nothing to add.
+    // `row_corresponds` has already decided.
     return false;
   }
 
@@ -447,10 +440,7 @@ inline bool row_might_correspond(
   if (!reconcile_detail::same_value(row.quantity_, entry.quantity_)) {
     return false;
   }
-  // Compare what survived. A row whose *basis* is unreadable has no price
-  // either, because the parser discards it -- but one whose only silence is a
-  // route or a timestamp still has both, and a row differing there is plainly
-  // another order rather than an ambiguity worth withholding an instrument for.
+  // A row whose basis is unreadable has no price either, so prices are compared only otherwise.
   if (!evidence_leaves_open(attribute_evidence(row.type_, entry.type_))) {
     if (!reconcile_detail::same_value(row.price_, entry.price_)) {
       return false;
@@ -474,14 +464,7 @@ inline std::string unresolvable_reason(const JournalEntry& entry) {
   if (by_order_id && entry.order_id_.empty()) {
     return "a cancellation was journalled without the order id it names, so no row can be identified as its target; an operator must say what became of it";
   }
-  // **Placements only.** A cancellation is matched on the broker id alone --
-  // `row.order_id_ == entry.order_id_` and nothing else -- so its copy of the
-  // order's shape is never compared and an inconsistency in it cannot mislead
-  // anything. Applying the check to every action withheld an instrument whose
-  // identity the journal *had* recorded, for a cancellation that resolves
-  // without trouble: the shape is copied from the working order, so a
-  // reservation carrying an unpriced `LIMIT` or a reported `MARKET` price puts
-  // it there without the cancellation caring.
+  // Placements only: a cancellation is matched on the broker's id alone.
   if (!by_order_id && entry.type_ != OrderType::UNKNOWN) {
     const bool priced = carries_caller_price(entry.type_);
     if (priced && !entry.price_) {
@@ -490,8 +473,6 @@ inline std::string unresolvable_reason(const JournalEntry& entry) {
     if (!priced && entry.price_) {
       return "an order whose price the market sets was journalled carrying one, so no row can be matched on it; an operator must say what became of it";
     }
-    // The trigger's twin of the price rule, for the same reason: a line the writer emits before
-    // the binding could refuse it, which no row can be matched against.
     const bool triggered = carries_trigger_price(entry.type_);
     if (triggered && !entry.trigger_price_) {
       return "a stop-limit order was journalled without its trigger price, so no row can be matched on it; an operator must say what became of it";
@@ -612,25 +593,14 @@ inline OrderMatch match_against(
   match.instrument_ = instruction.entry_.instrument_;
   match.entry_id_ = instruction.entry_.id_;
 
-  // **An instruction whose own line cannot support a conclusion.** These are
-  // written by this library -- `JournalingExecutor` appends the pending line
-  // before the binding runs, so a locally refused order is on disk before
-  // anything could object -- which is why the *reader* accepts them. What must
-  // not happen is resolving one: each lacks precisely the field the matcher
-  // would decide on, so a sweep would conclude from silence.
-  //
-  // An ordinary local refusal is unaffected: its own terminal line closes the
-  // pending one before any of this is reached. Only an instruction still open
-  // at recovery arrives here, and for those the honest answer is an operator.
+  // The pending line is written before the executor can refuse the order, so a field to match on may be missing.
   if (const auto reason = unresolvable_reason(instruction.entry_); !reason.empty()) {
     match.verdict_ = MatchVerdict::NEEDS_OPERATOR;
     match.detail_ = reason;
     return match;
   }
   if (instruction.entry_.requires_operator_) {
-    // Checked before anything else, so no window arithmetic runs on a timestamp that was never
-    // recorded. This is the entry the file-journal documentation calls "something nothing can ever
-    // resolve", and this check is what makes that true rather than aspirational.
+    // Before any window arithmetic: the entry may carry no time.
     match.verdict_ = MatchVerdict::NEEDS_OPERATOR;
     match.detail_ = instruction.entry_.detail_.empty() ?
       "recovered from a damaged journal line; only an operator can resolve it" :
@@ -654,15 +624,12 @@ inline OrderMatch match_against(
   } else {
     for (const auto& row : rows) {
       const bool fits = row_corresponds(instruction, row, window);
-      // Counted separately, because these are not candidates for a *match* -- the
-      // library could not read their shape, so it cannot claim one is this order.
-      // They are candidates against concluding the order does not exist.
+      // Not a candidate for a match, but evidence against concluding that the order does not exist.
       const bool might_fit = row_might_correspond(instruction, row, window);
       if (!fits && !might_fit) {
         continue;
       }
-      // Another placement's order by the journal's own record: neither this order nor evidence
-      // that this order is missing.
+      // Another placement's by the journal's record: neither this order nor evidence that it is missing.
       if (const auto* owner = recorded_owner(instruction, row, recorded, window)) {
         ++claimed;
         claimed_row = &row;
@@ -680,9 +647,7 @@ inline OrderMatch match_against(
   }
 
   if (claimed > 0) {
-    // Not `MATCHED`: the row is another placement's. Not `NOT_PLACED` either, even when nothing else
-    // fits, and not `MATCHED` on another row that fits: the record may be a sweep's mistaken name,
-    // and then the claimed row is this order and the other row is the claimant's.
+    // Neither `MATCHED` nor `NOT_PLACED`: the record may be a sweep's mistaken name.
     match.verdict_ = MatchVerdict::AMBIGUOUS;
     const auto others = match.candidates_ + unreadable;
     match.candidates_ = others + claimed;
@@ -702,22 +667,10 @@ inline OrderMatch match_against(
     return match;
   }
   if (unreadable > 0) {
-    // Report, never guess -- and **whether or not a readable row also matched**.
-    // A row whose order code this release does not publish is not evidence that
-    // the order is missing, so `NOT_PLACED` would clear the hold and send it
-    // again beside the one already resting. But it is equally not evidence that
-    // some *other* row is the order: with one readable row matching every
-    // attribute and one unreadable row matching every attribute that survives
-    // an unreadable shape, the unreadable one may be the instruction and the
-    // readable one another order on the same account. Resolving to the readable
-    // one would attribute the wrong order and clear the hold on it, which is
-    // the same harm by a different route.
+    // Ambiguous even beside a readable match: the unreadable row may be this order.
     match.verdict_ = MatchVerdict::AMBIGUOUS;
     match.candidates_ += unreadable;
     match.order_id_.clear();
-    // Says which it is. An operator reading "unrecognized order code" about a
-    // row whose code was perfectly readable, and whose *route* was the unknown,
-    // is being sent to look at the wrong field.
     match.detail_ = std::to_string(unreadable) +
       " order(s) in the broker's listing match this instruction on instrument, side, quantity "
       "and time, but this library cannot confirm which order they are: an order code it does "
@@ -933,10 +886,7 @@ ReconcileReport reconcile_against(
       match.detail_ += unplaced_note;
     }
     if (match_verdict_resolves(match.verdict_)) {
-      // Written before the ledger is cleared, for the same reason a placement is written before it
-      // is sent: the durable record has to be the conservative one. A sweep that cleared memory and
-      // failed to record why would leave the instruction owed on disk, and the next restart would
-      // withhold the instrument again for a question that had already been answered.
+      // Written before the ledger is cleared, so that a failed write leaves the instruction owed.
       if (journal.append(resolution_entry(instruction, match, now))) {
         ++report.recorded_;
       } else {
@@ -1043,9 +993,7 @@ inline ReconcileReport decide_nothing(const std::vector<OpenInstruction>& open, 
  */
 inline bool any_placement(const std::vector<OpenInstruction>& open) {
   for (const auto& instruction : open) {
-    // Operator-only entries are excluded, because no listing can decide them: `match_against`
-    // returns `NEEDS_OPERATOR` before it looks at a single row. Including them bought pointless
-    // pagination on Toss and a guaranteed rejected inquiry on KIS, on every sweep, forever.
+    // An operator-only entry is left out: no listing can decide it.
     if (instruction.entry_.action_ == JournalAction::PLACE && !instruction.entry_.requires_operator_) {
       return true;
     }
@@ -1147,9 +1095,7 @@ inline void merge_rows(std::vector<OrderSnapshot>& into, const std::vector<Order
   for (const auto& row : rows) {
     bool known = false;
     for (const auto& held : into) {
-      // Deduplicated by the broker's own id, because an order that is still open appears in *both*
-      // listings. Two copies of one row would read as two candidates, and the matcher would report
-      // `AMBIGUOUS` for an instruction that is not ambiguous at all.
+      // An open order is in both listings, and two copies would read as two candidates.
       if (!row.order_id_.empty() && held.order_id_ == row.order_id_) {
         known = true;
         break;
@@ -1310,8 +1256,7 @@ template <typename Runner, typename Journal>
 RecoveryReport recover_runner(Runner& runner_instance, const Journal& journal) {
   const auto& replay = journal.replay();
   auto report = recover_into(replay, runner_instance.ledger());
-  // A serialized runner also gets back every order it may still owe (`Runner::restore_obligations`),
-  // and places nothing until this has run; a budgeted one opens its run there.
+  // A serialized runner places nothing until this has run.
   runner_instance.restore_obligations(replay);
   report.run_ = runner_instance.run_recovery();
   if (report.unattributable_) {
@@ -1326,8 +1271,7 @@ RecoveryReport recover_runner(Runner& runner_instance, const Journal& journal) {
     );
   }
   if (report.unreadable_file_) {
-    // Nothing about the file's contents is known, and unlike a missing journal this one may hold
-    // every order a predecessor left in flight. There is nothing to withhold specifically.
+    // Unlike a missing journal, this one may hold orders in flight.
     runner_instance.halt_locally(
       report.detail_.empty() ? "the order journal exists and could not be read" : report.detail_
     );

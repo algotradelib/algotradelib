@@ -41,15 +41,9 @@ int main(int argc, char** argv) {
     kiwoom_credentials::refuse_unknown_flags(argc, argv);
     algotradelib::kiwoom::KiwoomConfig config;
     kiwoom_credentials::load(directory, label, demo, config, std::cout);
-    // Kiwoom's balance inquiry names one venue and publishes no combined value, and whether that
-    // selects which positions are listed or only how they are valued is not stated anywhere. So
-    // there is no default and a caller states the venue deliberately.
+    // Kiwoom's balance inquiry names one venue and publishes no combined value, so the caller states it.
     config.holdings_venue_ = algotradelib::Venue::KRX;
-    // And what naming it *means* is a separate statement, which this example does not make: with
-    // both scopes left unstated the normalized holdings verb refuses and so does anything that can
-    // open a position, which is what an example should demonstrate rather than assume away. A real
-    // program asserts them once it has measured what its account returns -- and an assertion is not
-    // a measurement.
+    // With both holdings scopes unstated, `session.holdings()` refuses, and so does an order that opens a position.
 
     const auto tls = algotradelib::network::verified_tls();
 
@@ -70,17 +64,8 @@ int main(int argc, char** argv) {
       std::cout << "account: " << mask_account_number(account.display_number_) << '\n';
     }
 
-    // **The normalized `session.holdings()` verb refuses while the scope is unstated**, because
-    // kt00018 names one venue and nothing says whether that filters the positions or only values
-    // them -- so this library will not present one venue's answer as the account's holdings unless
-    // a caller says that is what it is. The broker-specific inquiry below answers for the
-    // configured venue regardless, and running it for KRX and again for NXT is the **diagnostic**
-    // the question needs.
-    //
-    // It is not by itself a proof, and that is worth knowing before reading the output: two reads
-    // are not a snapshot, so rows that differ may record a fill between them rather than a filtered
-    // listing, and an empty account makes both answers identical. Run it on a quiet account and
-    // read it as evidence, not as an answer.
+    // `session.holdings()` refuses here: Kiwoom does not say whether kt00018's venue filters positions or values them.
+    // To find out, compare this inquiry for KRX and for NXT on a quiet account: evidence, not proof.
     const auto holdings = session.client().holdings(algotradelib::kiwoom::KiwoomAccount{});
     if (!holdings) {
       std::cerr << "holdings failed: " << holdings.error().message_ << '\n';
@@ -100,8 +85,7 @@ int main(int argc, char** argv) {
       std::cerr << "buying power failed: " << budget.error().message_ << '\n';
       return 1;
     }
-    // The credit-free figure. Kiwoom's 주문가능금액 is larger and includes what margin and 대용금
-    // allow, which is why it is not what this reports; read it from `client().deposit()`.
+    // Kiwoom's 주문가능금액 is larger, with margin and 대용금 included: read it from `client().deposit()`.
     std::cout
       << "spendable: " << budget.value().cash_.amount_.str() << ' ' << budget.value().cash_.currency_.str() << '\n';
     return 0;

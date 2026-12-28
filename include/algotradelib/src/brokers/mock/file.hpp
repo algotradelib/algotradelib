@@ -149,8 +149,7 @@ public:
 private:
   using Clock = std::chrono::system_clock;
 
-  // A 64-bit FNV-1a digest, fed fixed-width integers and length-prefixed text, so two different inputs never feed it the
-  // same bytes.
+  /** @brief A 64-bit FNV-1a digest of integers and length-prefixed text. */
   class Digest {
   public:
     void add(std::int64_t value) {
@@ -228,7 +227,7 @@ private:
     return Clock::time_point(Clock::duration(count));
   }
 
-  // The digest of everything a replay depends on; see the class.
+  /** @brief The digest of everything a replay depends on. */
   std::string fingerprint() const {
     Digest digest;
     digest.add(SEMANTICS);
@@ -343,7 +342,7 @@ private:
     return digest.hex();
   }
 
-  // The first line, newline included.
+  /** @brief The file's first line, newline included. */
   std::string header_line() const {
     boost::json::object header;
     header["mock_market"] = FORMAT;
@@ -352,8 +351,10 @@ private:
     return boost::json::serialize(header) + "\n";
   }
 
-  // Opens, locks, checks and replays the file; on any refusal says why in `rejection_`. Only the repair of an
-  // incomplete last line or header changes the file before a refusal.
+  /**
+   * @brief Opens, locks, checks and replays the file; a refusal is stated in `rejection_`, and changes nothing but an
+   *   incomplete last line or header.
+   */
   void open_file() {
     if (!market_.settings_.fills_.library_market_price()) {
       rejection_ = "a mock market whose market orders a caller's own function prices cannot be kept in a file";
@@ -421,7 +422,7 @@ private:
     opened_ = true;
   }
 
-  // Tests the first line against this market's; says why in `rejection_` when it differs.
+  /** @brief Whether the first line is this market's; if not, says why in `rejection_`. */
   bool check_header(std::string_view line, const std::string& expected) {
     if (line == expected) {
       return true;
@@ -443,23 +444,23 @@ private:
     return false;
   }
 
-  // Shortens the file to `size` bytes and flushes it.
+  /** @brief Shortens the file to `size` bytes and flushes it. */
   bool cut(std::size_t size) {
     return runner::journal_detail::cut_file(handle_.get(), size) && std::fseek(handle_.get(), 0, SEEK_END) == 0 &&
       sync();
   }
 
-  // Writes `line` at the end of the file; `false` unless every byte was.
+  /** @brief Writes `line` at the end of the file; `false` unless every byte was written. */
   bool write_whole(const std::string& line) {
     return std::fwrite(line.data(), 1, line.size(), handle_.get()) == line.size() && std::fflush(handle_.get()) == 0;
   }
 
-  // Asks the system to put the file's bytes on the disk.
+  /** @brief Asks the system to put the file's bytes on the disk. */
   bool sync() {
     return runner::journal_detail::sync_to_disk(handle_.get());
   }
 
-  // Writes and flushes the line for a change before the market makes it; what became of a line that failed.
+  /** @brief Writes and flushes a change's line before the market makes the change; returns the failure, if any. */
   std::optional<MarketFileError::Kind> record(const Market::Change& change) {
     if (!opened_ || failed_) {
       return MarketFileError::Kind::NOT_WRITTEN;
@@ -498,7 +499,7 @@ private:
     return std::nullopt;
   }
 
-  // Makes the change a line records; `false` if the line is damaged or the market does not take it as it did.
+  /** @brief Makes the change a line records; `false` if the line is damaged or the market takes it differently. */
   bool replay(std::string_view line) {
     boost::system::error_code error;
     const auto value = boost::json::parse(line, error);
@@ -526,7 +527,7 @@ private:
     return true;
   }
 
-  // Reads a placement's fields; nothing if any is missing or out of range.
+  /** @brief Reads a placement's fields; nothing if any is missing or out of range. */
   static std::optional<OrderRequest> order_from(const boost::json::value& value) {
     const auto* fields = value.if_object();
     const auto* symbol = fields ? fields->if_contains("symbol") : nullptr;
@@ -574,12 +575,12 @@ private:
     return static_cast<Enum>(*value);
   }
 
-  // A decimal as its coefficient and scale, which keep the scale as given.
+  /** @brief A decimal as its coefficient and scale, keeping the scale as given. */
   static boost::json::array decimal(const Decimal64& value) {
     return boost::json::array{value.coefficient(), static_cast<std::int64_t>(value.scale())};
   }
 
-  // Reads a decimal `decimal` wrote; nothing if it is not one.
+  /** @brief Reads what `decimal` wrote; nothing if it is not a decimal. */
   static std::optional<Decimal64> decimal_from(const boost::json::value* value) {
     const auto* pair = value != nullptr ? value->if_array() : nullptr;
     if (pair == nullptr || pair->size() != 2 || !(*pair)[0].is_int64() || !(*pair)[1].is_int64()) {
@@ -594,7 +595,7 @@ private:
 
   Market market_;
   std::string path_;
-  // The open file, closed with the market or when its opening throws: closing releases its lock.
+  /** @brief The open file; closing it releases its lock. */
   runner::journal_detail::Stream handle_;
   std::string rejection_;
   bool opened_{false};

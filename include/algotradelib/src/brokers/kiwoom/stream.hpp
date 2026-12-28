@@ -365,7 +365,7 @@ public:
 private:
   enum class Read { ROW, EXCLUDED, UNREADABLE };
 
-  // A lane's previous row with readable totals, for its count deltas.
+  /** @brief A lane's previous row with readable totals, for its count deltas. */
   struct Last {
     bool seen_{false};
     bool counted_{false};
@@ -429,7 +429,7 @@ private:
 
   FlowBuckets* flow_{nullptr};
   bool subscribe_{false};
-  // Each lane's code and number, sorted by code.
+  /** @brief Each lane's code and number, sorted by code. */
   std::vector<std::pair<std::string, std::size_t>> lanes_;
   std::vector<Last> last_;
 };
@@ -635,12 +635,12 @@ private:
     InstrumentId instrument_;
   };
 
-  // A field's two-digit key.
+  /** @brief A field's two-digit key. */
   static std::array<char, 3> key(int number) noexcept {
     return {static_cast<char>('0' + number / 10), static_cast<char>('0' + number % 10), '\0'};
   }
 
-  // A level's price and size onto `side`; `false` drops the row.
+  /** @brief Reads a level's price and size onto `side`; `false` drops the row. */
   static bool read_level(
     const boost::json::object& values, int price_key, int size_key, std::vector<DepthLevel>& side
   ) {
@@ -669,12 +669,12 @@ private:
     return true;
   }
 
-  // Whether `value` is a non-empty string.
+  /** @brief Whether `value` is a non-empty string. */
   static bool named(const boost::json::value* value) noexcept {
     return value != nullptr && value->is_string() && !value->get_string().empty();
   }
 
-  // Empties every lane until its next book.
+  /** @brief Empties every lane until its next book. */
   void drop_all() noexcept {
     try {
       if (publish_at_ != nullptr) {
@@ -686,7 +686,7 @@ private:
     }
   }
 
-  // Empties the lanes of the item `first` starts, until each one's next book.
+  /** @brief Empties the lanes of the item `first` starts, until each one's next book. */
   void drop_item(std::vector<Lane>::const_iterator first, std::string_view code) noexcept {
     try {
       for (auto lane = first; lane != lanes_.end() && lane->item_ == code; ++lane) {
@@ -704,7 +704,7 @@ private:
     return text.find_first_not_of(' ') == std::string_view::npos;
   }
 
-  // A row into `book`; `false` drops it.
+  /** @brief Reads a row into `book`; `false` drops it. */
   static bool read(
     const boost::json::object& values, std::chrono::system_clock::time_point received_at, DepthSnapshot& book
   ) {
@@ -751,9 +751,9 @@ private:
 
   BookSlots* books_{nullptr};
   bool subscribe_{false};
-  // Whether this connection's `0D` registration was acknowledged.
+  /** @brief Whether this connection's `0D` registration was acknowledged. */
   bool taking_{false};
-  // Each lane's item, number and published instrument, sorted by item.
+  /** @brief Each lane's item, number and published instrument, sorted by item. */
   std::vector<Lane> lanes_;
 };
 
@@ -973,7 +973,7 @@ private:
     return std::static_pointer_cast<NoticeSession>(shared_from_this());
   }
 
-  // The KST date of an instant.
+  /** @brief Returns the KST date of an instant. */
   static Date seoul_date(std::chrono::system_clock::time_point at) {
     const auto local = at.time_since_epoch() + std::chrono::hours(9);
     return date_from_epoch_days(
@@ -981,7 +981,7 @@ private:
     );
   }
 
-  // Connects once nothing is open, the notices, the trades or the books are live, and a token other than the refused one is held.
+  /** @brief Connects once nothing is open, a part is live, and a token other than the refused one is held. */
   void connect_if_waiting() {
     const bool live =
       !inbox_.given_up() || (trades_ != nullptr && trades_->live()) || (books_ != nullptr && books_->live());
@@ -993,8 +993,11 @@ private:
     }
   }
 
-  // Sends the REG of 0D, once 00 is acknowledged, or else the next part.
-  // A reply not in time gives the books up for the run and ends registration on this connection, which stays up.
+  /**
+   * @brief Sends the REG of `0D` if there are books, else goes on to the trades.
+   *
+   * With no reply in time the books are given up, and nothing more is registered on this connection.
+   */
   void register_books() {
     if (books_ == nullptr || !books_->subscribes()) {
       register_trades();
@@ -1013,7 +1016,7 @@ private:
     });
   }
 
-  // Sends the REG of 0B, once 00 (and 0D, if registered) is answered, and retires the connection if no reply comes in time.
+  /** @brief Sends the REG of `0B`, and retires the connection if no reply comes in time. */
   void register_trades() {
     if (no_more_reg_ || trades_ == nullptr || !trades_->subscribes()) {
       return;
@@ -1028,8 +1031,7 @@ private:
     });
   }
 
-  // A connection ended: nothing is in flight, every trade lane lost its chain, and every book lane has no top until
-  // the next acknowledgement and its next book.
+  /** @brief Clears what a connection held: the awaited reply, the timers, and every trade and book lane. */
   void drop_parts() {
     pending_ = Pending::NONE;
     trade_deadline_.cancel();
@@ -1056,7 +1058,7 @@ private:
     }
   }
 
-  // The reply awaited: LOGIN's, the REG of 00's, 0D's or 0B's, or none.
+  /** @brief The reply awaited: LOGIN's, or that of the REG of `00` (`NOTICES`), `0D` (`BOOKS`) or `0B` (`TRADES`). */
   enum class Pending { NONE, LOGIN, NOTICES, BOOKS, TRADES };
 
   OrderNoticeInbox& inbox_;
@@ -1066,15 +1068,18 @@ private:
   net::steady_timer trade_deadline_;
   net::steady_timer book_deadline_;
   Pending pending_{Pending::NONE};
-  // The latest token, the one the last LOGIN carried, and the one LOGIN refused.
+  /** @brief The latest token. */
   std::string token_;
+  /** @brief The token the last LOGIN carried. */
   std::string sent_;
+  /** @brief The token LOGIN refused. */
   std::string refused_;
   bool waiting_{true};
   bool subscribed_{false};
   bool ended_{false};
-  // After a 0D timeout on this connection: one late REG reply is ignored, and no other REG is sent.
+  /** @brief Whether a late REG reply is ignored, after a `0D` timeout on this connection. */
   bool stray_reply_{false};
+  /** @brief Whether no other REG is sent on this connection, after a `0D` timeout. */
   bool no_more_reg_{false};
 };
 
@@ -1180,7 +1185,7 @@ private:
   std::string delivered_;
   OrderNoticeInbox inbox_;
   std::shared_ptr<stream_detail::NoticeSession> session_;
-  // Last, so it is stopped and destroyed first.
+  /** @brief The stream's thread; last, so it is stopped and destroyed first. */
   network::StreamThread host_;
 };
 

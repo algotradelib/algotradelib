@@ -441,7 +441,7 @@ public:
   }
 
 private:
-  // The last step completed; `OVER` while a step runs, and after one that ended the run or threw.
+  /** @brief The last step completed; `OVER` while a step runs, and after one that ended the run or threw. */
   enum class Stage { BOUND, RECOVERED, RAN, ENDED, CLOSED, CONFIRMED, OVER };
 
   template <typename S, typename = void>

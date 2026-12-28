@@ -29,9 +29,6 @@
 
 using namespace algotradelib;
 
-// Every shipped client, through the check a third-party adapter author runs. The plain callback is
-// the shape that exposed Kiwoom's holdings refusal under a Boost whose default associated executor is
-// `inline_executor`; the move-only one proves no shipped thunk copies its token.
 ATL_ASSERT_BROKER(kis::KisClient);
 ATL_ASSERT_BROKER(kis::KisBlockingClient);
 ATL_ASSERT_BROKER(tossinvest::TossClient);
@@ -44,7 +41,6 @@ ATL_ASSERT_BROKER(mock::MockClient);
 ATL_ASSERT_BROKER(vendor::MockClient);
 ATL_ASSERT_BROKER(vendor::MockBlockingClient);
 
-// Every shipped stream with order notices claims them, and each session names its own.
 static_assert(is_notice_stream<alpaca::AlpacaOrderStream>);
 static_assert(is_notice_stream<order_stream_t<BlockingSession<kis::KisBlockingClient>>>);
 static_assert(std::is_same_v<order_stream_t<BlockingSession<upbit::UpbitBlockingClient>>, upbit::UpbitOrderStream>);
@@ -64,7 +60,7 @@ static_assert(
   is_notice_stream<tossinvest::TossOrderStream> && !is_depth_stream<tossinvest::TossOrderStream>
 );
 
-// The optional set-up members: a misspelled one would read as its default.
+/** @brief Whether `Client`'s optional set-up members read as given; a misspelled one would read as its default. */
 template <typename Client>
 constexpr bool setup_is(bool real_market_data, bool order_venue, std::string_view token_code) {
   using Setup = BrokerSetup<BrokerTraits<Client>>;
@@ -92,7 +88,7 @@ static_assert(
 );
 static_assert(!runner::runner_detail::takes_base_fee<strategy::AllCaps>::value);
 
-// Every built-in states its login and its market; an adapter that states neither still conforms.
+/** @brief Whether every listed client states its login fields and its market. */
 template <typename... Clients>
 constexpr bool all_state_a_login(type_list<Clients...>) {
   return (
@@ -105,7 +101,7 @@ static_assert(all_state_a_login(builtin_brokers{}));
 static_assert(BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::login_fields.empty());
 static_assert(!BrokerSetup<BrokerTraits<vendor::MockBlockingClient>>::market);
 
-// An adapter's own members of those names are not taken for the library's.
+/** @brief An adapter's own members under the library's names; those of another type are not taken for the library's. */
 struct UnrelatedMembers {
   static constexpr bool requires_order_venue = true;
   inline static const std::string login_fields = "mine";
@@ -115,9 +111,8 @@ static_assert(BrokerSetup<UnrelatedMembers>::requires_order_venue);
 static_assert(BrokerSetup<UnrelatedMembers>::login_fields.empty() && !BrokerSetup<UnrelatedMembers>::market);
 static_assert(!BrokerSetup<UnrelatedMembers>::has_demo);
 
-// An adapter whose traits specialization is `final` and inherits no shipped broker's: nothing in the
-// check derives from the traits, so it conforms like any other.
 namespace conformance_fakes {
+/** @brief A client whose traits specialization is `final` and derives from no shipped one. */
 struct FinalTraitsClient : vendor::MockClient {};
 } // namespace conformance_fakes
 
@@ -131,7 +126,6 @@ struct BrokerTraits<conformance_fakes::FinalTraitsClient> final : mock_port::Mem
 
 ATL_ASSERT_BROKER(conformance_fakes::FinalTraitsClient);
 
-// Account listings whose rows are walkable in unusual ways, walked for real by `list_accounts`.
 namespace conformance_fakes {
 
 /** A row type a broker might list accounts as. */
@@ -285,7 +279,7 @@ TEST_CASE("no built-in broker needs a symbol to read its order history", "[port]
 TEST_CASE("Binance's user data stream frames: an order notice, the subscription's answers, a shutdown", "[binance]") {
   using binance::detail::classify_stream_frame;
   using binance::detail::StreamFrame;
-  // Constructed from docs/api/binance/testnet/web-socket-api.md and user-data-stream.md.
+  // Constructed from Binance's documents (web-socket-api.md and user-data-stream.md).
   CHECK(
     classify_stream_frame(
       R"({"subscriptionId":0,"event":{"e":"executionReport","s":"BTCUSDT","x":"CANCELED","X":"CANCELED","i":4293153}})"
@@ -319,8 +313,7 @@ TEST_CASE("account rows a range-for can walk are listed", "[port][conformance]")
 }
 
 TEST_CASE("Kiwoom's holdings refusal completes later, once, for a plain callback", "[kiwoom][holdings]") {
-  // A plain callback names no executor. Under Boost 1.92 its default associated executor is
-  // `inline_executor`, and the refusal used to post to it, which did not compile.
+  // A plain callback names no executor; under Boost 1.92 its default associated one is `inline_executor`.
   boost::asio::io_context ioc;
   boost::asio::ssl::context tls(boost::asio::ssl::context::tls_client);
   kiwoom::KiwoomConfig config;

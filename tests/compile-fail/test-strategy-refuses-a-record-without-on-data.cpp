@@ -1,8 +1,5 @@
 // expect: a record fed to a strategy that declares no on_data would vanish
 // variants: 1 2
-// Deliberately does not compile. `strategy-refuses-a-record-without-on-data-<n>` builds this file and passes
-// only when the diagnostic is the refusal of a record handed to a strategy without `on_data`, through
-// `Runner::feed` (1) or `Backtester::feed` (2): the record must not be dropped in silence.
 #include <algotradelib/backtest>
 #include <algotradelib/runner>
 

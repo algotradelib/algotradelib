@@ -177,15 +177,9 @@ using Journaling = runner::JournalingExecutor<ObservingExecutor<runner::DryTag>,
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// The vocabulary
-// ---------------------------------------------------------------------------
-
 namespace {
 
-// Each name round-trips through the reader recovery uses, no two names are alike, and the reader refuses
-// `""` (what a writer returns for a value that is not an enumerator), a damaged name and the name in the
-// other letter case.
+/** @brief Requires each name to read back and be unique, and its empty, damaged or other-case form to be refused. */
 template <typename Enum, std::size_t N, typename Name, typename Read>
 void require_round_trip(const std::array<Enum, N>& values, Name name, Read read) {
   std::vector<std::string> names;
@@ -229,10 +223,6 @@ TEST_CASE("every journal and control-file name round-trips through its strict re
   require_round_trip(runner::all_stop_intents, runner::stop_intent_name, runner::stop_intent_from);
 }
 
-// ---------------------------------------------------------------------------
-// Pairing lines into unresolved entries
-// ---------------------------------------------------------------------------
-
 namespace {
 
 JournalEntry line(const char* id, JournalOutcome outcome, const InstrumentId& instrument = samsung()) {
@@ -260,8 +250,7 @@ TEST_CASE("a terminal line closes only the entry carrying its own id", "[journal
 }
 
 TEST_CASE("a placement is found by its id whatever was written about it since", "[journal]") {
-  // What a later sweep needs of a placement an earlier one closed without finding its order: the
-  // instruction, and the span of its send.
+  // A later sweep needs the instruction and the span of its send.
   auto failed = line("a-1", JournalOutcome::INDETERMINATE);
   failed.recorded_at_ += std::chrono::seconds(7);
   auto cancel = line("a-3", JournalOutcome::PENDING);
@@ -303,8 +292,7 @@ TEST_CASE("each journal outcome pairs with an open line as recovery reads it", "
     std::size_t placements_alone;
     bool answered;
   };
-  // Written out per outcome. PENDING appends another open line; INDETERMINATE answers the open one and keeps
-  // it owed; every other outcome settles it. An orphaned line is owed only for PENDING and INDETERMINATE.
+  // An orphaned line is owed only for PENDING and INDETERMINATE.
   const Expected expected[] = {
     {JournalOutcome::PENDING, 2, 1, 1, 1, false},
     {JournalOutcome::ACCEPTED, 0, 0, 1, 0, false},
@@ -329,7 +317,6 @@ TEST_CASE("each journal outcome pairs with an open line as recovery reads it", "
       CHECK(open.front().closed_at_ == answer.recorded_at_);
     }
     if (row.outcome == JournalOutcome::PENDING) {
-      // The first open line stays first; the second is appended, and neither is answered.
       CHECK(open[0].opened_at_ == utc(2026, 3, 30, 0, 30));
       CHECK(open[1].opened_at_ == answer.recorded_at_);
       CHECK_FALSE(open[0].answered_);
@@ -351,8 +338,7 @@ TEST_CASE("each journal outcome pairs with an open line as recovery reads it", "
 }
 
 TEST_CASE("an orphaned indeterminate line is still owed", "[journal]") {
-  // A journal whose beginning was rotated or edited away. An orphaned `ACCEPTED` carries its own
-  // answer; an orphaned `INDETERMINATE` carries the absence of one.
+  // As when the journal's beginning was rotated or edited away.
   runner::JournalReplay replay;
   replay.entries_ = {
     line("a-1", JournalOutcome::ACCEPTED),
@@ -364,8 +350,7 @@ TEST_CASE("an orphaned indeterminate line is still owed", "[journal]") {
 }
 
 TEST_CASE("a journal on a clock reference stamps the time its clock has moved to", "[journal]") {
-  // A loop and its journal given one `ManualClock` by value would each hold a copy; a reference makes
-  // the journal read the clock the loop advances.
+  // Given by value, the loop and its journal would each hold a copy of the clock.
   runner::ManualClock clock{std::chrono::system_clock::time_point{} + std::chrono::hours(500000)};
   MemoryJournal journal;
   runner::JournalingExecutor<
@@ -381,7 +366,6 @@ TEST_CASE("a journal on a clock reference stamps the time its clock has moved to
   for (const auto& entry : replay.entries_) {
     CHECK(entry.recorded_at_ == clock.now());
   }
-  // The reference forwards every call a loop makes.
   runner::ClockReference<runner::ManualClock> shared(clock);
   shared.wait_for(std::chrono::seconds(1));
   CHECK(clock.waits() == 2);
@@ -396,7 +380,6 @@ TEST_CASE("a placement is journaled before it is attempted", "[journal]") {
 
   REQUIRE(executor.place(buy_ten()) == SendOutcome::ACCEPTED);
 
-  // What the inner executor saw at the moment it was called: the pending line, already written.
   REQUIRE(executor.inner().seen().size() == 1);
   const auto& at_send = executor.inner().seen().front();
   REQUIRE(at_send.size() == 1);
@@ -405,10 +388,6 @@ TEST_CASE("a placement is journaled before it is attempted", "[journal]") {
   REQUIRE(at_send.front().instrument_ == samsung());
   REQUIRE(at_send.front().quantity_ == Decimal64::parse("10"));
 }
-
-// ---------------------------------------------------------------------------
-// The decorator: the entry exists before the send is attempted
-// ---------------------------------------------------------------------------
 
 TEST_CASE("the decorator returns the inner outcome unchanged", "[journal]") {
   MemoryJournal journal;
@@ -433,8 +412,6 @@ TEST_CASE("a cancellation is journaled before it is attempted, naming its target
   REQUIRE(at_send.size() == 1);
   REQUIRE(at_send.front().action_ == JournalAction::CANCEL);
   REQUIRE(at_send.front().outcome_ == JournalOutcome::PENDING);
-  // The order id is on the line from the start, because the order it names already exists. That is
-  // what makes a cancellation's recovery an identity rather than a guess.
   REQUIRE(at_send.front().order_id_ == "BROKER-7");
 }
 
@@ -451,10 +428,6 @@ TEST_CASE("a failed placement records what the executor said went wrong", "[jour
   REQUIRE(journal.records()[1].detail_ == "the connection was reset");
   REQUIRE(journal.records()[1].order_id_.empty());
 }
-
-// ---------------------------------------------------------------------------
-// The file: append, flush, read back
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -565,16 +538,7 @@ JournalEntry sample_entry() {
 } // namespace
 
 TEST_CASE("a damaged value makes a line unattributable, not a different order", "[journal]") {
-  // **Every one of these parsed successfully before, into a different order.**
-  // The lenient readers exist so a line written before a field existed still
-  // reads, and their defaults are a fact about such a line. Applying them to a
-  // token the line *does* carry turns damage into evidence: recovery matches a
-  // lookalike, records its id and clears the hold on an order still resting.
-  //
-  // An unreadable value now yields an entry with no instrument, which is what
-  // `unattributable_journal_entry` is for -- recovery turns that into a global
-  // halt, because a guessed instrument is not the key the runner trades under
-  // and withholding it protects nothing.
+  // The entry keeps no instrument, which halts everything: the damage may have spelled another one.
   const auto damage = [](std::string_view field, std::string_view from, std::string_view to) {
     auto line = without_checksum(runner::journal_entry_to_line(sample_entry()));
     const std::string needle = std::string("\"") + std::string(field) + "\":\"" + std::string(from) + "\"";
@@ -602,16 +566,11 @@ TEST_CASE("a damaged value makes a line unattributable, not a different order", 
     INFO("damaged field: " << one.field);
     const auto parsed = runner::journal_entry_from_line(damage(one.field, one.from, one.to));
     REQUIRE(parsed.has_value());
-    // No instrument: that is what makes the halt global rather than a
-    // withholding of whatever the damage happened to spell.
     REQUIRE(parsed->instrument_.symbol_.empty());
     REQUIRE(parsed->requires_operator_);
-    // And specifically not the order the damage would otherwise have named.
     REQUIRE_FALSE(parsed->instrument_ == sample_entry().instrument_);
   }
 
-  // The undamaged line still reads as itself, so the assertions above are about
-  // the damage rather than about the reader refusing everything.
   const auto intact = runner::journal_entry_from_line(runner::journal_entry_to_line(sample_entry()));
   REQUIRE(intact.has_value());
   REQUIRE(intact->instrument_ == sample_entry().instrument_);
@@ -619,13 +578,7 @@ TEST_CASE("a damaged value makes a line unattributable, not a different order", 
 }
 
 TEST_CASE("a torn line's wrong-typed prefix field is damage, not an absent one", "[journal]") {
-  // `salvage_string` recognizes `"key":"value"` and nothing else, so `null` and
-  // `7` read as *absent* -- and a truncated line's absent fields legitimately
-  // take defaults, because truncation removes the tail. A fragment reading
-  // `"country":null,…,"symbol":"AAPL"` was therefore salvaged as a **Korean**
-  // instrument, marked operator-only on that guessed key, while the real US
-  // instrument stayed free to trade. `requires_operator_` does not protect a
-  // key nobody is trading under.
+  // A `null` country is not an absent one, which would default to Korea.
   const auto torn =
     R"({"id":"run-1","action":"place","outcome":"pending","country":null,)"
     R"("venue":"COMBINED","symbol":"AAPL","side":"BUY","quan)";
@@ -633,11 +586,9 @@ TEST_CASE("a torn line's wrong-typed prefix field is damage, not an absent one",
   REQUIRE(salvaged.has_value());
   REQUIRE(salvaged->requires_operator_);
   REQUIRE(salvaged->instrument_.symbol_.empty());
-  // Specifically not the instrument the guess would have named.
   REQUIRE_FALSE((salvaged->instrument_.country_ == Country::KR && salvaged->instrument_.symbol_ == "AAPL"));
 
-  // A fragment that simply *ends* before those keys still takes its defaults,
-  // because that is what a torn line is.
+  // A fragment that ends before those keys takes their defaults.
   const auto plain =
     R"({"id":"run-2","action":"place","outcome":"pending",)"
     R"("symbol":"005930","side":"BUY","quan)";
@@ -647,13 +598,7 @@ TEST_CASE("a torn line's wrong-typed prefix field is damage, not an absent one",
   REQUIRE(ordinary->instrument_.symbol_ == "005930");
   REQUIRE(ordinary->instrument_.country_ == Country::KR);
 
-  // **And a key whose value the truncation cut off mid-write is the ordinary
-  // shape of a torn line, not damage.** The first version of this check asked
-  // only whether the key was *mentioned*, which made every fragment's own last
-  // field look damaged and turned every torn line into a global halt. The comma
-  // is the tell: a value followed by one finished being written, so failing to
-  // read it is damage; a value with nothing after it is where the writer
-  // stopped.
+  // Cut off inside a value, with no comma after it: where the writer stopped, not damage.
   const auto cut_mid_value =
     R"({"id":"run-3","action":"place","outcome":"pending",)"
     R"("country":"KR","venue":"COMBINED","symbol":"005930","side":"BU)";
@@ -674,17 +619,7 @@ TEST_CASE("a torn line's wrong-typed prefix field is damage, not an absent one",
 }
 
 TEST_CASE("a line the writer emits is readable, and unresolvable", "[journal]") {
-  // **These two shapes are written by this library itself.**
-  // `JournalingExecutor` appends the pending line *before* the binding runs, so
-  // an order the binding then refuses locally -- a cancellation of a
-  // reservation whose broker id is unknown, a limit with no price -- is already
-  // on disk by the time anything could object.
-  //
-  // Making the reader reject them turned an ordinary local
-  // refusal into a global halt on the next restart: both lines became
-  // `~damaged` operator-only entries with fresh ids, so the terminal line could
-  // no longer close its pending partner. The reader reads them now; refusing to
-  // *conclude* from one is `match_against`'s job.
+  // The pending line is written before the binding can refuse the order, so these shapes reach the file.
   auto cancel = sample_entry();
   cancel.action_ = runner::JournalAction::CANCEL;
   cancel.order_id_.clear();
@@ -700,9 +635,7 @@ TEST_CASE("a line the writer emits is readable, and unresolvable", "[journal]") 
   REQUIRE(read_unpriced.has_value());
   REQUIRE(read_unpriced->instrument_ == unpriced.instrument_);
 
-  // And a damaged *terminal* line keeps its own outcome, so it still closes the
-  // damaged pending line it belongs to. Forcing PENDING left both open and
-  // halted a runner over an instruction that had already resolved.
+  // A damaged terminal line keeps its outcome, so that it still closes its pending line.
   auto terminal = sample_entry();
   terminal.outcome_ = runner::JournalOutcome::REJECTED;
   auto damaged = without_checksum(runner::journal_entry_to_line(terminal));
@@ -715,10 +648,6 @@ TEST_CASE("a line the writer emits is readable, and unresolvable", "[journal]") 
   REQUIRE(read_damaged->outcome_ == runner::JournalOutcome::REJECTED);
 }
 
-// ---------------------------------------------------------------------------
-// Truncation: the case the format exists for
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a truncated line is never allowed to resolve a pending one", "[journal][file]") {
   const TempJournal path("truncated-terminal");
 
@@ -729,9 +658,7 @@ TEST_CASE("a truncated line is never allowed to resolve a pending one", "[journa
   terminal.order_id_ = "KRX-1";
   const auto terminal_line = runner::journal_entry_to_line(terminal);
 
-  // The line that was cut off is the one that *answers* the pending line. A reader that trusted
-  // its legible prefix would mark the order resolved on the strength of a write that never
-  // finished.
+  // The line cut off is the one that answers the pending line.
   write_journal(
     path.str(), runner::journal_entry_to_line(pending) + "\n" + terminal_line.substr(0, terminal_line.size() * 2 / 3)
   );
@@ -743,10 +670,6 @@ TEST_CASE("a truncated line is never allowed to resolve a pending one", "[journa
   REQUIRE(open[0].entry_.id_ == "run-1");
   REQUIRE(open[1].entry_.instrument_ == samsung());
 }
-
-// ---------------------------------------------------------------------------
-// A journal that cannot be written stops the send
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -778,14 +701,9 @@ TEST_CASE("an instruction that cannot be journaled is not sent", "[journal]") {
     runner::RecordingExecutor<runner::DryTag>{}, journal, runner::ManualClock{}
   };
 
-  // `UNAVAILABLE` rather than `REJECTED`, and the distinction is the whole point: both mean the
-  // order does not exist, but a rejection is the broker's answer about one instruction while this
-  // is the local machinery failing, which says nothing about the instruction and everything about
-  // whether the runner should still be trading.
+  // Not `REJECTED`, which is the broker's answer.
   REQUIRE(executor.place(buy_ten()) == SendOutcome::UNAVAILABLE);
   REQUIRE_FALSE(runner::send_outcome_reached_broker(SendOutcome::UNAVAILABLE));
-  // Two outcomes leave the broker unasked, and both must answer the same here -- the question is
-  // whether a request went out, which is what a rate-limit window and a request count depend on.
   REQUIRE_FALSE(runner::send_outcome_reached_broker(SendOutcome::REFUSED_LOCALLY));
   REQUIRE(runner::send_outcome_reached_broker(SendOutcome::ACCEPTED));
   REQUIRE(runner::send_outcome_reached_broker(SendOutcome::REJECTED));
@@ -849,10 +767,6 @@ TEST_CASE("a journal that could not be opened reports it", "[journal][file]") {
   REQUIRE_FALSE(journal.append(sample_entry()));
 }
 
-// ---------------------------------------------------------------------------
-// A broken journal stops the runner, rather than producing a refusal per bar
-// ---------------------------------------------------------------------------
-
 namespace {
 
 /** A strategy that asks for a fixed position every bar, so every bar produces an instruction. */
@@ -902,9 +816,7 @@ using BrokenExecutor =
 } // namespace
 
 TEST_CASE("a terminal journal failure stops the runner too", "[journal]") {
-  // The broker already answered, so the outcome passed back stays the broker's -- saying otherwise
-  // would be a lie about an order that exists. But the journal is broken, and the earlier code
-  // recorded that only on the executor, where nothing read it, so the runner did not stop.
+  // The broker answered before the journal failed, so the outcome stays the broker's.
   HalfFailingJournal journal;
   using HalfExecutor =
     runner::JournalingExecutor<runner::RecordingExecutor<runner::DryTag>, HalfFailingJournal, runner::ManualClock>;
@@ -916,10 +828,8 @@ TEST_CASE("a terminal journal failure stops the runner too", "[journal]") {
   dry.context().set_last_price(samsung(), Decimal64::parse("70000"));
 
   const auto first = dry.feed(bar_at(30));
-  // The order really was sent and really was accepted.
   REQUIRE(first.would_place_.size() == 1);
   REQUIRE(first.unavailable_.empty());
-  // And the runner is now halted, so nothing further goes out.
   REQUIRE(dry.local_failure().has_value());
 
   const auto second = dry.feed(bar_at(31));
@@ -949,17 +859,11 @@ TEST_CASE("a halted runner sends no cancellation either", "[journal]") {
 
   const auto report = dry.feed(bar_at(30));
 
-  // Reported in its own bucket, not as a withdrawal that happened and not as one the snapshot
-  // could not describe.
   REQUIRE(report.unavailable_cancel_.size() == 1);
   REQUIRE(report.would_cancel_.empty());
   REQUIRE(report.unresolved_cancel_.empty());
   REQUIRE(journal.appends() == 0);
 }
-
-// ---------------------------------------------------------------------------
-// A damaged journal must not repair itself into a wrong answer
-// ---------------------------------------------------------------------------
 
 TEST_CASE("a salvaged entry is never resolved by a sweep", "[journal][file]") {
   const TempJournal path("salvage-verdict");
@@ -976,12 +880,9 @@ TEST_CASE("a salvaged entry is never resolved by a sweep", "[journal][file]") {
   const auto recovery = runner::recover_into(replay, ledger);
   REQUIRE(recovery.marked_.size() == 1);
 
-  // Years later, with a listing that plainly does not contain it. Before the flag existed this
-  // returned `not_placed` and cleared the ledger -- resolving on missing data, in the one direction
-  // that can leave a live order unwatched.
+  // Years later, with a listing that does not contain it.
   MemoryJournal sink;
   const auto swept = runner::reconcile_against(recovery.open_, {}, utc(2030, 1, 1, 0, 0), ledger, sink);
-  // Nothing was written back either, because nothing was decided.
   REQUIRE(swept.recorded_ == 0);
   REQUIRE(swept.matches_.front().verdict_ == runner::MatchVerdict::NEEDS_OPERATOR);
   REQUIRE_FALSE(runner::match_verdict_resolves(runner::MatchVerdict::NEEDS_OPERATOR));
@@ -1000,7 +901,6 @@ TEST_CASE("a repair survives a second restart", "[journal][file]") {
     REQUIRE(first.open());
   }
   {
-    // Nothing left to repair: the file is well formed now.
     runner::FileJournal second(path.str(), "test:account");
     REQUIRE(second.open());
     REQUIRE(second.repaired().empty());
@@ -1014,9 +914,6 @@ TEST_CASE("a repair survives a second restart", "[journal][file]") {
 }
 
 TEST_CASE("a torn line naming nothing halts the runner outright", "[journal][file]") {
-  // There is no instrument to withhold, so withholding one is not an option and withholding
-  // everything is the only honest response. The loop's startup gate is not enough on its own: it
-  // lifts after one order-list read, and a read cannot answer a question nobody can pose.
   const TempJournal path("torn-nameless");
   write_journal(path.str(), R"({"id":"run-2","ac)");
 
@@ -1033,9 +930,7 @@ TEST_CASE("a torn line naming nothing halts the runner outright", "[journal][fil
 }
 
 TEST_CASE("a torn line naming nothing halts the runner beside another open instruction", "[journal][file]") {
-  // Read without a writer's repair (a reader, or a journal that never reopened for writing): the
-  // complete line is an instruction of unknown outcome on one instrument, and the torn one names
-  // none. Withholding the one instrument would leave the other instruction's, whatever it was, free.
+  // Read without a writer's repair: a complete line of unknown outcome, and a torn one.
   const auto pending = sample_entry();
   runner::JournalBytes bytes;
   bytes.status_ = runner::JournalReadStatus::READ;
@@ -1053,15 +948,7 @@ TEST_CASE("a torn line naming nothing halts the runner beside another open instr
 TEST_CASE(
   "a cancellation of a market order the broker priced survives writer to reader", "[journal][file][reconcile]"
 ) {
-  // The same case as the path it actually travels rather than as a hand-built
-  // `OpenInstruction`: the direct test shows the matcher tolerates a price-inconsistent cancellation, but
-  // only this one shows such a line is *written* in the first place, accepted by the reader, and
-  // still resolvable. Without it the guard could be protecting a case that never occurs.
-  //
-  // `JournalingExecutor::cancel` copies `type_` and `price_` straight off the working order, and a
-  // working order is read back from the broker -- so a `MARKET` order the broker reports a price
-  // for puts an inconsistency in the line with nothing wrong anywhere. The cancellation is matched
-  // on `order_id_` alone, so that inconsistency is not evidence about anything.
+  // `cancel` copies the working order's type and price, and a broker may report a price on a `MARKET` order.
   const TempJournal path("cancel-priced-market");
 
   auto working = resting("KRX-1");
@@ -1076,17 +963,15 @@ TEST_CASE(
     runner::JournalingExecutor<ObservingExecutor<runner::DryTag>, runner::FileJournal, runner::ManualClock> executor{
       inner, journal, runner::ManualClock{utc(2026, 3, 30, 1, 0)}
     };
-    // No answer came back, which is what leaves the instruction open across the restart.
+    // No answer came back, so the instruction stays open.
     REQUIRE(executor.cancel(working) == SendOutcome::INDETERMINATE);
   }
 
-  // A new process, reading the file its predecessor wrote.
   const auto replay = runner::read_journal_file(path.str());
   REQUIRE(replay.intact());
   const auto open = runner::unresolved_instructions(replay);
   REQUIRE(open.size() == 1);
   REQUIRE(open.front().entry_.action_ == runner::JournalAction::CANCEL);
-  // The reader kept both, so the inconsistency really is present at the matcher.
   REQUIRE(open.front().entry_.type_ == OrderType::MARKET);
   REQUIRE(open.front().entry_.price_.has_value());
   REQUIRE(open.front().entry_.order_id_ == "KRX-1");
@@ -1104,16 +989,11 @@ TEST_CASE(
   listed.quantity_ = Decimal64::parse("10");
   listed.price_ = Decimal64::parse("70000");
 
-  // Present: the named order is still there, so the cancellation did not take.
+  // Still listed: the cancellation did not take.
   REQUIRE(runner::match_against(open.front(), {listed}, now).verdict_ == runner::MatchVerdict::MATCHED);
-  // Absent, past the window: it is gone, and the instrument may trade again. Before the fix both
-  // of these were NEEDS_OPERATOR and the instrument was withheld for ever.
+  // Not listed, past the window: the order is gone.
   REQUIRE(runner::match_against(open.front(), {}, now).verdict_ == runner::MatchVerdict::NOT_PLACED);
 }
-
-// ---------------------------------------------------------------------------
-// One journal, one account
-// ---------------------------------------------------------------------------
 
 TEST_CASE("a journal must name an account", "[journal][file]") {
   const TempJournal path("scope-empty");
@@ -1142,8 +1022,7 @@ TEST_CASE("a moved journal keeps its writer's lock", "[journal][file]") {
   std::optional<runner::FileJournal> first;
   first.emplace(path.str(), "test:account");
   runner::FileJournal moved(std::move(*first));
-  // The moved-from journal is gone before anyone else tries: a lock it still held would hide a move
-  // that dropped it.
+  // Gone first: a lock it still held would hide a move that dropped it.
   first.reset();
   REQUIRE(moved.open());
   runner::FileJournal second(path.str(), "test:account");
@@ -1161,8 +1040,7 @@ TEST_CASE("a journal another process holds is refused", "[journal][file]") {
   const pid_t child = ::fork();
   REQUIRE(child >= 0);
   if (child == 0) {
-    // The child holds the journal until the parent has tried, then leaves without unwinding into
-    // Catch2. Each side closes the ends it does not use, so either one dying is an end of file.
+    // The child leaves without unwinding into Catch2; each side closes the pipe ends it does not use.
     ::close(ready[0]);
     ::close(release[1]);
     try {
@@ -1204,8 +1082,6 @@ TEST_CASE("a journal another process holds is refused", "[journal][file]") {
 #endif
 
 TEST_CASE("a file with no header is not ours to write to", "[journal][file]") {
-  // Ownership cannot be established, and that is not a question to guess at while holding a file
-  // that may name another account's live orders.
   const TempJournal path("scope-headerless");
   write_file(path.str(), runner::journal_entry_to_line(sample_entry()) + "\n");
 
@@ -1214,13 +1090,7 @@ TEST_CASE("a file with no header is not ours to write to", "[journal][file]") {
   REQUIRE(journal.rejection().find("no header") != std::string::npos);
 }
 
-// ---------------------------------------------------------------------------
-// A journal that cannot be read is not an empty journal
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a missing journal and an unreadable one are different things", "[journal][file]") {
-  // Collapsing them is a live hazard: a first start owes nothing, while a journal that *exists* and
-  // cannot be read may hold every order a predecessor left in flight.
   const TempJournal path("read-status");
   REQUIRE(runner::read_journal_bytes(path.str()).status_ == runner::JournalReadStatus::MISSING);
 
@@ -1254,13 +1124,8 @@ TEST_CASE("recovery halts when the journal cannot be read", "[journal][file]") {
   const auto report = runner::recover_runner(halted, UnreadableJournal{});
   REQUIRE(report.unreadable_file_);
   REQUIRE(halted.local_failure().has_value());
-  // Nothing specific can be withheld, so everything is.
   REQUIRE(halted.ledger().empty());
 }
-
-// ---------------------------------------------------------------------------
-// Resuming after the storage is fixed
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1298,8 +1163,7 @@ using RepairableExecutor =
 } // namespace
 
 TEST_CASE("resuming a journal failure does not resume an operator's halt", "[journal]") {
-  // The interleaving, at the level it actually bites: an operator stops trading by hand while the
-  // journal is broken, the storage is fixed, and the documented resume runs. Their hold stands.
+  // The operator halts by hand while the journal is broken, and the storage is then repaired.
   RepairableJournal journal;
   journal.failures_remaining_ = 1;
   runner::Runner<HoldTen, strategy::NoCaps, runner::DryTag, RepairableExecutor> dry{
@@ -1319,8 +1183,6 @@ TEST_CASE("resuming a journal failure does not resume an operator's halt", "[jou
   REQUIRE(dry.guard().halted());
   REQUIRE(dry.guard().halted(strategy::HaltReason::OPERATOR));
 
-  // So the next bar is refused by the guard, and refused as the *operator's* halt rather than as a
-  // journal failure that no longer exists.
   const auto next = dry.feed(bar_at(31));
   REQUIRE(next.would_place_.empty());
   REQUIRE(next.refused_.size() == 1);
@@ -1333,10 +1195,6 @@ TEST_CASE("resuming a journal failure does not resume an operator's halt", "[jou
   REQUIRE(after.would_place_.size() == 1);
 }
 
-// ---------------------------------------------------------------------------
-// Stop-limit orders
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a damaged trigger makes a line unattributable, and salvage keeps a readable one", "[journal][trigger]") {
   auto stop = sample_entry();
   stop.type_ = OrderType::STOP_LIMIT;
@@ -1346,8 +1204,7 @@ TEST_CASE("a damaged trigger makes a line unattributable, and salvage keeps a re
   const auto at = line.find(needle);
   REQUIRE(at != std::string::npos);
 
-  // On a pre-checksum line, where the value reader is what catches it; a checksummed line with the
-  // same change is unreadable outright, which the integrity tests pin.
+  // Without its checksum, so that the value reader is what catches the change.
   auto damaged = without_checksum(line);
   damaged.replace(at, needle.size(), "\"trigger\":\"69?00\"");
   std::optional<runner::JournalEntry> parsed;
@@ -1363,10 +1220,6 @@ TEST_CASE("a damaged trigger makes a line unattributable, and salvage keeps a re
   REQUIRE(salvaged->requires_operator_);
   REQUIRE(salvaged->trigger_price_ == Decimal64::parse("69500"));
 }
-
-// ---------------------------------------------------------------------------
-// Line integrity
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1388,9 +1241,7 @@ bool reads_as_damage(const std::optional<JournalEntry>& read) {
 } // namespace
 
 TEST_CASE("no single changed byte reads as an ordinary line", "[journal][integrity]") {
-  // **The property the checksum exists for**, stated over the whole line rather than a few chosen
-  // fields: every position, two replacements each. A value damaged into another valid value --
-  // `005930` into `005931`, a real instrument -- was once read as ordinary.
+  // Every position, with two replacements each.
   const auto line = runner::journal_entry_to_line(checked_entry());
   std::size_t ordinary = 0;
   for (std::size_t at = 0; at < line.size(); ++at) {
@@ -1409,7 +1260,6 @@ TEST_CASE("no single changed byte reads as an ordinary line", "[journal][integri
   }
   CHECK(ordinary == 0);
 
-  // And the ones a reader of values alone could never see, by name.
   const auto changed = [&line](std::string_view from, std::string_view to) {
     auto damaged = line;
     const auto at = damaged.find(from);
@@ -1423,9 +1273,7 @@ TEST_CASE("no single changed byte reads as an ordinary line", "[journal][integri
 }
 
 TEST_CASE("a changed terminal line halts recovery rather than being dropped as an orphan", "[journal][integrity]") {
-  // Read as a damaged entry, a terminal line carries an id suffixed
-  // `~damaged`, pairs with nothing and is dropped -- leaving its intact pending partner open as an
-  // ordinary instruction a sweep may resolve. A changed line is unreadable instead, and that halts.
+  // Read as damaged, a terminal line would pair with nothing and leave its pending line open.
   auto pending = checked_entry();
   pending.outcome_ = JournalOutcome::PENDING;
   pending.order_id_.clear();
@@ -1470,7 +1318,7 @@ TEST_CASE(
   plain.order_id_ = "0001234";
   plain.detail_ = "holdings show 0";
   plain.scope_ = "kis:demo:1";
-  // The bytes the library wrote before run budgets (main at 08a1579), checksum included.
+  // The bytes the library wrote before run budgets, checksum included.
   CHECK(
     runner::journal_entry_to_line(plain) ==
     R"({"id":"1700000000000000-3","action":"place","outcome":"confirmed","country":"KR","venue":"KRX",)"
@@ -1480,7 +1328,6 @@ TEST_CASE(
     R"("crc":"7fff567b"})"
   );
 
-  // A booked `CONFIRMED` line and a ledger record read back as written.
   runner::RunRecord booking;
   booking.run_ = "run-1-1";
   booking.amount_ = Money{Decimal64::parse("701000"), Currency::krw()};
@@ -1530,13 +1377,11 @@ TEST_CASE(
   const auto read_fill = runner::journal_entry_from_line(runner::journal_entry_to_line(filling));
   REQUIRE(read_fill.has_value());
   CHECK(read_fill->run_->of_ == "1700000000000000-3");
-  // Not an instruction: nothing is left open by it.
   runner::JournalReplay ledger_only;
   ledger_only.entries_ = {*read_open};
   CHECK(runner::unresolved_instructions(ledger_only).empty());
 
-  // **Unreadable, never `~damaged` and never a throw**: a damaged run key, a partial booking, a damaged order
-  // field beside a run key, or an order key on a ledger record.
+  // A damaged run key, a partial booking, a damaged order field beside a run key, or an order key on a ledger record.
   const auto edited = [](const std::string& line, const std::string& from, const std::string& to) {
     auto body = without_checksum(line);
     const auto at = body.find(from);
@@ -1583,8 +1428,7 @@ TEST_CASE(
 TEST_CASE(
   "a line's instant is read from 1970-01-02 to 2200, and from 2020 on a line without a checksum", "[journal][integrity]"
 ) {
-  // Built by the writer, which checksums whatever instant it is given: a paper market's historical clock,
-  // or a writer that stamps the epoch.
+  // The writer checksums whatever instant it is given, as from a paper market's historical clock.
   const auto line_at = [](std::int64_t micros) {
     auto entry = checked_entry();
     entry.recorded_at_ = runner::journal_detail::instant_from(micros);
@@ -1599,8 +1443,7 @@ TEST_CASE(
   constexpr std::int64_t year_2020 = 1577836800000000LL;
   constexpr std::int64_t year_2200 = 7258118400000000LL;
 
-  // Checksummed: the epoch's first day is refused to its last microsecond, so the sweep's day of slack
-  // never reaches before 1970.
+  // The epoch's first day is refused, so that a sweep's day of slack never reaches before 1970.
   for (const std::int64_t micros : {std::int64_t{0}, std::int64_t{-1}, std::int64_t{1000}, second_day_1970 - 1}) {
     INFO("at = " << micros);
     CHECK_FALSE(reads(line_at(micros)));
@@ -1608,8 +1451,7 @@ TEST_CASE(
   CHECK(reads(line_at(second_day_1970)));
   CHECK(reads(line_at(year_2014)));
   CHECK(reads(line_at(year_2200)));
-  // The upper edge is pinned at year_2200 + 1; a value near INT64_MAX cannot go through the writer, whose conversion to
-  // the clock's own ticks would overflow.
+  // Not a value near INT64_MAX: the writer's conversion to the clock's own ticks would overflow.
   CHECK_FALSE(reads(line_at(year_2200 + 1)));
 
   // Without a checksum, as a release before checksums wrote: the bound is its only protection, and stays.
@@ -1637,8 +1479,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a placement stamped at the epoch halts recovery, whoever checksummed it", "[journal][integrity][file]") {
-  // The demonstrated case: a placement whose window sits at the epoch would be resolved NOT_PLACED by
-  // the first sweep, whatever the broker holds. Read as damage, it halts the next start instead.
+  // A sweep would resolve a placement stamped at the epoch as NOT_PLACED, whatever the broker holds.
   const TempJournal path("epoch-placement");
   auto placed = sample_entry();
   placed.recorded_at_ = Clock::time_point{};
@@ -1654,8 +1495,6 @@ TEST_CASE("a placement stamped at the epoch halts recovery, whoever checksummed 
 }
 
 TEST_CASE("an entry overwritten by a newline or by the header is counted, not skipped", "[journal][integrity]") {
-  // A blank line and a second header were skipped, so an entry replaced by
-  // either vanished from recovery with nothing counted -- and its terminal companion became an orphan.
   const auto header = runner::journal_header_line("test:account");
   auto pending = checked_entry();
   pending.outcome_ = JournalOutcome::PENDING;
@@ -1679,15 +1518,10 @@ TEST_CASE("an entry overwritten by a newline or by the header is counted, not sk
   CHECK(duplicated.first == 1);
   CHECK_FALSE(duplicated.second);
 
-  // What this writer does produce is still clean: a header, then a pending and its answer.
   const auto healthy = recovered(header + "\n" + runner::journal_entry_to_line(pending) + "\n" + terminal + "\n");
   CHECK(healthy.first == 0);
   CHECK(healthy.second);
 }
-
-// ---------------------------------------------------------------------------
-// A replay continues from what it already read
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -1722,7 +1556,7 @@ std::string every_kind_of_line(bool header) {
   if (header) {
     text += runner::journal_header_line(kScope) + "\n";
   } else {
-    // A file an earlier release began: lines without checksums, then checksummed ones.
+    // A file begun without checksums, then written with them.
     text += without_checksum(runner::journal_entry_to_line(other)) + "\n";
   }
   text += checked + "\n";
@@ -1868,8 +1702,7 @@ TEST_CASE("a journal's replay continues over its own appends and reads as the wh
 }
 
 TEST_CASE("a journal's append leaves an earlier replay as it was", "[journal][file]") {
-  // What `SessionSource` relies on: it reads the replay, then its sweep appends resolutions and its later
-  // search reads the same replay again.
+  // `SessionSource` reads the replay, appends its sweep's resolutions, and reads the same replay again.
   const TempJournal path("kept-reference");
   runner::FileJournal journal(path.str(), kScope);
   REQUIRE(journal.append(numbered(1)));
@@ -1940,8 +1773,7 @@ TEST_CASE("another writer's change in place is read at the next replay", "[journ
     CHECK(journal.replay().unreadable_lines_ == 1);
   }
   SECTION("then this journal's own append, then a replay") {
-    // The order that only the check before each append sees: the stamp after the append would otherwise
-    // stand for the change as well.
+    // Only the check before each append sees this order: the stamp after it would cover the change.
     wait_past_last_change(path.str());
     change_byte_in_place(path.str(), offset);
     REQUIRE(journal.append(numbered(2)));
@@ -1965,7 +1797,7 @@ TEST_CASE("a truncated, replaced or deleted journal file reads as a whole read d
   check_against_whole_read(journal);
   CHECK(journal.replay().entries_.size() == 1);
 
-  // Another file renamed over the path: this journal still writes to the file it opened, as before.
+  // Another file renamed over the path: this journal still writes to the file it opened.
   write_journal(copy.str(), runner::journal_entry_to_line(numbered(5)) + "\n");
   REQUIRE(std::rename(copy.str().c_str(), path.str().c_str()) == 0);
   check_against_whole_read(journal);

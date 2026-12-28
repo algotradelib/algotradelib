@@ -91,15 +91,14 @@ inline BrokerError history_page_limit(int pages) {
 
 namespace session_source_detail {
 
-// Whether `Runner` delivers bars in slices (`Runner::takes_bar_slices`, a strategy declaring `on_bars`).
-// A runner of one's own without the constant takes bars one at a time, as before.
+/** @brief Whether `Runner` takes bars in slices (a strategy declaring `on_bars`); false when undeclared. */
 template <typename Runner, typename = void>
 struct takes_slices : std::false_type {};
 
 template <typename Runner>
 struct takes_slices<Runner, std::enable_if_t<Runner::takes_bar_slices>> : std::true_type {};
 
-// Whether `Runner` can be fed `Event` as history.
+/** @brief Whether `Runner` can be fed `Event` as history. */
 template <typename Runner, typename Event, typename = void>
 struct feeds_warmup_of : std::false_type {};
 
@@ -108,14 +107,12 @@ struct feeds_warmup_of<
   Runner, Event, std::void_t<decltype(std::declval<Runner&>().feed_warmup(std::declval<const Event&>()))>
 > : std::true_type {};
 
-// Whether `Runner` can be fed history on the route it takes, which every `runner::Runner` can: a slice
-// for a strategy declaring `on_bars`, a bar otherwise. Required by `poll_bars`: a runner without it would
-// send what was decided on a cold start's history.
+/** @brief Whether `Runner` can be fed history on the route it takes: slices, or single bars. */
 template <typename Runner>
 struct feeds_warmup
 : feeds_warmup_of<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {};
 
-// Whether `Runner` takes `Event` with the session it began in (`Runner::feed(event, began_in)`).
+/** @brief Whether `Runner` takes `Event` with the session it began in. */
 template <typename Runner, typename Event, typename = void>
 struct feeds_with_session : std::false_type {};
 
@@ -127,7 +124,7 @@ struct feeds_with_session<
   ))>
 > : std::true_type {};
 
-// Whether `Runner` gives the session now (`Runner::session_now`).
+/** @brief Whether `Runner` gives the session now. */
 template <typename Runner, typename = void>
 struct tells_session_now : std::false_type {};
 
@@ -135,13 +132,13 @@ template <typename Runner>
 struct tells_session_now<Runner, std::void_t<decltype(std::declval<const Runner&>().session_now())>> : std::true_type {
 };
 
-// Whether `Runner` takes the bars of the route it takes with their session.
+/** @brief Whether `Runner` takes the bars of the route it takes with their session. */
 template <typename Runner>
 struct feeds_bars_with_session
 : feeds_with_session<Runner, std::conditional_t<takes_slices<Runner>::value, strategy::BarSlice, strategy::BarEvent>> {
 };
 
-// Where a source keeps its order stream; an empty base, so nothing, for `NoStream`.
+/** @brief A source's order stream; empty for `NoStream`. */
 template <typename Stream>
 struct StreamSlot {
   Stream* stream_{nullptr};
@@ -151,8 +148,7 @@ struct StreamSlot {
 template <>
 struct StreamSlot<NoStream> {};
 
-// Each lane's first flow verdict per minute, frozen at its symbol's REST result and kept across failed polls, for the
-// minutes a lane's ring holds; nothing without trades.
+/** @brief Each lane's first flow verdict per minute, kept across failed polls; empty without trades. */
 template <typename Stream, bool = is_trade_stream<Stream>>
 struct FlowSlot {};
 
@@ -171,17 +167,16 @@ struct FlowSlot<Stream, true> {
   }
 };
 
-// Each lane's last book sequence delivered, and why a depth poll stopped the source; nothing without books.
+/** @brief Each lane's last book sequence delivered, and whether a depth poll was interrupted; empty without books. */
 template <typename Stream, bool = is_depth_stream<Stream>>
 struct DepthSlot {};
 
 template <typename Stream>
 struct DepthSlot<Stream, true> {
   std::vector<std::uint64_t> delivered_;
-  // Set by an exception from `on_depth` during a depth poll; every later poll then throws. A bool, so setting it
-  // cannot throw and replace the handler's exception.
+  /** @brief Set by an exception from `on_depth` during a depth poll; every later poll then throws. */
   bool depth_interrupted_{false};
-  // Each instrument's lane, for the bars of a slice, which do not carry it.
+  /** @brief Each instrument's lane, for the bars of a slice. */
   std::unordered_map<InstrumentId, std::size_t, id_detail::InstrumentIdHash> lanes_;
 };
 
@@ -193,7 +188,7 @@ struct feeds_depth<
   Runner, std::void_t<decltype(std::declval<Runner&>().feed(std::declval<const strategy::DepthEvent&>()))>
 > : std::true_type {};
 
-// `Stream` in a constructor's parameter, kept out of class template argument deduction.
+/** @brief Keeps a constructor's parameter out of class template argument deduction. */
 template <typename T>
 struct NotDeduced {
   using type = T;
@@ -302,8 +297,6 @@ public:
   /** @brief The broker tag, from the account session. */
   using BrokerTag = typename Session::BrokerTag;
 
-  // The trading session is read for holdings, the order listing and history, which a market-data source
-  // does not have; it belongs in `MarketData`, which this does not check.
   static_assert(
     !Caps::data_only,
     "SessionSource's first session is the trading session (holdings, orders), and this one's client is a "
@@ -311,7 +304,6 @@ public:
     "market-data session, SessionSource<Trading, Journal, MarketData>"
   );
 
-  // A stream that opts out of notices is in the slot for its trades or books; with neither it would do nothing.
   static_assert(
     !is_order_stream<Stream> || is_notice_stream<Stream> || is_trade_stream<Stream> || is_depth_stream<Stream>,
     "a stream that specializes stream_order_notices as false carries trades or books (set_trades and flow(), or "
@@ -674,16 +666,8 @@ public:
   template <typename Runner>
   runner::PollOutcome read_order_list(Runner& runner_instance) {
     if constexpr (Caps::has_working_orders) {
-      // **No order updates from this read, and the reason is a hazard rather than a preference.**
-      // This runs inside `PollingLoop::gate_for`, which the loop calls *before* it applies the
-      // startup hold, and it is handed a mutable runner -- so a `Runner::feed` here would dispatch
-      // to a strategy that can still submit, against the picture the gate exists to withhold. The
-      // listing is adopted as the baseline instead, which is also the honest reading of it: a
-      // predecessor's resting order is initial state, not a change, and it is installed on
-      // `Portfolio::working_` by the same call, which is where a strategy reads what it inherited.
-      //
-      // The cost is stated rather than hidden: an order present at startup that fills or is
-      // cancelled before the first scheduled poll produces no update at all.
+      // Publishes no updates: this read runs before the startup hold, so a handler could still send. An order that
+      // changes before the first scheduled poll is therefore never reported.
       return poll_working_orders(runner_instance, /*publish=*/false);
     } else {
       OrderHistoryQuery query;
@@ -691,9 +675,7 @@ public:
         // Gated as `read_history_in` gates it: a broker that cannot honour a limit may refuse the query.
         query.limit_ = history_limit_;
       }
-      // Rows are kept as listed, page after page, with no de-duplication: this listing is undated, and
-      // two orders on different days can share a number. Nothing reaches `reconcile` unless the whole
-      // history was read.
+      // No de-duplication: the listing is undated, and two orders on different days can share a number.
       std::vector<OrderSnapshot> rows;
       bool complete = false;
       for (int page = 0; page < maximum_history_pages_ && !complete; ++page) {
@@ -719,8 +701,6 @@ public:
         return poll_outcome_of(*last_error_);
       }
       last_error_.reset();
-      // What this call establishes, with or without a journal, is the thing the gate actually needs:
-      // that this process has looked at the broker's own record before sending.
       reconcile(runner_instance, rows);
       return runner::PollOutcome::UPDATED;
     }
@@ -740,9 +720,10 @@ public:
   }
 
 private:
-  // Starts the stream once (a trade or depth stream given the universe first, so lane i is `universe_[i]`), then lets
-  // it read what it needs from the client; whatever it throws makes every part give up, and a stream whose parts all
-  // gave up is left alone.
+  /**
+   * @brief Starts the stream once, giving a trade or depth stream the universe first (lane i is `universe_[i]`), then
+   *   prepares it; if either throws, every part gives up.
+   */
   template <typename S = Stream>
   void prepare_stream() {
     if (stream_gone()) {
@@ -776,8 +757,7 @@ private:
     }
   }
 
-  // Whether the stream's notices, and its trades and books where it carries them, gave up; a stream without notices
-  // is gone once every part it carries gave up.
+  /** @brief Whether every part the stream carries (notices, trades, books) gave up. */
   template <typename S = Stream>
   bool stream_gone() const {
     bool gone = true;
@@ -803,8 +783,7 @@ private:
     }
   }
 
-  // At a symbol's REST result, before its series is walked: freezes the flow of the one-minute bar the walk will make
-  // newest, once per minute, so a later poll (after failed ones) reuses the first verdict instead of asking again.
+  /** @brief Freezes, once per minute, the flow of the one-minute bar about to be delivered as newest. */
   template <typename Runner>
   void freeze_flow(
     const Runner& runner_instance, std::size_t lane, const BarSeries& series,
@@ -825,8 +804,8 @@ private:
       if (intraday_live(runner_instance) && observed != std::chrono::system_clock::time_point{} && observed < end) {
         return;
       }
-      // Only a bar that is exactly one of the buckets' minutes; a minute whose first verdict has left the ring is
-      // not asked again (`attach_flow` then finds none).
+      // Only a bar that is exactly one of the buckets' minutes; one whose first verdict has left the ring is not asked
+      // again.
       const auto minute = end - std::chrono::minutes(1);
       if (minute.time_since_epoch() % std::chrono::minutes(1) != std::chrono::system_clock::duration::zero()) {
         return;
@@ -842,7 +821,7 @@ private:
     }
   }
 
-  // Attaches a newest bar's frozen flow, checked again against this read's REST volume.
+  /** @brief Attaches a newest bar's frozen flow if it still matches this read's volume. */
   template <typename S = Stream>
   void attach_flow(std::size_t lane, strategy::BarEvent& event) {
     const auto minute = event.period_end_ - std::chrono::minutes(1);
@@ -859,8 +838,10 @@ private:
     }
   }
 
-  // Whether an intraday bar may send under the intraday policy: it began in the session now, in a permitted phase.
-  // A bar of a day or longer always may.
+  /**
+   * @brief Whether a bar may send under the intraday policy: it began in the session now, in a permitted phase. A bar
+   *   of a day or longer always may.
+   */
   template <typename Runner>
   bool in_this_session(const Runner& runner_instance, const strategy::BarEvent& event) {
     const auto began = session_began_in(runner_instance, event);
@@ -873,11 +854,9 @@ private:
       !session_source_detail::tells_session_now<Runner>::value ||
       !session_source_detail::feeds_bars_with_session<Runner>::value
     ) {
-      // Without the session now or the session feed, nothing intraday sends; counted.
       ++bars_without_session_feed_;
       return false;
     } else {
-      // Without a session clock, nothing intraday sends.
       const auto now = runner_instance.session_now();
       if (!now) {
         return false;
@@ -890,7 +869,7 @@ private:
     }
   }
 
-  // Whether the runner says its intraday policy is on; false for a runner that does not say.
+  /** @brief Whether the runner says its intraday policy is on; false for a runner that does not say. */
   template <typename Runner>
   static bool intraday_live(const Runner& runner_instance) {
     if constexpr (runner::runner_reports_intraday_live<Runner>::value) {
@@ -901,7 +880,7 @@ private:
     }
   }
 
-  // The session an intraday bar began in; nothing for a day or longer.
+  /** @brief Returns the session an intraday bar began in; nothing for a day or longer. */
   template <typename Runner>
   static std::optional<strategy::MarketSession> session_began_in(
     const Runner& runner_instance, const strategy::BarEvent& event
@@ -919,8 +898,7 @@ private:
     }
   }
 
-  // Attaches an intraday bar's top from the books, at delivery, and counts it; a daily bar takes none and is not
-  // counted.
+  /** @brief Attaches an intraday bar's top of book and counts it; a daily bar takes none and is not counted. */
   template <typename Runner>
   void attach_top(const Runner& runner_instance, std::size_t lane, strategy::BarEvent& event) {
     const auto length = bar_interval_length(event.interval_);
@@ -939,7 +917,7 @@ private:
     }
   }
 
-  // Attaches each bar's top in a live slice; the lane is the bar's instrument's position in the universe.
+  /** @brief Attaches each bar's top of book in a live slice. */
   template <typename Runner>
   void attach_tops(const Runner& runner_instance, strategy::BarSlice& slice) {
     if (this->lanes_.size() != universe_.size()) {
@@ -956,7 +934,7 @@ private:
     }
   }
 
-  // Feeds a bar or a slice live, with the session it began in where the runner takes it.
+  /** @brief Feeds a bar or a slice live, with the session it began in where the runner takes it. */
   template <typename Runner, typename Event>
   static void feed_live(
     Runner& runner_instance, const Event& event, const std::optional<strategy::MarketSession>& began
@@ -970,9 +948,10 @@ private:
     runner_instance.feed(event);
   }
 
-  // Fetches bars for each instrument and feeds only those not seen before, in period-end order
-  // across the universe; only each instrument's newest may send (older ones are fed as history, see
-  // `Runner::feed_warmup`).
+  /**
+   * @brief Fetches bars and feeds the unseen ones in period-end order across the universe; only each instrument's
+   *   newest may send.
+   */
   template <typename Runner>
   runner::PollOutcome poll_bars(Runner& runner_instance) {
     if constexpr (session_source_detail::takes_slices<Runner>::value) {
@@ -985,16 +964,11 @@ private:
         );
       }
     }
-    // Nothing configured is nothing read: `last_error()` is left as it was, as the other polls leave it.
+    // `last_error()` is left as it was, as the other polls leave it.
     if (universe_.empty()) {
       return runner::PollOutcome::UNCHANGED;
     }
-    // **Every instrument is read before anything is fed**, and then the new bars of all of them are
-    // fed in period-end order, ties in universe order -- the order a replay feeds them. Fed one
-    // instrument at a time, a cold start handed a cross-sectional strategy all of one name's history
-    // and then the next name's from its beginning, so the decision instant ran backwards between
-    // names and the strategy's state diverged from a replay's. A query that fails feeds nothing this
-    // poll; the next poll reads everything again.
+    // Everything is read before anything is fed, then fed in period-end order across instruments, as a replay does.
     struct Collected {
       std::size_t instrument_{0};
       strategy::BarEvent event_;
@@ -1018,30 +992,12 @@ private:
         continue;
       }
 
-      // Only bars newer than the last one fed, and in order. A poll returning the same closed bar
-      // again is the normal case between closes, and feeding it twice would double every signal
-      // derived from it.
-      //
-      // **And only bars whose period has ended.** Every shipped adapter's daily query runs up to
-      // today, and the broker answers today's row while the session is still trading -- KIS
-      // documents `mod_yn` for "the current business day" on `inquire-daily-itemchartprice`, and
-      // Kiwoom's daily close field is `cur_prc`, the current price. Fed, that bar reached the
-      // strategy with the price so far as its close, `last_bar_` moved past it, and the session's
-      // real close was never fed. So a bar ending after the instant the loop reported is left for
-      // a later poll, which reads it again. Its period end is `bar_period_end`'s, the instant the
-      // runner would have stamped the decision with, so the decision is never dated ahead of the
-      // clock either.
-      //
-      // The instant is the later of the loop's (`Runner::observed_at`) and when this machine
-      // received the series (`BarSeries::received_at_`, which every shipped adapter stamps), so a
-      // source driven by hand still has one, and one a finished `run` left behind cannot hold back a
-      // bar received closed since; with neither, every bar is fed, as before. **Only where the
-      // period end is known**: a close-stamped bar states it, and a day or an intraday bar stamped at its
-      // open ends one interval later. A week, a month or a year stamped at its open is fed as
-      // before, because no adapter's convention for those stamps has been observed and a wrong
-      // guess would hold every closed week back by a week.
+      // A broker answers today's daily row while the session still trades, with the price so far as its close (KIS,
+      // Kiwoom), so a bar waits until its period has ended.
       const auto observed = runner_instance.observed_at();
       const auto instant = std::max(observed, series.received_at_);
+      // The end of a week, month or year stamped at its open is unknown (no broker's stamp for them has been observed),
+      // so it is fed at once.
       const bool knowable = series.stamp_ == BarStamp::CLOSE || series.interval_ == BarInterval{1, BarUnit::DAY} ||
         bar_interval_length(series.interval_).has_value();
       const bool timed = knowable && instant != std::chrono::system_clock::time_point{};
@@ -1067,14 +1023,8 @@ private:
           Collected{at, strategy::make_bar_event(instrument, series.interval_, series.stamp_, bar), false}
         );
       }
-      // **Only the newest bar of an instrument's read may send.** The ones before it -- a cold
-      // start's history, a backlog after an outage -- are history: the strategy is shown them, so its
-      // state evolves as a replay's does, and what it decides on them is discarded
-      // (`Runner::feed_warmup`). Otherwise a restart acts on every signal in its history at today's
-      // price, which for an event-triggered strategy is a trade nobody decided today.
-      //
-      // Under the intraday policy, a candidate that ended after the read began may be a partial bar: left for the
-      // next read, and the bars before it stay history.
+      // Only an instrument's newest bar may send. Under the intraday policy, one that ended after the read began may be
+      // partial and waits for the next read.
       if (collected.size() > first) {
         const auto& candidate = collected.back().event_;
         if (
@@ -1107,13 +1057,8 @@ private:
         }
       }
     }
-    // **And not at or before another instrument's history.** An instrument whose read ends early --
-    // a name suspended today, or for days -- has a newest bar no later than the other names' older
-    // ones; sent there, a cross-sectional strategy would act on a stale cross-section at today's
-    // price. So a newest bar sends only when its period ended strictly after every history bar of the
-    // read; one that did not is history too, and that instrument's decision waits for its next bar.
-    // Strictly: a tie with a history bar is the same stale session whichever name the universe lists
-    // first.
+    // A newest bar no later than another instrument's history (a suspended name) is history too: sent, it would trade
+    // on a stale cross-section.
     std::optional<std::chrono::system_clock::time_point> latest_history;
     for (const auto& item : collected) {
       if (!item.newest_ && (!latest_history || *latest_history < item.event_.period_end_)) {
@@ -1130,22 +1075,14 @@ private:
       outcome = runner::PollOutcome::UNCHANGED;
     }
     if constexpr (session_source_detail::takes_slices<Runner>::value) {
-      // **One delivery per period end and interval.** The bars are in period-end order, so a period is
-      // complete when a later one starts. Within one read a period is all history or all live (a newest
-      // bar tying a history bar is history), so the whole bucket goes one way.
-      //
-      // **An exception stops the source** (a bar the cache refuses, a handler that throws). The period
-      // being collected may then be partly recorded and partly delivered, and resuming it in a later poll
-      // would have to reconcile it with that poll's history and order; every later poll throws instead,
-      // so nothing is lost or delivered twice in silence. A restart builds a fresh runner and source.
+      // An exception stops the source for good: the period may be partly recorded and partly delivered.
       strategy::slice_detail::Bucket bucket;
       bool bucket_is_history = false;
       try {
         for (const auto& item : collected) {
           const auto& instrument = universe_[item.instrument_];
           const auto& event = item.event_;
-          // **A period already delivered is not reopened.** The bar keeps its own series complete, but an
-          // older bar must not overwrite a newer price or turn the clock back.
+          // An older bar completes its own series but must not overwrite a newer price or turn the clock back.
           if (delivered_through_ && !(*delivered_through_ < event.period_end_)) {
             runner_instance.record_history_only(event);
             last_bar_[instrument.symbol_] = event.bar_.timestamp_;
@@ -1207,13 +1144,11 @@ private:
     return outcome;
   }
 
-  // Delivers one period's slices, one interval at a time, as history or live.
+  /** @brief Delivers one period's slices, one interval at a time, as history or live. */
   template <typename Runner>
   void deliver(Runner& runner_instance, strategy::slice_detail::Bucket& bucket, bool history) {
     while (!bucket.empty()) {
-      // **Const, so a runner can only read it.** The delivered slice carries the bucket's table of where each
-      // bar is (`BarSlice::find`); a runner offering an overload for a mutable slice must not be handed this one. Only
-      // the tops are set in place before, which moves no bar and changes no instrument the table holds.
+      // Const, so that a runner cannot change the slice under its `find` table.
       auto taken = bucket.take_first();
       const auto& slice = taken;
       delivered_through_ = slice.period_end_;
@@ -1237,8 +1172,10 @@ private:
     }
   }
 
-  // Feeds, in universe order, each instrument's latest book not fed before, once; the sequence is recorded before the
-  // feed. A throw from the feed stops the source (see `poll`).
+  /**
+   * @brief Feeds, in universe order, each instrument's latest book not fed before. A throw from the feed stops the
+   *   source.
+   */
   template <typename Runner>
   runner::PollOutcome poll_depth(Runner& runner_instance) {
     if constexpr (!is_depth_stream<Stream>) {
@@ -1271,7 +1208,7 @@ private:
     }
   }
 
-  // Fetches a quote per instrument and feeds each one.
+  /** @brief Fetches a quote per instrument and feeds each one. */
   template <typename Runner>
   runner::PollOutcome poll_quotes(Runner& runner_instance) {
     if (universe_.empty()) {
@@ -1293,11 +1230,10 @@ private:
     return outcome;
   }
 
-  // Refreshes positions, keeping whatever working orders the context already holds.
-  //
-  // The two inquiries are separate calls on their own cadences, so each must merge rather than
-  // replace: rebuilding the portfolio from a holdings snapshot alone would silently drop every
-  // working order, and reconciliation would then place orders it had already placed.
+  /**
+   * @brief Refreshes positions, keeping the working orders the context holds: without them, reconciliation would place
+   *   the same orders again.
+   */
   template <typename Runner>
   runner::PollOutcome poll_holdings(Runner& runner_instance) {
     auto result = session_->holdings();
@@ -1309,28 +1245,15 @@ private:
 
     auto portfolio = runner_instance.context().portfolio();
     portfolio.positions_ = result.value().positions_;
-    // **The basis travels with the rows it describes, and both directions of leaving it behind are
-    // defects.** Keeping the previous basis would let a snapshot that established nothing be measured
-    // against an older read's declaration -- a third-party source's undeclared figure authorizing a
-    // sell. Dropping it would leave the portfolio unestablished after a broker that *did* declare, so
-    // every checked sell would refuse at both shipped adapters. It is assigned, not merged, for the
-    // same reason `positions_` is: this is one read, and its figures mean what this read says.
+    // Assigned with its rows: an older basis could authorize a sell this read did not establish.
     portfolio.sellable_basis_ = result.value().sellable_basis_;
-    // When the snapshot arrived, which is the best the adapters can do: none gets a time from the
-    // broker for a holdings answer, so `received_at_` is this machine's clock at parse time. The loop's staleness
-    // gate therefore measures time since arrival, and understates the age of the figures by the
-    // request's own latency.
+    // This machine's clock at parse time: no broker states a time for a holdings answer.
     portfolio.as_of_ = result.value().received_at_;
     runner_instance.context().set_portfolio(std::move(portfolio));
     return runner::PollOutcome::UPDATED;
   }
 
-  // Refreshes what may be spent, per configured currency, keeping everything else.
-  //
-  // One request per currency, on the holdings cadence. A currency whose answer fails leaves the
-  // previous reading in place and reports the failure, rather than dropping a figure the guard is
-  // about to size against -- the loop's own staleness gate is what decides when an old reading
-  // stops being good enough, and it can only do that if the reading is still there.
+  /** @brief Refreshes buying power, one request per currency; a currency whose request fails keeps its last reading. */
   template <typename Runner>
   runner::PollOutcome poll_buying_power(Runner& runner_instance) {
     if constexpr (!Caps::has_buying_power) {
@@ -1342,22 +1265,12 @@ private:
       }
       auto portfolio = runner_instance.context().portfolio();
       bool updated = false;
-      // Kept apart so the winning outcome and the reason reported for it stay the same currency's.
       std::optional<BrokerError> outright;
       std::optional<BrokerError> throttled;
       for (const auto& currency : currencies_) {
         auto result = session_->buying_power(currency);
         if (!result) {
-          // **A real failure outranks a rate-limit refusal**, wherever in the sweep each landed.
-          // They are not the same news: the limiter refusing is the limiter working, and the loop
-          // deliberately does not count it against a poll kind, while an outage must count. Taking
-          // whichever came last would let a currency that fails every sweep be reported as merely
-          // throttled the moment another currency was throttled behind it, and the failing budget
-          // would age on unnoticed.
-          //
-          // The reason is kept beside its outcome rather than overwritten, because `last_error()`
-          // promises why the last failing poll failed: reporting `FAILED` next to a rate-limit
-          // reason would send a reader after the wrong currency.
+          // A real failure outranks a rate-limit refusal, which the loop does not count as a failure.
           if (poll_outcome_of(result.error()) == runner::PollOutcome::FAILED) {
             if (!outright) {
               outright = result.error();
@@ -1389,13 +1302,7 @@ private:
       } else {
         last_error_.reset();
       }
-      // **A partial answer is a failed poll**, even though the currencies that answered were still
-      // applied. Reporting `UPDATED` because *something* arrived would reset the loop's consecutive
-      // failure count, and a currency failing every time would then never abandon the run: the loop
-      // would report healthy polls indefinitely while orders in that currency were sized against a
-      // figure from hours ago. The readings are kept because the alternative -- dropping a budget
-      // the guard is about to size against -- is worse, and the staleness gate is what decides when
-      // an old reading stops being good enough. `last_error_` survives for the same reason.
+      // A partial answer is a failed poll: `UPDATED` would reset the loop's failure count.
       if (outright) {
         return runner::PollOutcome::FAILED;
       }
@@ -1406,28 +1313,13 @@ private:
     }
   }
 
-  // Refreshes today's permitted price band for each instrument, and records it on the runner.
-  //
-  // The second poll whose result is not an event, and the second that **installs and feeds nothing**
-  // -- `runner::PollKind::PRICE_LIMITS` states that obligation and why it is stated for a poll that
-  // cannot break it. The band lands in `Runner::set_price_limits`, which dates it, and
-  // reconciliation reads it when a plan is built.
-  //
-  // Swept per instrument, with the partial-failure rules `poll_buying_power` argues in full and for
-  // the same reasons: **a real failure outranks a rate-limit refusal** wherever in the sweep each
-  // landed, the reason is kept beside its own outcome so `last_error()` describes the failure it
-  // reports, and **a partial answer is a failed poll** even though the instruments that answered are
-  // still installed.
-  //
-  // **A failure leaves the previous band in place**, as the calendar and the budget both do. Erasing
-  // it would turn a timed-out request into an unclamped order, which is the opposite of the
-  // direction a failure should push; the runner's age policy is what decides when the band that is
-  // still there has stopped being usable, and it can only decide that if it is still there.
+  /**
+   * @brief Refreshes each instrument's price band on the runner. An instrument whose request fails keeps its last band,
+   *   and the poll is then not `UPDATED`.
+   */
   template <typename Runner>
   runner::PollOutcome poll_price_limits(Runner& runner_instance) {
     if constexpr (!MarketData::Caps::has_price_limits) {
-      // A broker that publishes no band compiles no request, and a loop with this cadence set
-      // against one simply never reads a band: the capability is absent, and absent is not faked.
       static_cast<void>(runner_instance);
       return runner::PollOutcome::UNCHANGED;
     } else {
@@ -1468,28 +1360,13 @@ private:
     }
   }
 
-  // Refreshes which dates the market trades, and puts the answer where the loop and a strategy read it.
-  //
-  // The only poll whose result is not an event. It lands in `Context::set_calendar`, from which
-  // `runner::PollingLoop` derives the market phase and a strategy answers "does tomorrow trade" --
-  // one copy, one owner, and no way for the loop and the strategy to be looking at different
-  // calendars.
-  //
-  // `from` is left absent so each broker supplies its own "today", which is today *there*: KIS dates
-  // every request in Korean local time and its traits layer fills that in. Asking with a date derived
-  // from this process's clock would consult the wrong day for the hours either side of local midnight.
-  //
-  // **A failure leaves the previous calendar in place**, exactly as `poll_buying_power` leaves the
-  // previous budget. Erasing it would take a run that knew today was a trading day and make it
-  // `UNKNOWN` because a reference-data request timed out, which refuses every order; the loop's own
-  // reasoning about an uncovered date is what decides when an old answer has stopped being usable,
-  // and it can only do that if the answer is still there.
+  /**
+   * @brief Refreshes the context's trading calendar; a failure keeps the last one. The request states no date, so that
+   *   each broker uses its own market's today.
+   */
   template <typename Runner>
   runner::PollOutcome poll_calendar(Runner& runner_instance) {
     if constexpr (!MarketData::Caps::has_calendar) {
-      // A broker that publishes no calendar compiles no request. The loop then never establishes a
-      // phase, which it reports rather than guesses at: the capability is absent, and absent is not
-      // faked.
       static_cast<void>(runner_instance);
       return runner::PollOutcome::UNCHANGED;
     } else {
@@ -1504,24 +1381,10 @@ private:
     }
   }
 
-  // Accumulates what the broker stated it charged, from one working-order listing.
-  //
-  // **One invariant holds the arithmetic together: what `charged_seen_` holds for a figure is
-  // exactly what has been contributed to the totals for it, and at which filled quantity.** Every
-  // rule below exists to keep that true, and each was a place it was once broken.
-  //
-  // - **A figure is cumulative per order**, so a total moves by the *delta* against what is held
-  //   rather than by the whole figure again.
-  // - **A reading that states nothing withdraws nothing**, and does not move the quantity the held
-  //   figure belongs to. Silence that advanced the quantity made the next real fee look like a
-  //   disagreement about the previous one, and it was dropped.
-  // - **A figure for a quantity this figure has not been accepted at is new information**, whether
-  //   the order was silent in between or this is its first figure at all.
-  // - **Two present figures at one quantity are a conflict**, and the held one stands: nothing in a
-  //   snapshot says which the broker sent later.
-  // - **An order does not change the currency of its own charge**, so a reading that does is a
-  //   conflict rather than a replacement that would strand what was accumulated in the first.
-  // - **Absence is not zero.** An order stating nothing contributes to no currency's total.
+  /**
+   * @brief Adds the costs one working-order listing states to the running totals. Each figure is cumulative per order,
+   *   so only its change since the last accepted reading is added.
+   */
   void observe_charged(const std::vector<OrderSnapshot>& rows) {
     std::vector<std::string> present;
     present.reserve(rows.size());
@@ -1539,9 +1402,7 @@ private:
         if (states_cost) {
           ++charged_.orders_stating_cost_;
         } else {
-          // Counted once, at first sight, and never taken back when a figure arrives later: both
-          // counters are monotone so that differencing them across runs cannot underflow, and an
-          // order that began without a figure is in both counts by design.
+          // Not taken back when a figure arrives later: such an order is in both counts.
           ++charged_.orders_stating_none_;
         }
       } else if (states_cost && !held->second.counted_cost_) {
@@ -1562,26 +1423,22 @@ private:
         }
       }
       if (!still_there) {
-        // A row that was there and is not. It says nothing about *why*, and nothing about whether a
-        // charge was missed -- see the field's own documentation.
         ++charged_.working_list_disappearances_;
       }
     }
     charged_listing_ = std::move(present);
   }
 
-  // Moves one running total by a new reading, keeping `held` in step with what the total was given.
-  //
-  // `quantity` is how much of the order had filled when the broker stated `now`. A figure is taken
-  // when that exceeds the quantity this figure was last accepted at; at or below it, two present
-  // amounts that differ are a conflict and the held one stands.
+  /**
+   * @brief Moves one running total by a new reading taken at filled `quantity`. A reading is accepted only at a larger
+   *   quantity than the held one; a different amount at the same or a smaller quantity counts as a conflict.
+   */
   void take_figure(
     std::vector<runner::ChargedCosts::StatedTotal>& totals, ObservedFigure& held, const std::optional<Money>& now,
     const Decimal64& quantity
   ) {
     if (!now) {
-      // Silence withdraws nothing, and leaves this figure where it was -- including the quantity it
-      // belongs to, so a fee arriving later for the filled quantity is still new information.
+      // Leaves `held.at_` too, so that a fee stated later for this quantity is still new.
       return;
     }
     if (!held.amount_) {
@@ -1592,24 +1449,17 @@ private:
       return;
     }
     if (!(held.amount_->currency_ == now->currency_)) {
-      // An order does not change the currency of its own charge. Replacing it would strand what was
-      // accumulated in the first currency and base every later delta on the second.
       ++charged_.conflicting_restatements_;
       return;
     }
     if (!decimal_less(held.at_, quantity)) {
       if (!(held.amount_->amount_ == now->amount_)) {
-        // Two present figures for one filled quantity, and nothing says which is later.
         ++charged_.conflicting_restatements_;
       }
       return;
     }
     const auto moved = decimal_subtract(now->amount_, held.amount_->amount_);
     if (!moved) {
-      // The delta between two figures the broker stated does not fit -- a held five quintillion
-      // restated at a tenth of a won reaches it. Counted for the same reason a failed sum is: the
-      // figure is not contributed, and a reader has to be able to see that rather than read the
-      // total as complete.
       ++charged_.unrepresentable_sums_;
       return;
     }
@@ -1619,7 +1469,7 @@ private:
     }
   }
 
-  // Refreshes working orders, keeping positions. Compiles to nothing without the capability.
+  /** @brief Refreshes working orders, keeping positions; does nothing without the capability. */
   template <typename Runner>
   runner::PollOutcome poll_working_orders(Runner& runner_instance, bool publish = true) {
     if constexpr (Caps::has_working_orders) {
@@ -1632,39 +1482,19 @@ private:
 
       auto portfolio = runner_instance.context().portfolio();
       portfolio.working_ = result.value().orders_;
-      // Stamped with the listing, so a plan sized before the next holdings read can tell the account
-      // is older than the orders it is reconciled with; see `Portfolio::listing_newer_than_holdings`.
       portfolio.working_as_of_ = result.value().received_at_;
       runner_instance.context().set_portfolio(std::move(portfolio));
 
-      // Swept from the rows just fetched, so reconciliation costs no request of its own. A
-      // `WorkingOrder` carries the normalized snapshot the matcher reads; nothing broker-specific
-      // reaches it.
       std::vector<OrderSnapshot> rows;
       rows.reserve(result.value().orders_.size());
       for (const auto& working : result.value().orders_) {
         rows.push_back(working.order_);
       }
-      // **Observed here because this is where the rows exist.** `Source::poll` hands the loop a
-      // `PollOutcome` and nothing else, and these rows are swept into reconciliation and dropped --
-      // so a cost accumulated in the loop could only ever be accumulated from nothing.
       observe_charged(rows);
       reconcile(runner_instance, rows);
 
-      // **Last, and after reconciliation, deliberately.** `Runner::feed` settles, so an order can
-      // leave the process from inside this call -- and a strategy answering an update must do so
-      // against the portfolio this poll installed, with reconciliation already done and any local
-      // failure it raised already standing as a hold. Feeding earlier would let a strategy act on a
-      // poll whose own conclusions were still being drawn.
-      //
-      // `publish` is false only for the startup read; see `read_order_list` for why that is a
-      // hazard rather than a preference.
-      //
-      // **No halt check between updates, which the replay does have, and the asymmetry is the
-      // point.** A hold here refuses what a strategy *sends* and does not make what the broker
-      // *said* untrue -- a runner that has stopped trading still wants its handler told that a
-      // resting order filled. A halted replay is the opposite case: the engine can no longer model
-      // what it is being asked to, so no callback may run at all.
+      // Last: a handler may send, so it must see this portfolio and any hold the reconciliation raised. Fed under a
+      // hold too, which stops what is sent, not what happened.
       if (publish) {
         for (const auto& update : updates_.changed(result.value().orders_)) {
           runner_instance.feed(update);
@@ -1672,16 +1502,8 @@ private:
       } else {
         updates_.adopt(result.value().orders_);
       }
-      // **After** the updates, so a strategy's own `on_order_update` has spoken first. This listing is
-      // the only thing that sees a stop leave, and a disappearance feeds no callback -- so where a
-      // deferred target's stops are all gone, the broker's own record of them is read here, on demand,
-      // and decides it. A failed read leaves the target waiting and reports like any poll failure. See
-      // `Runner::deferred_targets`.
-      //
-      // The same read serves an order this runner sent that only the history can settle now (one a
-      // listing carried and no longer does, one it withdrew, one restored that no listing carries, one
-      // past the confirmation timeout, one a sweep named; see `Runner::unconfirmed_awaiting_evidence`). Settled first, so a released target is planned against
-      // what the history said became of it.
+      // After the updates. A stop leaving the listing feeds no callback, so the broker's history settles a deferred
+      // target, and an order this runner sent that no listing can settle.
       const auto deferred_since = runner_instance.deferred_awaiting_evidence();
       const auto unconfirmed_since = runner_instance.unconfirmed_awaiting_evidence();
       if (deferred_since || unconfirmed_since) {
@@ -1691,10 +1513,8 @@ private:
           *deferred_since :
           std::min(*deferred_since, *unconfirmed_since);
         std::vector<OrderSnapshot> evidence;
-        // Read through the later of the decision instant and the loop's clock, and never before
-        // `since`: a sent order's `since` is the loop's clock, and on daily bars the decision instant
-        // is the last session's end -- after a weekend that ended the range before the day the order
-        // was sent, and the order could never be found.
+        // Never before `since`: on daily bars the decision instant is the last session's end, which can precede the
+        // send.
         const auto until = std::max({runner_instance.context().now(), runner_instance.observed_at(), since});
         std::vector<std::string> symbols;
         if constexpr (Caps::history_requires_symbol) {
@@ -1715,25 +1535,15 @@ private:
       return runner::PollOutcome::UPDATED;
     } else {
       (void)publish;
-      // Unreachable through the loop, which never schedules a kind the caller left unset, and a
-      // caller who sets a cadence for an inquiry this broker lacks gets a poll that does nothing
-      // rather than a compile error -- the cadence is data, not a capability claim.
       (void)runner_instance;
       return runner::PollOutcome::UNCHANGED;
     }
   }
 
-  // Resolves what `rows` settle, leaving withheld whatever they do not.
-  //
-  // Does nothing at all without a journal, which is what keeps the pre-existing behaviour exactly
-  // as it was: a source with no journal reads the list, lifts the gate, and matches nothing.
-  //
-  // `now` comes from the runner's own context rather than from the page's `received_at_`. The two
-  // are different clocks -- the context's is local, like the journal's stamps, and the page's is the
-  // broker's -- and the matcher already widens for that difference in one place. Measuring the
-  // window against the broker's clock as well would apply the allowance twice.
-  //
-  // A budgeted runner's stopped journal (`Runner::run_writes_closed`) is not written either.
+  /**
+   * @brief Resolves the journal's open instructions that `rows` settle; does nothing without a journal or once the
+   *   run's writes are closed.
+   */
   template <typename Runner>
   void reconcile(Runner& runner_instance, const std::vector<OrderSnapshot>& rows) {
     if (journal_ == nullptr || runner_instance.run_writes_closed()) {
@@ -1749,28 +1559,21 @@ private:
     search_again(runner_instance, replay, open, rows);
   }
 
-  // The instant a sweep measures the matching window against.
-  //
-  // The later of the decision instant and the loop's last reading of the wall clock. The decision
-  // instant alone moves only with bars, quotes and phase changes: on daily bars, or with a stop
-  // pending, an order that is plainly absent from every listing stayed "not enough time has passed"
-  // until the next bar, and its instrument stayed withheld. Both have to be wall time on the journal's
-  // clock: the decision instant comes from a bar's or quote's own time or from the caller, the other
-  // from whoever drives the runner. One that runs ahead of the journal, or a wall clock set forward,
-  // shortens the window; nothing here makes the sweep safe against a clock that is wrong.
-  //
-  // Before anything was fed and without a loop both are the epoch, as at the startup read after a
-  // restart. A resolution stamped there reads back as damage and halts the next start, so the wall
-  // clock stands in.
+  /**
+   * @brief Returns the instant a sweep measures the matching window against: the later of the decision instant and the
+   *   loop's last clock reading, or the wall clock before either is set. A resolution stamped with the epoch reads back
+   *   as damage and halts the next start.
+   */
   template <typename Runner>
   static std::chrono::system_clock::time_point sweep_instant(const Runner& runner_instance) {
     const auto now = std::max(runner_instance.context().now(), runner_instance.observed_at());
     return now == std::chrono::system_clock::time_point{} ? std::chrono::system_clock::now() : now;
   }
 
-  // The journal's own sweep: decides what `rows` settle of `open`. Returns `false` where nothing
-  // further may be concluded from this read (the history did not arrive, or a resolution could not be
-  // written).
+  /**
+   * @brief Decides what `rows` settle of `open`. Returns `false` if the history could not be read or a resolution not
+   *   written.
+   */
   template <typename Runner>
   bool sweep(
     Runner& runner_instance, const runner::JournalReplay& replay, const std::vector<runner::OpenInstruction>& open,
@@ -1778,19 +1581,10 @@ private:
   ) {
     auto candidates = rows;
     if (runner::any_placement(open)) {
-      // **An open-orders listing cannot answer the placement question.** Each broker's working-order
-      // inquiry returns only what is still resting -- Toss maps it to its `OPEN` scope, KIS to the
-      // modifiable set, Kiwoom to its unfilled-order list -- and a market or aggressive limit order can fill and leave that listing
-      // before the first sweep. Matching against it alone would then find nothing, and after the
-      // window closed would report `NOT_PLACED` and clear the ledger for an order that existed and
-      // executed. So a sweep with any placement owed reads the history as well.
-      //
-      // Paid for only when something is actually owed, which is rare: the normal sweep still costs
-      // no request of its own.
+      // A filled order leaves the open-orders listing, so a sweep with a placement owed reads the history as well.
       std::vector<OrderSnapshot> history;
       if (!read_history(open, history)) {
-        // Seeing part of the picture is worse than seeing none. `NOT_PLACED` is a conclusion drawn
-        // from absence, and absence from a listing that failed to arrive is not evidence.
+        // Absence from a listing that did not arrive is not evidence.
         reconcile_ = runner::decide_nothing(
           open, "the order history could not be read, so nothing could be concluded from absence"
         );
@@ -1799,13 +1593,11 @@ private:
       if constexpr (Caps::history_requires_range) {
         runner::merge_rows(candidates, history);
       } else {
-        // A history that takes no range (Kiwoom reads one date at a time, Toss a cursor); see
-        // `runner::merge_dated_history`.
+        // A history that takes no range: Kiwoom reads one date at a time, Toss a cursor.
         runner::merge_dated_history(candidates, history);
       }
     }
 
-    // The line says what was found; this says what was read, and what the runner then does about it.
     const auto note = runner_instance.serialized() ?
       std::string_view(
         " (the order list and the order history of its send); that does not establish that no order was "
@@ -1827,15 +1619,10 @@ private:
         runner::reconcile_against(open, candidates, replay, now, runner_instance.ledger(), *journal_, window_, note);
     }
     if (reconcile_.unrecorded_) {
-      // The sweep decided, and the decision could not be written down. Trading on a resolution that
-      // exists only in memory is how a restart re-opens a question that was already answered -- and
-      // a journal that cannot be written will not manage the next order either.
       runner_instance.halt_locally("the order journal could not record a reconciliation, so the hold stands");
       return false;
     }
-    // **A placement whose reply was lost, now answered**: the runner has counted it since the
-    // send, and keeps counting a matched one until holdings show it -- the ledger, just cleared, no
-    // longer withholds the instrument, and a filled market order is in no listing.
+    // A matched placement stays counted until holdings show it: a filled market order is in no listing.
     for (const auto& match : reconcile_.matches_) {
       if (match.verdict_ != runner::MatchVerdict::MATCHED && match.verdict_ != runner::MatchVerdict::NOT_PLACED) {
         continue;
@@ -1855,15 +1642,10 @@ private:
     return true;
   }
 
-  // Looks again for the placements a serialized runner still owes without a name after a sweep closed
-  // the journal's question about them (`Runner::serialized`): a row can reach the broker's lists after
-  // that sweep, and nothing else would ever name the order.
-  //
-  // Positive evidence only. A row must be dated inside the send's window to count, since this runs for
-  // as long as the order is owed and an undated row of the same shape may be another day's order; and a
-  // row that could be another placement's as well (an order of the same shape sent just before or after,
-  // whatever number the journal has for it) is nobody's here. Anything but one row left changes nothing
-  // and writes nothing: no order is forgotten here.
+  /**
+   * @brief Looks again for a serialized runner's unnamed placements that a sweep already closed in the journal. Only a
+   *   single dated row that fits no other placement names one.
+   */
   template <typename Runner>
   void search_again(
     Runner& runner_instance, const runner::JournalReplay& replay, const std::vector<runner::OpenInstruction>& open,
@@ -1889,8 +1671,8 @@ private:
     if (!read_history(late, history)) {
       return;
     }
-    // Undated rows go before the two lists are merged: a listing row with no date (KIS real dates none)
-    // would otherwise stand in for the dated history row of the same order, and then be set aside.
+    // Undated rows go first: a listing row without a date (KIS real dates none) would stand in for the dated history
+    // row of the same order.
     const auto dated = [](std::vector<OrderSnapshot> all) {
       all.erase(
         std::remove_if(
@@ -1935,9 +1717,7 @@ private:
         instruction.entry_.instrument_, instruction.entry_.side_, std::optional<std::string>(match.order_id_),
         instruction.entry_.id_
       );
-      // The ledger: what may have marked the instrument meanwhile is this order's own timeout, which a
-      // named order does not carry. Lifted unless this sweep left something undecided on the instrument,
-      // or the runner still owes there an order no sweep named or one held for an operator.
+      // The mark may be this order's own timeout, which a named order does not carry.
       const auto& withheld = reconcile_.withheld_;
       if (
         std::find(withheld.begin(), withheld.end(), match.instrument_) == withheld.end() &&
@@ -1948,18 +1728,12 @@ private:
     }
   }
 
-  // Fills `into` with the order history covering everything `open` could have reached the broker in.
-  //
-  // Returns whether the whole range was read. A partial read is a failure, not a smaller success,
-  // because every row this misses is one the matcher will count as absent.
-  //
-  // Both broker differences are handled here rather than pushed onto the caller: a calendar range
-  // where the broker requires one, and cursor paging where the broker offers one. The page cap is a
-  // guard against a cursor that never terminates, and exhausting it is reported as a failure for the
-  // same reason -- a truncated listing is a listing with holes in it.
+  /**
+   * @brief Reads the order history covering every time `all` could have reached the broker. Returns `false` if any part
+   *   could not be read.
+   */
   bool read_history(const std::vector<runner::OpenInstruction>& all, std::vector<OrderSnapshot>& into) {
-    // **An operator-only instruction sets no bound.** A sweep cannot resolve it, and one salvaged from a
-    // torn line carries no time, which reads as the epoch: counted, it would ask for every day since 1970.
+    // An operator-only instruction may carry the epoch as its time, which would ask for every day since 1970.
     std::vector<runner::OpenInstruction> open;
     for (const auto& instruction : all) {
       if (!instruction.entry_.requires_operator_) {
@@ -1978,10 +1752,6 @@ private:
     if constexpr (Caps::history_requires_range) {
       return read_history_in(runner::history_range_for(open, window_), into, true, symbols);
     } else {
-      // **One stated date at a time** for a broker whose history takes a single date -- Kiwoom's
-      // `kt00007` requires it and refuses a range, so an undated sweep failed every time and a journalled
-      // Kiwoom runner could resolve nothing. The days are the ones `history_range_for` spans: a day
-      // either side of the instructions' own window, in UTC, which contains every market-local day.
       auto earliest = open.front().opened_at_;
       auto latest = runner::instruction_sent_by(open.front(), window_);
       for (const auto& instruction : open) {
@@ -1997,15 +1767,17 @@ private:
     }
   }
 
-  // Adds `instrument`'s symbol to `symbols` unless it is there; see `BrokerCaps::history_requires_symbol`.
+  /** @brief Adds `instrument`'s symbol to `symbols` unless it is there. */
   static void add_symbol(std::vector<std::string>& symbols, const InstrumentId& instrument) {
     if (std::find(symbols.begin(), symbols.end(), instrument.symbol_) == symbols.end()) {
       symbols.push_back(instrument.symbol_);
     }
   }
 
-  // Reads the history one stated date at a time, for every UTC day from the day before `from` to the
-  // day after `to`: a broker's order date is its own market's, and that span contains it.
+  /**
+   * @brief Reads the history one date at a time, as Kiwoom's `kt00007` requires (it refuses a range). Asks every UTC
+   *   day from the day before `from` to the day after `to`, since a broker's order date is its own market's.
+   */
   bool read_history_days(
     std::chrono::system_clock::time_point from, std::chrono::system_clock::time_point to,
     std::vector<OrderSnapshot>& into, const std::vector<std::string>& symbols = {}
@@ -2024,10 +1796,7 @@ private:
       add(runner::date_of(at));
     }
     add(runner::date_of(until));
-    // Pages are concatenated, dropping only an **exact** copy -- the same id and instrument with the
-    // same order time stated on both. Two days' orders can share a number, so the id alone is not
-    // identity, and a row with no time is never assumed to be another's copy. See
-    // `runner::merge_dated_history`.
+    // Only an exact copy is dropped: two days' orders can share a number.
     for (const auto& day : days) {
       std::vector<OrderSnapshot> page;
       if (!read_history_in({day, day}, page, true, symbols)) {
@@ -2049,16 +1818,10 @@ private:
     return true;
   }
 
-  // Fills `into` with the history a deferred target's stops can appear in: from the day before it was
-  // deferred to today.
-  //
-  // **Two query shapes, because the brokers that hold stops disagree.** KIS takes a range
-  // (`history_requires_range`), so one query covers it. Kiwoom's `kt00007` takes **one** date, which it
-  // requires, and refuses a range -- so each day is asked for on its own, from the day before the
-  // deferral (or the send) to the day after now, both in UTC so the market-local day is always inside:
-  // three or four requests within a week, six across a weekend on daily bars, repeated on each listing
-  // poll while an entry waits. A broker taking neither shape is asked each day as well, which states a
-  // date it may ignore rather than omitting one it may need.
+  /**
+   * @brief Reads the history from the day before `since` to the day after `now`, as one range or day by day as the
+   *   broker takes it.
+   */
   bool read_evidence(
     std::chrono::system_clock::time_point since, std::chrono::system_clock::time_point now,
     std::vector<OrderSnapshot>& into, const std::vector<std::string>& symbols
@@ -2069,16 +1832,15 @@ private:
         symbols
       );
     } else {
-      // **Through the day after `now` in UTC**, the same upper bound as the ranged query. `date_of` is a
-      // UTC date and a broker's order date is its own market's: at 08:45 KST it is still the previous
-      // day in UTC, and stopping at `date_of(now)` never asked for the Korean day the stop was on.
+      // Through the day after `now` in UTC: at 08:45 KST the UTC date is still the previous day.
       return read_history_days(since, now, into, symbols);
     }
   }
 
-  // Fills `into` with the order history over `range` where the broker takes one, or wherever `dated`
-  // asks for the dates to be stated regardless; see `read_history`. Where the broker requires a symbol
-  // (`history_requires_symbol`), asks once per one of `symbols`, and nothing without one.
+  /**
+   * @brief Reads the history over `range`, stating the dates where `dated`; once per symbol where the broker requires
+   *   one.
+   */
   bool read_history_in(
     const std::pair<Date, Date>& range, std::vector<OrderSnapshot>& into, bool dated = Caps::history_requires_range,
     const std::vector<std::string>& symbols = {}
@@ -2096,7 +1858,7 @@ private:
     }
   }
 
-  // One inquiry of `read_history_in`, page after page, for `symbol` where it names one.
+  /** @brief Reads one history inquiry page after page, for `symbol` if given. */
   bool read_history_pages(
     const std::pair<Date, Date>& range, std::vector<OrderSnapshot>& into, bool dated,
     const std::optional<std::string>& symbol
@@ -2104,9 +1866,7 @@ private:
     OrderHistoryQuery query;
     query.symbol_ = symbol;
     if constexpr (Caps::has_history_limit) {
-      // Gated, because KIS does not ignore a limit it cannot honour -- it refuses the whole inquiry
-      // with `limit_unsupported`. An ungated assignment here made every KIS placement sweep take the
-      // history-failure branch, so a KIS runner recovered nothing and withheld forever.
+      // The KIS and Kiwoom adapters refuse the whole inquiry when a limit is set.
       query.limit_ = history_limit_;
     }
     if (dated) {
@@ -2120,8 +1880,7 @@ private:
         last_error_ = result.error();
         return false;
       }
-      // A row already read is dropped only as an exact copy (`same_history_row`): a range spans days,
-      // and two days' orders can share a number.
+      // Only an exact copy is dropped: two days' orders can share a number.
       for (const auto& row : result.value().orders_) {
         bool copy = false;
         for (const auto& held : into) {
@@ -2141,8 +1900,7 @@ private:
       if constexpr (Caps::has_history_cursor) {
         query.cursor_ = result.value().next_cursor_;
       } else {
-        // The page says there is more and this adapter cannot ask for it. Reading what arrived as the
-        // whole history would conclude an order absent that may be on the next page.
+        // Taking this page as the whole history would count an order on the next one as absent.
         last_error_ = history_not_continued();
         return false;
       }
@@ -2152,9 +1910,7 @@ private:
     return false;
   }
 
-  // Whether two history rows are the same report of one order: `runner::exact_copy`, and the same status
-  // and filled quantity. Two reads that disagree about an order are both kept, so whoever reads them
-  // sees the disagreement rather than whichever came first.
+  /** @brief Whether two history rows are the same report of one order, with the same status and filled quantity. */
   static bool same_history_row(const OrderSnapshot& a, const OrderSnapshot& b) {
     return runner::exact_copy(a, b) && a.status_ == b.status_ &&
       !decimal_less(a.execution_.filled_quantity_, b.execution_.filled_quantity_) &&
@@ -2165,15 +1921,17 @@ private:
   MarketData* market_data_;
   std::vector<InstrumentId> universe_;
   std::vector<Currency> currencies_;
-  // What the broker has stated it charged, across every run made against this source.
+  /** @brief What the broker has stated it charged, over the source's life. */
   runner::ChargedCosts charged_;
-  // The last accepted reading per order id, so a cumulative figure is not added twice.
+  /** @brief The last accepted reading per order id. */
   std::map<std::string, ObservedCharge> charged_seen_;
-  // The order ids in the previous working-order listing, for the disappearance diagnostic.
+  /** @brief The order ids in the previous working-order listing. */
   std::vector<std::string> charged_listing_;
   Country calendar_country_{Country::KR};
-  // The journal a budgeted runner's sweep appends through: it refuses every append once the runner's writes are
-  // closed, and closes them at a failed one, so the sweep writes nothing after it (`Runner::run_writes_closed`).
+  /**
+   * @brief The journal a budgeted runner's sweep appends through; it writes nothing once the runner's writes are
+   *   closed, and a failed append closes them.
+   */
   template <typename Runner>
   struct RunJournalWrites {
     Journal* journal_;
@@ -2194,22 +1952,24 @@ private:
   int maximum_history_pages_{20};
   runner::MatchWindow window_;
   runner::ReconcileReport reconcile_;
-  // Turns successive working-order listings into `on_order_update` events.
+  /** @brief Turns successive working-order listings into `on_order_update` events. */
   runner::OrderUpdateWatch<BrokerTag> updates_;
   BarInterval interval_{1, BarUnit::DAY};
   int count_{100};
   std::size_t bars_not_yet_closed_{0};
   std::size_t bars_without_session_feed_{0};
   std::size_t bars_fed_as_warmup_{0};
-  // For a strategy declaring `on_bars`: bars not delivered (a period already delivered, or a second bar
-  // of one instrument in a period), and the last period end delivered, over the source's life.
+  /**
+   * @brief Bars not delivered to `on_bars`: a period already delivered, or an instrument's second bar in one period.
+   */
   std::size_t bars_not_delivered_{0};
-  // Intraday bars delivered live with and without a top, and the first without; with a depth stream only.
+  /** @brief Intraday bars delivered live with a top of book. */
   std::size_t tops_attached_{0};
   std::size_t tops_missing_{0};
   std::optional<MissingTop> first_missing_;
+  /** @brief The last period end delivered to `on_bars`. */
   std::optional<std::chrono::system_clock::time_point> delivered_through_;
-  // Set by an exception during a bar poll for `on_bars`; every later bar poll then throws.
+  /** @brief Set by an exception during a bar poll for `on_bars`; every later bar poll then throws. */
   std::optional<std::string> interrupted_;
   std::map<std::string, std::optional<std::chrono::system_clock::time_point>> held_bar_;
   int history_limit_{100};

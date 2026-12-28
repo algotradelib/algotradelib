@@ -194,8 +194,7 @@ protected:
     try {
       take(frame);
     } catch (...) {
-      // Only an allocation or a lock can throw here; a throw would end the thread and give up both parts, so the
-      // frame, which may have carried any lane, empties every lane instead.
+      // The frame may have carried any lane, so every lane is emptied; a throw here would end the thread.
       try {
         dropped();
       } catch (...) {
@@ -253,7 +252,7 @@ private:
     return books_ != nullptr && !codes_.empty() && !books_->given_up();
   }
 
-  // The parts still live, as one full-replace declaration.
+  /** @brief Returns the parts still live, as one full-replace declaration. */
   std::string declaration() const {
     boost::json::array items;
     if (notices_live()) {
@@ -300,8 +299,11 @@ private:
     return topic != nullptr && topic->is_string() && std::string_view(topic->get_string()).substr(0, 9) == "personal:";
   }
 
-  // Each live part is kept when every key it declared is subscribed and none rejected, and gives up alone
-  // otherwise; a part kept confirms the connection, and with none kept the session ends.
+  /**
+   * @brief Keeps each live part whose every key is subscribed and none rejected, and gives up the others.
+   *
+   * With no part kept the session ends.
+   */
   void acknowledge(const boost::json::object& frame) {
     const auto* subscribed = frame.if_contains("subscribed");
     const auto* rejected = frame.if_contains("rejected");
@@ -440,8 +442,9 @@ private:
     }
   }
 
-  // A connection ended (the teardown hooks, before any reconnect): its timers stop, its lanes are lost, the notices
-  // wait for the next acknowledgement, and a waiting token becomes the next bearer.
+  /**
+   * @brief Stops the timers, marks the notices not ready and the lanes lost, and makes a waiting token the next bearer.
+   */
   void connection_ended() {
     retry_.cancel();
     ping_.cancel();
@@ -459,7 +462,7 @@ private:
     options_.headers_["Authorization"] = "Bearer " + held_;
   }
 
-  // Connects once nothing is open, a part is live, and a token other than the refused one is held.
+  /** @brief Connects once nothing is open, a part is live, and a token other than the refused one is held. */
   void connect_if_waiting() {
     if (
       waiting_ && !ended_ && (notices_live() || books_live()) && !held_.empty() && held_ != refused_ && !connected_ &&
@@ -478,7 +481,7 @@ private:
     close();
   }
 
-  // The declaration again after `rate-limit-exceeded`, on the same connection only.
+  /** @brief Sends the declaration again after `rate-limit-exceeded`, on the same connection only. */
   void arm_retry() {
     retry_.expires_after(retry_delay_);
     retry_.async_wait([self = shared_this(), conn = conn_](beast::error_code error) {
@@ -488,7 +491,7 @@ private:
     });
   }
 
-  // `PING` every `ping_interval_` while this connection lasts.
+  /** @brief Sends `PING` every `ping_interval_` while this connection lasts. */
   void arm_ping() {
     ping_.expires_after(ping_interval_);
     ping_.async_wait([self = shared_this(), conn = conn_](beast::error_code error) {
@@ -499,21 +502,21 @@ private:
     });
   }
 
-  // Each at the store's clock, read under its lock. Every lane, until its next acknowledgement and book.
+  /** @brief Marks every lane lost until its next acknowledgement and book. */
   void lost() {
     if (books_ != nullptr) {
       books_->lost();
     }
   }
 
-  // A frame that names no recoverable lane: every lane, until its next book.
+  /** @brief Drops every lane's book until its next one, after a frame that names no recoverable lane. */
   void dropped() {
     if (books_live()) {
       books_->dropped();
     }
   }
 
-  // A lane's frame whose book does not parse: that lane, until its next book.
+  /** @brief Drops one lane's book until its next one, after a frame whose book does not parse. */
   void dropped(std::size_t lane) {
     books_->dropped(lane);
   }
@@ -528,11 +531,13 @@ private:
   std::string account_;
   net::steady_timer retry_;
   net::steady_timer ping_;
-  // The token waiting for the connection to end, the bearer for the next upgrade, the one the last upgrade sent, and
-  // the one `auth-revoked` refused.
+  /** @brief The token waiting for the connection to end. */
   std::string token_;
+  /** @brief The bearer of the next upgrade. */
   std::string held_;
+  /** @brief The bearer the last upgrade sent. */
   std::string sent_;
+  /** @brief The token `auth-revoked` refused. */
   std::string refused_;
   bool waiting_{true};
   bool ended_{false};
@@ -643,7 +648,7 @@ private:
   std::string delivered_;
   OrderNoticeInbox inbox_;
   std::shared_ptr<detail::TossSession> session_;
-  // Last, so it is stopped and destroyed first.
+  /** @brief The stream's thread; last, so it is stopped and destroyed first. */
   network::StreamThread host_;
 };
 

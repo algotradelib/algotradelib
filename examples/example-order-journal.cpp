@@ -1,11 +1,10 @@
 // A runner killed with an order in flight, and the restart that finds out what happened.
 //
 // No broker, no credentials, no network, and no signal raised. The "crash" is a scope that ends
-// without the terminal line ever being written, which is exactly what a `SIGKILL` leaves on disk,
+// without the terminal line ever being written, which is what a `SIGKILL` leaves on disk,
 // and the "restart" is a fresh ledger reading the file its predecessor left behind.
 //
-// The point it demonstrates is the one sentence the whole feature rests on: **an empty ledger does
-// not mean nothing is owed -- it means nothing is remembered.**
+// **An empty ledger does not mean nothing is owed: it means nothing is remembered.**
 //
 // Run it as:
 //
@@ -160,8 +159,7 @@ int main() {
 
   std::cout << "3. The broker's own order list is read, and it is the only thing that resolves.\n\n";
 
-  // Too soon. An accepted write does not appear in a listing instantly, so an absent row this early
-  // is not evidence that the order does not exist.
+  // Too soon: an accepted order may not be listed yet, so an absent row proves nothing.
   runner::FileJournal journal(path, "example:demo-account");
   const auto early =
     runner::reconcile_against(recovery.open_, {}, sent_at() + std::chrono::seconds(5), ledger, journal);

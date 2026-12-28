@@ -63,7 +63,7 @@ private:
 
 namespace basic_detail {
 
-// The intervals `Operations::served_intervals` lists; one that states none is asked for any up to a day.
+/** @brief The intervals `Operations::served_intervals` lists, or any up to a day when it states none. */
 template <typename Operations, typename = void>
 struct Intervals {
   static constexpr bool serves(BarInterval interval) {
@@ -313,7 +313,7 @@ public:
   }
 
 private:
-  // Whatever throws after the operation was called is an unknown outcome, stamps and the cache included.
+  /** @brief Runs `body`; anything it throws is an unknown outcome. */
   template <typename R, typename Body>
   R guarded(const char* what, Body body) {
     try {

@@ -83,11 +83,7 @@ OrderSnapshot row(
   snapshot.instrument_ = id;
   snapshot.side_ = OrderSide::BUY;
   snapshot.type_ = OrderType::LIMIT;
-  // What a real adapter produces. Both brokers set all three from their own
-  // tables for any code they recognize, and leave all three `UNKNOWN` only for
-  // one they do not -- so a fixture that left these at the struct's defaults was
-  // modelling a row no broker sends, and modelling it as the *unreadable* case
-  // the matcher now refuses to attribute.
+  // As both brokers set them for any code they recognize.
   snapshot.time_in_force_ = TimeInForce::DAY;
   snapshot.session_ = OrderSession::REGULAR;
   snapshot.status_ = OrderStatus::PENDING;
@@ -119,22 +115,14 @@ using Sink = runner::MemoryJournal;
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// A placement, matched on attributes
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an instruction whose own line cannot decide anything needs an operator") {
-  // The other half of the writer/reader split. These lines are readable, and
-  // each lacks precisely the field the matcher would decide on -- so resolving
-  // one would conclude from silence, and a closed window would report a
-  // still-resting order as gone.
+  // Each line is readable but lacks the field the matcher decides on.
   SECTION("a cancellation with no target id") {
     auto instruction = cancellation("KRX-1");
     instruction.entry_.order_id_.clear();
     const auto match = runner::match_against(instruction, {row("KRX-1")}, after_the_window());
     REQUIRE(match.verdict_ == MatchVerdict::NEEDS_OPERATOR);
     REQUIRE(match.order_id_.empty());
-    // With the id it names, it resolves -- so this is about the missing id.
     REQUIRE(
       runner::match_against(cancellation("KRX-1"), {row("KRX-1")}, after_the_window()).verdict_ == MatchVerdict::MATCHED
     );
@@ -159,13 +147,7 @@ TEST_CASE("an instruction whose own line cannot decide anything needs an operato
   }
 
   SECTION("a cancellation is judged on its target id, not on the shape it copied") {
-    // A cancellation matches on `order_id_` alone, so its copy of the order's
-    // shape is never compared and an inconsistency there cannot mislead
-    // anything. The shape is copied from the working order, so a reservation
-    // carrying an unpriced LIMIT -- or a MARKET the broker reported a price for
-    // -- puts one there without the cancellation caring. Applying the placement
-    // check to it withheld an instrument whose identity the journal had
-    // recorded, for a cancellation that resolves without trouble.
+    // A cancellation matches on `order_id_` alone.
     auto unpriced = cancellation("KRX-1");
     unpriced.entry_.type_ = OrderType::LIMIT;
     unpriced.entry_.price_.reset();
@@ -178,11 +160,8 @@ TEST_CASE("an instruction whose own line cannot decide anything needs an operato
     priced_market.entry_.price_ = Decimal64::parse("70000");
     REQUIRE(runner::match_against(priced_market, {row("KRX-1")}, after_the_window()).order_id_ == "KRX-1");
 
-    // And absence still concludes, rather than withholding for ever.
     REQUIRE(runner::match_against(unpriced, {}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 
-    // The empty-target guard still applies to a cancellation, because that one
-    // is about the field the matcher actually uses.
     auto nameless = cancellation("KRX-1");
     nameless.entry_.order_id_.clear();
     REQUIRE(
@@ -191,7 +170,6 @@ TEST_CASE("an instruction whose own line cannot decide anything needs an operato
   }
 
   SECTION("an ordinary market order still resolves") {
-    // The rule is about the *combination*, not about market orders.
     auto instruction = placement();
     instruction.entry_.type_ = OrderType::MARKET;
     instruction.entry_.price_.reset();
@@ -203,11 +181,6 @@ TEST_CASE("an instruction whose own line cannot decide anything needs an operato
 }
 
 TEST_CASE("recovery tells two orders apart by the venue each was routed to") {
-  // Two orders in one symbol, side, quantity, price and second differ only by
-  // where they went. Without the route on the journal line and in the matcher,
-  // an unresolved NXT placement and an unrelated KRX order are the same row to
-  // recovery: it attributes one to the other and clears the hold on an order
-  // that has not appeared.
   auto instruction = placement();
   instruction.entry_.venue_ = Venue::NXT;
 
@@ -229,32 +202,18 @@ TEST_CASE("recovery tells two orders apart by the venue each was routed to") {
   }
 
   SECTION("a journal line written before the route existed resolves no plausible row") {
-    // **Silence is not confirmation.** A line with no `route` key was written
-    // before the field existed, so what its order asked for is unknowable -- and
-    // the order may well have been the NXT one. Attributing it to the only row
-    // in the listing is how a KRX order belonging to somebody else cleared the
-    // hold on an NXT order that was still outstanding.
+    // No `route` key: what the order asked for is unknown.
     auto legacy = placement();
     legacy.entry_.venue_.reset();
     const auto match = runner::match_against(legacy, {krx}, after_the_window());
     REQUIRE(match.verdict_ == MatchVerdict::AMBIGUOUS);
     REQUIRE(match.order_id_.empty());
-    // And not NOT_PLACED either: the row may be the order, so re-sending would
-    // be the other half of the same mistake.
     REQUIRE(match.verdict_ != MatchVerdict::NOT_PLACED);
 
-    // **But an empty listing is still an absence, and needs no route to be one.**
-    // "Resolves nothing" is about rows that *could* be the order; a complete
-    // listing carrying nothing that resembles it says the order is not there
-    // whatever venue it was headed for. Withholding on that would strand a
-    // legacy line forever.
+    // An empty listing is an absence whatever the route.
     REQUIRE(runner::match_against(legacy, {}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 
-    // And a row that differs on an attribute the unknown route does not hide is
-    // not a plausible row either, so it does not withhold. The quantity is
-    // compared whatever the shape says, so it proves nothing about the guard --
-    // these differ only in the *price* and the *basis*, which are readable here
-    // and are exactly what a row with an unreadable shape would have lost.
+    // Only the price or the basis differs, and both are readable.
     auto repriced = row("KRX-9", samsung(), "10", "71000");
     REQUIRE(runner::match_against(legacy, {repriced}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 
@@ -263,15 +222,12 @@ TEST_CASE("recovery tells two orders apart by the venue each was routed to") {
     other_basis.price_.reset();
     REQUIRE(runner::match_against(legacy, {other_basis}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 
-    // A row differing in neither still withholds, so the two above are about the
-    // attributes they name rather than about the legacy line.
+    // A row that differs in neither.
     REQUIRE(runner::match_against(legacy, {row("KRX-7")}, after_the_window()).verdict_ == MatchVerdict::AMBIGUOUS);
   }
 
   SECTION("an instruction that asked for no venue is not silence") {
-    // The default, and every Toss order: the runner recorded that it asked for
-    // nothing, so there is nothing to verify and the other attributes decide.
-    // Toss listings carry no venue at all and never could.
+    // Every Toss order: its listings carry no venue.
     auto routeless = placement();
     REQUIRE(routeless.entry_.venue_ == std::optional<Venue>(Venue::UNSPECIFIED));
     auto row_without_venue = row("TOSS-1");
@@ -281,10 +237,7 @@ TEST_CASE("recovery tells two orders apart by the venue each was routed to") {
   }
 
   SECTION("a route the broker did not report cannot confirm one that was asked for") {
-    // KIS reports a venue this library does not recognize, or none at all, and
-    // `reported_venue` yields UNSPECIFIED for both. That is silence about a
-    // route the instruction *did* ask for, so the row is plausible and
-    // unconfirmable rather than a match.
+    // KIS reported no venue, or one this library does not know.
     auto silent = row("KRX-9");
     REQUIRE(silent.venue_ == Venue::UNSPECIFIED);
     const auto match = runner::match_against(instruction, {silent}, after_the_window());
@@ -298,20 +251,12 @@ TEST_CASE("recovery tells two orders apart by the venue each was routed to") {
     auto to_krx = placement();
     to_krx.entry_.venue_ = Venue::KRX;
     REQUIRE(runner::match_against(to_krx, {krx}, after_the_window()).order_id_ == "KRX-1");
-    // And each refuses the other's row outright rather than reporting ambiguity,
-    // because a stated route that differs is evidence, not silence.
     REQUIRE(runner::match_against(to_krx, {nxt}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
   }
 }
 
 TEST_CASE("an order code this release cannot read is not read as an absent order") {
-  // A broker may add an `ORD_DVSN` after this release. It parses to `UNKNOWN`
-  // in all three shape fields and -- because an unknown basis is not one
-  // `carries_caller_price` admits -- with no price either. Three of the six
-  // attributes the matcher compares are missing, so it cannot say this row is
-  // the order. Saying it is *absent* is the dangerous half: the window closes,
-  // the verdict is NOT_PLACED, the hold clears, and the runner sends the order
-  // again beside the one already resting.
+  // An `ORD_DVSN` this release does not know: UNKNOWN in all three shape fields, and no price.
   auto instruction = placement();
 
   auto unreadable = row("KRX-1");
@@ -322,18 +267,13 @@ TEST_CASE("an order code this release cannot read is not read as an absent order
   unreadable.shape_code_ = Code<8>("99");
 
   const auto match = runner::match_against(instruction, {unreadable}, after_the_window());
-  // After the window, and still not NOT_PLACED.
   REQUIRE(match.verdict_ == MatchVerdict::AMBIGUOUS);
   REQUIRE(match.candidates_ == 1);
   REQUIRE(match.verdict_ != MatchVerdict::NOT_PLACED);
 
-  // With no such row at all, the same instruction and window does conclude the
-  // order is absent -- so the assertion above is about the row rather than
-  // about the window.
   REQUIRE(runner::match_against(instruction, {}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 
-  // And a readable row that genuinely differs still concludes absence, so the
-  // tolerance is for unreadable rows and not for every row.
+  // A readable row that differs.
   auto different = row("KRX-2");
   different.side_ = OrderSide::SELL;
   REQUIRE(runner::match_against(instruction, {different}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
@@ -346,8 +286,7 @@ TEST_CASE("an unreadable row that is plainly a different order is still an absen
   unreadable.time_in_force_ = TimeInForce::UNKNOWN;
   unreadable.session_ = OrderSession::UNKNOWN;
   unreadable.price_.reset();
-  // Quantity still discriminates, and it survives an unreadable shape, so the
-  // weaker predicate is not "admit anything".
+  // The quantity survives an unreadable shape.
   REQUIRE(runner::match_against(instruction, {unreadable}, after_the_window()).verdict_ == MatchVerdict::NOT_PLACED);
 }
 
@@ -357,14 +296,8 @@ TEST_CASE("a row for another instrument is not a match", "[reconcile]") {
   REQUIRE(match.candidates_ == 0);
 }
 
-// ---------------------------------------------------------------------------
-// Ambiguity
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a cancellation can never be ambiguous", "[reconcile]") {
-  // The identity match the design needs, and the only one available: a cancellation's journal line
-  // carries the broker's own order id from the moment it is written, and an order id is unique in a
-  // listing. Asserted rather than assumed.
+  // An order id is unique in a listing.
   const std::vector<OrderSnapshot> rows = {
     row("KRX-1"),
     row("KRX-2"),
@@ -375,10 +308,6 @@ TEST_CASE("a cancellation can never be ambiguous", "[reconcile]") {
   REQUIRE(match.candidates_ == 1);
   REQUIRE(match.order_id_ == "KRX-2");
 }
-
-// ---------------------------------------------------------------------------
-// Sweeping the ledger
-// ---------------------------------------------------------------------------
 
 TEST_CASE("an ambiguous instruction leaves its instrument withheld", "[reconcile]") {
   Sink sink;
@@ -402,8 +331,7 @@ TEST_CASE("an instrument clears only when every instruction for it is decided", 
   auto pending = placement(samsung(), "20", "70000");
   pending.entry_.id_ = "run-2";
 
-  // The first instruction is answered by the listing; the second is not, and the window is still
-  // open. Clearing on the first would lift the hold with a question still outstanding.
+  // The second is not in the listing, and its window is still open.
   const auto report = runner::reconcile_against({matched, pending}, {row("KRX-1")}, inside_the_window(), ledger, sink);
   REQUIRE(report.matches_.size() == 2);
   REQUIRE(report.matches_[0].verdict_ == MatchVerdict::MATCHED);
@@ -422,7 +350,7 @@ TEST_CASE("a placement found absent says what was read, and what its caller does
   );
   REQUIRE(report.matches_.size() == 2);
   REQUIRE(report.matches_[0].verdict_ == MatchVerdict::NOT_PLACED);
-  // No claim that the order does not exist: a list can lag an order it accepted.
+  // A list can lag an order it accepted.
   CHECK(
     report.matches_[0].detail_ ==
     "no matching order was found among the rows read, within the matching window (kept owed)"
@@ -430,7 +358,6 @@ TEST_CASE("a placement found absent says what was read, and what its caller does
   CHECK(report.matches_[1].detail_.find("kept owed") == std::string::npos);
   REQUIRE(journal.records().size() == 2);
   CHECK(journal.records()[0].detail_.find("(kept owed)") != std::string::npos);
-  // Said of nothing unless the caller says it, and of no other verdict.
   CHECK(runner::match_against(placement(), {}, after_the_window()).detail_.find("owed") == std::string::npos);
   const auto found = runner::reconcile_against(
     {placement()}, {row("KRX-1")}, after_the_window(), ledger, journal, MatchWindow{}, " (kept owed)"
@@ -440,8 +367,7 @@ TEST_CASE("a placement found absent says what was read, and what its caller does
 }
 
 TEST_CASE("a row that could be another placement's order as well is nobody's", "[reconcile]") {
-  // An order of the same shape sent just before the one a search looks for: its row is inside both
-  // windows. Whatever number the journal has for the earlier one, a row that fits it is set aside.
+  // An order of the same shape sent just before: its row is inside both windows.
   auto first_pending = placement().entry_;
   first_pending.id_ = "run-0";
   auto first_accepted = first_pending;
@@ -470,8 +396,7 @@ TEST_CASE("a row that could be another placement's order as well is nobody's", "
   }
 
   SECTION("a row that only might be the other placement's is set aside too") {
-    // A line written before routes were recorded cannot confirm a row's venue, so
-    // the row is not established as that placement's; it is not established as anyone else's either.
+    // A line with no recorded route cannot confirm a row's venue.
     first_pending.venue_.reset();
     first_accepted.venue_.reset();
     replay.entries_ = {first_pending, first_accepted, placement().entry_};
@@ -486,8 +411,7 @@ TEST_CASE("a row that could be another placement's order as well is nobody's", "
   }
 
   SECTION("a number an earlier sweep gave, rightly or wrongly, changes nothing") {
-    // The earlier placement is named with another order's number. Both rows fit
-    // it, so neither is left to be the later one's by exclusion.
+    // The earlier placement is named with another order's number.
     auto wrongly = first_accepted;
     wrongly.outcome_ = JournalOutcome::RESOLVED;
     wrongly.order_id_ = "KRX-2";
@@ -498,8 +422,7 @@ TEST_CASE("a row that could be another placement's order as well is nobody's", "
   }
 
   SECTION("a line written later does not widen the send's window") {
-    // Yesterday's order, named by a sweep and confirmed today, and today's order
-    // of the same shape sent seconds after that recovery.
+    // Yesterday's order, confirmed today, and one of the same shape sent seconds later.
     const auto today = sent_at() + std::chrono::hours(24);
     auto named_today = first_pending;
     named_today.outcome_ = JournalOutcome::RESOLVED;
@@ -538,8 +461,7 @@ TEST_CASE("a row that could be another placement's order as well is nobody's", "
 }
 
 TEST_CASE("a row the journal records for another placement is not this one's", "[reconcile]") {
-  // A is accepted as KRX-1. B, of the same shape, is sent ten seconds later and its request is lost: A's
-  // row is inside B's window and is its only fit.
+  // A is accepted as KRX-1; B, of the same shape, is sent ten seconds later and its request is lost.
   auto a_pending = placement().entry_;
   a_pending.id_ = "run-0";
   a_pending.recorded_at_ = sent_at() - std::chrono::seconds(10);
@@ -630,8 +552,7 @@ TEST_CASE("a row the journal records for another placement is not this one's", "
   }
 
   SECTION("a placement's own earlier name is no rival") {
-    // A sweep named B; asked again about B (the caller still lists it), the journal's line naming it is
-    // B's own and claims nothing.
+    // The journal's line naming the order is B's own.
     journal.append(placement().entry_);
     auto named = placement().entry_;
     named.outcome_ = JournalOutcome::RESOLVED;
@@ -644,8 +565,7 @@ TEST_CASE("a row the journal records for another placement is not this one's", "
   }
 
   SECTION("a row the broker dates no time for cannot be told from an earlier order of that number") {
-    // The cost of the rule where a number repeats on another day: yesterday's A was accepted as KRX-1,
-    // and today's undated row KRX-1 fits both. It is left to an operator rather than named.
+    // Yesterday's A was accepted as KRX-1, and today's undated row KRX-1 fits both.
     a_pending.recorded_at_ -= std::chrono::hours(24);
     a_accepted.recorded_at_ -= std::chrono::hours(24);
     journal.append(a_pending);
@@ -666,10 +586,6 @@ TEST_CASE("verdict names are stable", "[reconcile]") {
   REQUIRE(runner::match_verdict_name(MatchVerdict::AMBIGUOUS) == "ambiguous");
   REQUIRE(runner::match_verdict_name(MatchVerdict::UNDECIDED) == "undecided");
 }
-
-// ---------------------------------------------------------------------------
-// Recovery: what a previous process left owed
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -726,9 +642,7 @@ JournalEntry entry_at(
 
 TEST_CASE("a crash and a restart, end to end", "[reconcile][recover]") {
   Sink sink;
-  // The story the feature exists for, with no broker and no filesystem: a runner sends, the process
-  // dies before the outcome is known, a new process starts with an empty ledger, and recovery plus
-  // one order-list read is what decides whether trading may resume.
+  // The process dies before the outcome is known.
   MemoryJournal journal;
   {
     JournalingExecutor<FailingExecutor<runner::DryTag>, MemoryJournal, ManualClock> executor{
@@ -737,7 +651,7 @@ TEST_CASE("a crash and a restart, end to end", "[reconcile][recover]") {
     REQUIRE(executor.place(buy_ten()) == SendOutcome::INDETERMINATE);
   }
 
-  // A fresh process. Its ledger knows nothing, which is exactly the hazard.
+  // A new process, with an empty ledger.
   IndeterminacyLedger ledger;
   REQUIRE(ledger.empty());
 
@@ -745,12 +659,11 @@ TEST_CASE("a crash and a restart, end to end", "[reconcile][recover]") {
   REQUIRE(recovery.marked_.size() == 1);
   REQUIRE(ledger.requires_reconcile(samsung()));
 
-  // The first sweep finds nothing and settles nothing, because absence this soon means nothing.
+  // Absence this soon means nothing.
   const auto early = runner::reconcile_against(recovery.open_, {}, inside_the_window(), ledger, sink);
   REQUIRE_FALSE(early.settled());
   REQUIRE(ledger.requires_reconcile(samsung()));
 
-  // A later sweep finds the order. It existed after all, and the instrument may trade again.
   const auto later = runner::reconcile_against(recovery.open_, {row("KRX-1")}, after_the_window(), ledger, sink);
   REQUIRE(later.settled());
   REQUIRE(later.matches_.front().order_id_ == "KRX-1");
@@ -770,10 +683,6 @@ TEST_CASE("recovering twice marks an instrument once", "[reconcile][recover]") {
   REQUIRE(report.marked_.size() == 1);
   REQUIRE(ledger.pending().size() == 1);
 }
-
-// ---------------------------------------------------------------------------
-// Resolutions are written back, so a restart does not re-ask a settled question
-// ---------------------------------------------------------------------------
 
 TEST_CASE("recovery tells two stops apart by their triggers", "[reconcile][trigger]") {
   auto instruction = placement();
@@ -802,8 +711,6 @@ TEST_CASE("recovery tells two stops apart by their triggers", "[reconcile][trigg
   }
 
   SECTION("a stop whose trigger the broker did not report is a candidate, not a match or an absence") {
-    // Excluding it would report NOT_PLACED for a stop that is resting, and the runner would send
-    // it again; matching it would let any lookalike clear the hold.
     const auto match = runner::match_against(instruction, {stop_row("KRX-1", std::nullopt)}, after_the_window());
     REQUIRE(match.verdict_ == MatchVerdict::AMBIGUOUS);
     REQUIRE(match.candidates_ == 1);
@@ -811,9 +718,7 @@ TEST_CASE("recovery tells two stops apart by their triggers", "[reconcile][trigg
   }
 
   SECTION("a limit row that also reports a trigger is withheld, not read as an absence") {
-    // What the readers record when a broker reports a positive trigger on a non-stop row.
-    // It is the broker contradicting its own code, not proof of another order: reading it as one
-    // reported this runner's own limit NOT_PLACED and cleared the hold for a second send.
+    // As the readers record a positive trigger on a row that is not a stop.
     auto plain = placement();
     auto limit_with_trigger = row("KRX-1");
     limit_with_trigger.trigger_price_ = Decimal64::parse("69500");

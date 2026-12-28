@@ -138,9 +138,7 @@ inline Result<CommissionModel> commission_model_from(
   if (!selection.rate_) {
     BrokerError error;
     error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    // Nothing was asked of anybody: this reads a schedule already in hand.
     error.reached_broker_ = false;
-    // Distinct codes: a missing row wants a rate stated; an unreadable window wants a refetch.
     if (selection.bounds_unreadable_) {
       error.broker_code_ = "rate_bounds_unreadable";
       error.message_ =
@@ -154,7 +152,6 @@ inline Result<CommissionModel> commission_model_from(
   }
   const auto& rate = selection.rate_;
   auto model = CommissionModel::of(rate->rate_);
-  // A caller's stated schedule stays the caller's: the report says where the rate it charged came from.
   model.from_broker_ = commission_origin_is_broker(schedule.origin_);
   return Result<CommissionModel>(std::move(model));
 }
@@ -355,8 +352,7 @@ public:
       return Result<CommissionCharge>(std::move(result));
     }
 
-    // A market other than the dating market is refused if any of its rates is dated: the replay's
-    // date is another market's day, so which dated rate applies cannot be decided.
+    // The replay's date is the dating market's day, so it cannot choose another market's dated rate.
     if (country != dating_market_ && schedule_->any_dated_rate_for(country)) {
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
@@ -375,7 +371,6 @@ public:
       BrokerError error;
       error.category_ = ErrorCategory::INVALID_ARGUMENT;
       error.reached_broker_ = false;
-      // Name the date, and distinguish an unreadable window (refetch) from a missing rate (state one).
       if (selection.bounds_unreadable_) {
         error.broker_code_ = "rate_bounds_unreadable";
         error.message_ = "the schedule holds a commission rate for " + described(asserted_) +
@@ -390,7 +385,7 @@ public:
       return Result<CommissionCharge>(std::move(error));
     }
 
-    // No minimum on a scheduled rate: no schedule states one. A caller with a minimum uses `stated`.
+    // No minimum: no schedule states one.
     const auto broker = component(quantity, price, currency, rate->rate_, Decimal64::parse("0"));
     if (!broker) {
       return Result<CommissionCharge>(
@@ -400,7 +395,6 @@ public:
     CommissionCharge result;
     result.broker_ = *broker;
     if (rate->institution_rate_) {
-      // Its own component, with no minimum (the minimum is the broker's).
       const auto institution = component(quantity, price, currency, *rate->institution_rate_, Decimal64::parse("0"));
       if (!institution) {
         return Result<CommissionCharge>(
@@ -420,7 +414,7 @@ public:
   }
 
 private:
-  // The venue a refusal was asked about, as the asker spelled it.
+  /** @brief The venue a refusal was asked about, as the asker spelled it. */
   static std::string described(const VenueKey& venue) {
     switch (venue.kind()) {
       case VenueKeyKind::ANY:
@@ -433,7 +427,7 @@ private:
     return "(unknown)";
   }
 
-  // `date` as `YYYY-MM-DD`.
+  /** @brief `date` as `YYYY-MM-DD`. */
   static std::string named(const Date& date) {
     const auto pad = [](unsigned value) {
       return value < 10 ? "0" + std::to_string(value) : std::to_string(value);
@@ -444,14 +438,13 @@ private:
   static BrokerError refusal(std::string code, std::string message) {
     BrokerError error;
     error.category_ = ErrorCategory::INVALID_ARGUMENT;
-    // Nothing was asked of anybody: this reads a schedule already in hand.
     error.reached_broker_ = false;
     error.broker_code_ = std::move(code);
     error.message_ = std::move(message);
     return error;
   }
 
-  // One component's charge on the scheduled path, truncated to the currency's increment and floored at `minimum`.
+  /** @brief One component's scheduled charge, truncated to the currency's increment and floored at `minimum`. */
   static std::optional<Decimal64> component(
     const Decimal64& quantity, const Decimal64& price, const Currency& currency, const Decimal64& rate,
     const Decimal64& minimum
@@ -462,13 +455,13 @@ private:
     return model.on(quantity, price, currency);
   }
 
-  // The stated model; unused by a scheduled policy.
+  /** @brief The stated model; unused by a scheduled policy. */
   CommissionModel flat_{};
-  // Present exactly when this policy resolves a schedule.
+  /** @brief Present exactly when this policy resolves a schedule. */
   std::optional<CommissionSchedule> schedule_;
-  // The venue a caller asserted its fills happened at.
+  /** @brief The venue a caller asserted its fills happened at. */
   VenueKey asserted_;
-  // The market whose local trading day `charge`'s date is; dated rates of other markets refuse.
+  /** @brief The market whose local trading day `charge`'s date is; dated rates of other markets refuse. */
   Country dating_market_{Country::KR};
 };
 
@@ -521,14 +514,12 @@ struct SlippageModel {
     }
 
     if (ticks_ > 0) {
-      // One step at a time, each with the tick where it starts: the first tick of a band is not the
-      // last tick of the band below.
+      // One step at a time: a band's first tick is not the last tick of the band below.
       const auto zero = Decimal64::parse("0");
       auto walked = price;
       for (int step = 0; step < ticks_; ++step) {
         const auto tick = side == OrderSide::BUY ? rule.tick_at(walked) : tick_below(rule, walked);
         if (!tick) {
-          // An unknown grid, or the bottom of a known one, contributes nothing rather than a guessed step.
           break;
         }
         const auto next = side == OrderSide::BUY ? decimal_add(walked, *tick) : decimal_subtract(walked, *tick);
@@ -536,7 +527,6 @@ struct SlippageModel {
           return std::nullopt;
         }
         if (!decimal_less(zero, *next)) {
-          // No price at or below zero.
           break;
         }
         walked = *next;
@@ -590,8 +580,7 @@ struct SlippageModel {
   }
 
 private:
-  // The tick of the band below a price: the step down to the next lower grid price, for a price on a
-  // grid like KRX's. None at or below the first band's start, or without bands.
+  /** @brief The tick below a price on a banded grid; none at or below the first band's start, or without bands. */
   static std::optional<Decimal64> tick_below(const PriceRule& rule, const Decimal64& price) {
     std::optional<Decimal64> tick;
     for (const auto& band : rule.bands_) {

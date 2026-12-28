@@ -177,7 +177,7 @@ TEST_CASE(
   net::io_context ioc;
 
   SECTION("WsSession: the lookup, the TCP connect and the upgrade") {
-    // A braced target picks the target constructor, as before the options one was added.
+    // A braced target picks the target constructor.
     const Probe<network::WsSession> braced(ioc, "localhost", "80", {"/"});
     for (const int stage : {0, 1, 3}) {
       check_stage(ioc, std::make_shared<Probe<network::WsSession>>(ioc, "localhost", "1"), stage);
@@ -256,8 +256,7 @@ TEST_CASE(
     CHECK(session->gave_up_ == 1);
     CHECK(WebSocketSessionTestAccess::idle(*session));
 
-    // A connect that fails at once (a TLS host name over 255 bytes) after a manual connect() counts the same: the
-    // replaced wait's completion neither disarms the new wait nor hides it from a later connect(), which cancels it.
+    // A connect that fails at once (a TLS host name over 255 bytes) after a manual connect() counts the same.
     // The 1 s waits keep each one pending until it is replaced.
     options.reconnect_initial_ = std::chrono::seconds(1);
     options.reconnect_max_ = std::chrono::seconds(1);

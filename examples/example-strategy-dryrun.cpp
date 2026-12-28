@@ -1,9 +1,7 @@
 // A strategy run end to end with no broker, no credentials, and no network.
 //
-// Bars are built in code, so the output is identical every time and the binary contains no code
-// path that could place an order -- `<algotradelib/runner>` links no TLS, which a test asserts.
-// That is what makes this the right place to see what a strategy decides before letting it near
-// a market.
+// Bars are built in code, so the output is identical every time, and the program contains no code
+// path that could place an order.
 //
 // Run it as:
 //
@@ -97,10 +95,6 @@ const std::vector<const char*>& closes() {
   };
   return series;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Two strategies, written here as you would write your own.
-// ---------------------------------------------------------------------------------------------
 
 /**
  * @brief Holds a fixed quantity: states the same target on every bar.
@@ -256,8 +250,7 @@ strategy::Portfolio<runner::DryTag> portfolio_of(const Decimal64& held) {
   HoldingPosition position;
   position.instrument_ = samsung();
   position.quantity_ = held;
-  // What the account may sell, which a broker's holdings state and the guard checks a sell against by
-  // default: here the whole holding. Without it a dry run refuses every sell (`quantity_not_sellable`).
+  // A broker's holdings state what may be sold; without it a dry run refuses every sell (`quantity_not_sellable`).
   position.sellable_quantity_ = held;
   portfolio.positions_.push_back(position);
   portfolio.sellable_basis_ = algotradelib::SellableBasis{

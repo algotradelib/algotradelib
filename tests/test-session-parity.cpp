@@ -1,9 +1,3 @@
-// Both sessions held to the same order behaviour, through the same scripted broker.
-//
-// `BrokerSession` and `BlockingSession` each write their own place, replace and cancel. The rules that matter
-// -- an unsupported trigger refused before the adapter, on placement and modification but never on cancellation
-// -- are shared through `port_detail::prepare_place` / `prepare_replace`, and this file is what makes a drift
-// between the two classes a failing test rather than a review item. Every case runs once per session.
 #include "mock_broker.hpp"
 
 #include <boost/asio/io_context.hpp>

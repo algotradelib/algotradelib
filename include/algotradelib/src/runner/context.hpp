@@ -26,7 +26,6 @@
 namespace algotradelib {
 namespace runner {
 
-// The strategy types a runner speaks in, imported from `strategy`.
 using strategy::AmountIntent;
 using strategy::BarEvent;
 using strategy::CancelIntent;
@@ -68,10 +67,7 @@ class Backtester;
 namespace runner {
 namespace context_detail {
 
-// A count of a context's portfolio replacements that a move also advances. Moving a context's state into
-// another replaces the destination's portfolio, so the destination's count must not merely take the source's
-// value: it rises above both, and the source's (now emptied) count rises too. A replay comparing the count with
-// the one it last saw then rebuilds whatever a move brought in.
+/** @brief Counts a context's portfolio replacements; a move raises the count on both sides. */
 struct Revision {
   std::uint64_t value_{0};
 
@@ -88,27 +84,21 @@ struct Revision {
   }
 };
 
-// In-place access to a context's caches, for the runner and the replay only.
-//
-// A strategy reads its portfolio through `Context::portfolio()`, a const reference; it gets no mutable
-// one from here, since everything below is private and only `Runner` and `Backtester` are friends. The
-// counts tell a replay what changed since it last brought the portfolio up to date: a replacement
-// (`Context::set_portfolio`, or a move), a runner's edit of its working rows, or new reference data. The price
-// and series entries let a replay that sets them on every bar find them once.
+/** @brief In-place access to a context's caches, for `Runner` and `Backtester` only. */
 class PortfolioAccess {
   template <typename Strategy, typename CapsType, typename BrokerTag, typename Executor>
   friend class runner::Runner;
   template <typename Strategy, typename CapsType, typename Fills>
   friend class backtest::Backtester;
 
-  // For a runner editing working rows and buying power in place; counted as a runner edit.
+  /** @brief Returns the portfolio for a runner's edit in place, and counts the edit. */
   template <typename Ctx>
   static auto& for_runner_edit(Ctx& context) noexcept {
     ++context.runner_edits_;
     return context.portfolio_;
   }
 
-  // For a replay bringing the portfolio up to date; not counted.
+  /** @brief Returns the portfolio for a replay's update; not counted. */
   template <typename Ctx>
   static auto& for_replay_sync(Ctx& context) noexcept {
     return context.portfolio_;
@@ -129,14 +119,13 @@ class PortfolioAccess {
     return context.reference_changes_;
   }
 
-  // Sets an instrument's last price and returns where it is kept, for a replay that sets it again on every bar:
-  // the entry, once made, stays where it is for the context's life (a map node).
+  /** @brief Sets an instrument's last price and returns its entry, which stays in place for the context's life. */
   template <typename Ctx>
   static Decimal64& set_price(Ctx& context, const InstrumentId& id, const Decimal64& price) {
     return context.prices_.insert_or_assign(id, price).first->second;
   }
 
-  // Hides `ctx.depth` while the runner delivers history, and shows it again; returns what it was.
+  /** @brief Hides `ctx.depth`, or shows it again; returns whether it was hidden. */
   template <typename Ctx>
   static bool hide_depth(Ctx& context, bool hidden) noexcept {
     const bool was = context.depth_hidden_;
@@ -144,7 +133,9 @@ class PortfolioAccess {
     return was;
   }
 
-  // Puts requests taken out earlier back in front of what is queued now, or with `keep_later` false in its place.
+  /**
+   * @brief Puts back requests taken out earlier: before what is queued now, or replacing it if `keep_later` is false.
+   */
   template <typename Ctx, typename Queue>
   static void restore_queued(Ctx& context, Queue earlier, bool keep_later) {
     if (keep_later) {
@@ -155,22 +146,25 @@ class PortfolioAccess {
     context.queued_.swap(earlier);
   }
 
-  // The series a bar of `event`'s instrument and interval goes into, made if it is the first; it stays where it
-  // is for the context's life, as `Context::bars` promises.
+  /**
+   * @brief Returns the series for `event`'s instrument and interval, made if missing; it stays in place for the
+   *   context's life.
+   */
   template <typename Ctx>
   static analytics::SeriesBuffer& series_for(Ctx& context, const BarEvent& event) {
     return context.series_for(event);
   }
 
-  // The newest bar time of `event`'s instrument and interval, kept instead of a series when the strategy reads
-  // no history; made empty if it is the first, and it stays where it is for the context's life.
+  /**
+   * @brief Returns the newest bar time kept instead of a series, made empty if missing; it stays in place for the
+   *   context's life.
+   */
   template <typename Ctx>
   static std::optional<std::chrono::system_clock::time_point>& bar_time_for(Ctx& context, const BarEvent& event) {
     return context.bar_time_for(event);
   }
 
-  // Refuses `event` unless it is later than its series' newest bar, then makes it the newest; the check a series
-  // push makes, without the series.
+  /** @brief Makes `event` the newest bar; throws unless it is later than the last. */
   static void advance_bar_time(std::optional<std::chrono::system_clock::time_point>& newest, const BarEvent& event) {
     if (newest && !(*newest < event.bar_.timestamp_)) {
       throw std::invalid_argument("a series buffer observation must be later than the last");
@@ -178,25 +172,23 @@ class PortfolioAccess {
     newest = event.bar_.timestamp_;
   }
 
-  // For a runner whose strategy declares it reads no bar history: `Context::bars` throws from now on.
+  /** @brief Stops keeping bar history; `Context::bars` throws from now on. */
   template <typename Ctx>
   static void stop_bar_history(Ctx& context) {
     context.history_.stop_keeping();
   }
 };
 
-// A context's bar history: each series' trailing bars, or, when the context keeps none, each series' newest bar
-// time only (to refuse a bar that is not later). Whether it keeps them belongs to the context object, not to
-// its contents: a move assignment keeps the destination's, so a context moved into a runner's place cannot turn
-// on reads the runner never records for, and what it brings is converted to the destination's form in place,
-// without allocating, so moving a context still cannot throw.
+/**
+ * @brief A context's bar history: each series' bars, or only its newest bar time when none is kept. A move assignment
+ *   keeps the destination's choice and does not throw.
+ */
 struct BarHistory {
-  // One series of an instrument at an interval.
+  /** @brief One series of an instrument at an interval. */
   struct Entry {
-    // Its bars; never made in a context keeping no history.
+    /** @brief Its bars; never made in a context keeping no history. */
     std::optional<analytics::SeriesBuffer> series_;
-    // Its newest bar time where it has no bars: kept instead of them, or brought by a context keeping none,
-    // when it bounds the first bar pushed.
+    /** @brief Its newest bar time where it has no bars. */
     std::optional<std::chrono::system_clock::time_point> newest_;
   };
   struct ByUnitThenCount {
@@ -206,7 +198,7 @@ struct BarHistory {
   };
   using ByInterval = std::map<BarInterval, Entry, ByUnitThenCount>;
 
-  // Node-based both ways, so an entry never moves once made.
+  /** @brief The series by instrument and interval; an entry never moves once made. */
   std::unordered_map<InstrumentId, ByInterval, id_detail::InstrumentIdHash> entries_;
   bool kept_{true};
 
@@ -222,14 +214,14 @@ struct BarHistory {
     return *this;
   }
 
-  // For a runner whose strategy reads no history.
+  /** @brief Stops keeping bars, for a runner whose strategy reads no history. */
   void stop_keeping() noexcept {
     kept_ = false;
     keep_times_only();
   }
 
 private:
-  // Replaces each series by its newest bar time, keeping the later where both exist.
+  /** @brief Replaces each series by its newest bar time, keeping the later where both exist. */
   void keep_times_only() noexcept {
     for (auto& [id, by_interval] : entries_) {
       for (auto& [interval, entry] : by_interval) {
@@ -319,7 +311,7 @@ public:
     }
 
   private:
-    // Bounded so a long session cannot grow it without limit.
+    /** @brief The most lines kept. */
     static constexpr std::size_t capacity_ = 4096;
     std::vector<std::string> lines_;
   };
@@ -330,8 +322,6 @@ public:
    *   `record_bar` throws.
    */
   explicit Context(std::size_t series_capacity = 512) : series_capacity_(series_capacity) {}
-
-  // --- What a strategy reads -------------------------------------------------------------
 
   /**
    * @brief Returns the instant the runner is acting at.
@@ -467,8 +457,6 @@ public:
     return log_;
   }
 
-  // --- What a strategy asks for ---------------------------------------------------------
-
   /**
    * @brief Queues an order; the runner checks and sends it after the handler returns.
    * @param intent The order.
@@ -519,8 +507,6 @@ public:
   void cancel(const OrderRef<BrokerTag>& ref, std::string tag = {}) {
     queued_.emplace_back(CancelIntent<BrokerTag>{ref, std::move(tag)});
   }
-
-  // --- What the runner uses ------------------------------------------------------------
 
   /**
    * @brief Returns the queued requests without removing them (for runners).
@@ -629,8 +615,7 @@ public:
 private:
   friend class context_detail::PortfolioAccess;
 
-  // How much `intent` pays for at the last price, in whole lots, or whole shares where no lot is stated; zero where
-  // it cannot be priced.
+  /** @brief How much `intent` pays for at the last price; zero without one. */
   Decimal64 quantity_for(const AmountIntent& intent) const {
     const auto price = last_price(intent.instrument_);
     const auto* reference = find_instrument(intent.instrument_);
@@ -643,14 +628,12 @@ private:
     return sized.value_or(Decimal64(0, 0));
   }
 
-  // The two per-instrument tables below are looked up by id and never iterated, so their order is
-  // nobody's to observe.
   using InstrumentHash = id_detail::InstrumentIdHash;
 
-  // The series a bar of `event`'s instrument and interval goes into, made if it is the first; found by hash,
-  // without building a key, and the instrument copied only for its first bar. A series without bars refuses
-  // a bar not later than a newest bar time a context keeping no history brought in; its first push then sets
-  // a later one.
+  /**
+   * @brief Returns the series for `event`'s instrument and interval, made if missing. Throws if a series without bars
+   *   gets a bar not later than its newest bar time.
+   */
   analytics::SeriesBuffer& series_for(const BarEvent& event) {
     auto& entry = entry_for(event);
     if (!entry.series_) {
@@ -662,7 +645,9 @@ private:
     return *entry.series_;
   }
 
-  // The newest bar time of `event`'s series, for a context keeping no history; made empty if it is the first.
+  /**
+   * @brief Returns the newest bar time of `event`'s series, for a context keeping no history; made empty if missing.
+   */
   std::optional<std::chrono::system_clock::time_point>& bar_time_for(const BarEvent& event) {
     return entry_for(event).newest_;
   }
@@ -690,17 +675,16 @@ private:
   SessionWindow session_{SessionWindow::krx()};
   TradingCalendar calendar_;
   Portfolio<BrokerTag> portfolio_;
-  // Counted for `context_detail::PortfolioAccess`: replacements of the portfolio (by `set_portfolio` or by a
-  // move into or out of this context), runners' edits of it in place, and changes of reference data.
+  /** @brief Counts replacements of the portfolio, by `set_portfolio` or a move. */
   context_detail::Revision replacements_;
   std::uint64_t runner_edits_{0};
   std::uint64_t reference_changes_{0};
   std::unordered_map<InstrumentId, Instrument, InstrumentHash> instruments_;
   std::unordered_map<InstrumentId, Decimal64, InstrumentHash> prices_;
-  // The last book delivered for each instrument subscribed.
+  /** @brief The last book delivered for each instrument subscribed. */
   std::unordered_map<InstrumentId, DepthSnapshot, InstrumentHash> books_;
   bool depth_hidden_{false};
-  // Each instrument's cached series by interval, or with no history kept, their newest bar times.
+  /** @brief Each instrument's series by interval, or only their newest bar times. */
   context_detail::BarHistory history_;
   std::vector<Queued> queued_;
   Log log_;

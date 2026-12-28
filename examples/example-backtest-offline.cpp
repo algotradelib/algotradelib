@@ -1,16 +1,8 @@
 // A backtest with no broker, no credentials, and no network.
 //
-// Bars are built in code, so the output is identical every time. That makes this the place to see what
-// a backtest does and, more usefully, what it declines to tell you: the caveats print alongside the
-// figures because a reader who has to remember which assumptions applied to their run eventually will
-// not remember.
-//
-// `MyStrategy` below is the part to replace with your own. It is replayed at daily and at minute
-// granularity, and the engine is told nothing about which it is getting; then once more at no cost, to
-// show what the costs were doing. Neither KIS nor Toss makes intraday history easy, but that is a
-// limitation of those adapters rather than of backtesting.
-//
-// Each replay is then scored (`backtest::Report`), and its figures print with their caveats.
+// Bars are built in code, so the output is identical every time. `MyStrategy` below is the part to replace
+// with your own. It is replayed at daily and at minute granularity, then once more at no cost, to show what
+// the costs were doing. Each replay is scored (`backtest::Report`), and its figures print with their caveats.
 //
 // Run it as:
 //
@@ -71,22 +63,11 @@ Instrument samsung_reference() {
   return reference;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Your strategy.
-//
-// A strategy is a plain struct with **template** member functions. It is not templated on a broker,
-// holds no session, and performs no I/O, which is exactly why this same source runs in a dry run and
-// in a live session without being rewritten. The template is load-bearing rather than stylistic: it
-// is what lets one strategy be handed three different runner contexts. `ATL_ASSERT_STRATEGY` below
-// compiles every handler against two stub contexts, so a handler accidentally written against one
-// concrete context, or one the runner's call does not fit, fails here rather than when somebody first
-// runs it live.
-//
-// Emit a **target position**, not an order. A strategy that emits orders has to remember whether it
-// already entered, and after a restart it does not know -- so it either misses an exit or re-enters a
-// position it already holds. Stating the position you want leaves that to reconciliation, which can
-// see the portfolio and the working orders; you cannot.
-// ---------------------------------------------------------------------------------------------
+/**
+ * @brief The strategy to replace with your own: holds while the close is below its recent average.
+ *
+ * It states a target position, not an order, so it need not remember what it already holds.
+ */
 struct MyStrategy {
   /** @brief How many closes the average is taken over. */
   std::size_t lookback_{5};
@@ -102,18 +83,8 @@ struct MyStrategy {
       return;
     }
 
-    // Kept in `Decimal64` rather than converted to `math::Scalar`, for the comparison, which is worth
-    // knowing before you write the real thing.
-    // Rather than divide the sum to get a mean -- which is the one operation on an exact decimal that
-    // has to choose a scale and therefore round -- multiply the other side.
-    // `close * n < sum` is the same question as `close < sum / n`, and it is exact.
-    // Every arithmetic function returns `std::optional` because it checks for overflow, so a
-    // strategy that cannot compute its own signal emits nothing instead of guessing.
-    //
-    // For real indicator work, cross into `math::Scalar` through `analytics::to_scalar` and come
-    // back through `PriceRule::round_to_tick`.
-    // That gate is not decoration: it is what stops an indicator's value reaching the wire as an
-    // off-tick limit price.
+    // `close * n < sum` asks the same as `close < sum / n`, exactly: a division would have to round.
+    // For indicators, cross into `math::Scalar` (`analytics::to_scalar`) and back through `PriceRule::round_to_tick`.
     std::optional<Decimal64> sum = Decimal64::parse("0");
     for (std::size_t at = history_.size() - lookback_; sum && at < history_.size(); ++at) {
       sum = algotradelib::decimal_add(*sum, history_[at]);
@@ -123,8 +94,7 @@ struct MyStrategy {
       return;
     }
 
-    // Buy what has fallen below its own recent average, hold nothing otherwise. It is a toy: the
-    // point of the runs below is what a replay reports, not this signal.
+    // Buys what fell below its own recent average: a toy signal.
     const bool cheap = algotradelib::decimal_less(*scaled, *sum);
 
     strategy::TargetPosition target;
@@ -194,8 +164,7 @@ backtest::ReplayConfig config_for() {
   config.cash_ = Decimal64::parse("100000000");
   config.instruments_ = {samsung_reference()};
   config.series_capacity_ = 64;
-  // Any phase, so a minute replay's pre-open and post-close bars are not refused while the point here
-  // is the strategy rather than the operator's limits.
+  // Any phase: a minute replay also has bars before the open and after the close.
   config.limits_.permitted_phases_ = std::nullopt;
   return config;
 }
@@ -261,17 +230,14 @@ void print(const std::string& title, const backtest::Report& report) {
   std::cout
     << "  assumed         limit fills " << backtest::limit_fill_price_name(report.caveats_.limit_fill_) << ", slippage "
     << report.caveats_.slippage_ticks_ << " tick\n";
-  // The rates that actually charged something, rather than one number: a run spanning a rate change
-  // or costing by venue charges more than one, and printing the first would name an accident.
+  // A run that spans a rate change, or costs by venue, charges more than one rate.
   for (const auto& applied : report.caveats_.applied_rates_) {
     std::cout
       << "  commission rate " << applied.rate_.str() << " with a " << applied.minimum_.str() << " floor, "
       << commission_origin_name(applied.origin_) << ", charged " << applied.executions_ << " execution(s)\n";
   }
   if (report.caveats_.cost_totals_incomplete_) {
-    // The third reason a total can be absent, and the one a reader must not miss: it is not that
-    // the run spanned currencies or traded nothing, it is that an addition did not fit and the
-    // figures below it are short by an amount nobody can name.
+    // An exact sum was refused, so the figures below are short by an unknown amount.
     std::cout
       << "  cost totals     INCOMPLETE -- an exact sum did not fit; slippage is understated"
       << " and the fee totals are withheld\n";
@@ -303,8 +269,7 @@ void print(const std::string& title, const backtest::Report& report) {
 
 } // namespace
 
-// Compiles every handler against a stub with no capability and one with every capability, so both
-// branches of each capability gate are checked. Each runner checks it again with its own context.
+// Compiles every handler against a context with no capability and one with every capability.
 ATL_ASSERT_STRATEGY(MyStrategy, algotradelib::strategy::MinimalContext);
 ATL_ASSERT_STRATEGY(MyStrategy, algotradelib::strategy::FullContext);
 
@@ -326,8 +291,7 @@ int main() {
 
   print("MyStrategy(5), daily", backtest::summarize(daily.result(), daily.fills(), *daily_periods));
 
-  // The engine is told nothing about which granularity it is getting; only the annualizing constant
-  // differs, and it differs because the caller says so rather than because the engine guessed.
+  // Only the annualizing constant differs, and the caller states it.
   print(
     "MyStrategy(5), minute bars -- identical decisions, different annualizing",
     backtest::summarize(minutes.result(), minutes.fills(), *minute_periods)

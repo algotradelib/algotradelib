@@ -14,7 +14,7 @@ inline void keep_handler([[maybe_unused]] int signal, [[maybe_unused]] void (*ha
 
 namespace signal_stop_detail {
 
-// Ignored: SIGHUP's default disposition would terminate the process.
+/** @brief Ignores SIGHUP, whose default would terminate the process. */
 inline void install_system_signals([[maybe_unused]] void (*handler)(int)) noexcept {
   std::signal(SIGHUP, SIG_IGN);
 }

@@ -31,7 +31,7 @@ struct is_type_list : std::false_type {};
 template <typename First, typename... Rest>
 struct is_type_list<type_list<First, Rest...>> : std::true_type {};
 
-// Whether no two clients share `BrokerTraits<Client>::name`.
+/** @brief Whether no two clients share `BrokerTraits<Client>::name`. */
 template <typename... Clients>
 constexpr bool distinct_names() {
   const std::string_view names[] = {BrokerTraits<Clients>::name...};

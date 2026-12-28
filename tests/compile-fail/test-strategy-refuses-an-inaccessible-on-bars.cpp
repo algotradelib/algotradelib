@@ -1,8 +1,5 @@
 // expect: (private|inaccessible)
 // variants: 1 2
-// Deliberately does not compile. `strategy-refuses-an-inaccessible-on-bars-<n>` builds this file and passes
-// only when the diagnostic is the access check on `on_bars`: a private member (1) or one inherited through
-// a private base (2). Either is declared, so the runner calls it, and the call must not compile.
 #include <algotradelib/strategy>
 
 using namespace algotradelib;

@@ -1,12 +1,7 @@
 // Backtest a strategy on bars fetched from a real broker.
 //
-// Two phases, deliberately separated: **read, then replay**. The session is used once, to fetch bars
-// and reference data, and then closed out of the picture — the replay itself touches nothing. That
-// separation is the point. A backtest that held a session open could accidentally reach for data
-// mid-replay, which is how a backtest ends up using information the strategy could not have had.
-//
-// It places no orders. There is no code path here that could: the engine's executor queues fills and
-// has no session at all.
+// The session is used once, to fetch bars and reference data; the replay then runs without it. It places
+// no orders.
 //
 // Run it as:
 //
@@ -95,8 +90,7 @@ std::optional<FetchedHistory> read_history(Session& session, const InstrumentId&
   query.instrument_ = instrument;
   query.interval_ = BarInterval{1, BarUnit::DAY};
   query.count_ = count;
-  // Adjusted, and this matters more than it looks: unadjusted prices invent a signal at every split
-  // and every dividend, so a backtest on them measures corporate actions rather than a strategy.
+  // Adjusted: unadjusted prices invent a signal at every split and dividend.
   query.adjusted_ = true;
 
   auto bars = session.bars(query);
@@ -114,10 +108,6 @@ std::optional<FetchedHistory> read_history(Session& session, const InstrumentId&
   history.bars_ = std::move(bars.value());
   return history;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Two strategies, written here as you would write your own.
-// ---------------------------------------------------------------------------------------------
 
 /** @brief Holds a fixed quantity: states the same target on every bar. The benchmark. */
 struct HoldsShares {
@@ -172,7 +162,7 @@ struct MovingAverageCross {
   }
 
 private:
-  // The sum of the last `count` closes, or nothing if an addition overflowed.
+  /** @brief The sum of the last `count` closes, or nothing if an addition overflowed. */
   std::optional<Decimal64> sum_of_last(std::size_t count) const {
     std::optional<Decimal64> sum = Decimal64::parse("0");
     for (std::size_t at = closes_.size() - count; sum && at < closes_.size(); ++at) {
@@ -236,8 +226,7 @@ void replay_and_report(const char* title, Strategy instance, const FetchedHistor
     << "  slippage        " << money_or_absent(report.slippage_paid_) << "\n"
     << "  not modelled    volume, queue position, market impact, borrow\n";
   if (report.caveats_.cost_totals_incomplete_) {
-    // The reason a total can be absent that is not "no trades" and not "two currencies": an exact
-    // sum was refused, so the figures above are short by an amount nobody can name.
+    // An exact sum was refused, so the figures above are short by an unknown amount.
     std::cout
       << "  cost totals     INCOMPLETE -- an exact sum did not fit; slippage is understated"
       << " and the fee totals are withheld\n";

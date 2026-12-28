@@ -373,8 +373,7 @@ struct Report {
 
 namespace report_detail {
 
-// `summarize`, also handing back the curve's levels and returns as the columns the metrics take (both empty
-// for an empty curve), so `measure_input` keeps them without a second pass.
+/** @brief `summarize`, also returning the curve's levels and returns; both are empty for an empty curve. */
 inline Report summarize(
   const ReplayResult& result, const NextBarFillModel& fills, std::optional<math::Scalar> periods_per_year,
   math::Scalar risk_free, math::Vector& levels, math::Vector& returns
@@ -421,12 +420,7 @@ inline Report summarize(
   report.caveats_.orders_without_book_ = result.orders_without_book_;
   report.caveats_.approximate_tape_fills_ = result.approximate_tape_fills_;
 
-  // Costs summed exactly, because they are money -- and **per currency**, because a replay whose
-  // instruments span markets would otherwise have won added to dollars to make one scalar.
-  // Checked, and a refusal is recorded rather than swallowed: leaving the previous total in place
-  // and carrying on produced a plausible figure that was short by an unknown amount, which is the
-  // one outcome every exact-decimal path here exists to prevent. Two individually representable
-  // commissions whose sum does not fit is enough to reach it, and a probe did.
+  // Summed per currency; a sum that does not fit leaves no scalar, rather than one short by an unknown amount.
   bool costs_fit = true;
   const auto accumulate = [&costs_fit](std::vector<Money>& totals, const Money& amount) {
     for (auto& held : totals) {
@@ -448,13 +442,10 @@ inline Report summarize(
     if (execution.institution_fee_) {
       accumulate(report.institution_by_currency_, Money{*execution.institution_fee_, execution.currency_});
     } else {
-      // The rate stated one figure, so this execution's commission is inclusive and the split total
-      // below cannot be completed. Counted rather than approximated.
+      // One inclusive figure: the split total below cannot be completed.
       ++report.caveats_.inclusive_commission_executions_;
     }
-    // The rate that charged it, collapsed so an unchanged rate is one row with a count rather than
-    // one row per fill. Accumulated here, from the executions the ledger accepted, rather than from
-    // the schedule: a row the replay never used is not a rate this run applied.
+    // From the executions, not the schedule: a rate the replay never used is not listed.
     bool counted = false;
     for (auto& applied : report.caveats_.applied_rates_) {
       if (applied == execution.applied_) {
@@ -468,15 +459,11 @@ inline Report summarize(
       entry.executions_ = 1;
       report.caveats_.applied_rates_.push_back(std::move(entry));
     }
-    // The tax, totalled per currency, over the executions in the market it was stated for: another
-    // market's fills pay none by construction, and counting them would add a zero row in their
-    // currency and cost a single-currency total its scalar.
+    // Another market's fills would add a zero row and cost a single-currency total its scalar.
     if (fills.sell_tax() && execution.fill_.instrument_.country_ == fills.sell_tax()->country_) {
       accumulate(report.tax_by_currency_, Money{execution.tax_, execution.currency_});
     }
-    // Slippage is a per-share price difference, so its cost is that times the quantity -- and it
-    // is totalled per currency like every other cost, because a replay can hold fills in more
-    // than one and adding them would produce a figure denominated in nothing.
+    // Slippage is a per-share price difference.
     if (const auto cost = decimal_multiply(execution.slippage_, execution.fill_.quantity_)) {
       accumulate(report.slippage_by_currency_, Money{*cost, execution.currency_});
     } else {
@@ -487,15 +474,11 @@ inline Report summarize(
     }
   }
   report.caveats_.cost_totals_incomplete_ = !costs_fit;
-  // A scalar is stated only where one can be true: one currency, something executed, and every
-  // addition representable. On a mixed-currency replay the per-currency vectors are the whole
-  // answer, and on an arithmetic refusal nothing is stated at all rather than a figure short by an
-  // amount nobody can name.
+  // A scalar only with one currency and every sum representable.
   if (costs_fit && report.commission_by_currency_.size() == 1) {
     report.commission_paid_ = report.commission_by_currency_.front().amount_;
   }
-  // Present only when every charged rate split the two components, so the total is complete rather
-  // than a sum over the subset that happened to state one.
+  // Only when every charged rate stated the split: otherwise the total would be partial.
   if (
     costs_fit && report.caveats_.inclusive_commission_executions_ == 0 && report.institution_by_currency_.size() == 1
   ) {
@@ -515,8 +498,7 @@ inline Report summarize(
   }
 
   if (result.equity_.empty()) {
-    // Nothing to measure. Every figure stays unobserved rather than becoming zero, which would read as
-    // a flat result rather than as an absent one.
+    // Nothing to measure: missing, not zero.
     report.total_return_ = math::missing();
     report.sharpe_ = math::missing();
     report.annualized_sharpe_ = math::missing();
@@ -529,7 +511,6 @@ inline Report summarize(
   report.opening_equity_ = result.equity_.front().equity_;
   report.closing_equity_ = result.equity_.back().equity_;
 
-  // The returns and the equity curve, as the columns the metrics take.
   returns.resize(static_cast<math::Index>(result.equity_.size()));
   levels.resize(static_cast<math::Index>(result.equity_.size()));
   for (std::size_t at = 0; at < result.equity_.size(); ++at) {
@@ -537,8 +518,7 @@ inline Report summarize(
     levels[static_cast<math::Index>(at)] = analytics::to_scalar(result.equity_[at].equity_);
   }
 
-  // From a negative opening the ratio's sign reverses (a replay may start with negative cash), so a
-  // non-positive opening has no return and no turnover, as a zero one has none.
+  // A replay may open with negative cash, which would reverse the ratio's sign.
   const auto opening = analytics::to_scalar(report.opening_equity_);
   report.total_return_ = !(opening > math::Scalar{0}) ?
     math::undefined() :
@@ -546,8 +526,7 @@ inline Report summarize(
 
   report.sharpe_ = analytics::sharpe(returns, risk_free);
   report.sortino_ = analytics::sortino(returns, risk_free);
-  // Equity at or below zero before the end leaves the periods after it without a return
-  // (`EquityPoint::period_return_`), so no ratio describes the run.
+  // Equity at or below zero leaves later periods without a return, so no ratio describes the run.
   for (std::size_t at = 0; at + 1 < result.equity_.size(); ++at) {
     if (result.equity_[at].equity_.coefficient() <= 0) {
       report.sharpe_ = math::undefined();
@@ -560,7 +539,7 @@ inline Report summarize(
   report.annualized_sharpe_ =
     periods_per_year ? analytics::annualize_ratio(report.sharpe_, *periods_per_year) : math::missing();
 
-  // Every trade outside the curve: it holds only the opening cash, and its figures describe no trading.
+  // Every trade outside the curve: its figures describe no trading.
   const auto outside = report.caveats_.other_currency_executions_;
   if (outside > 0 && outside == result.executions_.size()) {
     report.total_return_ = math::missing();
@@ -570,9 +549,7 @@ inline Report summarize(
     report.max_drawdown_ = math::missing();
   }
 
-  // Turnover from the executions rather than from a weight matrix, because a replay knows what it
-  // actually traded. One-way: the fraction of equity that changed hands.
-  // Same money on both sides, or no figure at all.
+  // One-way: the fraction of equity that changed hands; none if any trade is in another currency.
   report.total_turnover_ = !(opening > math::Scalar{0}) ? math::undefined() : math::Scalar{0};
   if (outside > 0) {
     report.total_turnover_ = math::missing();

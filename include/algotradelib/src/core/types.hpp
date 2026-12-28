@@ -243,7 +243,7 @@ private:
     slots[at] = slot;
   }
 
-  // A position plus one; zero is an empty slot.
+  /** @brief Positions plus one; zero is an empty slot. */
   std::vector<std::size_t> slots_;
   std::size_t count_{0};
 };
@@ -440,7 +440,7 @@ public:
   }
 
 private:
-  // Zero-padded: the code is the characters before the first '\0'.
+  /** @brief The code, padded with zero characters. */
   std::array<char, 8> code_{};
 };
 
@@ -714,12 +714,10 @@ BOOST_NOINLINE inline std::optional<Decimal64> divide_by_digits(
   const std::uint64_t limit = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + (negative ? 1 : 0);
   std::uint64_t quotient = dividend / divisor;
   std::uint64_t remainder = dividend % divisor;
-  // Zero digits owed to the end of `quotient`, kept as a count until a nonzero digit follows them,
-  // because normalization may remove them again.
+  // Zeros owed to the end of `quotient`, only counted until a nonzero digit follows them.
   int zeros = 0;
   for (; shift > 0 && remainder != 0; --shift) {
-    // The next digit is `10 x remainder / divisor`. When ten times the remainder would not fit, it
-    // is formed by ten additions reduced modulo the divisor; two residues sum to at most 2^64 - 2.
+    // Where ten times the remainder would not fit, the digit is formed by ten additions modulo the divisor.
     std::uint64_t digit = 0;
     if (remainder <= std::numeric_limits<std::uint64_t>::max() / 10) {
       const std::uint64_t tenfold = remainder * 10;
@@ -740,7 +738,6 @@ BOOST_NOINLINE inline std::optional<Decimal64> divide_by_digits(
       ++zeros;
       continue;
     }
-    // Each step is checked before it is taken: past the limit, the result cannot fit.
     for (; zeros > 0; --zeros) {
       if (quotient > limit / 10) {
         return std::nullopt;
@@ -853,8 +850,7 @@ inline std::optional<Decimal64> decimal_multiply(const Decimal64& lhs, const Dec
     return std::nullopt;
   }
   if (left != 0 && right != 0) {
-    // Checked before multiplying rather than after, because signed overflow is undefined and a
-    // wrapped price is exactly the failure this type exists to prevent.
+    // Checked before multiplying: signed overflow is undefined.
     constexpr auto largest = std::numeric_limits<std::int64_t>::max();
     constexpr auto smallest = std::numeric_limits<std::int64_t>::min();
     if (
@@ -891,9 +887,7 @@ inline std::optional<Decimal64> decimal_divide(const Decimal64& lhs, const Decim
   }
   const bool negative = (lhs.coefficient() < 0) != (rhs.coefficient() < 0);
 
-  // The coefficient is `dividend x 10^shift / divisor`, truncated, at `scale` places. When the
-  // dividend times 10^shift fits 64 bits, one division gives it; otherwise the digits come from
-  // `divide_by_digits`, so no intermediate leaves 64 bits.
+  // `dividend x 10^shift / divisor`, truncated; digit by digit when an intermediate would leave 64 bits.
   const int shift = static_cast<int>(scale) + static_cast<int>(rhs.scale()) - static_cast<int>(lhs.scale());
   constexpr const auto& powers = decimal_detail::powers_of_ten;
   std::uint64_t quotient = 0;
@@ -952,9 +946,7 @@ inline bool decimal_less(const Decimal64& lhs, const Decimal64& rhs) {
   if (decimal_detail::align(lhs, rhs, left, right, scale)) {
     return left < right;
   }
-  // Rescaling overflowed, so the values differ by more than any shared scale can
-  // express: the one with the smaller scale has the larger magnitude. Between two
-  // negatives the larger magnitude is the smaller value.
+  // Overflow: the smaller scale has the larger magnitude, which is the smaller value when both are negative.
   const bool left_negative = lhs.coefficient() < 0;
   if (left_negative != (rhs.coefficient() < 0)) {
     return left_negative;
@@ -1488,8 +1480,7 @@ struct Date {
  * @return The date.
  */
 inline Date date_from_epoch_days(std::int64_t days) {
-  // Shifts the era so that the year starts in March, which is what removes the leap-day special
-  // case from everything below: 1970-01-01 is 719468 days after 0000-03-01.
+  // The year starts in March, so that the leap day comes last; 1970-01-01 is 719468 days after 0000-03-01.
   const std::int64_t shifted = days + 719468;
   const std::int64_t era = (shifted >= 0 ? shifted : shifted - 146096) / 146097;
   const std::int64_t day_of_era = shifted - era * 146097;
@@ -1919,17 +1910,10 @@ struct CommissionSchedule {
    * @return The rate, or none with `bounds_unreadable_` saying whether damage is why.
    */
   RateSelection rate_for(Country country, const VenueKey& asserted, const Date& date) const {
-    // A row for a market this library does not normalize can never be the answer to a question asked
-    // in terms of `Country`, and it is kept so a caller can see that the broker sent it.
     const auto in_market = [&](const CommissionRate& rate) {
       return rate.normalized() && rate.country_ == country;
     };
-    // **Each pass stops at the first row that decides it, and an unreadable row decides it too.**
-    // Within a pass the first match has always won, so a damaged row *after* a definite match could
-    // never have been the answer and is not a reason to refuse -- scanning the whole pass first would
-    // throw away an answer this library knows. A damaged row reached *before* any match is the
-    // opposite case: it may have been the match, so nothing later in the pass can be trusted to be
-    // the winner.
+    // The first row that decides a pass ends it. An unreadable row does too: it may have been the match.
     const auto pass = [&](bool venue_specific) -> std::optional<RateSelection> {
       for (const auto& rate : rates_) {
         if (!in_market(rate)) {
@@ -1955,8 +1939,7 @@ struct CommissionSchedule {
       }
       return std::nullopt;
     };
-    // An undecided pass one falls through; a *refused* pass one does not. Pass two's precondition is
-    // "no row for the asserted venue applies", and that is precisely what stopped being known.
+    // An undecided first pass falls through to the second; a refused one does not.
     if (const auto venue_row = pass(true)) {
       return *venue_row;
     }
@@ -1973,10 +1956,7 @@ struct CommissionSchedule {
    */
   bool any_dated_rate_for(Country country) const {
     for (const auto& rate : rates_) {
-      // A bound that could not be read is still a bound the source stated. Asking only whether the
-      // optionals are filled would read a row dated *solely* by damage as undated, and hand the
-      // caller the very "every candidate is the same whichever calendar named the day" assurance
-      // that the damage makes impossible.
+      // A bound that could not be read is still a bound the source stated.
       const bool dated = rate.from_ || rate.until_ || rate.from_unreadable_ || rate.until_unreadable_;
       if (rate.normalized() && rate.country_ == country && dated) {
         return true;
@@ -2013,9 +1993,7 @@ enum class OrderSide {
 /** @brief Every `OrderSide`, in declaration order. */
 inline constexpr std::array<OrderSide, 2> all_order_sides{OrderSide::BUY, OrderSide::SELL};
 
-// The direction is closed: about forty sites in the ledger, fills, costs, risk and reconciliation read
-// "not BUY" as SELL. A short-sale or short-exempt mark, or a cover-only constraint, is a separate fact that
-// would travel in its own field through the intent, the request, the journal and recovery.
+// The library reads every side that is not `BUY` as a sell, so a third value would be taken for one.
 static_assert(
   all_order_sides.size() == 2,
   "OrderSide is buy or sell: a short-sale mark or a cover belongs in its own field, not in OrderSide"
@@ -2838,7 +2816,6 @@ inline std::optional<std::chrono::system_clock::time_point> parse_iso8601_timest
     return std::nullopt;
   }
 
-  // An optional fraction of digits only, then the zone, then nothing.
   std::size_t timezone_position = 19;
   if (value[19] == '.') {
     timezone_position = 20;

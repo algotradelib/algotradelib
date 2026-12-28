@@ -27,43 +27,11 @@ namespace json = boost::json;
 
 namespace journal_detail {
 
-/** Returns the value of a JSON string field, or an empty string when it is absent or not one. */
 /**
- * Returns whether the line carries `key` at all.
+ * @brief Whether `micros` could be an instant this library wrote.
  *
- * **Presence and readability are different questions**, and `string_field`
- * answers neither on its own: it returns `""` for a key that is absent, for one
- * whose value is not a string, and for one whose value is an empty string. The
- * legacy defaults in this file are justified for the *first* of those -- a line
- * written before a field existed -- and applying them to the other two is the
- * same defect the strict readers were added to stop, wearing JSON's clothes: an
- * IOC line changed to `"time_in_force":""` or `null` reads as a day order.
- */
-/**
- * Returns whether `micros` could be an instant this library wrote, on a line with or without a checksum.
- *
- * **A bound, not a check.** It catches the demonstrated case -- an `at` changed
- * to `0`, which puts the matching window at the epoch so every real row falls
- * outside it and the sweep writes `NOT_PLACED` for an order that exists -- and a
- * writer that stamps a default-constructed instant (the epoch) on a line it
- * checksums itself. It does not catch a stamp that is merely an hour wrong,
- * because nothing in a line can; on a checksummed line the checksum catches a
- * changed `at` of any value.
- *
- * The lower bound for a checksummed line is 1970-01-02, for two reasons: the
- * epoch's first day is where the damage above lands, and it is the earliest
- * `at` from which the sweep's day of slack (`history_range_for` and the
- * history reads subtract 24 hours) stays at or above `time_t` 0, which
- * Windows' `gmtime_s` needs. So a paper market's clock may run over history
- * from 1970-01-02 on. A line without a checksum, which only a file begun before
- * checksums can hold, keeps the earlier bound, 2020-01-01: no paper market
- * wrote one, and for it the bound is the only protection. What the lower
- * bound no longer catches on a checksummed line is a writer's mis-stamp after
- * the epoch's first day; such a line still has to pass its checksum.
- *
- * The upper bound, 2200-01-01, covers a paper market's dates to the end of 2100
- * and stays inside what `system_clock` holds at nanoseconds (2262): an extreme
- * value would overflow the conversion rather than merely lying.
+ * From 1970-01-02, or 2020-01-01 on a line without a checksum, to 2200-01-01. The epoch's first day is out: a sweep
+ * subtracts 24 hours, which must stay at or above `time_t` 0.
  */
 inline bool plausible_instant(std::int64_t micros, bool checksummed) noexcept {
   constexpr std::int64_t kSecondDay1970 = 86400LL * 1000000LL;
@@ -72,6 +40,7 @@ inline bool plausible_instant(std::int64_t micros, bool checksummed) noexcept {
   return micros >= (checksummed ? kSecondDay1970 : kYear2020) && micros <= kYear2200;
 }
 
+/** @brief Whether the line carries `key` at all, readable or not. */
 inline bool has_field(const json::object& row, std::string_view key) {
   return row.if_contains(key) != nullptr;
 }
@@ -85,6 +54,7 @@ inline std::optional<std::string> readable_string(const json::object& row, std::
   return std::string(value->as_string());
 }
 
+/** @brief The value of a JSON string field, or an empty string when it is absent or not one. */
 inline std::string string_field(const json::object& row, std::string_view key) {
   const auto value = row.if_contains(key);
   if (value == nullptr || !value->is_string()) {
@@ -274,38 +244,7 @@ static_assert(
   "all_order_sessions must list every OrderSession"
 );
 
-/**
- * Strict readers for a value a journal line actually carries.
- *
- * **A field that is absent and a field that is present but unreadable are not
- * the same thing, and the lenient readers below cannot tell them apart.** An
- * absent key means the line predates the field, and the documented default is
- * then a fact about what such a line could have recorded. A present token this
- * reader cannot parse means the line says something, and guessing what turns
- * damage into evidence: `"SELL"` damaged to `"SEL?"` reads as a buy, `"IOC"` to
- * `"IO?"` reads as a day order, and `"COMBINED"` to `"COMBIN?D"` moves the
- * order to a different instrument entirely. Recovery then matches a lookalike,
- * records its id and clears the hold on an order still at the exchange.
- *
- * So the strict readers answer `std::nullopt`, and `journal_entry_from_line`
- * turns that into an entry with **no instrument at all** -- which recovery
- * already treats as a global halt rather than withholding one instrument,
- * because a guessed instrument is not the key the runner is trading under.
- */
-/**
- * Returns the decimal `text` holds, or nothing when it does not hold one.
- *
- * **`Decimal64::parse` throws**, and this reader's whole contract is to survive
- * a damaged file and report it. A quantity damaged to `"1?0"` would otherwise
- * raise `std::invalid_argument` out of `read_journal_file`, out of recovery, and
- * out of the runner's startup -- so a corrupt byte in the most load-bearing
- * field in the line takes the process down instead of producing the operator
- * halt the rest of this file is built to produce.
- *
- * It is also the same failure as the unreadable enumerations beside it, wearing
- * a different coat: a value that cannot be read must make the line
- * unattributable, not decide what happens next by escaping.
- */
+/** @brief The decimal `text` holds, or nothing; a damaged field must not throw out of recovery. */
 inline std::optional<Decimal64> known_decimal_from(std::string_view text) noexcept {
   try {
     return Decimal64::parse(text);
@@ -376,18 +315,15 @@ inline std::optional<std::string> salvage_string(std::string_view line, std::str
     return std::nullopt;
   }
   const auto begin = at + needle.size();
-  // **The closing quote is the first one not escaped**, not the first one. A value holding `\"`
-  // was cut short at the escape, and a symbol cut short is another symbol's key.
+  // The closing quote is the first one not escaped.
   auto end = begin;
   while (end < line.size() && line[end] != '"') {
     end += line[end] == '\\' ? 2 : 1;
   }
   if (end >= line.size()) {
-    // The value itself was cut off mid-write. Reporting what is there would invent a symbol.
+    // The value was cut off mid-write.
     return std::nullopt;
   }
-  // Decoded as the JSON string it is, so an escape reads as the character it stands for. A value
-  // whose escapes do not decode is not salvaged, for the same reason a cut-off one is not.
   boost::system::error_code error;
   const auto quoted = json::parse(line.substr(begin - 1, end - begin + 2), error);
   if (error || !quoted.is_string()) {
@@ -603,12 +539,7 @@ inline void write_order_keys(json::object& row, const JournalEntry& entry) {
   row["type"] = std::string(journal_detail::order_type_name(entry.type_));
   row["time_in_force"] = std::string(journal_detail::time_in_force_name(entry.time_in_force_));
   row["session"] = std::string(journal_detail::order_session_name(entry.session_));
-  // Distinct from `venue`, which is the instrument's identity venue. This is
-  // where the order actually goes -- the binding resolves a request that named
-  // no venue into the one the broker's default reaches -- and a line that omits
-  // the key entirely is
-  // one written before the field existed -- which is not the same as one that
-  // asked for no particular venue, and recovery treats the two differently.
+  // Where the order goes, not the instrument's venue. Left out when unknown, which is not `UNSPECIFIED`.
   if (entry.venue_) {
     row["route"] = std::string(journal_detail::venue_name(*entry.venue_));
   }
@@ -616,9 +547,6 @@ inline void write_order_keys(json::object& row, const JournalEntry& entry) {
   if (entry.price_) {
     row["price"] = entry.price_->str();
   }
-  // Only when present, so a line that is not a stop carries no `trigger` key and every old journal
-  // reads unchanged. (Every new line ends in a `crc` member, added below; the fields before it are
-  // what an earlier writer produced.)
   if (entry.trigger_price_) {
     row["trigger"] = entry.trigger_price_->str();
   }
@@ -664,9 +592,7 @@ inline void write_run_keys(json::object& row, const RunRecord& record) {
  */
 inline std::string journal_entry_to_line(const JournalEntry& entry) {
   json::object row;
-  // Ordered so that the fields a damaged line most needs to yield come first. A truncated write
-  // keeps its prefix, so putting the instrument ahead of the detail text is what makes salvage
-  // work in practice rather than only in principle.
+  // The order matters: a torn line keeps its prefix, so the instrument comes before the detail text.
   row["id"] = entry.id_;
   row["action"] = std::string(journal_action_name(entry.action_));
   row["outcome"] = std::string(journal_outcome_name(entry.outcome_));
@@ -675,9 +601,7 @@ inline std::string journal_entry_to_line(const JournalEntry& entry) {
   if (order) {
     journal_detail::write_order_keys(row, entry);
   }
-  // The authoritative instant, exact on every platform. `at_text` beside it is for the operator
-  // reading the file with `tail`, is only second-resolution, and is never read back: one field is
-  // the record and the other is the caption.
+  // In microseconds. `at_text` is for a person and is never read back.
   row["at"] = journal_detail::micros_of(entry.recorded_at_);
   row["at_text"] = format_iso8601_utc(entry.recorded_at_);
   if (order && !entry.order_id_.empty()) {
@@ -696,9 +620,7 @@ inline std::string journal_entry_to_line(const JournalEntry& entry) {
   if (entry.run_) {
     journal_detail::write_run_keys(row, *entry.run_);
   }
-  // **Last, and over the line as it reads without it** -- the whole object, closing brace included,
-  // which the member then replaces. See `journal_detail::line_checksum` for what it detects
-  // and `journal_entry_from_line` for what a line that fails it becomes.
+  // Last: the checksum covers the line as it reads without this member.
   auto line = json::serialize(row);
   const auto checksum = journal_detail::checksum_text(journal_detail::line_checksum(line));
   line.pop_back();
@@ -910,44 +832,20 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
   const bool marked = operator_only != nullptr && operator_only->is_bool() && operator_only->as_bool();
 
   const auto at = row.if_contains("at");
-  // An operator-only line may carry the epoch, below the bound, and deliberately: a salvaged fragment records the epoch precisely *because* it has no timestamp, and `requires_operator_` is what stops that epoch window resolving it.
-  // Repairing such a line writes it back, so rejecting the epoch here would make every repair unreadable on the next open.
-  // Any other instant keeps the bound, which also keeps it inside what `system_clock` holds.
+  // An operator-only line may carry the epoch: a salvaged fragment has no time, and a repair writes it back.
   const bool epoch = marked && at != nullptr && at->is_int64() && at->as_int64() == 0;
   if (
     !action || !outcome || at == nullptr || !at->is_int64() ||
     (!epoch && !journal_detail::plausible_instant(at->as_int64(), journal_detail::has_field(row, "crc")))
   ) {
-    // A well-formed JSON object that is not a journal line. Treated as damage rather than as an
-    // empty entry, because an entry with a default instrument would be a claim about an order.
     return std::nullopt;
   }
 
-  // **A present value this reader cannot parse is damage, not a default.**
-  // Each of these has a documented default for an *absent* key -- a line that
-  // predates the field -- and applying that default to a token the line does
-  // carry turns damage into evidence: a damaged `"SELL"` reads as a buy, a
-  // damaged `"IOC"` as a day order, and a damaged `"COMBINED"` moves the entry
-  // to an instrument the runner is not trading, so the ledger marks the wrong
-  // key and the right one is never withheld at all.
-  //
-  // An unreadable value therefore produces an entry with **no instrument**,
-  // which `unattributable_journal_entry` documents and recovery already turns
-  // into a global halt. Marking a guessed instrument would not protect the real
-  // one, because they are different keys.
-  // Each field is asked two questions, because they have different answers.
-  // *Is the key there?* -- if not, the line predates the field and its
-  // documented default is a fact about such a line. *Is what it holds
-  // readable?* -- if not, the line says something this release cannot use, and
-  // guessing turns damage into evidence. `string_field` answers neither: it
-  // flattens absent, non-string and empty into the same `""`.
+  // An absent key takes its default. A value that is there and unreadable is damage: the entry then names no
+  // instrument, and recovery halts.
   const auto read = [&row](std::string_view key) {
     return journal_detail::readable_string(row, key);
   };
-  // Present but unusable, for any reason: not a string, an empty string, or a
-  // token the reader could not parse. The first version of this asked only
-  // whether the *string* was readable, which let `"IOC"` damaged to `"IO?"`
-  // through -- that is a perfectly good string, and a perfectly bad condition.
   const auto unusable = [&row](std::string_view key, bool parsed) {
     return journal_detail::has_field(row, key) && !parsed;
   };
@@ -959,9 +857,7 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
     return text ? reader(*text) : Result{};
   };
 
-  // A `crc` member anywhere but last, or not eight lowercase hex digits, is not this writer's; one
-  // that is must match the line without it -- the object with its own closing brace. See
-  // `journal_detail::line_checksum`.
+  // A `crc` member must come last, be eight lowercase hex digits, and match the line without it.
   const bool checksum_holds = !journal_detail::has_field(row, "crc") ||
     (journal_detail::ends_in_checksum(line) && journal_detail::checksum_matches(line));
   bool unknown_key = false;
@@ -975,20 +871,12 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
       }
     }
   }
-  // **A line whose bytes changed is not read at all**, rather than read as a damaged entry. A damaged
-  // entry carries its own outcome and an id suffixed `~damaged`, which is right for a line whose
-  // *value* no longer parses -- but a damaged *terminal* line with an intact pending partner then
-  // pairs with nothing, is dropped as an orphan, and the pending line stays open as an ordinary one:
-  // the change was detected and then discarded before recovery decided anything. An unreadable line
-  // is counted by `parse_journal_bytes` and halts recovery outright, whatever it was.
+  // Unreadable, not damaged: a damaged terminal line would pair with nothing and be dropped as an orphan.
   if (!checksum_holds || unknown_key) {
     return std::nullopt;
   }
 
-  // **A run budget's keys are read strictly**: one that is unparseable, of the wrong type, or inconsistent
-  // with the line makes the whole line unreadable, so recovery halts. Never a `~damaged` entry, which a
-  // damaged `CONFIRMED` would become and then be dropped as an orphan, its booking lost. Read only on a line
-  // that carries one or is a ledger record, so an ordinary line pays nothing for them.
+  // Unreadable for the same reason: a damaged `CONFIRMED` would be dropped, and its booking with it.
   std::optional<journal_detail::RunKeys> run;
   if (run_key || *action == JournalAction::LEDGER || *outcome == JournalOutcome::RECORDED) {
     run = journal_detail::run_keys_from(row);
@@ -1016,36 +904,18 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
   const auto baseline = parsed("baseline", journal_detail::known_decimal_from);
 
   const bool damaged =
-    // Identity and the fields every complete line carries: required outright.
-    // A line this reader cannot attribute to an instrument must not be
-    // attributed to a guess, and `quantity` at a silent zero is a claim about
-    // an order's size.
+    // Required on every complete line.
     !symbol || !country || !venue || !side || !type || !quantity ||
-    // Legacy-defaulted fields: absent is fine, present and unreadable is not.
+    // Absent is fine from here on; present and unreadable is not.
     unusable("time_in_force", condition.has_value()) || unusable("session", session.has_value()) ||
-    // A price is absent for a market order and required for a basis that
-    // carries one, so its presence is judged against the basis rather than
-    // assumed either way.
+    // A market order has no price.
     unusable("price", price.has_value()) ||
-    // The same rule for a stop's trigger: absent on every other order and on every line written
-    // before the field existed, and a present value that does not parse is damage.
+    // Only a stop has a trigger.
     unusable("trigger", trigger.has_value()) || unusable("baseline", baseline.has_value()) ||
-    // Checked above, where a changed line becomes unreadable rather than damaged; restated so the
-    // condition reads whole.
+    // Already refused above; restated so that the condition reads whole.
     !checksum_holds || unknown_key;
-  // **A price missing from a priced basis, and a cancellation with no target
-  // id, are deliberately *not* damage here.** Both are lines this library's own
-  // writer emits: `JournalingExecutor` appends the pending line *before* the
-  // executor runs, so an order the binding then refuses locally -- a limit with
-  // no price, a cancellation of a reservation whose broker id is not known --
-  // has already been written by the time anyone could object. Rejecting them
-  // turned an ordinary local refusal into a global halt on the next restart,
-  // which is worse than the hazard the rejection was meant to close.
-  //
-  // The hazard is real and it lives one step later: such a line must not be
-  // *resolved* on evidence it does not have. `runner::match_against` refuses to
-  // conclude anything from one, which leaves it withheld for an operator while
-  // its own terminal line still closes it when the refusal was ordinary.
+  // A limit without a price, or a cancellation without a target id, is not damage: the pending line is written before
+  // the executor can refuse it.
   if (damaged) {
     // A run's line whose order cannot be read: its booking or its run would be lost with it.
     if (run && run->present_) {
@@ -1055,10 +925,7 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
     const auto id = journal_detail::string_field(row, "id");
     unattributable.id_ = (id.empty() ? std::string("unknown") : id) + "~damaged";
     unattributable.action_ = *action;
-    // Its own outcome, not `PENDING`. Both lines of a pair carry the same id, so
-    // a damaged *terminal* line still closes its damaged pending partner --
-    // forcing `PENDING` left both open and halted a runner over an instruction
-    // that had already resolved.
+    // Its own outcome, so that a damaged terminal line still closes its damaged pending partner.
     unattributable.outcome_ = *outcome;
     unattributable.recorded_at_ = journal_detail::instant_from(at->as_int64());
     unattributable.detail_ =
@@ -1075,22 +942,10 @@ inline std::optional<JournalEntry> journal_entry_from_line(std::string_view line
   entry.instrument_ = InstrumentId{*country, *venue, *symbol};
   entry.side_ = *side;
   entry.type_ = *type;
-  // These two keep their documented defaults for an *absent* key only; a
-  // present value that failed to parse was caught above.
   entry.time_in_force_ = condition ? *condition : TimeInForce::DAY;
   entry.session_ = session ? *session : OrderSession::REGULAR;
-  // Absent key -> absent value, which is "this line predates the field" rather
-  // than "no route was asked for". Recovery will not attribute a row to an
-  // instruction whose route nobody recorded. The field defaults to a recorded
-  // `UNSPECIFIED`, so this clears it rather than leaving the default standing.
-  // An absent key means the line predates the field. An unrecognized value means
-  // the line says something this reader cannot use. Both are "unknown", and
-  // neither may become the `UNSPECIFIED` that recovery treats as a recorded
-  // request for no venue.
+  // An absent or unrecognized route is unknown, never `UNSPECIFIED`, which records that no venue was asked for.
   entry.venue_ = journal_detail::known_venue_from(journal_detail::string_field(row, "route"));
-  // Damaged numbers land in the same place as damaged enumerations, for the
-  // same reason -- and they used to land somewhere far worse, throwing out of
-  // recovery entirely. See `known_decimal_from`.
   entry.quantity_ = *quantity;
   if (price) {
     entry.price_ = *price;
@@ -1146,9 +1001,7 @@ inline std::optional<JournalEntry> salvage_journal_line(std::string_view line) {
     return std::nullopt;
   }
   JournalEntry entry;
-  // The flag that makes the promise in this comment block true. Without it the entry's missing
-  // timestamp reads as the epoch, every window test passes immediately, no real row falls inside
-  // the window, and the first sweep resolves it `NOT_PLACED`.
+  // Without this the missing time reads as the epoch, and the first sweep would resolve the entry `NOT_PLACED`.
   entry.requires_operator_ = true;
   const auto id = journal_detail::salvage_string(line, "id");
   entry.id_ = (id ? *id : std::string("unknown")) + "~truncated";
@@ -1156,19 +1009,8 @@ inline std::optional<JournalEntry> salvage_journal_line(std::string_view line) {
     journal_action_from(journal_detail::salvage_string(line, "action").value_or("place"))
       .value_or(JournalAction::PLACE);
   entry.outcome_ = JournalOutcome::PENDING;
-  // **Absent is a default; present and unreadable is damage** -- the same rule
-  // the strict reader follows, and for the same reason. A truncated line is
-  // missing its *tail*, so an absent field is expected and its default is a fact
-  // about what the line could have said. A field that is there and cannot be
-  // read is corruption in the middle, and guessing it hands this entry a
-  // different instrument than the order had: `requires_operator_` would then
-  // withhold a key the runner is not trading under, while the real one stays
-  // open. Such a line becomes unattributable instead, carrying no instrument at
-  // all, which recovery turns into a global halt.
-  // A key the truncation removed takes its default; a key that is *there* and
-  // unreadable is damage, and `salvage_string` cannot tell those apart on its
-  // own -- it recognizes `"key":"value"` and nothing else, so `null` and `7`
-  // both read as absent.
+  // An absent key takes its default, since a torn line loses its tail; one that is there and unreadable makes the line
+  // unattributable. `salvage_string` returns nothing for both.
   const auto salvaged = [&line](std::string_view key, const char* fallback) {
     const auto text = journal_detail::salvage_string(line, key);
     if (text) {
@@ -1204,9 +1046,7 @@ inline std::optional<JournalEntry> salvage_journal_line(std::string_view line) {
   entry.session_ = *session;
   entry.venue_ = journal_detail::known_venue_from(journal_detail::salvage_string(line, "route").value_or(""));
   if (const auto quantity = journal_detail::salvage_string(line, "quantity")) {
-    // A truncated line's last field is routinely half-written, so an unparseable
-    // number here is expected rather than exceptional -- and it must not throw
-    // out of a salvage path that exists to survive exactly this.
+    // Often half-written in a torn line; it must not throw.
     if (const auto value = journal_detail::known_decimal_from(*quantity)) {
       entry.quantity_ = *value;
     }
@@ -1242,10 +1082,7 @@ inline JournalBytes read_journal_bytes(const std::string& path) {
       bytes.status_ = JournalReadStatus::MISSING;
       return bytes;
     }
-    // Every other reason -- a permission the process does not have, a directory where a file was
-    // expected, a device error -- means the file exists and its contents are unknown. Reporting
-    // that as "no journal" is how a process claims a path holding its predecessor's in-flight
-    // orders and then trades on an empty ledger.
+    // Not the same as no journal: the file exists and may hold orders in flight.
     bytes.status_ = JournalReadStatus::UNREADABLE;
     bytes.detail_ = "the order journal at " + path + " exists and could not be opened for reading";
     return bytes;
@@ -1256,8 +1093,7 @@ inline JournalBytes read_journal_bytes(const std::string& path) {
     bytes.text_.append(buffer, read);
   }
   if (std::ferror(handle.get()) != 0) {
-    // A read that stopped partway looks exactly like an ordinary end of file to the loop above, so
-    // the truncated tail it produces would be a fiction about where the journal ends.
+    // A read error looks like the end of the file to the loop above.
     bytes.status_ = JournalReadStatus::UNREADABLE;
     bytes.detail_ = "the order journal at " + path + " could not be read to the end";
     bytes.text_.clear();
@@ -1295,10 +1131,7 @@ inline std::size_t parse_complete_lines(std::string_view text, JournalReplay& re
     }
     const std::string_view line(text.data() + begin, end - begin);
     begin = end + 1;
-    // **An empty line, or a header anywhere but first, is damage.** This writer produces neither: every
-    // append is one non-empty line and its newline, and the header is written once, before anything
-    // else. Skipping them was how an entry overwritten by a bare newline, or by a copy of the header,
-    // vanished from recovery with nothing counted -- a changed line removed rather than detected.
+    // This writer produces no empty line and no second header, so either is damage.
     const auto unreadable = [&replay](const char* why) {
       ++replay.unreadable_lines_;
       if (replay.detail_.empty()) {
@@ -1317,8 +1150,6 @@ inline std::size_t parse_complete_lines(std::string_view text, JournalReplay& re
         );
         continue;
       }
-      // Not an instruction and not damage. Recorded so an opener can check ownership before it
-      // writes anything at all.
       replay.has_header_ = true;
       replay.scope_ = std::move(*scope);
       // A header that declares checksums protects every entry after it, the first one included.
@@ -1327,11 +1158,7 @@ inline std::size_t parse_complete_lines(std::string_view text, JournalReplay& re
     }
     const bool checksummed = ends_in_checksum(line);
     if (carry.seen_checksum_ && !checksummed) {
-      // **This writer never puts a checksum-less line after a checksummed one, or after a header that
-      // declares checksums**, so this is a protected line that lost its checksum -- damage that removed
-      // the whole member, which the line's own reader cannot tell from a line written before checksums
-      // existed. Only the first checksummed line of a file begun by an earlier release is left without
-      // this protection; see `journal_header_line`.
+      // A line without a checksum after a checksummed one has lost it: damage.
       ++replay.unreadable_lines_;
       if (replay.detail_.empty()) {
         replay.detail_ =
@@ -1344,9 +1171,6 @@ inline std::size_t parse_complete_lines(std::string_view text, JournalReplay& re
     if (auto entry = journal_entry_from_line(line)) {
       replay.entries_.push_back(std::move(*entry));
     } else {
-      // A complete line that is not a journal entry. Not expected from this writer, so it means
-      // the file was edited or written by something else, or a repair was interrupted; counted
-      // rather than ignored, and recovery halts on it.
       ++replay.unreadable_lines_;
       if (replay.detail_.empty()) {
         replay.detail_ = "the journal contains a line this library did not write";
@@ -1363,8 +1187,6 @@ inline std::size_t parse_complete_lines(std::string_view text, JournalReplay& re
  * @param replay The replay.
  */
 inline void parse_torn_tail(std::string_view tail, JournalReplay& replay) {
-  // Everything after the last newline is a write that never finished. This is the whole reason
-  // the format is line-oriented, and dropping it silently would defeat the feature.
   replay.truncated_tail_ = true;
   if (auto salvaged = salvage_journal_line(tail)) {
     replay.detail_ = "the final journal line was truncated; it named " + salvaged->instrument_.symbol_ +
@@ -1372,8 +1194,7 @@ inline void parse_torn_tail(std::string_view tail, JournalReplay& replay) {
     replay.entries_.push_back(std::move(*salvaged));
   } else {
     replay.detail_ = "the final journal line was truncated and named no instrument; something was in flight";
-    // The same entry a writer's repair appends for this tail, so recovery halts on it whether or
-    // not the file was repaired, and whatever else is open beside it.
+    // The same entry a writer's repair appends, so recovery halts whether or not the file was repaired.
     replay.entries_.push_back(unattributable_journal_entry(tail));
   }
 }
@@ -1471,14 +1292,11 @@ public:
    */
   FileJournal(std::string path, std::string scope) : path_(std::move(path)), scope_(std::move(scope)) {
     if (scope_.empty()) {
-      // An unnamed journal could not tell another account's file from its own.
       rejection_ = "an order journal must name the broker and account it belongs to";
       return;
     }
-    // Locked before anything reads or repairs the file, and by the stream that becomes the write handle:
-    // the lock lives exactly as long as `open()` is true, and moving the journal moves it with the handle.
-    // Every refusal or exception below closes the stream (a held lock outliving a failed open would refuse
-    // this program's own retry), until the handle takes it.
+    // Locked before anything reads or repairs the file. Every refusal below must close the stream: a lock still held
+    // would refuse this program's own retry.
     auto writer = journal_detail::open_writer(path_, journal_detail::WriterMode::APPEND);
     if (writer.stream_ == nullptr) {
       rejection_ = refusal(writer.fault_, writer.error_);
@@ -1566,8 +1384,7 @@ public:
       forget_kept();
       return false;
     }
-    // Stamped before `fsync`, which changes neither the size nor the times, so the stamp spans only
-    // this journal's own write.
+    // Stamped before the sync, which changes neither the size nor the times.
     note_write_ended(line.size());
     if (!journal_detail::sync_to_disk(handle_.get())) {
       forget_kept();
@@ -1596,13 +1413,9 @@ public:
   }
 
 private:
-  // Reads and parses the whole file into the kept replay, and on POSIX keeps a stamp of it when a later
-  // call may continue from it: the file was read whole, ends in a newline, and did not change while it
-  // was read. The path need not be the file this journal writes to (a rotated journal): the stamp is
-  // then of another inode, so this journal's next append finds it changed (`note_write_begins`).
-  //
-  // The old replay is released before the file is read, so a miss holds no more than one replay and
-  // the file's bytes at once.
+  /**
+   * @brief Reads and parses the whole file into the kept replay, and notes whether a later call may continue from it.
+   */
   void read_whole() const {
     continuable_ = false;
     kept_ = JournalReplay{};
@@ -1621,10 +1434,10 @@ private:
     continuable_ = true;
   }
 
-  // Continues the kept replay over what this journal appended since it was read, and returns whether it
-  // could. It can only when the path's stamp is the one kept: the file read, then only this journal's
-  // own appends (see `note_write_ended`). Anything else -- another writer, a truncated, replaced or
-  // deleted file, a read that came back short -- is left to `read_whole`.
+  /**
+   * @brief Continues the kept replay over what this journal appended since. Returns `false` if anything else changed
+   *   the file.
+   */
   bool continue_replay() const {
     const auto now = journal_detail::file_stamp(path_);
     if (!now || !(*now == stamp_)) {
@@ -1650,8 +1463,7 @@ private:
     return true;
   }
 
-  // Before this journal writes: if the file is no longer as the kept replay last saw it, something else
-  // wrote to it, and the stamp taken after this write must not stand for it.
+  /** @brief Drops the kept stamp if something else changed the file; call before a write. */
   void note_write_begins() {
     if (!continuable_) {
       return;
@@ -1660,9 +1472,7 @@ private:
     continuable_ = now && *now == stamp_;
   }
 
-  // After this journal's write of `written` bytes reached the kernel: the bytes past the parsed offset are
-  // its own, so the stamp now is what the next `replay()` must find. A file that did not grow by at least
-  // the line (another program truncated it during the write) is left to a whole read.
+  /** @brief Moves the kept stamp past this journal's own write of `written` bytes; call after the write. */
   void note_write_ended(std::size_t written) {
     if (!continuable_) {
       return;
@@ -1675,33 +1485,19 @@ private:
     }
   }
 
-  // A write that failed leaves the file in a state no stamp describes.
+  /** @brief Makes the next `replay()` read the whole file. */
   void forget_kept() noexcept {
     continuable_ = false;
   }
 
-  // Returns whether this journal may write to the file, deciding ownership from the header alone.
-  //
-  // **The header, not the records, and that distinction is the fix.** Reading ownership from the
-  // records leaves a hole exactly where it matters most: the scope is one field among many on a
-  // record, so a process killed partway through writing the *first* instruction leaves a file whose
-  // only line is torn and unscoped. Another account could then open the path, repair that line into
-  // its own journal, and reconcile the first account's instruction against its own rows.
-  //
-  // A header is written before any instruction is contemplated, so it is complete or the file is
-  // empty. Three cases, and the third is the strict one:
-  //
-  // - **Empty or absent.** Ours to claim; the header is written before the first append.
-  // - **Header present.** The scopes must agree.
-  // - **Non-empty with no header.** Refused. Something else wrote this file, or it predates the
-  //   format, and either way its ownership cannot be established -- which is not a question to
-  //   guess at while holding a file that may name another account's live orders.
+  /**
+   * @brief Returns whether this journal may write to the file: it is empty, or its header names this scope. A file with
+   *   content and no header is refused: a torn first record names no scope, so the file may be another account's.
+   */
   bool claim_file() {
     const auto replay = read_journal_file(path_);
     if (!replay.readable()) {
-      // Opening for *append* can succeed on a file that cannot be read -- a write-only file is the
-      // plain case -- so without this the journal would claim a path whose contents it has never
-      // seen, write a header into it, and report nothing owed.
+      // A write-only file opens for append, but its contents are unknown.
       rejection_ = replay.detail_.empty() ? "the journal at " + path_ + " exists and cannot be read" : replay.detail_;
       return false;
     }
@@ -1722,7 +1518,7 @@ private:
     return true;
   }
 
-  // Writes and flushes the header, before any instruction can be recorded.
+  /** @brief Writes and flushes the header, before any instruction is recorded. */
   bool write_header() {
     auto line = journal_header_line(scope_);
     line += '\n';
@@ -1736,10 +1532,9 @@ private:
     return true;
   }
 
-  // Reads the file and works out what a torn final line needs, without writing anything yet.
-  //
-  // Split from the writing half because the file must be inspected *before* anything is appended: that
-  // goes to the end, which is precisely what must not happen until the fragment is terminated.
+  /**
+   * @brief Works out what a torn final line needs, before anything is appended to the file; `finish_repair` writes it.
+   */
   void repair_torn_tail() {
     const auto replay = read_journal_file(path_);
     if (!replay.truncated_tail_) {
@@ -1754,18 +1549,14 @@ private:
       "a torn final line was terminated; it named no instrument";
   }
 
-  // Terminates the fragment and appends the record that stands for it, durably.
+  /** @brief Terminates the torn line and appends the record that stands for it, durably. */
   void finish_repair() {
-    // The newline first and on its own: it is what turns the fragment into a complete -- if
-    // unreadable -- line, so that the record written next is a line of its own rather than a
-    // continuation of a half-written one.
+    // The newline first: it ends the fragment, so that the record is a line of its own.
     std::string repair = "\n";
     repair += pending_repair_;
     repair += '\n';
     const auto written = std::fwrite(repair.data(), 1, repair.size(), handle_.get());
     if (written != repair.size() || !journal_detail::flush_to_disk(handle_.get())) {
-      // The repair itself failed, so the file is still torn. Refusing to be open is the only safe
-      // answer: a caller that cannot journal must not trade, and `open()` is how it finds out.
       handle_.reset();
       repaired_ = "a torn final line could not be repaired";
       rejection_ = "the journal at " + path_ + " ends in a torn line that could not be repaired";
@@ -1774,7 +1565,7 @@ private:
     pending_repair_.clear();
   }
 
-  // Why the journal's file could not be opened for this writer.
+  /** @brief Says why the journal's file could not be opened for this writer. */
   std::string refusal(journal_detail::WriterFault fault, int error) const {
     const std::string file = "the journal at " + path_;
     const std::string reason = std::string(" (") + std::strerror(error) + ")";
@@ -1792,7 +1583,7 @@ private:
     return file + " could not be opened" + reason;
   }
 
-  // Returns the text after the file's last newline, which is the fragment a kill left behind.
+  /** @brief Returns the text after the file's last newline. */
   static std::string read_torn_tail(const std::string& path) {
     const journal_detail::Stream reader(std::fopen(path.c_str(), "rb"));
     if (reader == nullptr) {
@@ -1814,13 +1605,14 @@ private:
   std::string repaired_;
   std::string rejection_;
   bool needs_header_{false};
-  // What `replay()` last returned.
+  /** @brief What `replay()` last returned. */
   mutable JournalReplay kept_;
-  // The parser's state after the kept replay's last line, how many bytes it covers, the file's stamp
-  // as this journal last saw it, and whether a later `replay()` may continue from it.
+  /** @brief The parser's state after the kept replay's last line. */
   mutable journal_detail::ParseCarry carry_;
+  /** @brief How many bytes the kept replay covers. */
   mutable std::size_t parsed_to_{0};
   mutable journal_detail::FileStamp stamp_;
+  /** @brief Whether a later `replay()` may continue from the kept one. */
   mutable bool continuable_{false};
 };
 

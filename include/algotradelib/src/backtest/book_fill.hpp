@@ -185,15 +185,18 @@ inline constexpr bool is_book_fill_model_v = is_book_fill_model<T>::value;
 /// \cond ATL_BOOK_FILL_DETAIL
 namespace book_detail {
 
-// What a book or trade on a tape means for the run's route: used, used and counted as approximate, or refused.
+/** @brief What a tape means for the run's route: used, used and counted as approximate, or refused. */
 enum class TapeCell {
   USED,
   COUNTED,
   REFUSED,
 };
 
-// The route's cell for a tape: a venue route takes only its own venue's tape; SOR takes any tape but an unspecified one,
-// counted; an unrouted run takes any named tape, a merged one counted.
+/**
+ * @brief The route's cell for a tape.
+ *
+ * A venue route takes only its own tape. SOR takes any named tape, counted; an unrouted run counts a merged one.
+ */
 inline TapeCell tape_cell(Venue route, Venue tape) noexcept {
   if (tape == Venue::UNSPECIFIED) {
     return TapeCell::REFUSED;
@@ -210,8 +213,7 @@ inline TapeCell tape_cell(Venue route, Venue tape) noexcept {
   return TapeCell::REFUSED;
 }
 
-// The arrival `latency` after `at`, or the latest representable instant when the sum does not fit: an order arriving
-// then meets no book.
+/** @brief The arrival `latency` after `at`, or the latest representable instant when the sum does not fit. */
 inline std::chrono::system_clock::time_point arrival_after(
   std::chrono::system_clock::time_point at, std::chrono::system_clock::duration latency
 ) noexcept {
@@ -220,17 +222,17 @@ inline std::chrono::system_clock::time_point arrival_after(
   return latest - latency < at ? latest : at + latency;
 }
 
-// Whether two prices are the same number, whatever their scale.
+/** @brief Whether two prices are the same number, whatever their scale. */
 inline bool same_price(const Decimal64& lhs, const Decimal64& rhs) {
   return !decimal_less(lhs, rhs) && !decimal_less(rhs, lhs);
 }
 
-// Whether `price` is better than `other` for a resting order on `side`: higher for a buy, lower for a sell.
+/** @brief Whether `price` is better than `other` for a resting order: higher for a buy, lower for a sell. */
 inline bool better(OrderSide side, const Decimal64& price, const Decimal64& other) {
   return side == OrderSide::BUY ? decimal_less(other, price) : decimal_less(price, other);
 }
 
-// The levels an order on `side` rests on (bids for a buy) and the ones it takes from.
+/** @brief The levels an order on `side` rests on: bids for a buy. */
 inline const std::vector<DepthLevel>& own_side(const DepthSnapshot& book, OrderSide side) noexcept {
   return side == OrderSide::BUY ? book.bids_ : book.asks_;
 }
@@ -239,7 +241,7 @@ inline const std::vector<DepthLevel>& opposite_side(const DepthSnapshot& book, O
   return side == OrderSide::BUY ? book.asks_ : book.bids_;
 }
 
-// The size a side shows at a price, or nothing when it shows no level there.
+/** @brief The size a side shows at a price, or nothing when it shows no level there. */
 inline std::optional<Decimal64> shown_at(const std::vector<DepthLevel>& levels, const Decimal64& price) {
   for (const auto& level : levels) {
     if (same_price(level.price_, price)) {
@@ -249,8 +251,11 @@ inline std::optional<Decimal64> shown_at(const std::vector<DepthLevel>& levels, 
   return std::nullopt;
 }
 
-// The size ahead of the first of our orders joining at `price` on `side`: the size shown there; zero inside the spread
-// or between two levels shown; unknown beyond the deepest level shown, or when the side shows none.
+/**
+ * @brief The size ahead of the first of our orders joining at `price`.
+ *
+ * Zero inside the spread or between two levels shown; unknown beyond the deepest level, or when the side shows none.
+ */
 inline std::optional<Decimal64> ahead_on_join(const DepthSnapshot& book, OrderSide side, const Decimal64& price) {
   const auto& levels = own_side(book, side);
   if (levels.empty()) {
@@ -265,8 +270,9 @@ inline std::optional<Decimal64> ahead_on_join(const DepthSnapshot& book, OrderSi
   return Decimal64::parse("0");
 }
 
-// Caps a known size ahead at the size a new book shows at the price, and sets an unknown one; a price the book does not
-// show keeps its value, so newly shown size never moves an order back.
+/**
+ * @brief Caps the size ahead at what a new book shows at the price, or sets an unknown one; unchanged if it shows none.
+ */
 inline void cap_ahead(std::optional<Decimal64>& ahead, const std::vector<DepthLevel>& levels, const Decimal64& price) {
   const auto shown = shown_at(levels, price);
   if (!shown) {
@@ -277,7 +283,7 @@ inline void cap_ahead(std::optional<Decimal64>& ahead, const std::vector<DepthLe
   }
 }
 
-// Whether an order takes at a book: a market order, or a limit at or through the opposite best.
+/** @brief Whether an order takes at a book: a market order, or a limit at or through the opposite best. */
 inline bool marketable(const strategy::PlannedOrder& order, const DepthSnapshot& book) {
   if (order.type_ == OrderType::MARKET) {
     return true;
@@ -289,13 +295,13 @@ inline bool marketable(const strategy::PlannedOrder& order, const DepthSnapshot&
   return !better(order.side_, levels.front().price_, *order.price_);
 }
 
-// What a taker took from one level: its price and quantity.
+/** @brief What a taker took from one level. */
 struct Leg {
   Decimal64 price_;
   Decimal64 quantity_;
 };
 
-// The size taken at `price`, from what this replay's takers already took from the current book.
+/** @brief The size this replay's takers already took from the current book at `price`. */
 inline Decimal64 taken_at(const std::vector<std::pair<Decimal64, Decimal64>>& taken, const Decimal64& price) {
   for (const auto& entry : taken) {
     if (same_price(entry.first, price)) {
@@ -305,8 +311,7 @@ inline Decimal64 taken_at(const std::vector<std::pair<Decimal64, Decimal64>>& ta
   return Decimal64::parse("0");
 }
 
-// The value of a sum or difference of held quantities (`book_quantity_held`), which is always exact; an empty one means
-// a quantity entered without the boundary checks, a defect in the library.
+/** @brief The value of a sum or difference of held quantities (`book_quantity_held`); throws if it is empty. */
 inline Decimal64 exact(const std::optional<Decimal64>& value) {
   if (!value) {
     throw std::logic_error("a book fill quantity outside book_quantity_scale reached the replay's arithmetic");
@@ -314,8 +319,11 @@ inline Decimal64 exact(const std::optional<Decimal64>& value) {
   return *value;
 }
 
-// Walks the opposite side from its best level, at each level's price, up to `limit` (none for a market order), never
-// past the deepest level shown, each level's size less what was already taken from it; one leg per level.
+/**
+ * @brief Walks the opposite side from its best level up to `limit` (none for a market order), one leg per level.
+ *
+ * Each level gives its size less what `taken` holds for it.
+ */
 inline std::vector<Leg> walk(
   const DepthSnapshot& book, OrderSide side, const std::optional<Decimal64>& limit, const Decimal64& quantity,
   const std::vector<std::pair<Decimal64, Decimal64>>& taken
@@ -341,8 +349,9 @@ inline std::vector<Leg> walk(
   return legs;
 }
 
-// Refuses a recorded book whose levels are not best-first with positive prices and held sizes, or that is crossed
-// without being indicative.
+/**
+ * @brief Refuses a recorded book that is out of order, has an invalid level, or is crossed without being indicative.
+ */
 inline void check_recorded_book(const DepthSnapshot& book) {
   const auto check_side = [](const std::vector<DepthLevel>& levels, bool rising) {
     for (std::size_t at = 0; at < levels.size(); ++at) {
@@ -373,7 +382,7 @@ inline void check_recorded_book(const DepthSnapshot& book) {
   }
 }
 
-// Refuses a continuous recorded trade without a positive price or a held quantity; a gap trade signals only the gap.
+/** @brief Refuses a continuous recorded trade without a positive price or a held quantity. */
 inline void check_recorded_trade(const Decimal64& price, const Decimal64& quantity) {
   if (!decimal_less(Decimal64::parse("0"), price) || !book_quantity_held(quantity)) {
     throw std::invalid_argument(
@@ -383,8 +392,7 @@ inline void check_recorded_trade(const Decimal64& price, const Decimal64& quanti
   }
 }
 
-// Whether a book can fill: marked continuous, a level on at least one side, not an auction's expected book, and the
-// phase at its arrival `OPEN`. A book that is not matchable is a gap for its key.
+/** @brief Whether a book can fill: marked continuous, not empty, not indicative, and arriving in the `OPEN` phase. */
 inline bool book_matchable(const DepthSnapshot& book, bool continuous, strategy::MarketPhase phase) {
   return continuous && (!book.bids_.empty() || !book.asks_.empty()) && !book.indicative_ &&
     phase == strategy::MarketPhase::OPEN;

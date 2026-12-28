@@ -257,8 +257,7 @@ inline SeriesFrame from_bars(const BarSeries& series) {
   SeriesFrame frame(TimeIndex(std::move(stamps)), series.instrument_);
   for (std::size_t row = 0; row < series.bars_.size(); ++row) {
     const auto& bar = series.bars_[row];
-    // An absent open is a trading day on which nothing traded. It stays unobserved
-    // rather than becoming zero or the previous close.
+    // An absent open is a trading day on which nothing traded: it stays unobserved.
     if (bar.open_) {
       frame.set(row, BarField::OPEN, to_scalar(*bar.open_));
     }

@@ -132,9 +132,7 @@ int main(int argc, char* argv[]) {
       print_order(order);
     }
 
-    // Fetch only the first closed page. Following every cursor automatically
-    // can consume the ORDER_HISTORY request budget; callers decide explicitly
-    // whether and when to request another page.
+    // The first page only: following every cursor can spend the ORDER_HISTORY request budget.
     atl::tossinvest::TossOrderQuery closed_query;
     closed_query.account_sequence_ = sequence;
     closed_query.scope_ = atl::tossinvest::TossOrderScope::CLOSED;

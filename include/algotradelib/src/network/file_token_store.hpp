@@ -147,10 +147,10 @@ public:
   }
 
 private:
-  // Larger token files are not well formed.
+  /** @brief The largest token file read. */
   static constexpr std::streamoff MAXIMUM_TOKEN_FILE = 64 * 1024;
 
-  // Each lock opens its file anew.
+  /** @brief A held lock, with its file opened anew. */
   struct HeldLock : Lock {
     explicit HeldLock(std::string path) : file_(std::move(path)) {}
 
@@ -189,7 +189,7 @@ private:
     return std::nullopt;
   }
 
-  // Reads a token file's text; nothing unless it is a JSON object with a nonempty token and an expiry.
+  /** @brief Reads a token file's text; nothing unless it is a JSON object with a nonempty token and an expiry. */
   static std::optional<StoredToken> parse(const std::string& text) {
     boost::system::error_code ec;
     const auto document = boost::json::parse(text, ec);

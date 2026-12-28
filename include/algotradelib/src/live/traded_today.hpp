@@ -132,7 +132,7 @@ public:
   }
 
 private:
-  // Whether the newest daily bar is dated `today` and has volume.
+  /** @brief Whether the newest daily bar is dated `today` and has volume. */
   bool traded_on(const BarSeries& series, const Date& today) const {
     if (series.bars_.empty() || !decimal_less(Decimal64(0, 0), series.bars_.back().volume_)) {
       return false;

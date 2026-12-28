@@ -1,8 +1,7 @@
 // Shows how a request budget is spent, and what the trading reserve protects.
 //
 // Entirely offline: it drives the pacer with its own clock and issues no broker
-// request, so it needs no credentials and touches no network. The point is to
-// make a budget's behaviour inspectable before a strategy depends on it.
+// request, so it needs no credentials and touches no network.
 //
 //   example-rate-limit-stats [burst] [per-second] [trading-reserve]
 

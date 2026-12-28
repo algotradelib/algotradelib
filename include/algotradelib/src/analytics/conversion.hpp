@@ -26,7 +26,7 @@ namespace analytics {
 /// \cond ATL_CONVERSION_DETAIL
 namespace conversion_detail {
 
-// The powers of ten a double holds exactly.
+/** @brief The powers of ten a double holds exactly. */
 inline constexpr std::array<Scalar, 23> exact_powers{
   1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
   1e21, 1e22
@@ -80,8 +80,7 @@ inline std::optional<Decimal64> to_decimal(Scalar value, std::uint8_t scale) {
   for (std::uint8_t step = 0; step < scale; ++step) {
     scaled *= Scalar(10);
   }
-  // `std::round` is half away from zero by definition. Adding 0.5 first rounds the sum: 0.49999999999999994
-  // became 1, and an odd integer near 2^52 moved up by one.
+  // `std::round`, not adding 0.5 first: that takes 0.49999999999999994 to 1.
   const Scalar rounded = std::round(scaled);
   // `INT64_MAX` is not a double: it converts to 2^63, which does not fit, so that bound is exclusive.
   if (
@@ -118,15 +117,12 @@ inline std::optional<Decimal64> round_scalar_to_tick(
   if (!nearest) {
     return std::nullopt;
   }
-  // `to_decimal` rounds to nearest, which can cross the computed value against the order. Step one
-  // unit back when it did by more than floating-point noise (a few units in the last place).
+  // Rounding to nearest can cross `value` against the order: then step one unit back.
   Scalar scaled = value;
   for (std::uint8_t step = 0; step < scale; ++step) {
     scaled *= Scalar(10);
   }
-  // Each of the `scale` multiplications here can add half a unit in the last place, and a value that
-  // came through `to_scalar` within its bounds carries one more half unit from its division. The
-  // tolerance is wider than that sum: it also absorbs values computed from such inputs.
+  // Wider than the half units that `scale` multiplications and an earlier `to_scalar` can add.
   const Scalar noise =
     std::max(Scalar(1e-9), std::abs(scaled) * Scalar(2 * scale + 4) * std::numeric_limits<Scalar>::epsilon());
   const auto coefficient = nearest->coefficient();

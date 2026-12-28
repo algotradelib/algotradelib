@@ -199,9 +199,7 @@ struct SessionWindow {
   }
 
 private:
-  // The market's local midnight before `now`, as a UTC-shifted instant. floor rounds toward
-  // negative infinity, so instants before the epoch work too. phase() and local_date() share it so
-  // they always agree on the day.
+  /** @brief The market's local midnight at or before `now`, as a UTC-shifted instant. */
   std::chrono::time_point<std::chrono::system_clock, std::chrono::seconds> local_midnight(
     std::chrono::system_clock::time_point now
   ) const {
@@ -212,12 +210,12 @@ private:
 
 namespace event_detail {
 
-// Whether a day has stated hours: open, with a regular session that opens before it closes.
+/** @brief Whether a day has stated hours: open, with a regular session that opens before it closes. */
 inline bool has_stated_hours(const TradingDay& day) {
   return day.open_ && day.regular_ && day.regular_->opens_at_ < day.regular_->closes_at_;
 }
 
-// A day's span: its extended hours when they contain the regular session, else the regular session.
+/** @brief A day's span: its extended hours when they contain the regular session, else the regular session. */
 inline SessionHours stated_span(const TradingDay& day) {
   const auto& regular = *day.regular_;
   if (
@@ -595,11 +593,7 @@ struct BarSlice;
 /// \cond ATL_SLICE_DETAIL
 namespace slice_detail {
 
-// Where each bar of a delivered slice is, by instrument, and the bars it was built over (their storage and
-// count). Only the period bucket fills it, on the slice it delivers; **a copy or a move of a slice starts with
-// none**, so the only slice that can use it is the one the library built and hands on only as a const reference
-// (to a handler, and from `live::SessionSource` to a runner), whose bars nobody changes. A copy, a move, or a slice
-// built by its holder has no table and is scanned.
+/** @brief Where each bar of a delivered slice is, by instrument; a copied or moved slice starts with none. */
 class SliceIndex {
 public:
   SliceIndex() = default;
@@ -676,12 +670,14 @@ struct BarSlice {
   }
 
   /// \cond ATL_SLICE_DETAIL
-  // The bucket's table of where each bar is, on the slice it delivers only (`slice_detail::SliceIndex`). The
-  // storage and count are checked too, which catches bars reallocated or resized since; it cannot catch bars
-  // changed in place, which is why only a slice handed on as const carries the table.
+  /**
+   * @brief Where each bar is, on a slice its bucket delivered; empty otherwise.
+   *
+   * Bars changed in place are not detected, so only a slice handed on as const may carry it.
+   */
   slice_detail::SliceIndex index_;
 
-  // The instrument at a position of `bars_`, for the table.
+  /** @brief The instrument at a position of `bars_`, for the table. */
   struct Ids {
     const std::vector<BarEvent>* bars_;
     const InstrumentId& operator()(std::size_t at) const noexcept {
@@ -699,7 +695,7 @@ namespace slice_detail {
  * first seen. Used by the runner's sources to group bars before `on_bars`.
  */
 class Bucket {
-  // The id at a position of a slice, for its table.
+  /** @brief The id at a position of a slice, for its table. */
   struct SliceIds {
     const BarSlice* slice_;
     const InstrumentId& operator()(std::size_t at) const noexcept {
@@ -830,15 +826,11 @@ public:
   }
 
 private:
-  // An interval's table, which describes that interval's slice only while the slice holds more than
-  // `id_detail::scan_limit` bars: `widen` refills it when a slice passes that size and `add` extends it after,
-  // and nothing reads it while the slice is narrower. It outlives the slice, so the next wide slice of the
-  // interval reuses its storage; a bucket that never holds a wide slice has none.
+  /** @brief An interval's table, in use only while its slice holds more than `id_detail::scan_limit` bars. */
   struct Wide {
     BarInterval interval_;
     id_detail::PositionTable table_;
-    // How many of the slice's bars the table holds: all of them after `add` or `widen`, fewer after
-    // `add_checked`.
+    /** @brief How many of the slice's bars the table holds; it can lag behind after `add_checked`. */
     std::size_t count_{0};
   };
 
@@ -860,9 +852,11 @@ private:
     return nullptr;
   }
 
-  // Moves the table of a wide slice into it, with the bars it describes, so `BarSlice::find` can use it after
-  // the slice is delivered. Moving a slice keeps its bars' storage, so the table stays valid for it; the bucket's
-  // own table is rebuilt (`widen`) when a later period's slice grows wide again.
+  /**
+   * @brief Moves a wide slice's table into it, so `BarSlice::find` can use it after the delivery.
+   *
+   * Moving a slice keeps its bars' storage, so the table stays valid for it.
+   */
   void hand_index_to(BarSlice& slice) noexcept {
     if (slice.bars_.size() <= id_detail::scan_limit) {
       return;
@@ -885,9 +879,7 @@ private:
     }
   }
 
-  // Refills the interval's table from its slice, which has just passed `id_detail::scan_limit` bars (or is being
-  // delivered). On a failure the table is left empty, and the caller takes the bar back out or scans, so nothing
-  // reads it.
+  /** @brief Refills the interval's table from its slice; on a failure it is left empty. */
   void widen(const BarSlice& slice) {
     Wide* entry = wide(slice.interval_);
     if (entry == nullptr) {
@@ -909,7 +901,7 @@ private:
 
   std::chrono::system_clock::time_point period_end_{};
   std::vector<BarSlice> slices_;
-  // At most one entry per interval that has had a wide slice.
+  /** @brief At most one entry per interval that has had a wide slice. */
   std::vector<Wide> wide_;
 };
 

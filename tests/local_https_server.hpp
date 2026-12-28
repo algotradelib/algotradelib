@@ -34,9 +34,7 @@ namespace net = boost::asio;
 namespace ssl = net::ssl;
 using tcp = net::ip::tcp;
 
-// Test-only TLS identity. The private key is intentionally public and exists
-// solely to make loopback transport tests deterministic across machines. It
-// must never be used by production or externally reachable services.
+/** @brief A test-only TLS identity: its private key is public, so never use it outside these loopback tests. */
 inline constexpr std::string_view LOCALHOST_CERTIFICATE = R"(-----BEGIN CERTIFICATE-----
 MIIDHzCCAgegAwIBAgIUDPB/ppDbPzW9VYCOuxw3EBnOhycwDQYJKoZIhvcNAQEL
 BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDkxODA2NDMzMFoXDTM2MDkx
@@ -174,7 +172,7 @@ public:
     unsigned status_;
     std::string body_;
     std::map<std::string, std::string> headers_;
-    // How long the server waits before writing it; set by `delayReplies`.
+    /** @brief How long the server waits before writing it; set by `delayReplies`. */
     std::chrono::milliseconds delay_{0};
   };
 
@@ -285,8 +283,7 @@ private:
     bool served = false;
     std::size_t position = 0;
     while (!stopped_) {
-      // Between requests only, and only when nothing is decrypted and waiting: a request already in
-      // the buffer is not lost. This server does not support pipelining.
+      // Only between requests and with nothing buffered, so no request is lost; pipelining is not supported.
       if (served && idle_timeout_ms_ > 0 && buffer.size() == 0 && SSL_pending(stream.native_handle()) == 0) {
 #ifdef _WIN32
         WSAPOLLFD waiting{beast::get_lowest_layer(stream).socket().native_handle(), POLLRDNORM, 0};
@@ -336,8 +333,7 @@ private:
       }
 
       if (target == "/rate-limited") {
-        // A broker refusal carrying both hints Toss documents on its 429: the
-        // allowance being enforced, and how long to wait.
+        // Both hints Toss documents on its 429: the allowance enforced, and how long to wait.
         http::response<http::string_body> limited(http::status::too_many_requests, request.version());
         limited.set(http::field::server, "algotradelib-test");
         limited.set(http::field::content_type, "application/json");

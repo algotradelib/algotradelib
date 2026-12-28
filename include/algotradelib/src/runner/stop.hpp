@@ -206,13 +206,9 @@ public:
   }
 
 private:
-  // Negative means no request; otherwise a `StopIntent`.
+  /** @brief Negative without a request; otherwise a `StopIntent`. */
   std::atomic<int> requested_{-1};
 
-  // Asserted rather than assumed, because the signal-safety argument above rests entirely on it. If
-  // this ever fails on some platform, `request()` is no longer callable from a handler and the
-  // signal installer is unsound -- which is worth a compile error rather than a subtle deadlock in a
-  // handler that fires once a month.
   static_assert(
     std::atomic<int>::is_always_lock_free, "StopSource requires a lock-free atomic<int> to stay signal-safe"
   );

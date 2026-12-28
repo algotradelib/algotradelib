@@ -1,5 +1,4 @@
-// Upbit adapter: the refusals before any order request, the order bodies and signature, and how a send's reply reads.
-// Replies are trimmed from the samples in Upbit's documents (new-order.md, cancel-order.md, rest-api-guide.md).
+// Replies are trimmed from the samples in Upbit's documents.
 
 #include <algotradelib/broker>
 #include <algotradelib/runner>
@@ -103,8 +102,7 @@ TEST_CASE("an Upbit client paces under every stated limit and signs each request
   CHECK(budget.trading_reserve_ == 2);
   static_assert(!BrokerCaps<UpbitBlockingClient>::has_amount_order);
 
-  // Vectors computed outside the library (Python's hmac and hashlib): repeated keys hashed as written, and no hash
-  // claims when there are no parameters.
+  // Computed with Python's hmac and hashlib: repeated keys hashed as written, no hash claims without parameters.
   const std::string nonce = "00000000-0000-4000-8000-000000000000";
   const upbit::detail::Fields fields{{"states[]", "wait"}, {"states[]", "watch"}, {"page", "1"}, {"limit", "100"}};
   CHECK(upbit::detail::url_query(fields) == "states[]=wait&states[]=watch&page=1&limit=100");
@@ -289,8 +287,7 @@ TEST_CASE("Upbit's documented refusals reject a send and everything else leaves 
   REQUIRE_FALSE(resting);
   CHECK(runner::outcome_of(resting.error()) == runner::SendOutcome::INDETERMINATE);
 
-  // A cancellation of an order that already ended refuses only the cancellation; a reply naming another order is
-  // unknown.
+  // A cancellation of an ended order refuses only itself; a reply naming another order is unknown.
   const auto cancelled = [&](unsigned status, const std::string& body) {
     server.script("/v1/order", status, body);
     const auto result = loop.client->cancel_order({}, upbit::UpbitAmendment{kUuid});
@@ -397,8 +394,7 @@ TEST_CASE("an Upbit 429 with Retry-After 1 holds a full second even late in the 
 
 TEST_CASE("an Upbit closed list keeps a fill without its value beside a valued one") {
   Loopback loop;
-  // The documented example's row (no executed_funds, no trades), then the recorded reply's shape
-  // (api.upbit.com, 2026-12-05).
+  // The documented example's row (no executed_funds, no trades), then a reply recorded from api.upbit.com, 2026-12-05.
   loop.server.script(
     "/v1/orders/closed", 200,
     R"([{"uuid":"d098ceaf-6811-4df8-97f2-b7e01aefc03f","side":"bid","ord_type":"limit","price":"140000000",)"

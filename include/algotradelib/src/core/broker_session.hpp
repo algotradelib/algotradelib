@@ -29,7 +29,7 @@ namespace net = boost::asio;
 
 namespace port_detail {
 
-// Converts a broker's account listing into `AccountInfo` rows (shared by both sessions).
+/** @brief Converts a broker's account listing into `AccountInfo` rows. */
 template <typename Client, typename Items>
 Result<std::vector<AccountInfo<Client>>> to_account_info(Result<Items> raw) {
   using Traits = BrokerTraits<Client>;
@@ -50,7 +50,7 @@ Result<std::vector<AccountInfo<Client>>> to_account_info(Result<Items> raw) {
 }
 
 /// \cond ATL_UNSERVED_INTERVAL
-// For a broker whose `validate_bars` let through an interval its `supports_interval` denies.
+/** @brief The refusal of an interval `validate_bars` let through and `supports_interval` denies. */
 inline BrokerError unserved_interval(BarInterval interval) {
   return adapter::local_refusal(
     "unsupported_interval", std::string("this broker serves no ") + bar_interval_name(interval) + " bars"
@@ -851,7 +851,7 @@ public:
   }
 
 private:
-  // Initiates one client call; normalization and the handler run once, on the handler's executor.
+  /** @brief Initiates one client call; normalization and the handler run once, on the handler's executor. */
   template <typename Out, typename Token, typename Call, typename Normalize>
   static auto translate(Token&& token, Call call, Normalize normalize) {
     return net::async_initiate<Token, void(Result<Out>)>(
@@ -870,8 +870,7 @@ private:
     );
   }
 
-  // Completes with a pre-flight error, posted (never inline) to the handler's executor, or the
-  // system executor if it has none.
+  /** @brief Completes with a pre-flight error, posted (never inline) to the handler's or else the system executor. */
   template <typename Out, typename Token>
   static auto complete_error(Token&& token, BrokerError error) {
     return net::async_initiate<Token, void(Result<Out>)>(
@@ -1366,7 +1365,7 @@ Result<std::vector<AccountInfo<Client>>> list_accounts(Client& client) {
 
 namespace port_detail {
 
-// An account number without the separators `resolve_account` ignores.
+/** @brief An account number without the separators `resolve_account` ignores. */
 inline std::string account_characters(std::string_view number) {
   std::string kept;
   for (const char c : number) {
@@ -1377,7 +1376,7 @@ inline std::string account_characters(std::string_view number) {
   return kept;
 }
 
-// A refusal of `resolve_account`.
+/** @brief A refusal of `resolve_account`. */
 inline BrokerError account_refusal(const char* code, std::string message, bool reached_broker) {
   BrokerError error;
   error.category_ = ErrorCategory::INVALID_ARGUMENT;
@@ -1387,7 +1386,7 @@ inline BrokerError account_refusal(const char* code, std::string message, bool r
   return error;
 }
 
-// Keeps the candidates `number` names; exactly one, with a number, must remain.
+/** @brief Picks the one account `number` names, or the only one when it is empty; refuses any other outcome. */
 template <typename Client>
 Result<AccountInfo<Client>> pick_account(
   std::vector<AccountInfo<Client>> candidates, std::string_view number, bool reached_broker

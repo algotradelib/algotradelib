@@ -587,8 +587,7 @@ TEST_CASE("the mock broker reports its own environment and is bound like any oth
   CHECK(bound.session_.instrument(samsung()));
   CHECK(bound.session_.calendar(Country::KR).value().is_trading_day(Date{2026, 3, 3}) == std::optional<bool>(true));
 
-  // Refused before the client: a trigger price, an idempotency key, a modification, a partial
-  // cancellation, a filtered history, an interval no market holds.
+  // Each is refused before it reaches the client.
   auto keyed = limit_buy("1", "100");
   keyed.client_order_id_ = "k1";
   CHECK(code_of(bound.session_.place(keyed).error()) == "idempotency_key_unsupported");
@@ -775,14 +774,8 @@ struct ScratchFile {
 } // namespace
 
 TEST_CASE("a live run on the mock trades as a backtest of the same bars", "[mock][acceptance]") {
-  // The fixture the parity holds in: close-stamped daily bars, a poll on every close (a 15-minute
-  // cadence from a start at a close), the run starting just after the first close so nothing is
-  // warm-up, a strategy that decides from the bar alone, and the same reference data, calendar, cash,
-  // fill model and limits. Orders are permitted after the close only, where a daily bar is seen: the
-  // live loop knows the phase from the mock's calendar.
-  //
-  // Run over 2026 and over 2014: the journal is stamped with the market's clock, and a journal stamped
-  // in the past must read back whole at the next start.
+  // Close-stamped daily bars, polled on every close from just after the first one, so nothing is warm-up.
+  // 2014 too: a journal stamped in the past must read back whole at the next start.
   const auto first_close = GENERATE(utc(2026, 3, 2, 6, 30), utc(2014, 3, 3, 6, 30));
   CAPTURE(first_close.time_since_epoch().count());
   const auto bars = forty_days(first_close);

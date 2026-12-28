@@ -1,11 +1,5 @@
 // expect: reads_bar_history must be a public `static constexpr bool`
 // variants: 1 2 3 4 5 6 7 8
-// Deliberately does not compile. `strategy-refuses-a-malformed-reads-bar-history-<n>` builds this file and
-// passes only when the diagnostic is the declaration's own: an int (1), a non-static member (2), a private
-// one (3), a function (4), a static bool that is not const (5), a reference to a bool (6), a class type
-// converting to bool whose `operator&` claims a `const bool*` (7), each through `ATL_ASSERT_STRATEGY`, and the
-// int again through a runner (8). Read as absent, any of them would keep or drop the history against what
-// was written.
 #include <algotradelib/runner>
 
 using namespace algotradelib;

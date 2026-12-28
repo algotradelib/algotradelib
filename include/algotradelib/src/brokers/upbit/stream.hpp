@@ -144,7 +144,7 @@ protected:
   }
 
 private:
-  // Upbit wants a new nonce on every request, the upgrade included.
+  /** @brief Signs the upgrade request; every request needs a new nonce. */
   void sign() {
     options_.headers_["Authorization"] = "Bearer " + token(config_, {}, random_uuid());
   }

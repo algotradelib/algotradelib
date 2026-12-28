@@ -220,11 +220,6 @@ struct Normalizers {
 
     KisAmendment amendment;
     amendment.order_ = from_ref(ref);
-    // What the shape leaves unset stays as it is, which the resting shape says.
-    // KIS composes one `ORD_DVSN` from all three, so it cannot send an
-    // amendment with a condition or session it does not know -- an unset field
-    // with no resting shape to resolve it from is refused rather than defaulted,
-    // because defaulting it here is how `00` got sent for an IOC order.
     const auto condition = instruction.shape_.time_in_force_ ?
       instruction.shape_.time_in_force_ :
       (instruction.resting_ ? instruction.resting_->time_in_force_ : std::nullopt);

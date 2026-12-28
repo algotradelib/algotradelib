@@ -1,15 +1,10 @@
 // The analytics layer end to end, with no network and no credentials.
 //
-// Bars are built in code rather than fetched, so this runs anywhere and its output is
-// the same every time -- which is what makes it useful as a worked example of the
-// conventions rather than as a demonstration that a broker replied.
-//
-// It walks the whole path a strategy takes:
+// Bars are built in code, so the output is the same every time. It walks the whole path a strategy takes:
 //
 //   BarSeries -> SeriesFrame -> your own computation -> a metric -> back to a Decimal64 price
 //
-// and prints the absent values explicitly, because "a missing value stays missing, and is
-// never a zero" is the single most important thing to understand about this layer.
+// and prints the absent values: a missing value stays missing, and is never a zero.
 //
 // Run it as:
 //
@@ -119,8 +114,7 @@ Moments moments(math::SeriesView values) {
  * show that it stays unobserved rather than becoming a zero.
  */
 BarSeries fixture() {
-  // Written as the strings a broker actually sends, so the conversion boundary is
-  // exercised on real decimal text rather than on doubles dressed up as decimals.
+  // Strings, as a broker sends them.
   static constexpr const char* closes[] = {
     "70000",
     "70800",
@@ -198,8 +192,7 @@ BarSeries fixture() {
   for (std::size_t day = 0; day < std::size(closes); ++day) {
     Bar bar;
     bar.timestamp_ = start + std::chrono::hours(24 * static_cast<int>(day));
-    // The fourth day has no open, which is what a session with no trade at the auction
-    // looks like. It stays unobserved through the frame and every computation masks it.
+    // No open on the fourth day, as when the opening auction had no trade: it stays unobserved.
     if (day != 3) {
       bar.open_ = Decimal64::parse(closes[day]);
     }
@@ -217,12 +210,10 @@ BarSeries fixture() {
 int main() {
   const BarSeries bars = fixture();
 
-  // The one place exact decimals become scalars. Everything below computes in `Scalar`
-  // and nothing below it sees a `Decimal64` again until the very last step.
+  // Exact decimals become scalars here, and only here.
   const analytics::SeriesFrame frame = analytics::from_bars(bars);
 
-  // Views into the frame's own storage, not copies: a column of a column-major frame is
-  // contiguous, which is what `SeriesView` is for.
+  // Views into the frame's own storage, not copies.
   const math::SeriesView close = frame.close();
   const math::SeriesView open = frame.open();
   const math::Vector returns = period_returns(close);
@@ -235,8 +226,7 @@ int main() {
       << "\n";
   }
 
-  // Row 3 has no open. Notice it is a dash above rather than a zero, and that the close
-  // column and its returns are unaffected by it.
+  // Row 3 has no open: it prints a dash, not a zero, and its close and returns are unaffected.
   std::cout << "\nThe dashes are the point. Row 0 has no return, and row 3 has no open at all.\n";
 
   const auto daily = moments(returns);
@@ -248,9 +238,7 @@ int main() {
     << "  annualized Sharpe     " << analytics::annualize_ratio(analytics::sharpe(returns), 245.0) << "\n"
     << "  worst drawdown        " << analytics::max_drawdown(close).magnitude_ * 100.0 << " %\n";
 
-  // The one sanctioned route back to something a broker will accept. Two deviations above the
-  // average of the last five closes is a computed scalar; an order needs an exact decimal on the
-  // instrument's own tick grid.
+  // A computed scalar becomes an order's price only through the instrument's tick grid.
   const auto recent = moments(close.tail(5));
   const auto rule = algotradelib::krx::equity_price_rule();
   const auto limit = analytics::round_scalar_to_tick(recent.mean_ + 2.0 * recent.deviation_, rule, OrderSide::SELL);

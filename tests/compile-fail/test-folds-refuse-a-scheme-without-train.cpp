@@ -1,6 +1,4 @@
 // expect: a fold scheme needs the member IndexRange train
-// Deliberately does not compile. `folds-refuse-a-scheme-without-train` builds this file and passes only when the
-// diagnostic is the `static_assert` in `folds`, naming the member a scheme must have.
 #include <algotradelib/backtest>
 
 using namespace algotradelib;

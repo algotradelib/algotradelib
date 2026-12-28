@@ -207,18 +207,7 @@ struct Normalizers {
    * @return Toss's amendment, or an `INVALID_ARGUMENT` error.
    */
   static Result<tossinvest::TossAmendment> to_replacement(const Ref& ref, const AmendInstruction& instruction) {
-    // Toss's `OrderModifyRequest` carries `orderType`, `quantity`, `price` and
-    // the high-value flag, and **no validity field at all**: a modification
-    // cannot change the condition or the session, and Toss cannot refuse a
-    // request to. So this refuses on Toss's behalf, and the question is not
-    // whether the requested value is one Toss supports -- it can place a
-    // closing-auction order -- but whether it *differs* from what the order
-    // already is.
-    //
-    // Which means the original has to be known. An unset `resting_` is refused
-    // rather than assumed to match: a hand-built instruction naming DAY/REGULAR
-    // against a resting CLS order compared equal to a defaulted original and was
-    // sent, and the order stayed CLS while the caller was told it had moved.
+    // Toss's modification has no validity field, so a changed condition or session would be silently ignored.
     if (!instruction.resting_) {
       return Result<tossinvest::TossAmendment>(adapter::local_refusal(
         "unknown_resting_shape",

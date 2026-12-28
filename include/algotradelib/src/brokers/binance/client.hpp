@@ -32,8 +32,6 @@
 
 namespace algotradelib::binance {
 
-// https://developers.binance.com/docs/binance-spot-api-docs/rest-api (docs/api/binance/testnet/rest-api.md)
-
 /** @brief Binance's tag, naming the broker. */
 struct Broker {
   /** @brief The broker's name. */
@@ -1390,8 +1388,7 @@ public:
           }
         }
       }
-      // More follows a full reply, or rows of this one left unread at the caller's limit; a short reply read to its end
-      // ends the walk.
+      // More follows a full reply, or rows left unread at the caller's limit.
       if (consumed < rows.size() || rows.size() >= static_cast<std::size_t>(detail::history_limit)) {
         page.next_cursor_ = std::to_string(last + 1);
       }
@@ -1409,14 +1406,15 @@ private:
     BrokerError error_;
   };
 
-  // A listing that would not end.
+  /** @brief The error of a listing that does not end. */
   static BrokerError incomplete(std::string message) {
     return adapter::incomplete_listing(std::move(message));
   }
 
-  // The trades of the orders `wanted` in `symbol` from `from` to `end`, within the UTC date from `start`, read for the
-  // whole market and continued by `fromId`; stops at the page budget, a full page with nothing new or a trade after the
-  // date, so a sum may be short.
+  /**
+   * @brief Sums the trades of the orders `wanted` in `symbol` from `from` to `end`, within the UTC date from `start`; a
+   *   sum may be short, as when the page budget runs out.
+   */
   std::map<std::int64_t, detail::TradeSum> day_trades(
     const std::string& symbol, std::int64_t from, std::int64_t start, std::int64_t end,
     const std::set<std::int64_t>& wanted
@@ -1463,8 +1461,7 @@ private:
     return sums;
   }
 
-  // One order's commission from its trades (`/api/v3/myTrades`), from `fromId=0` (the oldest) and continued by `fromId`
-  // while a page is full; throws when the trades do not add up to `filled`.
+  /** @brief One order's commission from its trades (`/api/v3/myTrades`); throws unless they add up to `filled`. */
   std::optional<Money> commission(const std::string& symbol, std::int64_t order_id, const Decimal64& filled) {
     detail::TradeSum sum;
     std::int64_t from = 0;
@@ -1504,13 +1501,13 @@ private:
     return detail::commission_of(sum);
   }
 
-  // Runs a reader; any failure is the library's error.
+  /** @brief Runs a reader; any failure is the library's error. */
   template <typename T, typename Make>
   Result<T> attempt(Make make) {
     return adapter::attempt<T, Failure>(std::move(make), "Binance: ", "invalid_response");
   }
 
-  // The non-zero balances, as a list.
+  /** @brief The non-zero balances, as a list. */
   json::array balances() {
     const auto reply = get("/api/v3/account", {{"omitZeroBalances", "true"}}, network::RateLimitGroup::ACCOUNT, true);
     const auto* rows = reply.is_object() ? reply.as_object().if_contains("balances") : nullptr;
@@ -1525,7 +1522,7 @@ private:
     return rows->as_array();
   }
 
-  // GETs JSON, throwing the failure.
+  /** @brief GETs JSON, throwing the failure. */
   json::value get(const std::string& path, const detail::Fields& fields, network::RateLimitGroup group, bool signed_) {
     auto reply = send(http::verb::get, path, fields, group, signed_);
     if (!reply) {
@@ -1543,7 +1540,7 @@ private:
     return value;
   }
 
-  // A send's success reply, checked by `check`; an unreadable body is an unknown outcome.
+  /** @brief Reads a send's success reply with `check`; an unreadable body is an unknown outcome. */
   template <typename T, typename Check>
   Result<T> read_send(const network::HttpResponse& response, Check check) {
     boost::system::error_code ec;
@@ -1560,8 +1557,7 @@ private:
     return Result<T>(std::move(error));
   }
 
-  // The error a failed reply carries; a 418 or 429 holds every later request until its `Retry-After`, or a second, has
-  // passed.
+  /** @brief The error a failed reply carries; a 418 or 429 holds later requests for its `Retry-After`, or a second. */
   BrokerError failure(const network::HttpResponse& response, bool order_call = false) {
     auto error = detail::reply_error(
       static_cast<int>(response.result_int()), response.body(), broker_detail::integer_header(response, "Retry-After"),
@@ -1573,7 +1569,7 @@ private:
     return error;
   }
 
-  // The request: the fields in the query, signed with `timestamp` and `signature` when `signed_`.
+  /** @brief Builds a request: the fields in the query, signed with `timestamp` and `signature` when `signed_`. */
   network::HttpRequest make_request(
     http::verb method, const std::string& path, const detail::Fields& fields, network::RateLimitGroup group,
     bool signed_
@@ -1592,8 +1588,7 @@ private:
     return request;
   }
 
-  // Sends one request and runs the private loop until it completes; during a 418 or 429 hold, or when signing fails,
-  // nothing is signed or sent.
+  /** @brief Sends one request and waits for its reply; sends nothing in a 418 or 429 hold, or when signing fails. */
   Result<network::HttpResponse> send(
     http::verb method, const std::string& path, const detail::Fields& fields, network::RateLimitGroup group,
     bool signed_ = true
@@ -1640,7 +1635,7 @@ private:
   std::function<std::chrono::system_clock::time_point()> clock_{[] {
     return std::chrono::system_clock::now();
   }};
-  // The hold is measured on a monotonic clock, so a wall-clock step neither ends nor stretches it.
+  /** @brief The monotonic clock the hold is measured on. */
   std::function<std::chrono::steady_clock::time_point()> steady_{[] {
     return std::chrono::steady_clock::now();
   }};

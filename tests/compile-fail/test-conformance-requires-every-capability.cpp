@@ -1,7 +1,4 @@
 // expect: no member named 'has_history_cursor'|'has_history_cursor' is not a member
-// Deliberately does not compile. `conformance-requires-every-capability` builds this file and passes only
-// when the diagnostic names the one constant this adapter leaves out. `has_history_cursor` gates no verb,
-// so nothing but `ATL_ASSERT_BROKER`'s read of every constant finds it before a consumer's build does.
 #include "mock_broker.hpp"
 
 namespace probe {
@@ -26,7 +23,6 @@ struct BrokerTraits<probe::OmitsHistoryCursor> : mock_port::Members {
   static constexpr bool has_order_by_id = false;
   static constexpr bool has_partial_cancel = true;
   static constexpr bool history_requires_range = false;
-  // has_history_cursor: not answered.
   static constexpr bool has_history_limit = false;
   static constexpr bool has_history_symbol_filter = false;
   static constexpr bool history_requires_symbol = false;

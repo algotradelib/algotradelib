@@ -230,8 +230,7 @@ inline void print_loop(const runner::LoopReport& report, std::ostream& out) {
     << (report.final_gate_ ? strategy::halt_reason_name(*report.final_gate_) : std::string_view("none")) << '\n'
     << "market phase    : " << strategy::market_phase_name(report.final_phase_)
     << '\n'
-    // Every way an order the strategy wanted did not go out, each with its own count, so an empty
-    // placement count explains itself.
+    // Every way a wanted order did not go out, each with its own count.
     << "plans withheld  : " << report.plans_withheld_
     << " (account unread, too old or older than the order listing, or a hold while it would cancel)\n"
     << "not buildable   : " << report.orders_unbuildable_ << '\n'
@@ -336,8 +335,7 @@ Exit trade(
     return Exit::JOURNAL_REFUSED;
   }
 
-  // One clock for the loop and the journal: lines are stamped, and recovery's sweep asks the broker
-  // about, the times the loop runs at, which are not the wall clock's in a paper run or a test.
+  // One clock for the loop and the journal: in a paper run or a test it is not the wall clock.
   runner::ClockReference<Clock> shared_clock(clock);
   auto bound = live::bind_journaled(
     session, journal, std::move(strategy_instance), settings.limits_, live::default_series_capacity,
@@ -347,9 +345,7 @@ Exit trade(
   const auto recovery = runner::recover_runner(bound, journal);
   print_recovery(recovery, out);
   if (const auto failure = bound.local_failure()) {
-    // Damage that names no single instrument halts everything, and restarting will find the same
-    // line. There is deliberately no flag to trade past it: a flag that is needed on every restart
-    // ends up in a unit file. The way out is by hand, and it keeps the evidence.
+    // Damage that names no single instrument halts everything, and a restart finds the same line.
     out
       << "HALTED: " << *failure << '\n'
       << "nothing was started. This program's only way on gives up the whole journal. That is safe\n"
@@ -393,9 +389,7 @@ Exit trade(
   const auto report = loop.run(stop, settings.max_iterations_);
   print_report(report, out);
 
-  // Checked before abandonment: sticky, set by a failed journal write as much as by recovery, and
-  // the more urgent of the two -- what the runner was sending at that moment is unknown. A run can
-  // end both ways, and the report above still says ABANDONED.
+  // Checked before abandonment: what the runner was sending when the journal write failed is unknown.
   if (const auto failure = bound.local_failure()) {
     out << "LOCAL FAILURE   : " << *failure << '\n';
     out << "                  read the broker's order list before starting again\n";
@@ -509,9 +503,7 @@ Exit observe(
   print_how_to_stop(settings, out);
   const auto report = loop.run(stop, settings.max_iterations_);
   print_loop(report, out);
-  // `closing_complete()` is deliberately not printed: an observer's executor accepts every
-  // instruction without sending it, so "every closing instruction was taken" would be true and would
-  // say nothing about the broker.
+  // `closing_complete()` would be true here and say nothing about the broker: the observer sends nothing.
   out << "closing         : simulated -- the observer sent nothing, so nothing at the broker was\n";
   out << "                  placed or withdrawn by this run\n";
   return report.abandoned_ ? Exit::LOOP_ABANDONED : Exit::CLEAN;

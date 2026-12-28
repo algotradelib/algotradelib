@@ -212,22 +212,21 @@ public:
   }
 
 private:
-  // `Runner` alone keeps a journal's run: it opens it, folds it, and moves its placements.
   template <typename, typename, typename, typename>
   friend class Runner;
 
-  // Opens a new run recorded in a journal.
+  /** @brief Opens a new run recorded in a journal. */
   RunLedger(std::string id, Money opening) : id_(std::move(id)), cash_(std::move(opening)) {}
 
-  // Reads a journal's run: its latest `RunRecordKind::OPEN` record and every line of that run after it.
+  /** @brief Reads a journal's run: its latest `RunRecordKind::OPEN` record and every line of that run after it. */
   static run_detail::Fold fold(const JournalReplay& replay);
 
-  // Tests whether every placement of the run is booked or still owed: none held or released unbooked.
+  /** @brief Whether no placement of the run is held or released unbooked. */
   bool settled() const noexcept {
     return unsettled_ == 0;
   }
 
-  // Tests whether the run's shares of an instrument are known.
+  /** @brief Whether the run's shares of an instrument are known. */
   bool settled_on(const InstrumentId& instrument) const {
     if (unsettled_ == 0) {
       return true;
@@ -240,7 +239,7 @@ private:
     return true;
   }
 
-  // Lists the placements held for an operator or released without a booking.
+  /** @brief Lists the placements held for an operator or released without a booking. */
   std::vector<RunPlacement> unsettled() const {
     std::vector<RunPlacement> found;
     if (unsettled_ == 0) {
@@ -254,13 +253,13 @@ private:
     return found;
   }
 
-  // Returns a placement of the run.
+  /** @brief Returns a placement of the run, or null. */
   const RunPlacement* placement(const std::string& id) const {
     const auto at = placement_at_.find(id);
     return at == placement_at_.end() ? nullptr : &placements_[at->second];
   }
 
-  // Returns a transfer the run already holds.
+  /** @brief Returns a transfer the run already holds, or null. */
   const RunTransfer* transfer_of(const std::string& id) const {
     for (const auto& transfer : transfers_) {
       if (transfer.id_ == id) {
@@ -270,7 +269,7 @@ private:
     return nullptr;
   }
 
-  // Applies a deposit or a withdrawal; `Runner` refuses a withdrawal past the cash before it is written.
+  /** @brief Applies a deposit or a withdrawal; the caller checks a withdrawal against the cash. */
   bool transfer(const RunTransfer& transfer) {
     if (
       transfer.id_.empty() || transfer_of(transfer.id_) != nullptr ||
@@ -289,17 +288,17 @@ private:
     return true;
   }
 
-  // Records a placement held for an operator.
+  /** @brief Records a placement held for an operator. */
   bool hold(const RunPlacement& placement) {
     return settle_state(placement, RunPlacementState::HELD);
   }
 
-  // Records a placement accounted for without a booking, until `book_released` books it.
+  /** @brief Records a placement accounted for without a booking, until `book_released` books it. */
   bool release(const RunPlacement& placement) {
     return settle_state(placement, RunPlacementState::UNBOOKED);
   }
 
-  // Tests whether `book_placement` would book a placement.
+  /** @brief Whether `book_placement` would book a placement. */
   bool can_book_placement(
     const RunPlacement& placement, const Decimal64& filled, const Money& amount, const Decimal64& fee
   ) const {
@@ -309,7 +308,7 @@ private:
       booked(placement.instrument_, placement.side_, filled, amount, fee).has_value();
   }
 
-  // Books a placement's fill as its `CONFIRMED` line does.
+  /** @brief Books a placement's fill as its `CONFIRMED` line does. */
   bool book_placement(
     const RunPlacement& placement, const Decimal64& filled, const Money& amount, const Decimal64& fee
   ) {
@@ -321,7 +320,7 @@ private:
     return true;
   }
 
-  // Tests whether `book_released` would book a placement released without a booking.
+  /** @brief Whether `book_released` would book a placement released without a booking. */
   bool can_book_released(
     const std::string& id, const Decimal64& filled, const Money& amount, const Decimal64& fee
   ) const {
@@ -331,7 +330,7 @@ private:
       booked(known->instrument_, known->side_, filled, amount, fee).has_value();
   }
 
-  // Books a placement released without a booking, as a `RunRecordKind::FILL` record does.
+  /** @brief Books a placement released without a booking, as a `RunRecordKind::FILL` record does. */
   bool book_released(const std::string& id, const Decimal64& filled, const Money& amount, const Decimal64& fee) {
     if (!can_book_released(id, filled, amount, fee)) {
       return false;
@@ -341,7 +340,7 @@ private:
     return settle_state(released, RunPlacementState::BOOKED);
   }
 
-  // The cash and the instrument's shares after a fill, or nothing if `book` refuses it.
+  /** @brief Returns the cash and the instrument's shares after a fill, or nothing if `book` refuses it. */
   std::optional<std::pair<Decimal64, Decimal64>> booked(
     const InstrumentId& instrument, OrderSide side, const Decimal64& filled, const Money& amount, const Decimal64& fee
   ) const {
@@ -374,8 +373,7 @@ private:
     return std::make_pair(*cash, *shares);
   }
 
-  // Moves a placement to `state`, recording it if new; refused once it is booked (a released one is booked only by
-  // `book_released`).
+  /** @brief Moves a placement to `state`, recording it if new; refused once it is booked. */
   bool settle_state(const RunPlacement& placement, RunPlacementState state) {
     const auto at = placement_at_.find(placement.id_);
     if (at == placement_at_.end()) {
@@ -398,13 +396,13 @@ private:
     return true;
   }
 
-  // One instrument's shares.
+  /** @brief One instrument's shares. */
   struct Shares {
     InstrumentId instrument_;
     Decimal64 quantity_;
   };
 
-  // The instrument at a position of `shares_`, for the table.
+  /** @brief Returns the instrument at a position of `shares_`, for the table. */
   struct IdOf {
     const std::vector<Shares>* shares_;
     const InstrumentId& operator()(std::size_t at) const noexcept {
@@ -412,7 +410,7 @@ private:
     }
   };
 
-  // Where `instrument` sits in `shares_`: a scan up to `id_detail::scan_limit` rows, the table beyond.
+  /** @brief Returns where `instrument` is in `shares_`. */
   std::optional<std::size_t> find(const InstrumentId& instrument) const noexcept {
     if (table_.empty()) {
       for (std::size_t at = 0; at < shares_.size(); ++at) {
@@ -425,7 +423,7 @@ private:
     return table_.find(instrument, IdOf{&shares_});
   }
 
-  // Appends a row; if the table cannot take it, the row is removed again and the exception passes on.
+  /** @brief Appends a row; if the table cannot take it, the row is removed again and the exception passes on. */
   void add(const InstrumentId& instrument, const Decimal64& quantity) {
     shares_.push_back(Shares{instrument, quantity});
     try {
@@ -451,17 +449,17 @@ private:
   std::vector<RunTransfer> transfers_;
   std::vector<RunPlacement> placements_;
   std::unordered_map<std::string, std::size_t> placement_at_;
-  // How many placements are `HELD` or `UNBOOKED`.
+  /** @brief How many placements are `HELD` or `UNBOOKED`. */
   std::size_t unsettled_{0};
 };
 
 namespace run_detail {
 
-// A journal's run as `RunLedger::fold` read it.
+/** @brief A journal's run as `RunLedger::fold` read it. */
 struct Fold {
-  // The run, or none if the journal holds no opening (or `failure_` is set).
+  /** @brief The run, or none if the journal holds no opening or `failure_` is set. */
   std::optional<RunLedger> run_;
-  // Why the run's records do not add up; empty when they do. Recovery then halts.
+  /** @brief Why the run's records do not add up; empty when they do. */
   std::string failure_;
 };
 

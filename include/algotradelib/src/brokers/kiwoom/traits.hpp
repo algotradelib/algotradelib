@@ -196,13 +196,7 @@ struct Normalizers {
    * @return An error if refused (nothing is sent), otherwise `std::nullopt`.
    */
   static std::optional<BrokerError> validate_place(const OrderRequest& order) {
-    // **The holdings refusal is deliberately not repeated here**, although this is the port's
-    // pre-flight. It lives in `KiwoomClient::validate_order`, which every placement reaches --
-    // including this port's, because `place` calls the client immediately after this returns and
-    // the client refuses before any I/O. Checking it here as well would only change *which* message
-    // a caller gets: this function does not validate the order's venue, price or shape, so it would
-    // report the holdings gap for an order that is also malformed, burying the mistake the caller
-    // can actually fix. See `kiwoom::unestablished_holdings_scope`.
+    // The client refuses an unasserted holdings scope, after the order's own problems.
     return kiwoom::unsupported_client_order_id(order);
   }
 
@@ -277,12 +271,10 @@ struct Normalizers {
     KiwoomAmendment amendment;
     amendment.order_ = from_ref(ref);
     amendment.venue_ = instruction.venue_;
-    // Kiwoom's own "everything still resting", which it evaluates when it processes the
-    // instruction rather than when the caller read the listing.
+    // Zero is Kiwoom's all-remaining quantity, evaluated when it processes the instruction.
     amendment.quantity_ = instruction.all_remaining_ ? Decimal64() : *instruction.quantity_;
     if (!cancel) {
-      // The basis is known here and nowhere after: `kt10002` carries no `trde_tp`, so this is the
-      // last point that can tell a trigger the order wants from one it would silently lose.
+      // `kt10002` carries no basis, so only here can a trigger the order does not take be refused.
       const auto trigger = amended_trigger_price(instruction);
       if (auto invalid = kiwoom::invalid_trigger(instruction.shape_.type_, trigger)) {
         return Result<KiwoomAmendment>(std::move(*invalid));
@@ -290,9 +282,7 @@ struct Normalizers {
       amendment.price_ = instruction.shape_.price_;
       amendment.condition_price_ = trigger;
     }
-    // **Never on a cancellation.** `kt10003` has no trigger field and the client refuses a
-    // cancellation carrying one; `cancel_all` restates the resting trigger, so copying it here would
-    // make every stop order impossible to withdraw through the port.
+    // No trigger on a cancellation: the client refuses one, and `cancel_all` restates the resting trigger.
     return Result<KiwoomAmendment>(std::move(amendment));
   }
 
@@ -320,24 +310,13 @@ struct Normalizers {
       return adapter::local_refusal("shape_change_unsupported", std::move(message));
     };
 
-    // An unset field means "leave it as it is", so it is never a change. A set field is a change
-    // only when it differs from what the order already is -- and a set field with no resting shape
-    // to compare against cannot be shown to be a restatement, so it is refused rather than assumed
-    // harmless.
+    // An unset field is no change; a set field with no resting shape to compare counts as one.
     const auto differs = [](auto stated, auto current) {
       return stated.has_value() && (!current.has_value() || *stated != *current);
     };
 
     if (cancel) {
-      // **A cancellation transmits a quantity and nothing else**, so every other stated field is
-      // one Kiwoom cannot act on. The price and the trigger are refused because acting on them is
-      // what a caller would expect; these three are refused for the same reason and it is not a
-      // lesser one -- reporting acceptance for a stated change that never reached the broker is
-      // the defect, whatever the field.
-      //
-      // `cancel_all()` and `cancel_quantity()` copy the resting order's whole shape into both
-      // `shape_` and `resting_`, so every comparison below sees a restatement and the ordinary
-      // withdrawal path is unaffected.
+      // A cancellation sends only a quantity; restating the resting shape, as `cancel_all` does, is no change.
       const bool restates_price = instruction.resting_ && instruction.resting_->price_ == instruction.shape_.price_;
       if (instruction.shape_.price_ && !restates_price) {
         return adapter::local_refusal(
@@ -346,8 +325,6 @@ struct Normalizers {
           "the way out; cancel it and place a new one instead"
         );
       }
-      // The same rule as the price: a restatement of the resting trigger -- which is what
-      // `cancel_all` writes -- is the ordinary withdrawal, and only a stated *change* is refused.
       const bool restates_trigger =
         instruction.resting_ && instruction.resting_->trigger_price_ == instruction.shape_.trigger_price_;
       if (instruction.shape_.trigger_price_ && !restates_trigger) {
@@ -358,12 +335,7 @@ struct Normalizers {
         );
       }
     } else if (!instruction.resting_) {
-      // **A modification with no resting shape is refused, and that is the conservative
-      // direction.** `OrderShape::type_` is a plain value defaulting to `LIMIT`, so this adapter
-      // cannot tell a caller who *means* `LIMIT` from one who left it alone -- and if the resting
-      // order is a best-limit order, accepting the instruction would send a price and leave the
-      // basis where it was, reporting success for a change that did not happen. KIS refuses the
-      // same case for the same reason, as `incomplete_shape`.
+      // `type_` defaults to `LIMIT`, so without the resting shape a stated `LIMIT` cannot be told from an unset one.
       return adapter::local_refusal(
         "incomplete_shape",
         "Kiwoom's modification cannot change an order's price basis, validity condition or session, "
@@ -382,18 +354,12 @@ struct Normalizers {
     if (differs(instruction.shape_.session_, resting_session)) {
       return refuse("session");
     }
-    // `OrderShape::type_` is a plain value rather than an optional, so "left alone" and "stated
-    // `LIMIT`" are the same bytes and the comparison has to be made in two steps.
     if (instruction.resting_) {
       if (instruction.shape_.type_ != instruction.resting_->type_) {
         return refuse("price basis");
       }
     } else if (instruction.shape_.type_ != OrderShape().type_) {
-      // **With no resting shape, a value that differs from the default is still a stated change.**
-      // Only the default is ambiguous; `MARKET` on a cancellation is a caller saying something, and
-      // `kt10003` transmits no basis, so accepting it would report acceptance for a change the
-      // broker never saw. Compared against `OrderShape`'s own default rather than a literal, so the
-      // two cannot drift apart.
+      // Only the default is ambiguous; any other basis is a stated change.
       return refuse("price basis");
     }
     return std::nullopt;

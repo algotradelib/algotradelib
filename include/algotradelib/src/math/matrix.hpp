@@ -54,7 +54,7 @@ class ColMajorMatrix;
 
 namespace matrix_detail {
 
-// The most elements a matrix may hold, so that byte counts and pointer differences stay representable.
+/** @brief The most elements a matrix may hold, so that byte counts and pointer differences stay representable. */
 inline constexpr Index max_elements = (std::numeric_limits<Index>::max)() / static_cast<Index>(sizeof(Scalar));
 
 } // namespace matrix_detail
@@ -387,7 +387,7 @@ public:
   }
 
 private:
-  // Checks the sizes before allocating; a matrix with no elements has no buffer.
+  /** @brief Checks the sizes before allocating; a matrix with no elements has no buffer. */
   ColMajorMatrix(Index rows, Index cols) {
     if (rows < 0 || cols < 0) {
       throw std::invalid_argument("a matrix size must not be negative");

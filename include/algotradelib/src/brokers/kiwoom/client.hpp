@@ -175,9 +175,6 @@ inline Date today_in_seoul() {
  * @return An `INVALID_ARGUMENT` error (`holdings_scope_unestablished`, not sent) naming the setting.
  */
 inline std::optional<BrokerError> unestablished_holdings_scope() {
-  // **Names the way out, not only the gap.** A refusal that reports a fact about a vendor and no
-  // action leaves a caller with nothing to do about it, and this one has a remedy: state what the
-  // parameter means. Saying which setting that is turns a dead end into a decision.
   return adapter::local_refusal(
     "holdings_scope_unestablished",
     "this library cannot establish what a Kiwoom account holds -- kt00018 names one venue "
@@ -253,21 +250,11 @@ inline std::optional<BrokerError> invalid_trigger(OrderType type, const std::opt
 /// \cond ATL_KIWOOM_DETAIL
 namespace detail {
 
-// Reads one of Kiwoom's signed magnitude strings as a price or a quantity.
-//
-// **Kiwoom prefixes a market-data number with a change *direction*, not a sign.** `"+181400"` and
-// `"-91200"` are prices of 181,400 and 91,200 won; the specification says so field by field
-// ("단위: 원, 부호가 포함된 숫자"). Parsing `-91200` as a negative price produces a number that is
-// wrong by a factor of minus one, is a perfectly valid `Decimal64`, and passes every type check
-// downstream — so every price and quantity this adapter reads from a market-data response goes
-// through here, and the direction is read separately from `pred_pre_sig` where it is wanted.
-//
-// Account responses pad to a fixed width with leading zeros (`"000000017598258"`), which
-// `Decimal64::parse` handles, and may carry a genuine minus on a profit-and-loss figure — so
-// `signed_value` is the entry point for those, and this one is for the market-data fields whose
-// sign is a direction.
-//
-// Returns nothing for an empty or unparsable field, which is how Kiwoom spells "no value".
+/**
+ * @brief Reads a market-data price or quantity without its `+` or `-`, which is Kiwoom's change direction, not a sign.
+ *
+ * Nothing if absent, empty or unreadable. For an amount that can be negative use `signed_value`.
+ */
 inline std::optional<Decimal64> magnitude(const json::object& row, std::string_view key) {
   const auto value = row.if_contains(key);
   if (!value || !value->is_string()) {
@@ -288,28 +275,18 @@ inline std::optional<Decimal64> magnitude(const json::object& row, std::string_v
   return Decimal64::parse(text);
 }
 
-// Reads a magnitude, or zero where Kiwoom reported nothing.
+/** @brief Reads a magnitude, or zero if it is absent or unreadable. */
 inline Decimal64 magnitude_or_zero(const json::object& row, std::string_view key) {
   const auto value = magnitude(row, key);
   return value ? *value : Decimal64();
 }
 
-// Reads a field whose minus sign is arithmetic rather than a direction.
-//
-// **Use this only where the value can genuinely be negative**: holdings' profit and loss and return
-// ratios, and the `kt00001` / `kt00010` deposit figures, which go negative when the account is in
-// 미수. Everything that is a price, a quantity or a holdings money total goes through `magnitude`,
-// because none of those can be negative and Kiwoom documents
-// *both* kinds with the same phrase: `kt00018`'s 현재가 is "단위: 원, 좌측 0-padding 처리된 부호 포함
-// 12자리 숫자", the identical wording it uses for 평가손익 on the row beside it.
-//
-// So the field description cannot tell them apart, and only the *meaning* can: a 현재가 of minus
-// 59,000 won is not a price, so a sign there is a direction — while a 평가손익 of minus 196,888 won
-// is exactly what it says. Reading a mark price as negative would put it straight into
-// `HoldingPosition::last_price_` and from there into every valuation that reads a holding.
-//
-// Values are zero-padded to a fixed width, sometimes with the sign inside the padding, and
-// `Decimal64::parse` reads both the sign and the leading zeros.
+/**
+ * @brief Reads a field whose minus sign is arithmetic (profit and loss, return ratios, `kt00001`/`kt00010` deposits).
+ *
+ * Kiwoom describes the signed prices of `kt00018` (현재가) in the same words; read those with `magnitude`.
+ * Nothing if absent, empty or unreadable.
+ */
 inline std::optional<Decimal64> signed_value(const json::object& row, std::string_view key) {
   const auto value = row.if_contains(key);
   if (!value || !value->is_string()) {
@@ -328,31 +305,14 @@ inline std::optional<Decimal64> signed_value(const json::object& row, std::strin
       return std::nullopt;
     }
   }
-  // `Decimal64::parse` reads the sign itself, and the leading zeros Kiwoom pads with are digits
-  // like any other, so the padded and signed forms both go through unchanged.
   return Decimal64::parse(text);
 }
 
-// Reads a magnitude that must be there, and throws when it is not.
-//
-// **`magnitude_or_zero` cannot be used for a figure a risk check consumes.** It turns a missing,
-// blank *or malformed* field into zero, and zero is a statement: a holdings row whose `rmnd_qty`
-// came back garbled would be a successful listing saying the account holds none of that
-// instrument, and `Portfolio::net_quantity_of` would undercount the exposure a position ceiling is
-// measured against. A working order whose `ord_qty` was unreadable would understate
-// `Portfolio::working_quantity`, which is what the sellable guard deducts a resting sell with.
-//
-// A *reported* zero is still zero and still fine. It is the unreadable one that must fail the row,
-// because the two are indistinguishable afterwards.
-//
-// **The line is drawn at what a risk check consumes, and no wider**, because the failure mode of
-// this guard is the opposite one: a field made required that Kiwoom may legitimately omit fails a
-// valid listing, and a listing that fails is a poll that fails. So it covers `rmnd_qty`
-// (`Portfolio::net_quantity_of`), and `ord_qty` and `cntr_qty` (`Portfolio::working_quantity`),
-// plus a bar's `trde_qty`, which a strategy reads directly. The reporting figures beside them --
-// cost basis, market value, profit and loss, the account totals, the deposit detail -- stay
-// tolerant: a missing one there is wrong in a report, not in an order, and an account with no
-// positions is the kind of edge case that should not fail a poll.
+/**
+ * @brief Reads a magnitude that a risk check or a strategy consumes; throws if it is absent or unreadable.
+ *
+ * `magnitude_or_zero` there would report a garbled holding or order as none.
+ */
 inline Decimal64 required_magnitude(const json::object& row, std::string_view key) {
   const auto value = magnitude(row, key);
   if (!value) {
@@ -361,7 +321,7 @@ inline Decimal64 required_magnitude(const json::object& row, std::string_view ke
   return *value;
 }
 
-// Reads a genuinely signed figure that must be there, and throws when it is not.
+/** @brief Reads a signed field; throws if it is absent or unreadable. */
 inline Decimal64 required_signed(const json::object& row, std::string_view key) {
   const auto value = signed_value(row, key);
   if (!value) {
@@ -370,13 +330,13 @@ inline Decimal64 required_signed(const json::object& row, std::string_view key) 
   return *value;
 }
 
-// Reads a signed field, or zero where Kiwoom reported nothing.
+/** @brief Reads a signed field, or zero if it is absent or unreadable. */
 inline Decimal64 signed_or_zero(const json::object& row, std::string_view key) {
   const auto value = signed_value(row, key);
   return value ? *value : Decimal64();
 }
 
-// Reads a string field, or an empty string where Kiwoom reported none.
+/** @brief Reads a string field, or an empty string if it is absent or not a string. */
 inline std::string text_field(const json::object& row, std::string_view key) {
   const auto value = row.if_contains(key);
   if (!value || !value->is_string()) {
@@ -385,16 +345,9 @@ inline std::string text_field(const json::object& row, std::string_view key) {
   return std::string(value->as_string());
 }
 
-// Returns a symbol as Kiwoom's order endpoints spell it.
-//
-// **Kiwoom's account listings prefix a symbol with `A`** — `kt00018` reports `"A005930"` and
-// `kt00007` reports `"A069500"` — while `ka10075` and every market-data endpoint report the bare
-// six digits. An instrument identity built from the prefixed form would not compare equal to one
-// built from the bare form, so a holding and its own working order would stop matching. The prefix
-// is stripped once, here.
-//
-// The tape suffix is stripped for the same reason: `005930_AL` is the same instrument as `005930`,
-// read off a different book.
+/**
+ * @brief Returns the symbol without the `A` prefix of `kt00007` and `kt00018` and without the tape suffix (`_AL`).
+ */
 inline std::string bare_symbol(std::string_view reported) {
   std::string_view symbol = reported;
   if (symbol.size() > 1 && symbol.front() == 'A') {
@@ -406,7 +359,7 @@ inline std::string bare_symbol(std::string_view reported) {
   return std::string(symbol);
 }
 
-// Reads Kiwoom's `HHmmss` or `HH:mm:ss` clock time as an instant on `date` in Seoul.
+/** @brief Reads Kiwoom's `HHmmss` or `HH:mm:ss` clock time as an instant on `date` in Seoul. */
 inline std::optional<std::chrono::system_clock::time_point> seoul_timestamp(const Date& date, std::string_view clock) {
   std::string digits;
   for (const char character : clock) {
@@ -434,17 +387,12 @@ inline std::optional<std::chrono::system_clock::time_point> seoul_timestamp(cons
   return std::chrono::system_clock::from_time_t(utc);
 }
 
-// Reads Kiwoom's `YYYYMMDD` as a calendar date, or nothing when it is not one.
+/** @brief Reads Kiwoom's `YYYYMMDD` as a calendar date, or nothing if it is not one. */
 inline std::optional<Date> compact_date(std::string_view text) {
   return broker_detail::compact_date(text);
 }
 
-// Reads a `YYYYMMDD` field that states a date or leaves it blank, as one of three answers.
-//
-// Reads the raw value rather than `text_field`, which maps every non-string to `""` and would so
-// report a number as a date not stated. Not stated: absent, `null` or `""`. Stated: eight digits
-// forming a real date. Unreadable: anything else -- **including `"00000000"`**, since nothing in
-// Kiwoom's specification uses a zero date as a blank, and KIS's use of one says nothing about Kiwoom.
+/** @brief Reads a `YYYYMMDD` field: absent, `null` or empty is not stated; anything but a real date is unreadable. */
 inline StatedDate stated_compact_date(const json::object& row, std::string_view key) {
   const auto value = row.if_contains(key);
   if (!value || value->is_null()) {
@@ -461,7 +409,7 @@ inline StatedDate stated_compact_date(const json::object& row, std::string_view 
   return date ? StatedDate::stated(*date) : StatedDate::unreadable();
 }
 
-// Renders a calendar date as Kiwoom's `YYYYMMDD`.
+/** @brief Renders a calendar date as Kiwoom's `YYYYMMDD`. */
 inline std::string compact_text(const Date& date) {
   std::string text(8, '0');
   int year = date.year_;
@@ -617,7 +565,6 @@ inline const char* exchange_code(Venue venue) noexcept {
       return "KRX";
     case Venue::NXT:
       return "NXT";
-    // Kiwoom calls the consolidated book SOR, which is what routes across both venues.
     case Venue::COMBINED:
       return "SOR";
     case Venue::UNSPECIFIED:
@@ -1403,26 +1350,19 @@ private:
   KiwoomRest token_;
   bool refreshing_{false};
   std::deque<TokenHandler> token_waiters_;
-  // Set by a blocking client with a token store, which prepares every token under the store's lock.
+  /** @brief Whether a blocking client's token store prepares every token, under the store's lock. */
   bool store_managed_{false};
 
-  // Most pages one paged inquiry may consume, for the reason every paging path is bounded.
+  /** @brief Most pages one paged inquiry may consume. */
   static constexpr int page_budget_ = 50;
 
-  // Builds one Kiwoom request: the group path, the operation header, and the token.
-  //
-  // **Every Kiwoom endpoint has this shape**, which is why it is built once. The operation is the
-  // `api-id` header rather than the path — `/api/dostk/acnt` alone serves the balance, the deposit,
-  // the unfilled listing and the execution detail — so a request with the right path and the wrong
-  // header is a valid request for the wrong thing, and there is exactly one place that pairs them.
+  /** @brief Builds a Kiwoom request: the path, the `api-id` header that names the operation, and the token. */
   network::HttpRequest make_request(
     std::string_view api_id, std::string_view path, std::string body, network::RateLimitGroup group,
     std::string_view next_key = {}
   ) const {
     network::HttpRequest request;
     request.group_ = group;
-    // Every Kiwoom read is a POST, including the market-data ones. A POST is never replayed after
-    // a reconnect, which is the transport's own rule and the conservative one here.
     request.method_ = http::verb::post;
     request.target_ = std::string(path);
     request.body_ = std::move(body);
@@ -1438,17 +1378,11 @@ private:
     return request;
   }
 
-  // Returns the continuation a response carries: nothing when it reports no further page.
-  //
-  // **An absent value and an empty one are different answers**, which is why this is an optional
-  // rather than a string. `cont-yn: Y` means Kiwoom has another page; `next-key` is how to ask for
-  // it. A `Y` with a missing or blank key is therefore *another page this walk cannot fetch* — and
-  // collapsing that into "no further page", which returning a bare empty string did, turned a
-  // listing the adapter could not finish into one it reported as complete.
-  //
-  // - `std::nullopt` — Kiwoom offered no further page. The listing is complete.
-  // - a non-empty string — another page, and the key to ask for it.
-  // - an empty string — another page, and no usable key. Incomplete.
+  /**
+   * @brief Returns the key of the next page, or nothing if there is none (`cont-yn` is not `Y`).
+   *
+   * An empty key means another page exists but cannot be asked for: the listing is incomplete.
+   */
   static std::optional<std::string> continuation_key(const network::HttpResponse& response) {
     const auto flag = response.base().find("cont-yn");
     if (flag == response.base().end() || flag->value() != "Y") {
@@ -1461,9 +1395,7 @@ private:
     return std::string(key->value());
   }
 
-  // Lets a request through with a valid token, and otherwise requests one, unless a store manages the
-  // token: one requested here, mid-call, would bypass the store's lock, so the call fails locally instead.
-  // With a store, the token's validity is read once and nothing past this branch reads it again.
+  /** @brief Runs the handler with a valid token held, requesting one if needed (an error with a token store). */
   void ensure_token(TokenHandler handler) {
     if (store_managed_) {
       if (token_.valid()) {
@@ -1476,10 +1408,7 @@ private:
     request_token(std::move(handler));
   }
 
-  // Fetches a token when the held one has expired, coalescing concurrent waiters.
-  //
-  // Identical in shape to the KIS and Toss clients: at most one refresh is ever in flight, and
-  // every other request waits behind it.
+  /** @brief Requests a token unless the held one is valid; concurrent callers wait for one request. */
   void request_token(TokenHandler handler) {
     if (token_.valid()) {
       std::move(handler)(std::nullopt);
@@ -1504,7 +1433,7 @@ private:
     });
   }
 
-  // Parses a token response and releases every waiter, with the failure if there was one.
+  /** @brief Parses a token response and releases every waiter, with the failure if there was one. */
   void finish_token(Result<network::HttpResponse> result) {
     refreshing_ = false;
     std::optional<BrokerError> failure;
@@ -1519,8 +1448,7 @@ private:
       if (!document) {
         failure = std::move(parse_error);
       } else if (auto declared = kiwoom_declared_error(*document)) {
-        // Kiwoom answers a refused token with HTTP 200 and a non-zero return_code, so the status
-        // says nothing. `8020`, `8011` and `8012` all land here.
+        // Kiwoom refuses a token request with HTTP 200 and a nonzero `return_code`.
         failure = std::move(declared);
       } else {
         try {
@@ -1536,9 +1464,7 @@ private:
     }
 
     if (failure) {
-      // The waiters asked for something else, and none of their requests was sent. Same marking as
-      // the KIS and Toss clients: an unmarked authentication failure reads to a runner as the
-      // broker refusing an order it never received, spending rate-limit budget on nothing.
+      // None of the waiters' own requests was sent.
       failure->reached_broker_ = false;
     }
     auto waiters = std::move(token_waiters_);
@@ -1552,12 +1478,12 @@ private:
     }
   }
 
-  // Returns the error for a non-2xx reply: `broker_detail::http_error`, with Kiwoom's `return_code` read
-  // from the whole body into `broker_code_` when the body is an object that carries one (the message
-  // keeps only the body's start, so a code past it would otherwise be lost). The category stays what
-  // the HTTP status says, unlike a 2xx reply's (`kiwoom_declared_error`): on an order, a rate-limit
-  // category would turn an unknown 5xx outcome into a refusal (`kis_http_error` keeps orders out of its
-  // mapping for that reason), and no Kiwoom non-2xx reply has been observed.
+  /**
+   * @brief Returns a non-2xx reply's error by its HTTP status, with Kiwoom's `return_code`, if any, in `broker_code_`.
+   *
+   * No such reply has been observed. A `RATE_LIMIT` read from the code would turn an order's unknown outcome into a
+   * refusal, so the category stays the status's.
+   */
   static BrokerError kiwoom_http_error(const network::HttpResponse& response) {
     auto error = broker_detail::http_error(response);
     boost::system::error_code ec;
@@ -1577,15 +1503,11 @@ private:
     return error;
   }
 
-  // Sends a request that carries the access token, and forgets that token if Kiwoom refuses it.
-  //
-  // Kiwoom refuses a token with `return_code` `8005` ("Token이 유효하지 않습니다"), and one issued to
-  // another address with `8010` ("Token을 발급받은 IP와 서비스를 요청한 IP가 동일하지 않습니다", as after the
-  // machine changes network), read here whatever the HTTP status, as `kiwoom_declared_error` and
-  // `kiwoom_http_error` both read the code. Kept, the token would be sent until its stated expiry and every
-  // request would fail; forgotten, the next request asks for a new one. The refused request is not sent
-  // again and its result reaches the caller unchanged. Only the token the request carried is forgotten: a
-  // late refusal of an older token leaves a newer one alone.
+  /**
+   * @brief Sends a request with the access token, and forgets that token if Kiwoom refuses it (`8005`, `8010`).
+   *
+   * The refused request is not sent again.
+   */
   template <typename Handler>
   void send(network::HttpRequest request, Handler handler) {
     std::string authorization;
@@ -1599,8 +1521,7 @@ private:
       [self = shared_from_this(), authorization = std::move(authorization),
         handler = std::move(handler)](Result<network::HttpResponse> result) mutable {
         if (result && refuses_token(result.value())) {
-          // Queued before the handler runs; every operation starts with a post to the strand, so
-          // the next one finds the token gone.
+          // Queued before the handler runs, so the next operation, which starts with a post, finds the token gone.
           net::post(self->strand_, [self, authorization = std::move(authorization)] {
             self->forget_refused_token(authorization);
           });
@@ -1610,8 +1531,7 @@ private:
     );
   }
 
-  // Tests whether a reply, of any status, states `return_code` `8005` or `8010`, as a number or as text.
-  // The body is parsed only if it holds either code or a backslash, which may escape it.
+  /** @brief Tests whether a reply, of any status, states `return_code` `8005` or `8010`, as a number or as text. */
   static bool refuses_token(const network::HttpResponse& response) {
     const auto& body = response.body();
     if (
@@ -1637,18 +1557,18 @@ private:
       (code->is_string() && (code->as_string() == "8005" || code->as_string() == "8010"));
   }
 
-  // Forgets the held token if it is the one a refused request carried (its `authorization` value).
+  /** @brief Forgets the held token if it is the one a refused request carried (its `authorization` value). */
   void forget_refused_token(const std::string& authorization) {
     if (!token_.access_token_.empty() && authorization == "Bearer " + token_.access_token_) {
       token_ = KiwoomRest{};
     }
   }
 
-  // Returns a response's declared payload, or the error ending it.
-  //
-  // Applies the HTTP status check, the JSON parse, and Kiwoom's own `return_code` before a parser
-  // looks at any field, so a declared failure is never read as data. Only an order reply states an
-  // operation: for every other caller the default keeps a refusal from being recognized.
+  /**
+   * @brief Returns a reply's JSON object, or the error its transport, HTTP status, JSON or `return_code` states.
+   *
+   * Only an order reply passes `operation`; without it no refusal is recognized.
+   */
   static Result<json::object> document(
     Result<network::HttpResponse> response, KiwoomOrderOperation operation = KiwoomOrderOperation::UNCLASSIFIED,
     bool demo = false
@@ -1673,7 +1593,7 @@ private:
     return Result<json::object>(std::move(*parsed));
   }
 
-  // Refuses an instrument this adapter's domestic endpoints cannot address.
+  /** @brief Refuses an instrument this adapter's domestic endpoints cannot address. */
   static std::optional<BrokerError> validate_instrument(const InstrumentId& instrument) {
     if (
       instrument.country_ == Country::KR && broker_detail::valid_symbol(instrument.symbol_) &&
@@ -1688,14 +1608,14 @@ private:
     );
   }
 
-  // Builds the `{"stk_cd": ...}` body every market-data endpoint takes, with the tape suffix.
+  /** @brief Builds the `{"stk_cd": ...}` body of a market-data request, with the tape suffix. */
   std::string symbol_body(const InstrumentId& instrument) const {
     json::object body;
     body["stk_cd"] = config_.tape_symbol(instrument.symbol_);
     return json::serialize(body);
   }
 
-  // Issues one market-data read and hands the response to `parse`.
+  /** @brief Issues one market-data read and hands the response to `parse`. */
   template <typename T, typename Handler, typename Parse>
   void start_market_read(
     InstrumentId instrument, std::string api_id, std::string path, Handler completion, Parse parse
@@ -1725,11 +1645,7 @@ private:
     ));
   }
 
-  // Normalizes `ka10007` into a quote.
-  //
-  // The last price, the volume and the top of the book all come off one response, so the quote
-  // carries a `top_of_book_` — which neither shipped adapter fills, because neither KIS's nor
-  // Toss's quote endpoint publishes one. Kiwoom's does, in the same response, at no extra request.
+  /** @brief Normalizes `ka10007` into a quote with its top of book. */
   static Result<QuoteSnapshot> parse_quote(InstrumentId instrument, Result<network::HttpResponse> result) {
     auto body = document(std::move(result));
     if (!body) {
@@ -1765,10 +1681,7 @@ private:
     }
   }
 
-  // Normalizes `ka10007`'s price bounds.
-  //
-  // KRX sets a limit on every listed equity, so both bounds are expected; a blank or zero bound is
-  // reported as absent rather than as a bound of nothing.
+  /** @brief Normalizes `ka10007`'s price limits; a blank or zero limit is absent. */
   static Result<PriceLimits> parse_price_limits(InstrumentId instrument, Result<network::HttpResponse> result) {
     static_cast<void>(instrument);
     auto body = document(std::move(result));
@@ -1791,11 +1704,9 @@ private:
     }
   }
 
-  // Normalizes `ka10004` into the ten levels each side.
-  //
-  // Kiwoom names the first level differently from the rest — `sel_fpr_bid` and `buy_fpr_bid` for
-  // level one, `sel_2th_pre_bid` through `sel_10th_pre_bid` for the others — so the field names are
-  // built rather than listed, and level one is spelled out.
+  /**
+   * @brief Normalizes `ka10004` into ten levels a side: `sel_fpr_bid`/`buy_fpr_bid`, then `sel_2th_pre_bid` and so on.
+   */
   static Result<DepthSnapshot> parse_depth(InstrumentId instrument, Result<network::HttpResponse> result) {
     auto body = document(std::move(result));
     if (!body) {
@@ -1822,7 +1733,7 @@ private:
     }
   }
 
-  // Appends one book level, skipping the empty ones Kiwoom pads a thin book with.
+  /** @brief Appends one book level, skipping the empty ones Kiwoom pads a thin book with. */
   static void append_level(
     std::vector<DepthLevel>& side, const json::object& row, const std::string& price_key,
     const std::string& quantity_key
@@ -1838,7 +1749,7 @@ private:
     side.push_back(level);
   }
 
-  // Returns a decimal only when it is strictly positive, which is how Kiwoom spells "no value".
+  /** @brief Returns a decimal only if it is above zero; Kiwoom sends zero for "no value". */
   static std::optional<Decimal64> positive(std::optional<Decimal64> value) {
     if (!value || value->coefficient() <= 0) {
       return std::nullopt;
@@ -1846,14 +1757,7 @@ private:
     return value;
   }
 
-  // Returns an order's trigger from `key`, or nothing.
-  //
-  // `ka10075`'s `stop_pric` and `kt00007`'s `cond_uv` are both documented as "스톱지정가주문
-  // 스톱가", and `kt00007`'s own example carries `"0000000000"` on a market order -- so an ordinary
-  // order reports zero, and a positive value is recorded **whatever the row's basis**, for the
-  // reason `OrderSnapshot::trigger_price_` gives. An empty, zero or unreadable value leaves the
-  // trigger unreported rather than failing the listing: a trigger is one fact about one order, and
-  // the row is still the order, which must stay cancellable.
+  /** @brief Returns an order's trigger from `key` (`stop_pric`, `cond_uv`), or nothing if it is zero or unreadable. */
   static std::optional<Decimal64> reported_trigger(const json::object& row, std::string_view key) {
     try {
       return positive(detail::magnitude(row, key));
@@ -1862,7 +1766,7 @@ private:
     }
   }
 
-  // Builds a `PROTOCOL` failure from a parser exception.
+  /** @brief Builds a `PROTOCOL` failure from a parser exception. */
   static BrokerError protocol_error(const char* code, const std::exception& exception) {
     BrokerError error;
     error.category_ = ErrorCategory::PROTOCOL;
@@ -1871,7 +1775,7 @@ private:
     return error;
   }
 
-  // Delivers `result` to `handler` on the strand, exactly once.
+  /** @brief Delivers `result` to `handler` on its executor, else the strand, exactly once. */
   template <typename Handler, typename T>
   void deliver(Handler handler, Result<T> result) {
     if (!result) {
@@ -1883,20 +1787,12 @@ private:
     });
   }
 
-  // Holds admission after one of Kiwoom's three ceilings refused a request.
-  //
-  // Kiwoom documents the ceilings separately — per API (`1700`), account-wide (`1701`) and per API
-  // group (`1702`) — but states **no allowance and no retry-after** with any of them, so there is
-  // nothing to correct the budget *to*. Admission is held for a second and the refusal is counted;
-  // the configured budget is left exactly as the caller set it, for the reason the KIS adapter
-  // gives: reducing a stated budget from a guess is the silent downgrade this library refuses
-  // everywhere else. `KiwoomRateLimitLayer` is what tells a caller watching the refusals *which*
-  // ceiling to lower.
+  /** @brief Holds admission after a rate-limit refusal; the budget is unchanged, since Kiwoom states no allowance. */
   void note_rate_limit(const BrokerError& error) {
     adapter::apply_rate_limit_refusal(http_->rate_limits(), error);
   }
 
-  // Issues the recent-execution read, whose parser needs the requested count.
+  /** @brief Issues the recent-execution read of at most `count` prints. */
   void start_trades(InstrumentId instrument, int count, TradesHandler completion) {
     using Prints = std::vector<TradePrint>;
     if (count <= 0) {
@@ -1929,11 +1825,9 @@ private:
     ));
   }
 
-  // Normalizes `ka10003`'s recent executions, newest first as Kiwoom sends them.
-  //
-  // Kiwoom reports a print's time as `HHmmss` with no date, so the KST calendar day is supplied
-  // from the clock. A print is intraday by construction, so this is the day it happened on — the
-  // same reasoning the KIS adapter records for the same field.
+  /**
+   * @brief Normalizes `ka10003`'s recent executions, newest first; a print states no date, so today's in Seoul is used.
+   */
   static Result<std::vector<TradePrint>> parse_trades(Result<network::HttpResponse> result, int count) {
     using Prints = std::vector<TradePrint>;
     auto body = document(std::move(result));
@@ -1973,7 +1867,7 @@ private:
     }
   }
 
-  // Issues the reference-data read, which takes the bare symbol rather than a tape-suffixed one.
+  /** @brief Issues the reference-data read, which takes the bare symbol. */
   void start_instrument(InstrumentId instrument, InstrumentHandler completion) {
     if (auto invalid = validate_instrument(instrument)) {
       deliver(std::move(completion), Result<Instrument>(std::move(*invalid)));
@@ -1986,8 +1880,6 @@ private:
           self->deliver(std::move(completion), Result<Instrument>(std::move(*token_error)));
           return;
         }
-        // `ka10100` documents `stk_cd` as 종목코드 6자리 and names no tape, unlike every
-        // market-data endpoint. Reference data is not a price, so it has no book to come off.
         json::object body;
         body["stk_cd"] = instrument.symbol_;
         auto request = self->make_request(
@@ -2004,7 +1896,7 @@ private:
     ));
   }
 
-  // Normalizes `ka10100` into reference data.
+  /** @brief Normalizes `ka10100` into reference data. */
   static Result<Instrument> parse_instrument(InstrumentId instrument, Result<network::HttpResponse> result) {
     auto body = document(std::move(result));
     if (!body) {
@@ -2028,12 +1920,7 @@ private:
     }
   }
 
-  // Maps Kiwoom's `marketCode` to a normalized segment.
-  //
-  // `0` is 거래소 (KOSPI) and `10` is 코스닥, which `ka10099` documents as its 시장구분 values. The
-  // rest of that list — K-OTC, 코넥스, ETN, ELW and the funds — has no `MarketSegment::Known`
-  // member, so the raw code is preserved through `market_segment` rather than collapsed into one
-  // of the two this library does know.
+  /** @brief Maps Kiwoom's `marketCode`: `0` is KOSPI, `10` is KOSDAQ, and any other code is kept as it is. */
   static MarketSegment kiwoom_market_segment(std::string_view code) {
     if (code == "0") {
       return market_segment("KOSPI");
@@ -2044,14 +1931,7 @@ private:
     return market_segment(code);
   }
 
-  // Reads a listing state from `ka10100`'s `auditInfo`.
-  //
-  // Kiwoom publishes 감리구분 as a Korean phrase — the field lists `정상`, `관리종목`, `거래정지`,
-  // `단기과열`, `투자주의`, `투자경고`, and the `ka10099` example writes `투자주의환기종목` — and publishes no
-  // delisting date and no `SCHEDULED` state at all. Everything it reports is a listed instrument
-  // under some degree of supervision (a halt included), so the honest reading is `ACTIVE` for the
-  // phrases it publishes and `UNKNOWN` for any other: supervision is not delisting, and inventing a
-  // `DELISTED` from a warning would be worse than saying nothing.
+  /** @brief Maps `ka10100`'s `auditInfo` (감리구분): `ACTIVE` for each listed phrase, else `UNKNOWN`. */
   static InstrumentStatus kiwoom_status(std::string_view audit) {
     for (
       const std::string_view listed :
@@ -2064,24 +1944,24 @@ private:
     return InstrumentStatus::UNKNOWN;
   }
 
-  // What a paged listing should do after one page.
+  /** @brief What a paged listing does after one page. */
   enum class PageStep {
-    // Kiwoom offered no further page: the listing is complete.
+    /** @brief Kiwoom offered no further page: the listing is complete. */
     FINISH,
-    // Kiwoom offered another page and this walk may fetch it.
+    /** @brief Kiwoom offered another page and this walk may fetch it. */
     CONTINUE,
-    // Kiwoom still offered another page and this walk stopped: the listing is incomplete.
+    /** @brief Kiwoom offered another page and this walk stopped: the listing is incomplete. */
     INCOMPLETE,
   };
 
-  // One bar request spanning however many Kiwoom pages it needs.
+  /** @brief One bar request spanning however many Kiwoom pages it needs. */
   struct BarOperation {
     BarQuery query_;
     std::vector<Bar> descending_;
-    // The upper bound for the next page, as a KST calendar date.
+    /** @brief The upper bound of the next page, as a KST calendar date. */
     Date date_{};
     std::string next_key_;
-    // Whether Kiwoom said another page exists, which is not the same as having its key.
+    /** @brief Whether Kiwoom said another page exists, with or without its key. */
     bool more_{false};
     int pages_{0};
     BarsHandler completion_;
@@ -2090,7 +1970,7 @@ private:
     : query_(std::move(query)), completion_(std::move(completion)) {}
   };
 
-  // Validates a bar request and starts walking Kiwoom's pages.
+  /** @brief Validates a bar request and starts walking Kiwoom's pages. */
   void start_bars(BarQuery query, BarsHandler completion) {
     if (auto invalid = validate_bar_query(query)) {
       deliver(std::move(completion), Result<BarSeries>(std::move(*invalid)));
@@ -2102,7 +1982,7 @@ private:
     request_bars(operation);
   }
 
-  // Refuses a bar request Kiwoom cannot answer, before any I/O.
+  /** @brief Refuses a bar request Kiwoom cannot answer, before any I/O. */
   static std::optional<BrokerError> validate_bar_query(const BarQuery& query) {
     if (auto invalid = validate_instrument(query.instrument_)) {
       return invalid;
@@ -2113,7 +1993,7 @@ private:
     return unsupported_bar_interval(query.interval_);
   }
 
-  // Issues one page of a bar request.
+  /** @brief Issues one page of a bar request. */
   void request_bars(std::shared_ptr<BarOperation> operation) {
     ensure_token(TokenHandler([self = shared_from_this(), operation](std::optional<BrokerError> token_error) mutable {
       if (token_error) {
@@ -2125,9 +2005,6 @@ private:
       if (operation->query_.interval_.unit() == BarUnit::MINUTE) {
         body["tic_scope"] = std::to_string(operation->query_.interval_.count());
       }
-      // `upd_stkpc_tp`: `1` asks for prices adjusted for corporate actions, `0` for raw ones.
-      // `BarQuery::adjusted_` exists because the brokers disagree about how to spell it, and
-      // Kiwoom's spelling is the opposite of KIS's `FID_ORG_ADJ_PRC`.
       body["upd_stkpc_tp"] = operation->query_.adjusted_ ? "1" : "0";
       body["base_dt"] = detail::compact_text(operation->date_);
       auto request = self->make_request(
@@ -2142,7 +2019,7 @@ private:
     }));
   }
 
-  // Accumulates one page of bars and either continues or finishes.
+  /** @brief Accumulates one page of bars and either continues or finishes. */
   void handle_bars_page(const std::shared_ptr<BarOperation>& operation, Result<network::HttpResponse> result) {
     if (!result) {
       deliver(std::move(operation->completion_), Result<BarSeries>(std::move(result.error())));
@@ -2186,17 +2063,11 @@ private:
     }
   }
 
-  // Records the page's continuation key and returns whether the walk should stop.
-  //
-  // **The key is recorded before the decision is taken, not after it**, and that ordering is the
-  // point of this being one function. `finish_bars` reads `next_key_` to decide whether the series
-  // carries a continuation cursor, and the walk stops with data still available precisely when
-  // `count_` is satisfied -- which is exactly when a caller needs that cursor to page further
-  // back. Assigning the key only on the path that continues left the *previous* page's key here,
-  // so a satisfied request reported a stale cursor or none.
-  //
-  // A page that returned nothing also ends the walk. Without that, a broker answering `Y` with an
-  // empty array would spend the whole page budget learning nothing.
+  /**
+   * @brief Records the page's continuation, then returns what the walk does next.
+   *
+   * Recorded first, since `compose_bars` reads `more_` for the cursor also when the walk ends here.
+   */
   static PageStep advance_bars(BarOperation& operation, std::optional<std::string> next_key, std::size_t before) {
     operation.more_ = next_key.has_value();
     operation.next_key_ = next_key ? std::move(*next_key) : std::string();
@@ -2206,24 +2077,13 @@ private:
     if (satisfied || !operation.more_) {
       return PageStep::FINISH;
     }
-    // **Kiwoom offered more and the count is not satisfied.** Either this walk fetches the next
-    // page or the series is short of what was asked for -- and a short series is not a finished
-    // one. Returning it would be the listing defect in another place: a caller reads `bars_.size()`
-    // and cannot tell "this is all there is" from "the walk gave up".
-    //
-    // A keyless page is the same thing arriving differently: Kiwoom offered a page and no way to
-    // ask for it.
     if (operation.next_key_.empty() || !grew || operation.pages_ >= page_budget_) {
       return PageStep::INCOMPLETE;
     }
     return PageStep::CONTINUE;
   }
 
-  // Normalizes one chart row.
-  //
-  // A minute row stamps `cntr_tm` as `yyyyMMddHHmmss`; every other interval stamps `dt` as
-  // `yyyyMMdd`. `cur_prc` is the period's close and, like every market-data price, carries a
-  // direction prefix rather than a sign.
+  /** @brief Normalizes one chart row: a minute row is stamped by `cntr_tm`, the minute's start, any other by `dt`. */
   static Bar parse_bar(const json::object& row, BarInterval interval) {
     Bar bar;
     if (interval.unit() == BarUnit::MINUTE) {
@@ -2260,23 +2120,15 @@ private:
     return bar;
   }
 
-  // Reverses the accumulation, trims to the requested count, and returns the series.
-  //
-  // Pure, and separate from the completion for that reason: what a walk *produced* is the thing
-  // worth checking, and checking it should not require a strand, a socket or a completion token.
+  /** @brief Returns the series, oldest bar first and trimmed to the requested count. */
   static BarSeries compose_bars(BarOperation& operation) {
     BarSeries series;
     series.instrument_ = operation.query_.instrument_;
     series.interval_ = operation.query_.interval_;
     series.currency_ = Currency::krw();
     series.received_at_ = std::chrono::system_clock::now();
-    // What was asked for is what was sent (`upd_stkpc_tp`), and the series has to say which prices
-    // it carries: the field defaults to `true`, so a raw request whose result never set it would
-    // hand a caller unadjusted prices labelled as adjusted.
     series.adjusted_ = operation.query_.adjusted_;
-    // Every bar is stamped at its open: a period bar by its trading date, and a minute bar by the
-    // start of its minute (`ka10080`'s `cntr_tm` is "봉의 시작시간"; a session's first rows are 08:00:00
-    // and 09:00:00, and the minute in progress carries its own minute).
+    // `ka10080` stamps a minute by its start: a session's first rows are 08:00:00 and 09:00:00.
     series.stamp_ = BarStamp::OPEN;
 
     auto& rows = operation.descending_;
@@ -2284,11 +2136,7 @@ private:
       rows.resize(static_cast<std::size_t>(operation.query_.count_));
     }
     series.bars_.assign(rows.rbegin(), rows.rend());
-    // The oldest bar in hand, which is what a caller passes back as `before_` to page further
-    // back. Emitted only when Kiwoom said there is more *and* a caller could act on it: an
-    // exhausted history reports no cursor rather than one that would return nothing, and a minute
-    // series reports none because `base_dt` is a date and cannot resume inside a day. A minute
-    // walk that cannot satisfy its count fails instead; see `advance_bars`.
+    // None for minutes: `base_dt` is a date and cannot resume inside a day.
     const bool resumable = operation.query_.interval_.unit() != BarUnit::MINUTE;
     if (!series.bars_.empty() && operation.more_ && resumable) {
       series.next_cursor_ = format_iso8601_utc(series.bars_.front().timestamp_);
@@ -2296,12 +2144,12 @@ private:
     return series;
   }
 
-  // Composes the series and delivers it.
+  /** @brief Composes the series and delivers it. */
   void finish_bars(const std::shared_ptr<BarOperation>& operation) {
     deliver(std::move(operation->completion_), Result<BarSeries>(compose_bars(*operation)));
   }
 
-  // Returns the KST calendar date an instant falls on.
+  /** @brief Returns the KST calendar date an instant falls on. */
   static Date seoul_date_of(std::chrono::system_clock::time_point instant) {
     const auto parts = utc_parts(instant + std::chrono::hours(9));
     Date date;
@@ -2311,18 +2159,12 @@ private:
     return date;
   }
 
-  // Records the page's continuation key and says what the walk should do next.
-  //
-  // One function for the three account listings, because the decision is the same for all of them
-  // and the consequence of getting it wrong is the same too. It is separate from the handlers so
-  // that the decision can be exercised without a socket.
+  /** @brief Counts an account listing's page, keeps its continuation key and returns what the walk does next. */
   static PageStep advance_page(std::string& next_key_slot, int& pages, bool grew, std::optional<std::string> next_key) {
     ++pages;
     if (!next_key) {
       return PageStep::FINISH;
     }
-    // Kiwoom offered another page. Either this walk fetches it or the listing is incomplete --
-    // there is no third answer, including when the key it offered is unusable.
     if (next_key->empty() || !grew || pages >= page_budget_) {
       return PageStep::INCOMPLETE;
     }
@@ -2330,18 +2172,7 @@ private:
     return PageStep::CONTINUE;
   }
 
-  // Returns the failure a listing that stopped while more remained should end with.
-  //
-  // **A guard that bounds a walk must not also decide the walk finished.** Kiwoom says `cont-yn: Y`
-  // with a `next-key` exactly when there is another page, so stopping on the page budget -- or on a
-  // page that added no rows while Kiwoom still offered another -- leaves rows unread. Returning
-  // what was gathered would hand a *partial* answer to code that cannot tell: a working-order
-  // listing missing a resting sell understates what `RiskGuard` deducts, and partial holdings
-  // understate exposure, which is the permissive direction for a position ceiling.
-  //
-  // Bars are the exception and do not come through here: `BarSeries` carries `next_cursor_`, so a
-  // bar walk can say "there is more" in the value itself. Holdings, working orders and order
-  // history have nowhere to say it, so they fail instead.
+  /** @brief Returns the failure of a listing that stopped while Kiwoom still offered another page. */
   static BrokerError incomplete_listing(std::string_view what, int pages) {
     return adapter::incomplete_listing(
       std::string("Kiwoom still offered another page of ") + std::string(what) + " after " + std::to_string(pages) +
@@ -2349,7 +2180,7 @@ private:
     );
   }
 
-  // One holdings request spanning however many `kt00018` pages it needs.
+  /** @brief One holdings request spanning however many `kt00018` pages it needs. */
   struct HoldingsOperation {
     HoldingsSnapshot snapshot_;
     std::string next_key_;
@@ -2360,7 +2191,7 @@ private:
     explicit HoldingsOperation(HoldingsHandler completion) : completion_(std::move(completion)) {}
   };
 
-  // Validates the configured holdings venue and starts paging.
+  /** @brief Validates the configured holdings venue and starts paging. */
   void start_holdings(HoldingsHandler completion) {
     if (auto invalid = validate_holdings_venue()) {
       deliver(std::move(completion), Result<HoldingsSnapshot>(std::move(*invalid)));
@@ -2370,32 +2201,7 @@ private:
     request_holdings(operation);
   }
 
-  // Refuses a holdings venue `kt00018` cannot express.
-  //
-  // `kt00018`'s `dmst_stex_tp` documents `KRX` and `NXT` and no all-venue value, so there is
-  // nothing for `COMBINED` or `UNSPECIFIED` to be sent as. Resolving either to one of the two
-  // would answer a different question from the one asked and would do it silently, which this
-  // library refuses to do — and holdings are what the sellable guard and every position ceiling are
-  // measured against. See `KiwoomConfig::holdings_venue_`.
-  // Refuses an instruction that can open or enlarge a position while the holdings scope is unstated.
-  //
-  // Nothing once the operator has asserted what `dmst_stex_tp` means: the assertion is what this
-  // refusal exists to demand, so honouring it is the whole point rather than a weakening. It does
-  // **not** promise a holdings read has succeeded -- see `KiwoomConfig::holdings_position_scope_`
-  // for what an assertion does and does not claim, and note that the runner's own portfolio gate is
-  // a separate rule that still applies.
-  // Returns what `trde_able_qty` on a `kt00018` row is evidence of, given what the operator asserted.
-  //
-  // **A named decision with one caller**, rather than three lines inside the paging branch that
-  // completes a snapshot. That branch is unreachable without a live HTTP round trip, so a rule
-  // written there is a rule no test can drive. A decision worth making is worth naming
-  // (`validate_amendment`), and this is the same shape.
-  //
-  // The coverage is the operator's assertion and nothing more. The resting treatment is this
-  // library's own conservative rule either way and is deliberately not a caller's to state:
-  // deducting a resting sell Kiwoom had also deducted refuses a trade, while not deducting one
-  // sells the same shares twice, and only the first error is recoverable. `verified_` stays false
-  // because an assertion is not a measurement.
+  /** @brief Returns what `kt00018`'s `trde_able_qty` covers under the configured scope; resting sells are deducted. */
   static SellableBasis holdings_sellable_basis(KiwoomSellableScope scope) {
     return SellableBasis{
       scope == KiwoomSellableScope::WHOLE_HOLDING ?
@@ -2406,6 +2212,7 @@ private:
     };
   }
 
+  /** @brief Refuses an order that can open or enlarge a position while the holdings scope is not asserted. */
   static std::optional<BrokerError> holdings_scope_refusal(KiwoomPositionScope scope) {
     if (!kiwoom_position_scope_asserted(scope)) {
       return unestablished_holdings_scope();
@@ -2413,6 +2220,7 @@ private:
     return std::nullopt;
   }
 
+  /** @brief Refuses a holdings venue other than `KRX` or `NXT`, the only ones `kt00018` takes. */
   std::optional<BrokerError> validate_holdings_venue() const {
     if (config_.holdings_venue_ == Venue::KRX || config_.holdings_venue_ == Venue::NXT) {
       return std::nullopt;
@@ -2426,7 +2234,7 @@ private:
     );
   }
 
-  // Issues one page of the holdings inquiry.
+  /** @brief Issues one page of the holdings inquiry. */
   void request_holdings(std::shared_ptr<HoldingsOperation> operation) {
     ensure_token(TokenHandler([self = shared_from_this(), operation](std::optional<BrokerError> token_error) mutable {
       if (token_error) {
@@ -2444,20 +2252,16 @@ private:
     }));
   }
 
-  // Builds `kt00018`'s body: one summed listing, from the configured venue.
+  /** @brief Builds `kt00018`'s body: one summed listing, from the configured venue. */
   std::string holdings_body() const {
     json::object body;
-    // `1:합산` asks Kiwoom to sum the lots of one instrument into one row; `2:개별` reports them
-    // separately. Summed is what this library asks for -- but the specification's own example
-    // answers a `qry_tp: "1"` request with *two* `A005930` rows, so asking is not the same as
-    // getting, and `append_holdings_page` refuses a listing that comes back split rather than
-    // trusting the request. See `duplicate_symbol` there for why that matters.
+    // `1` asks for one row per instrument, yet the specification's own example answers with two `A005930` rows.
     body["qry_tp"] = "1";
     body["dmst_stex_tp"] = exchange_code(config_.holdings_venue_);
     return json::serialize(body);
   }
 
-  // Accumulates one page of holdings and either continues or completes.
+  /** @brief Accumulates one page of holdings and either continues or completes. */
   void handle_holdings_page(const std::shared_ptr<HoldingsOperation>& operation, Result<network::HttpResponse> result) {
     if (!result) {
       deliver(std::move(operation->completion_), Result<HoldingsSnapshot>(std::move(result.error())));
@@ -2483,13 +2287,6 @@ private:
     switch (advance_page(operation->next_key_, operation->pages_, grew, std::move(next_key))) {
       case PageStep::FINISH:
         operation->snapshot_.received_at_ = std::chrono::system_clock::now();
-        // **What the `trde_able_qty` figures on these rows are evidence of, per the operator's own
-        // assertion and nothing more.** `WHOLE_HOLDING` only when somebody has stated that the
-        // venue parameter does not restrict the figure; unestablished otherwise, which makes
-        // `RiskGuard` refuse a checked sell rather than measure one against a number that may
-        // describe one book out of two. The *resting* treatment is this library's conservative rule
-        // either way and is not a caller's to assert: deducting a resting sell Kiwoom had also
-        // deducted refuses a trade, where the opposite sells the same shares twice.
         operation->snapshot_.sellable_basis_ = holdings_sellable_basis(config_.holdings_sellable_scope_);
         deliver(std::move(operation->completion_), Result<HoldingsSnapshot>(std::move(operation->snapshot_)));
         return;
@@ -2504,22 +2301,11 @@ private:
     }
   }
 
-  // Appends one `kt00018` page's rows and, on the first page only, its totals.
-  //
-  // **A symbol that appears twice fails the snapshot.** The request asks for a summed listing
-  // (`qry_tp: "1"`), and the specification's own response example answers exactly that request
-  // with two `A005930` rows carrying 3 and 8 shares -- so a split listing is a real possibility
-  // and not a hypothetical. It is refused rather than accepted for a reason that costs money:
-  // `Portfolio` reads the *first* matching row's `sellable_quantity_`, so a split holding would
-  // report 3 sellable shares where Kiwoom said 11, and which 3 would depend on row order.
-  // Summing them instead is not this library's call to make -- whether two lots' *sellable*
-  // quantities add is a statement about what the broker meant, which the specification does not
-  // settle. So the snapshot fails loudly, once, with the symbol named.
-  //
-  // **The totals come from Kiwoom's summary fields and are never summed from the rows**, which is
-  // what `HoldingsTotals` documents: a paged listing can return part of the positions beside an
-  // account-wide summary, so the two need not agree and the broker's own figure is the one to
-  // report. Only the first page's summary is taken, because every page repeats it.
+  /**
+   * @brief Appends one `kt00018` page's rows and, once, its account totals, which every page repeats.
+   *
+   * Throws if a symbol appears on two rows: the listing was requested summed (`qry_tp` `1`).
+   */
   static void append_holdings_page(HoldingsSnapshot& snapshot, bool& totals_seen, const json::object& page) {
     if (!totals_seen) {
       HoldingsTotals totals;
@@ -2552,7 +2338,7 @@ private:
     }
   }
 
-  // Returns whether `symbol` already has a row in `snapshot`.
+  /** @brief Returns whether `symbol` already has a row in `snapshot`. */
   static bool duplicate_symbol(const HoldingsSnapshot& snapshot, const std::string& symbol) {
     for (const auto& position : snapshot.positions_) {
       if (position.instrument_.symbol_ == symbol) {
@@ -2562,13 +2348,11 @@ private:
     return false;
   }
 
-  // Normalizes one `kt00018` position row.
+  /** @brief Normalizes one `kt00018` position row. */
   static HoldingPosition parse_holding(const json::object& row) {
     HoldingPosition position;
     position.instrument_.country_ = Country::KR;
-    // A holding is reported without a venue, so it carries the identity venue -- the combined one
-    // -- and not whichever book `dmst_stex_tp` named. An identity that carried the request's venue
-    // would stop matching the same instrument's working orders and quotes.
+    // Not the venue `dmst_stex_tp` named: the identity must match the same instrument's orders and quotes.
     position.instrument_.venue_ = Venue::COMBINED;
     position.instrument_.symbol_ = detail::bare_symbol(detail::text_field(row, "stk_cd"));
     position.name_ = detail::text_field(row, "stk_nm");
@@ -2586,7 +2370,7 @@ private:
     return position;
   }
 
-  // Issues the deposit inquiry and reduces it to what the port asked for.
+  /** @brief Issues the deposit inquiry and reduces it to the buying power. */
   void start_buying_power(Currency currency, BuyingPowerHandler completion) {
     if (!(currency == Currency::krw())) {
       auto error = adapter::local_refusal("unsupported_currency", "Kiwoom's domestic deposit inquiry answers in won");
@@ -2607,7 +2391,7 @@ private:
     ));
   }
 
-  // Issues `kt00001` 예수금상세현황요청.
+  /** @brief Issues `kt00001` 예수금상세현황요청. */
   void start_deposit(DepositHandler completion) {
     ensure_token(TokenHandler(
       [self = shared_from_this(), completion = std::move(completion)](std::optional<BrokerError> token_error) mutable {
@@ -2616,8 +2400,7 @@ private:
           return;
         }
         json::object body;
-        // `3:추정조회` includes today's unsettled activity; `2:일반조회` does not. The estimate is
-        // what a figure named "what may be spent" has to mean intraday.
+        // `3` (추정조회) includes today's unsettled activity; `2` (일반조회) does not.
         body["qry_tp"] = "3";
         auto request =
           self->make_request("kt00001", "/api/dostk/acnt", json::serialize(body), network::RateLimitGroup::ACCOUNT);
@@ -2630,7 +2413,7 @@ private:
     ));
   }
 
-  // Normalizes `kt00001` into Kiwoom's own deposit detail.
+  /** @brief Normalizes `kt00001` into Kiwoom's own deposit detail. */
   static Result<KiwoomDeposit> parse_deposit(Result<network::HttpResponse> result) {
     auto body = document(std::move(result));
     if (!body) {
@@ -2657,7 +2440,7 @@ private:
     }
   }
 
-  // Issues `kt00010` 주문인출가능금액요청 for one instrument.
+  /** @brief Issues `kt00010` 주문인출가능금액요청 for one instrument. */
   void start_orderable_amount(
     InstrumentId instrument, OrderSide side, std::optional<Decimal64> price, OrderableHandler completion
   ) {
@@ -2687,7 +2470,7 @@ private:
     ));
   }
 
-  // Normalizes `kt00010` into the per-margin-tier amounts and quantities.
+  /** @brief Normalizes `kt00010` into the per-margin-tier amounts and quantities. */
   static Result<KiwoomOrderableAmount> parse_orderable_amount(Result<network::HttpResponse> result) {
     auto body = document(std::move(result));
     if (!body) {
@@ -2698,9 +2481,7 @@ private:
       KiwoomOrderableAmount orderable;
       orderable.currency_ = Currency::krw();
       orderable.received_at_ = std::chrono::system_clock::now();
-      // The amounts stay signed: a deposit figure can genuinely be negative when the account is
-      // in 미수, and none of them is a price, so no direction prefix applies to them. The
-      // quantities cannot be negative and are read as magnitudes.
+      // A deposit figure can be negative (미수), so the amounts stay signed.
       orderable.orderable_cash_ = detail::signed_or_zero(row, "ord_alowa");
       orderable.withdrawable_ = detail::signed_or_zero(row, "wthd_alowa");
       orderable.settled_deposit_ = detail::signed_or_zero(row, "d2entra");
@@ -2725,7 +2506,7 @@ private:
     }
   }
 
-  // Issues `ka00001` 계좌번호조회, which answers with the one account the credential drives.
+  /** @brief Issues `ka00001` 계좌번호조회, which answers with the one account the credential drives. */
   void start_accounts(AccountsHandler completion) {
     using Accounts = std::vector<KiwoomAccountInfo>;
     ensure_token(TokenHandler(
@@ -2744,11 +2525,7 @@ private:
     ));
   }
 
-  // Normalizes `ka00001` into a listing of one.
-  //
-  // A listing rather than a single value, because that is the port's shape — and the shape is
-  // honest here: Kiwoom answers with the account the credential drives and there is no other to
-  // choose between.
+  /** @brief Normalizes `ka00001` into a listing of one account. */
   static Result<std::vector<KiwoomAccountInfo>> parse_accounts(Result<network::HttpResponse> result) {
     using Accounts = std::vector<KiwoomAccountInfo>;
     auto body = document(std::move(result));
@@ -2768,10 +2545,11 @@ private:
     }
   }
 
-  // Returns an error when a quantity is not a whole number of shares.
-  //
-  // `allow_zero` is Kiwoom's all-remaining value on an amendment, which it documents as the
-  // quantity `0`. A *placement* of zero shares is still refused.
+  /**
+   * @brief Refuses a quantity that is not a whole number of shares above zero.
+   *
+   * `allow_zero` also takes `0`, Kiwoom's all-remaining quantity on an amendment.
+   */
   static std::optional<BrokerError> validate_quantity(const Decimal64& quantity, bool allow_zero = false) {
     const bool positive = quantity.coefficient() > 0;
     if ((positive || (allow_zero && quantity.coefficient() == 0)) && quantity.scale() == 0) {
@@ -2785,11 +2563,7 @@ private:
     );
   }
 
-  // Returns an error when a price does not match its price basis.
-  //
-  // `carries_caller_price`, not `== LIMIT`: 조건부지정가 is a limit instruction until the close, and
-  // treating it as unpriced is how KIS's adapter once transmitted `ORD_UNPR="0"` — an order at zero
-  // rather than at the stated limit.
+  /** @brief Returns an error when a price does not match its price basis. */
   static std::optional<BrokerError> validate_price(OrderType type, const std::optional<Decimal64>& price) {
     if (carries_caller_price(type)) {
       if (!price) {
@@ -2813,12 +2587,7 @@ private:
     return std::nullopt;
   }
 
-  // Returns an error when a Kiwoom order names no venue.
-  //
-  // **Kiwoom documents `dmst_stex_tp` with no default**, so unlike KIS there is no "omitted means
-  // KRX" rule this adapter could record and journal. An order that names no venue is refused before
-  // any I/O rather than sent to a venue this library chose, because recovery has to be able to say
-  // where an order went and a guessed venue makes that a fabrication.
+  /** @brief Refuses an order that names no venue: Kiwoom documents no default for `dmst_stex_tp`. */
   static std::optional<BrokerError> validate_venue(Venue venue) {
     if (venue == Venue::KRX || venue == Venue::NXT || venue == Venue::COMBINED) {
       return std::nullopt;
@@ -2831,12 +2600,12 @@ private:
     );
   }
 
-  // The identity venue this adapter reports every Korean instrument at.
+  /** @brief The identity venue this adapter reports every Korean instrument at. */
   static constexpr Venue instrument_venue() {
     return Venue::COMBINED;
   }
 
-  // Returns an error when an order cannot be represented as a Kiwoom instruction.
+  /** @brief Returns an error when an order cannot be represented as a Kiwoom instruction. */
   static std::optional<BrokerError> validate_order(
     KiwoomPositionScope scope, const OrderRequest& order, std::string& division
   ) {
@@ -2849,10 +2618,7 @@ private:
     if (auto error = validate_instrument(order.instrument_)) {
       return error;
     }
-    // Kiwoom reports every Korean instrument at one identity venue, and a holding carries no venue
-    // at all -- so an order whose `instrument_.venue_` said anything else would not be the same
-    // `InstrumentId` as its own holding, and `Portfolio::working_quantity` would read zero resting
-    // quantity for it. A caller who set it there means *routing*, which is `OrderRequest::venue_`.
+    // Any other identity would not match the order's own holding, and its resting quantity would read as zero.
     if (order.instrument_.venue_ != instrument_venue()) {
       return adapter::local_refusal(
         "invalid_instrument",
@@ -2876,16 +2642,11 @@ private:
     if (auto error = order_division(order.type_, order.time_in_force_, order.session_, division)) {
       return error;
     }
-    // **Last**, so a caller hears about their own order's problems before this one. An order that
-    // is malformed is malformed whatever this library knows about the account, and reporting the
-    // holdings gap first would bury the mistake the caller can actually fix.
+    // Last, so a malformed order is reported as malformed.
     return holdings_scope_refusal(scope);
   }
 
-  // Returns an error when an amendment cannot be represented as a Kiwoom instruction.
-  //
-  // Its own function for the reason the KIS adapter gives: the decision a test needs to exercise is
-  // the one the submission path takes, not one a test re-derives from the same inputs.
+  /** @brief Returns an error when an amendment cannot be represented as a Kiwoom instruction. */
   static std::optional<BrokerError> validate_amendment(
     KiwoomPositionScope scope, const KiwoomAmendment& amendment, bool cancel
   ) {
@@ -2899,8 +2660,6 @@ private:
       return adapter::local_refusal("invalid_order_reference", "a Kiwoom amendment requires the original order number");
     }
     if (amendment.order_.symbol_.empty()) {
-      // kt10002 and kt10003 both require `stk_cd` beside `orig_ord_no`. A reference that lost the
-      // symbol cannot address an order at all, which is why `KiwoomOrderRef` carries both.
       return adapter::local_refusal(
         "invalid_order_reference",
         "a Kiwoom amendment requires the order's symbol beside its number; both are part of the "
@@ -2911,10 +2670,6 @@ private:
       return adapter::local_refusal("invalid_price", "Kiwoom's cancellation carries a quantity and no price");
     }
     if (cancel && amendment.condition_price_) {
-      // `kt10003` has no trigger field, so a stated trigger cannot be sent -- and acknowledging
-      // the instruction after dropping it would report success for a change that did not happen,
-      // which is the same failure refusing a price on a cancellation exists to stop. The
-      // normalized helpers never set this, so no port path is affected.
       return adapter::local_refusal(
         "invalid_condition_price",
         "Kiwoom's cancellation carries a quantity and no trigger price, so it cannot change an "
@@ -2924,23 +2679,20 @@ private:
     if (!cancel && amendment.price_ && amendment.price_->scale() != 0) {
       return adapter::local_refusal("invalid_price", "a Kiwoom domestic order price must be a whole number of won");
     }
-    // Only the value: whether the order's basis wants a trigger at all is decided where the basis
-    // is known, `BrokerTraits<KiwoomClient>::to_amendment`, because `kt10002` carries none.
+    // Only its value: `kt10002` carries no basis, so `to_amendment` decides whether the order takes a trigger.
     if (!cancel && amendment.condition_price_ && !valid_trigger_value(*amendment.condition_price_)) {
       return adapter::local_refusal(
         "invalid_trigger_price", "a Kiwoom trigger price must be a positive whole number of won"
       );
     }
     if (!cancel) {
-      // Last, and cancellations excepted; see `unestablished_holdings_scope`. A replacement can
-      // move a resting buy to a fillable price, which opens or enlarges the position this library
-      // cannot measure. A cancellation only ever reduces what is resting.
+      // A cancellation is exempt: it only reduces what is resting.
       return holdings_scope_refusal(scope);
     }
     return std::nullopt;
   }
 
-  // Builds `kt10000`/`kt10001`'s body. The side selects the endpoint, not a field.
+  /** @brief Builds `kt10000`'s or `kt10001`'s request; the side selects the endpoint, not a field. */
   static network::HttpRequest place_order_request(
     const KiwoomClient& client, const OrderRequest& order, std::string_view division
   ) {
@@ -2948,12 +2700,8 @@ private:
     body["dmst_stex_tp"] = exchange_code(order.venue_);
     body["stk_cd"] = order.instrument_.symbol_;
     body["ord_qty"] = order.quantity_.str();
-    // An unpriced basis is sent with an empty `ord_uv` rather than a zero: `carries_caller_price`
-    // decides which, and a zero would be a price the caller did not state.
     body["ord_uv"] = order.price_ ? order.price_->str() : "";
     body["trde_tp"] = std::string(division);
-    // `cond_uv` is the stop trigger. `invalid_trigger` has restricted it to `28`, so every other
-    // body carries the `""` it always has.
     body["cond_uv"] = order.trigger_price_ ? order.trigger_price_->str() : "";
     return client.make_request(
       order.side_ == OrderSide::BUY ? "kt10000" : "kt10001", "/api/dostk/ordr", json::serialize(body),
@@ -2961,7 +2709,7 @@ private:
     );
   }
 
-  // Builds `kt10002`'s or `kt10003`'s body.
+  /** @brief Builds `kt10002`'s or `kt10003`'s request. */
   static network::HttpRequest amend_order_request(
     const KiwoomClient& client, const KiwoomAmendment& amendment, bool cancel
   ) {
@@ -2981,7 +2729,7 @@ private:
     );
   }
 
-  // Validates and submits a placement.
+  /** @brief Validates and submits a placement. */
   void start_place_order(OrderRequest order, OrderAckHandler completion) {
     std::string division;
     if (auto invalid = validate_order(config_.holdings_position_scope_, order, division)) {
@@ -3010,7 +2758,7 @@ private:
     ));
   }
 
-  // Validates and submits a modification or a cancellation.
+  /** @brief Validates and submits a modification or a cancellation. */
   void start_amend_order(KiwoomAmendment amendment, bool cancel, OrderAckHandler completion) {
     if (auto invalid = validate_amendment(config_.holdings_position_scope_, amendment, cancel)) {
       deliver(std::move(completion), Result<KiwoomOrderAck>(std::move(*invalid)));
@@ -3037,12 +2785,11 @@ private:
     ));
   }
 
-  // Normalizes an order response into an acknowledgement and a reference.
-  //
-  // The symbol comes from the request rather than the response, because Kiwoom's order responses
-  // carry `ord_no` and the venue and no `stk_cd` at all — and the reference needs the symbol to be
-  // usable for a later amendment. `operation` and `demo` describe the request this reply answers;
-  // left out, no refusal is recognized.
+  /**
+   * @brief Normalizes an order response into an acknowledgement; the symbol is the request's, as Kiwoom returns none.
+   *
+   * `operation` and `demo` describe the request; without them no refusal is recognized.
+   */
   static Result<KiwoomOrderAck> parse_order_ack(
     const std::string& symbol, Result<network::HttpResponse> result,
     KiwoomOrderOperation operation = KiwoomOrderOperation::UNCLASSIFIED, bool demo = false
@@ -3073,7 +2820,7 @@ private:
     }
   }
 
-  // One amendable-order listing spanning however many `ka10075` pages it needs.
+  /** @brief One amendable-order listing spanning however many `ka10075` pages it needs. */
   struct OpenOrderOperation {
     KiwoomOpenOrderPage page_;
     std::string next_key_;
@@ -3083,13 +2830,13 @@ private:
     explicit OpenOrderOperation(OpenOrderHandler completion) : completion_(std::move(completion)) {}
   };
 
-  // Starts the amendable-order listing.
+  /** @brief Starts the amendable-order listing. */
   void start_open_orders(OpenOrderHandler completion) {
     auto operation = std::make_shared<OpenOrderOperation>(std::move(completion));
     request_open_orders(operation);
   }
 
-  // Issues one page of `ka10075` 미체결요청.
+  /** @brief Issues one page of `ka10075` 미체결요청. */
   void request_open_orders(std::shared_ptr<OpenOrderOperation> operation) {
     ensure_token(TokenHandler([self = shared_from_this(), operation](std::optional<BrokerError> token_error) mutable {
       if (token_error) {
@@ -3100,9 +2847,7 @@ private:
       body["all_stk_tp"] = "0";
       body["trde_tp"] = "0";
       body["stk_cd"] = "";
-      // `0 : 통합` -- unlike the balance inquiry, the unfilled listing *does* publish an
-      // all-venue value, so a working order resting at either venue is listed. Nothing is
-      // scoped here and nothing needs to be.
+      // `0` is every venue (통합).
       body["stex_tp"] = "0";
       auto request = self->make_request(
         "ka10075", "/api/dostk/acnt", json::serialize(body), network::RateLimitGroup::ACCOUNT, operation->next_key_
@@ -3115,7 +2860,7 @@ private:
     }));
   }
 
-  // Accumulates one page of amendable orders and either continues or completes.
+  /** @brief Accumulates one page of amendable orders and either continues or completes. */
   void handle_open_orders_page(
     const std::shared_ptr<OpenOrderOperation>& operation, Result<network::HttpResponse> result
   ) {
@@ -3168,15 +2913,7 @@ private:
     }
   }
 
-  // Returns the side a row states, and throws when it states none this adapter can read.
-  //
-  // Throwing fails the listing, which is deliberate and is the one place this adapter does *not*
-  // tolerate an unrecognized value. Everywhere else an unknown wire value becomes `UNKNOWN` with
-  // the raw text preserved, because both specifications require a client to tolerate one and a
-  // single odd row must not cost a whole listing. `OrderSide` has no `UNKNOWN`: the choice is
-  // between failing and asserting a side, and asserting the wrong one puts a resting sell into the
-  // picture as a buy, where `RiskGuard` will not deduct it from what may be sold. A listing that
-  // fails is a poll that fails, which the runner already treats as a reason to hold.
+  /** @brief Returns the side a row states; throws, failing the listing, if it names neither 매수 nor 매도. */
   static OrderSide read_side(const std::string& label) {
     if (const auto side = normalized_order_side(label)) {
       return *side;
@@ -3186,7 +2923,7 @@ private:
     );
   }
 
-  // Normalizes one `ka10075` unfilled row.
+  /** @brief Normalizes one `ka10075` unfilled row. */
   static KiwoomOpenOrder parse_open_order(const json::object& row) {
     KiwoomOpenOrder open_order;
     const auto number = detail::text_field(row, "ord_no");
@@ -3210,9 +2947,7 @@ private:
     order.quantity_ = detail::required_magnitude(row, "ord_qty");
     order.price_ = positive(detail::magnitude(row, "ord_pric"));
     order.trigger_price_ = reported_trigger(row, "stop_pric");
-    // `tm` is `HHmmss` with no date. The calendar day is today in Seoul, and only assumed: the demo
-    // server has listed an order of the previous day after midnight. The history path takes its date
-    // from the request; where both carry the order, a sweep drops this row and keeps the dated one.
+    // `tm` has no date, and the demo server has listed the previous day's order after midnight.
     order.ordered_at_ = detail::seoul_timestamp(today_in_seoul(), detail::text_field(row, "tm"));
     order.ordered_date_assumed_ = true;
     order.execution_.filled_quantity_ = detail::required_magnitude(row, "cntr_qty");
@@ -3220,43 +2955,12 @@ private:
     return open_order;
   }
 
-  // Refuses to report an order closed on a row that says quantity is still outstanding.
-  //
-  // ## The contradiction
-  //
-  // `normalized_order_status` is shared with the history parser, so it maps `체결` to `FILLED` and
-  // `취소` to `CANCELED` -- correct there, and on *this* endpoint those words would contradict the
-  // row they arrive on. `ka10075` is the 미체결 listing, its array is `oso`, and `oso_qty` is the
-  // quantity still outstanding. The specification documents `ord_stt` here with the single value
-  // `접수`, so nothing establishes that Kiwoom ever sends the other two on this inquiry.
-  //
-  // **This is therefore a defensive rule, not a repair of an observed incident.** What is
-  // established is only that if such a row arrived, the adapter would mishandle it, and that the
-  // response carries the field needed to refuse to.
-  //
-  // ## Why a wrong answer here is not cosmetic
-  //
-  // `strategy::order_is_open` is false for `FILLED` and `CANCELED`, and
-  // `Portfolio::working_quantity` skips any row that is not open. A resting order reported closed
-  // would read as **zero** resting quantity: no sellable deduction, no working-order component in
-  // the position ceiling, and a reconciliation that plans a second order beside the one already
-  // out.
-  //
-  // ## The rule
-  //
-  // A word and a number disagree, and only one of them can be checked, so the number wins:
-  // a positive `oso_qty` means the order is still open whatever `ord_stt` says. Which open status
-  // follows from the filled quantity, the same way KIS's parser answers the same question --
-  // `PARTIAL_FILLED` where something has filled, `PENDING` where nothing has. A row reporting
-  // nothing outstanding keeps whatever the broker said, so this narrows a contradiction rather than
-  // refusing to believe the broker.
-  //
-  // Applied here rather than inside `normalized_order_status`, because the contradicting quantity
-  // exists only on this endpoint and the history parser reads those words legitimately.
-  //
-  // The two statuses tested are the two `normalized_order_status` can produce that mean the order
-  // is over, named here rather than asked of `strategy::order_is_open`: an adapter must not depend
-  // on the strategy layer, and `core/` is where the two layers may meet.
+  /**
+   * @brief Reopens an order reported `FILLED` or `CANCELED` while its `oso_qty` is above zero.
+   *
+   * It becomes `PARTIAL_FILLED` if any of it filled, else `PENDING`. Kiwoom documents only 접수 for `ka10075`'s
+   * `ord_stt`, and no such row has been observed.
+   */
   static void resolve_open_status(const std::optional<Decimal64>& amendable, OrderSnapshot& order) {
     const bool reported_over = order.status_ == OrderStatus::FILLED || order.status_ == OrderStatus::CANCELED;
     if (!reported_over) {
@@ -3269,17 +2973,11 @@ private:
       order.execution_.filled_quantity_.coefficient() > 0 ? OrderStatus::PARTIAL_FILLED : OrderStatus::PENDING;
   }
 
-  // Writes the three normalized shape facts from Kiwoom's Korean label.
-  //
-  // **`OrderSnapshot::shape_code_` is deliberately left empty.** Its documentation calls it "the
-  // broker's own order-shape code, preserved verbatim", and Kiwoom does not send a code on a read
-  // path at all — it sends a Korean display name, which `Code<8>` cannot hold. Writing the numeric
-  // code this adapter *inferred* from the name would put something the broker never sent into a
-  // field defined as what it did. The raw label is kept on `KiwoomOpenOrder::shape_name_` instead.
-  //
-  // A label the table does not know leaves all three fields `UNKNOWN` and does not fail the row,
-  // because both specifications this library follows require a client to tolerate a value it does
-  // not recognize, and one odd row must not fail a whole listing.
+  /**
+   * @brief Sets the order's type, condition and session from Kiwoom's Korean label; an unknown label changes nothing.
+   *
+   * `shape_code_` stays empty: Kiwoom lists a name, not a code.
+   */
   static void apply_shape(std::string_view label, OrderSnapshot& order) {
     const auto* row = shape_by_name(label);
     if (row == nullptr) {
@@ -3290,21 +2988,21 @@ private:
     order.session_ = row->session_;
   }
 
-  // What `close_cancelled_originals` needs of a `kt00007` row beyond its normalized snapshot.
+  /** @brief What `close_cancelled_originals` needs of a `kt00007` row beyond its normalized snapshot. */
   struct HistoryLink {
-    // The order a completed cancellation row names in `ori_ord`; empty for any other row.
+    /** @brief The order a completed cancellation row names in `ori_ord`; empty for any other row. */
     std::string cancels_;
-    // Whether the row is an ordinary order (`mdfy_cncl` empty or 일반), not a cancel or a modification.
+    /** @brief Whether the row is an ordinary order (`mdfy_cncl` empty or 일반), not a cancel or a modification. */
     bool plain_{false};
-    // `ord_remnq`, or nothing if absent or unreadable.
+    /** @brief `ord_remnq`, or nothing if absent or unreadable. */
     std::optional<Decimal64> remaining_;
   };
 
-  // One order-history listing spanning however many `kt00007` pages it needs.
+  /** @brief One order-history listing spanning however many `kt00007` pages it needs. */
   struct HistoryOperation {
     KiwoomHistoryQuery query_;
     OrderPage page_;
-    // One per row of `page_.orders_`, for `close_cancelled_originals`.
+    /** @brief One per row of `page_.orders_`, for `close_cancelled_originals`. */
     std::vector<HistoryLink> links_;
     std::string next_key_;
     int pages_{0};
@@ -3314,7 +3012,7 @@ private:
     : query_(std::move(query)), completion_(std::move(completion)) {}
   };
 
-  // Starts the order-history listing for one calendar date.
+  /** @brief Starts the order-history listing for one calendar date. */
   void start_order_history(KiwoomHistoryQuery query, OrderPageHandler completion) {
     if (!is_valid_date(query.date_)) {
       auto error =
@@ -3326,7 +3024,7 @@ private:
     request_order_history(operation);
   }
 
-  // Issues one page of `kt00007` 계좌별주문체결내역상세요청.
+  /** @brief Issues one page of `kt00007` 계좌별주문체결내역상세요청. */
   void request_order_history(std::shared_ptr<HistoryOperation> operation) {
     ensure_token(TokenHandler([self = shared_from_this(), operation](std::optional<BrokerError> token_error) mutable {
       if (token_error) {
@@ -3335,14 +3033,12 @@ private:
       }
       json::object body;
       body["ord_dt"] = detail::compact_text(operation->query_.date_);
-      // `1:주문순` lists in order-number order, which is the order the rows were created in.
       body["qry_tp"] = "1";
       body["stk_bond_tp"] = "1";
       body["sell_tp"] = "0";
       body["stk_cd"] = operation->query_.symbol_;
       body["fr_ord_no"] = "";
-      // `%` is 전체: every venue. Unlike the balance inquiry, this one publishes an all-venue
-      // value, so a history listing is never scoped to one book.
+      // `%` is every venue (전체).
       body["dmst_stex_tp"] = "%";
       auto request = self->make_request(
         "kt00007", "/api/dostk/acnt", json::serialize(body), network::RateLimitGroup::ACCOUNT, operation->next_key_
@@ -3355,7 +3051,7 @@ private:
     }));
   }
 
-  // Accumulates one page of order history and either continues or completes.
+  /** @brief Accumulates one page of order history and either continues or completes. */
   void handle_order_history_page(
     const std::shared_ptr<HistoryOperation>& operation, Result<network::HttpResponse> result
   ) {
@@ -3397,8 +3093,6 @@ private:
     switch (advance_page(operation->next_key_, operation->pages_, grew, std::move(next_key))) {
       case PageStep::FINISH:
         operation->page_.received_at_ = std::chrono::system_clock::now();
-        // Every page has been walked, so there is no cursor for a caller to continue from.
-        // `has_history_cursor` says the same thing at compile time.
         operation->page_.next_cursor_.reset();
         // After the last page: a cancellation and its original may be on different pages.
         close_cancelled_originals(operation->page_.orders_, operation->links_);
@@ -3415,11 +3109,12 @@ private:
     }
   }
 
-  // Reads a `kt00007` row's link to the order it cancels.
-  //
-  // A cancellation row is `mdfy_cncl` 취소확인, the documented word. The demo server writes 취소 with
-  // `acpt_tp` 주문완료 instead (observed 2026-10-06 and 2026-10-08); that tuple counts on the demo only,
-  // since a bare 취소 names the kind of amendment, not a completed one.
+  /**
+   * @brief Reads a `kt00007` row's link to the order it cancels.
+   *
+   * A cancellation is `mdfy_cncl` 취소확인; the demo server writes 취소 with `acpt_tp` 주문완료 instead (observed,
+   * undocumented).
+   */
   static HistoryLink history_link(const json::object& row, bool demo) {
     HistoryLink link;
     const auto amendment = detail::text_field(row, "mdfy_cncl");
@@ -3436,13 +3131,12 @@ private:
     return link;
   }
 
-  // Marks an original order `CANCELED` when a cancellation row names it and nothing of it remains.
-  //
-  // `kt00007` keeps the original's own row as an ordinary order with no state word for the
-  // cancellation (`acpt_tp` 주문완료 on the demo), so without this it reads `UNKNOWN` and never ends.
-  // The original must be the only row with that number, plain, of the same symbol and side, with
-  // `ord_remnq` present and zero (a refused or pending cancel leaves a remainder) and less filled than
-  // ordered (a cancel that lost to a full fill stays `FILLED`). Its `cntr_qty` stays the filled quantity.
+  /**
+   * @brief Marks an order `CANCELED` when a cancellation row names it, which its own `kt00007` row does not say.
+   *
+   * Only a single plain row of the same symbol and side, less filled than ordered and with `ord_remnq` zero: a refused
+   * or pending cancel leaves a remainder.
+   */
   static void close_cancelled_originals(std::vector<OrderSnapshot>& orders, const std::vector<HistoryLink>& links) {
     for (std::size_t cancel = 0; cancel < orders.size() && cancel < links.size(); ++cancel) {
       if (links[cancel].cancels_.empty()) {
@@ -3473,23 +3167,17 @@ private:
     }
   }
 
-  // Normalizes one `kt00007` row.
+  /** @brief Normalizes one `kt00007` row. */
   static OrderSnapshot parse_history_row(const json::object& row, const Date& date, bool demo = false) {
     OrderSnapshot order;
     order.order_id_ = detail::text_field(row, "ord_no");
     order.instrument_.country_ = Country::KR;
     order.instrument_.venue_ = instrument_venue();
-    // `kt00007` prefixes the symbol with `A` where `ka10075` does not, so a listing that kept the
-    // prefix would build an `InstrumentId` that did not compare equal to the same instrument's
-    // working order or holding.
     order.instrument_.symbol_ = detail::bare_symbol(detail::text_field(row, "stk_cd"));
     order.name_ = detail::text_field(row, "stk_nm");
     order.currency_ = Currency::krw();
     order.side_ = read_side(detail::text_field(row, "io_tp_nm"));
-    // The label vocabulary here differs from `ka10075`'s -- 지정가 rather than 보통 -- and
-    // `shape_by_name` searches both columns so the two listings agree about one order. The demo
-    // server writes 보통가 for an ordinary limit order (observed 2026-10-06 and 2026-10-13); that
-    // spelling counts on the demo only, as its cancellation words do.
+    // The demo server writes 보통가 for an ordinary limit order (observed, undocumented).
     const auto label = detail::text_field(row, "trde_tp");
     apply_shape(demo && label == "보통가" ? std::string_view("보통") : std::string_view(label), order);
     order.status_ = history_status(row);
@@ -3505,14 +3193,7 @@ private:
     return order;
   }
 
-  // Reads a history row's lifecycle state.
-  //
-  // `kt00007` publishes two columns and neither alone is the answer: `acpt_tp` 접수구분 says the
-  // order was received, and `mdfy_cncl` 정정취소 says whether this row is a 정정확인 or a 취소확인.
-  // A cancellation confirmation is a cancelled order, and nothing else on the row says so.
-  //
-  // A fill is read from the quantities rather than from a word, because `kt00007` publishes no
-  // 체결 state at all — `ord_remnq` 주문잔량 is what remains.
+  /** @brief Reads a `kt00007` row's state: a confirmed cancel or modification (`mdfy_cncl`), fills, or `acpt_tp`. */
   static OrderStatus history_status(const json::object& row) {
     const auto amendment = detail::text_field(row, "mdfy_cncl");
     if (amendment == "취소확인") {
@@ -3847,7 +3528,7 @@ public:
 private:
   friend struct KiwoomClientTestAccess;
 
-  // Runs one call: with a store, prepares the token first and discards one Kiwoom refused during the call.
+  /** @brief Runs one call: with a store, prepares the token first and discards one Kiwoom refused during the call. */
   template <typename T, typename Start>
   Result<T> run(Start start, std::string_view operation) {
     return broker_detail::run_with_store<T>(ioc_, store_.get(), identity_, *client_, std::move(start), operation);

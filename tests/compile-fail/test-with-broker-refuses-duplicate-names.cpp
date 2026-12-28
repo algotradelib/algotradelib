@@ -1,7 +1,4 @@
 // expect: distinct names
-// Deliberately does not compile. `with-broker-refuses-duplicate-names` builds this file and passes only when the
-// diagnostic is with_broker's assertion: two clients of one name would dispatch to whichever is listed first, as
-// a broker's asynchronous and blocking clients would.
 #include <algotradelib/broker>
 
 #include <string_view>

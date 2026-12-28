@@ -12,10 +12,6 @@
 namespace algotradelib {
 namespace alpaca {
 
-// https://docs.alpaca.markets/docs/authentication
-// Trading: https://paper-api.alpaca.markets (paper), https://api.alpaca.markets (live)
-// Market data: https://data.alpaca.markets (both)
-
 /**
  * @brief Alpaca API keys (key id and secret key), paper or live account.
  *

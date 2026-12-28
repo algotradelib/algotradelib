@@ -76,15 +76,6 @@ private:
     const std::string resp = std::move(response.body());
     boost::system::error_code ec;
     const auto jv = json::parse(resp, ec);
-    // const auto* doc = (!ec && jv.is_object()) ? &jv.as_object() : nullptr;
-    // if (!doc || !doc->contains("access_token")) {
-    // 	throw std::runtime_error("Token authentication failed: " + resp);
-    // }
-    // rest_resp_.access_token_ = doc->at("access_token").as_string().c_str();
-    // rest_resp_.expires_in_ = doc->contains("expires_in") ? doc->at("expires_in").as_int64() :
-    // 86400; rest_resp_.access_token_expired_ = doc->contains("access_token_token_expired") 	?
-    // parse_expiry(doc->at("access_token_token_expired").as_string().c_str()) 	:
-    // std::chrono::system_clock::now() + std::chrono::seconds(86400);
     if (ec || !jv.is_object()) {
       // Not the body: a token reply that did not parse may still hold the token.
       throw std::runtime_error(
@@ -97,9 +88,6 @@ private:
   void refreshWebsocket() {
     const std::string jsonbody = req_.ws_to_jsonbody();
     KisHttpClient rest(ioc_, ctx_, req_.rest_host(), req_.rest_port());
-    // _base_headers_ws = {
-    // 		"content-type": "utf-8",
-    // }
     auto response = rest.post("/oauth2/Approval", jsonbody, {{"content-type", "utf-8"}});
     if (response.result_int() < 200 || response.result_int() >= 300) {
       throw std::runtime_error(
@@ -109,12 +97,6 @@ private:
     const std::string resp = std::move(response.body());
     boost::system::error_code ec;
     const auto jv = json::parse(resp, ec);
-    // const auto* doc = (!ec && jv.is_object()) ? &jv.as_object() : nullptr;
-    // if (!doc || !doc->contains("approval_key")) {
-    // 	throw std::runtime_error("WS approval key authentication failed: " + resp);
-    // }
-    // ws_resp_.approval_key = doc->at("approval_key").as_string().c_str();
-    // ws_resp_.last_auth_time = std::chrono::system_clock::now();
     if (ec || !jv.is_object()) {
       // Not the body: an approval reply that did not parse may still hold the key.
       throw std::runtime_error(

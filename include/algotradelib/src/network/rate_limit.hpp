@@ -340,7 +340,7 @@ public:
   }
 
 private:
-  // Returns how far ahead of now the schedule may run for `allowance`.
+  /** @brief Returns how far ahead of now the schedule may run for `allowance`. */
   Duration tolerance(int allowance) const noexcept {
     const int slots = allowance < 1 ? 1 : (allowance > burst_ ? burst_ : allowance);
     return interval_ * (slots - 1);
@@ -515,7 +515,7 @@ public:
   }
 
 private:
-  // Records a new allowance, keeping the reserve smaller than the burst.
+  /** @brief Records a new allowance, keeping the reserve smaller than the burst. */
   void apply_budget(int burst, int per_second) {
     budget_.burst_ = burst;
     budget_.per_second_ = per_second;

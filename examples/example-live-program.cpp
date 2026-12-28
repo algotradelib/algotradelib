@@ -146,13 +146,8 @@ live_program::Settings settings_for(const atl::InstrumentId& instrument) {
   settings.limits_.max_position_quantity_ = atl::Decimal64::parse("1");
   settings.limits_.max_orders_per_window_ = 2;
 
-  // Daily bars, `SessionSource`'s default. The loop reads the order list and holdings before it feeds
-  // a bar. At start the strategy is shown the history read, but only the newest closed bar's decision
-  // can be sent: at once if the market is open; otherwise an opening order waits for the first `OPEN`
-  // iteration (which needs a calendar), and an exit goes out at once and is kept if the broker refuses
-  // it. After that a day's bar is fed once the day has ended, at the first poll after midnight KST,
-  // and the same rule applies ("kept for the next session" in running-a-strategy-live.md). Polled
-  // every minute so that poll comes promptly; a minute-bar strategy sets `bar_interval_`.
+  // At start the strategy is shown the history, but only the newest closed bar's decision can be sent. After that a
+  // day's bar is fed once, at the first poll after midnight KST. A minute-bar strategy sets `bar_interval_`.
   settings.schedule_.bars_ = std::chrono::minutes(1);
   settings.schedule_.holdings_ = std::chrono::seconds(30);
   settings.schedule_.working_orders_ = std::chrono::seconds(30);
@@ -160,8 +155,7 @@ live_program::Settings settings_for(const atl::InstrumentId& instrument) {
   settings.schedule_.price_limits_ = std::chrono::minutes(10);
   // The calendar keeps its six-hour default.
 
-  // Every age stated. A holdings snapshot older than two minutes -- four missed polls -- stops
-  // sizing; a band older than twenty -- two missed polls -- stops clamping.
+  // Holdings older than four missed polls stop sizing; a band older than two missed polls stops clamping.
   settings.maximum_portfolio_age_ = std::chrono::minutes(2);
   settings.maximum_price_limits_age_ = std::chrono::minutes(20);
   return settings;
@@ -267,12 +261,10 @@ int run_kis(ssl::context& tls, const Arguments& arguments) {
     std::move(account)
   );
 
-  // Market data from a session with no account, so it cannot trade: swapped by mistake, every order
-  // and account read through it is refused before any I/O.
+  // This session has no account, so an order or account read sent through it is refused before any I/O.
   if (arguments.market_data_ == "toss") {
     if (!demo) {
-      // Toss publishes the next session's band after the close, before KIS does, and when each rolls
-      // over is not settled: a KIS demo run only.
+      // Toss publishes the next session's band after the close, before KIS does.
       throw std::runtime_error("--market-data toss is for a KIS demo run only");
     }
     if (!arguments.credentials_) {
@@ -326,13 +318,10 @@ int run_kiwoom(ssl::context& tls, const Arguments& arguments) {
 
   kiwoom::KiwoomConfig config;
   kiwoom_credentials::load(arguments.credentials_, arguments.kiwoom_account_, !arguments.real_, config, std::cout);
-  // Kiwoom's balance inquiry names one venue and does not say whether that filters the positions or
-  // only values them, so the adapter refuses holdings until you state both. Until then the loop has
-  // no portfolio and holds: this program runs and places nothing. Measure what your account returns
-  // (run `example-kiwoom-account`, then set its `holdings_venue_` to NXT, rebuild and run it again),
-  // then assert what you measured. The sellable scope is the third thing to state: without it the
-  // guard refuses every sell, a flatten's closing sell included.
+  // Kiwoom does not say whether the venue filters the positions or only values them, so holdings are refused until
+  // you state both scopes. Measure first: run `example-kiwoom-account` for KRX, then for NXT.
   config.holdings_venue_ = atl::Venue::KRX;
+  // Without the sellable scope the guard refuses every sell, a flatten's closing sell included.
   // config.holdings_position_scope_ = kiwoom::KiwoomPositionScope::WHOLE_HOLDING;
   // config.holdings_sellable_scope_ = kiwoom::KiwoomSellableScope::WHOLE_HOLDING;
   const bool demo = config.is_demo_;
@@ -343,8 +332,7 @@ int run_kiwoom(ssl::context& tls, const Arguments& arguments) {
     ),
     kiwoom::KiwoomAccount{}
   );
-  // Kiwoom takes no account number on a request -- the application key is the account -- so the
-  // journal is named after the account the key drives, as Kiwoom reports it.
+  // Kiwoom takes no account number (the key is the account), so the journal is named by the one Kiwoom reports.
   const auto accounts = session.accounts();
   if (!accounts || accounts.value().empty()) {
     std::cerr
@@ -355,19 +343,11 @@ int run_kiwoom(ssl::context& tls, const Arguments& arguments) {
 
   const atl::InstrumentId instrument{atl::Country::KR, atl::Venue::COMBINED, arguments.symbol_};
   auto settings = settings_for(instrument);
-  // A Kiwoom order must name its venue (`dmst_stex_tp` has no default), and a strategy's orders name
-  // none, so the binding states where they go. KRX here; `Venue::NXT` for Nextrade, or
-  // `Venue::COMBINED` for Kiwoom's SOR, which its order endpoints document -- whether a demo account
-  // accepts SOR, and whether the listing's `sor_yn` flag reads as documented, has not been observed,
-  // so KRX is the route with the fewest open questions.
+  // A Kiwoom order must name its venue, and a strategy's orders name none. `Venue::NXT` is Nextrade; `Venue::COMBINED`
+  // is SOR, which has not been observed on a demo account.
   settings.default_route_ = atl::Venue::KRX;
   name_journal(settings, arguments, "kiwoom", demo, accounts.value().front().display_number_);
   announce(arguments, settings, demo);
-  // Two reasons nothing is placed on Kiwoom yet, said up front so nobody waits for an order that
-  // cannot come. Both are statements you can make:
-  //  - Holdings refuse until the scopes above are asserted, so the loop has no portfolio and holds.
-  //  - Kiwoom publishes no trading calendar, so the market phase stays unknown, and the default
-  //    limits open a position only while the market is open.
   std::cout
     << "note       : on Kiwoom this program places nothing yet -- holdings need a stated\n"
     << "             scope, and the market phase is unknown without a calendar\n";
@@ -384,9 +364,7 @@ int run_toss(ssl::context& tls, const Arguments& arguments) {
     tls, std::move(config), atl::network::HttpClientOptions{}, token_store(arguments)
   );
 
-  // Toss selects an account by sequence number and publishes the list. With one account that is the
-  // one; with several, the program will not guess which should trade, because a sequence is a request
-  // selector rather than an identity.
+  // Toss selects an account by sequence number: with several, the program does not guess which should trade.
   const int unresolved = static_cast<int>(live_program::Exit::ACCOUNT_UNRESOLVED);
   auto accounts = atl::list_accounts(*client);
   if (!accounts || accounts.value().empty()) {
@@ -426,8 +404,7 @@ int run_toss(ssl::context& tls, const Arguments& arguments) {
 
   const atl::InstrumentId instrument{atl::Country::KR, atl::Venue::COMBINED, arguments.symbol_};
   auto settings = settings_for(instrument);
-  // Named after the account number, not the sequence: two credential sets can both have a sequence 1,
-  // and a journal that one account's run could continue would read its orders as the other's.
+  // The account number, not the sequence: two credential sets can both have a sequence 1.
   name_journal(settings, arguments, "toss", false, chosen.display_number_);
   announce(arguments, settings, false);
   std::cout << "note       : Toss has no paper-trading environment; --live trades real money\n";
@@ -483,9 +460,7 @@ std::optional<Arguments> parse(int argc, char** argv) {
   if (arguments.broker_ != "kis" && arguments.broker_ != "kiwoom" && arguments.broker_ != "toss") {
     return std::nullopt;
   }
-  // A setting the chosen broker would ignore is refused: ignored, it would trade whichever account
-  // the environment names. Market data is KIS's; Toss reads only its environment variables; the
-  // label selects a Kiwoom file.
+  // A setting the chosen broker would ignore is refused, or it could trade another account.
   if (arguments.market_data_ && arguments.broker_ != "kis") {
     return std::nullopt;
   }

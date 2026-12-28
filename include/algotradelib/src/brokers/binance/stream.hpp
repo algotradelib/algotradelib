@@ -23,8 +23,6 @@ namespace algotradelib {
 namespace binance {
 namespace detail {
 
-// https://developers.binance.com/docs/binance-spot-api-docs/web-socket-api (docs/api/binance/testnet/web-socket-api.md)
-
 /** @brief The `id` of the stream's subscribe request, which its response echoes. */
 inline constexpr std::string_view subscribe_id = "atl-user-stream";
 

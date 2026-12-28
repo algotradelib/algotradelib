@@ -1,7 +1,5 @@
 // expect: Operations::calendar must be one public non-template member function|has_calendar_range and has_calendar_sessions need Operations::calendar
 // variants: 1 2
-// Deliberately does not compile: a calendar read as absent would leave a run without it unseen. An overloaded member
-// (1) and a session flag without a calendar (2) are refused.
 #include <algotradelib/adapter>
 #include <algotradelib/broker>
 

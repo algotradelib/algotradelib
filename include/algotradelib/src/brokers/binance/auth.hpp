@@ -18,8 +18,6 @@
 
 namespace algotradelib::binance::detail {
 
-// https://developers.binance.com/docs/binance-spot-api-docs/rest-api/request-security
-
 /** @brief Request parameters in the order they are sent and signed. */
 using Fields = std::vector<std::pair<std::string, std::string>>;
 

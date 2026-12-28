@@ -1,9 +1,7 @@
 // One market-data report written once and compiled for two brokers, KIS and Toss.
 //
-// `report()` names no vendor type. Everything that differs between KIS and Toss
-// appears as an `if constexpr` on a capability, which is what the port is for: the
-// common questions are asked the same way, and each broker's own strengths are
-// reached deliberately rather than faked for the other.
+// `report()` names no vendor type. What differs between KIS and Toss appears as an `if constexpr` on a
+// capability.
 //
 // Run it as:
 //
@@ -176,8 +174,7 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
   }
 
   if constexpr (Caps::supports_interval(BarInterval{1, BarUnit::WEEK})) {
-    // Only one broker publishes bars longer than a day. They are not aggregated for
-    // the other, because resampling answers a different question from the one asked.
+    // Only one broker publishes bars longer than a day; they are not resampled for the other.
     BarQuery weekly = daily;
     weekly.interval_ = BarInterval{1, BarUnit::WEEK};
     weekly.count_ = 12;
@@ -194,11 +191,9 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
     if (auto book = session.depth(subject)) {
       print_depth(book.value());
 
-      // A computed price has to sit on the exchange's grid, and the grid is the
-      // library's own because no broker publishes one.
+      // A computed price has to sit on the exchange's tick grid, which no broker publishes.
       if (const auto mid = book.value().mid()) {
-        // The grid comes from the instrument: the adapter chose it from what the instrument is.
-        // An instrument whose ladder the library does not know refuses to round rather than guessing one.
+        // The adapter chose the grid from what the instrument is; without a known grid, rounding is refused.
         const auto rule = reference_rule;
         const auto buy = rule.round_to_tick(*mid, OrderSide::BUY);
         std::cout
@@ -230,8 +225,7 @@ int report(BlockingSession<Client>& session, const InstrumentId& subject) {
   }
 
   if constexpr (Caps::has_batch_prices) {
-    // One request for several instruments, where the broker offers it. Looping
-    // single quotes instead would spend several times the request budget.
+    // One request for several instruments, where the broker offers it.
     if (auto quotes = session.prices({subject})) {
       std::cout << "batch quotes: " << quotes.value().size() << '\n';
     } else {

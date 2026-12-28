@@ -19,8 +19,6 @@
 
 namespace algotradelib::upbit::detail {
 
-// https://docs.upbit.com/kr/reference/auth
-
 /** @brief Request parameters in the order they are sent and signed. */
 using Fields = std::vector<std::pair<std::string, std::string>>;
 

@@ -984,8 +984,7 @@ public:
     entry.type_ = order.type_;
     entry.time_in_force_ = order.time_in_force_;
     entry.session_ = order.session_;
-    // Where the order will actually go (an unrouted KIS order reaches KRX), asked of the binding;
-    // a pure function of the order, so the line is still written before any I/O.
+    // Where the order will go: an unrouted KIS order reaches KRX.
     entry.venue_ = effective_route_of(order);
     entry.quantity_ = order.quantity_;
     entry.price_ = order.price_;
@@ -1013,8 +1012,7 @@ public:
     }
     last_entry_ = entry;
     if (!journal_->append(entry)) {
-      // The send happened; only its answer is lost, so recovery will see it unresolved. Recorded so
-      // the runner stops.
+      // The send happened and only its outcome is lost, so the runner must stop.
       note_failure("the order journal could not record an instruction's outcome");
     }
     return outcome;
@@ -1203,18 +1201,14 @@ public:
   }
 
 private:
-  // Refuses an instruction that could not be recorded, without attempting it.
+  /** @brief Refuses an instruction that could not be recorded, without attempting it. */
   SendOutcome refuse_unjournaled() {
     ++refusals_;
     note_failure("the order journal could not be written, so nothing was sent");
     return SendOutcome::UNAVAILABLE;
   }
 
-  // Records why the journal failed, keeping the first reason and counting every failure.
-  //
-  // The two halves answer different questions. The reason is for a person reading a report, and the
-  // first one is the useful one. The count is for the runner, which needs to know whether anything
-  // has gone wrong *since* it last acknowledged a problem.
+  /** @brief Counts a journal failure and keeps the first one's reason. */
   void note_failure(std::string detail) {
     ++failures_;
     if (journal_error_.empty()) {
@@ -1222,24 +1216,22 @@ private:
     }
   }
 
-  // Returns a line id unique within this process and, by its prefix, across restarts.
+  /** @brief Returns a line id unique within this process and, by its prefix, across restarts. */
   std::string next_id() {
     return prefix_ + '-' + std::to_string(++sequence_);
   }
 
-  // Returns a prefix derived from the moment of construction, on the wall clock rather than `clock_`:
-  // the prefix tells process runs apart, and an injected clock (a test's, a replay's) may start two
-  // runs at the same instant.
+  /**
+   * @brief Returns a prefix that tells process runs apart, from the wall clock and not `clock_`, which may start two
+   *   runs at the same instant.
+   */
   std::string default_prefix() const {
     const auto since = std::chrono::system_clock::now().time_since_epoch();
     const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(since).count();
     return std::to_string(static_cast<std::int64_t>(micros));
   }
 
-  // Returns the broker's id for an accepted order, where the inner executor reports one.
-  //
-  // Detected rather than required, because `RecordingExecutor` has no references to report and must
-  // still be wrappable — it is what every journal test runs against.
+  /** @brief Returns the broker's id for an accepted order, or an empty string where the inner executor reports none. */
   std::string accepted_order_id(SendOutcome outcome) const {
     switch (outcome) {
       case SendOutcome::ACCEPTED:
@@ -1263,7 +1255,7 @@ private:
     return {};
   }
 
-  // Returns what the inner executor said went wrong, where it says anything.
+  /** @brief Returns what the inner executor said went wrong, where it says anything. */
   std::string failure_detail(SendOutcome outcome) const {
     switch (outcome) {
       case SendOutcome::ACCEPTED:

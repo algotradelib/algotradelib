@@ -1,22 +1,5 @@
-// Asserts, in source and at compile time, that a dry run needs no broker and no transport.
-//
-// Same design as `test-strategy-isolation.cpp`: this translation unit includes **only**
-// `<algotradelib/runner>`, so every macro visible below arrived through it and the check cannot be
-// fooled by include order.
-//
-// What this establishes, stated exactly: a dry-run translation unit compiles no call into TLS or
-// HTTP and instantiates no adapter code, so there is no instantiated code path from a dry run to a
-// market. Stronger than a runtime flag, which can be set wrong. An installed consumer's symbol
-// table bears it out: no algotradelib::network, algotradelib::kis or algotradelib::tossinvest
-// symbol appears at all.
-//
-// It does *not* establish that libssl is absent from the link line. The package exports one
-// interface target carrying the transport dependencies for every consumer, so a dry-run binary has
-// the library as a dylib dependency it never calls. Making that literal needs a second,
-// transport-free target.
-//
-// `LiveRunner` lives in `<algotradelib/live>` precisely because it does need a session, and keeping
-// the two apart is what makes the compile-time half assertable.
+// Every macro checked below arrived through <algotradelib/runner>, the only header included.
+// This does not show that libssl is off the link line: the package's one target carries it for every consumer.
 
 #include <algotradelib/runner>
 
@@ -39,8 +22,7 @@ in <algotradelib/live>."
 #error "<algotradelib/runner> reached OpenSSL. A dry run establishes no TLS connection."
 #endif
 
-// Eigen's Core includes Eigen/Version, which defines this; the analytics headers the runner reaches use the library's
-// own dense types, so a header that pulls Eigen back in fails here.
+// Eigen's Core includes Eigen/Version, which defines this.
 #if defined(EIGEN_WORLD_VERSION)
 #error "<algotradelib/runner> reached Eigen. The library's headers use their own dense types."
 #endif

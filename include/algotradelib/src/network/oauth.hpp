@@ -107,10 +107,7 @@ protected:
   std::string secret_;
 
 private:
-  // Percent-encodes one form value using the RFC 3986 unreserved character set.
-  //
-  // Encoding reserved characters such as `&`, `=`, `+`, and `%` prevents a
-  // credential value from changing the surrounding form-field structure.
+  /** @brief Percent-encodes one form value, keeping only the RFC 3986 unreserved characters. */
   static std::string form_encode(std::string_view value) {
     static constexpr char hex[] = "0123456789ABCDEF";
     std::string result;
@@ -195,9 +192,7 @@ struct AuthBody {
   }
 
 private:
-  // Reads a whole number of seconds, or nothing when the text is not one. A malformed `expires_in`
-  // leaves `expires_at_` unset, so it reaches the no-expiry refusal rather than throwing an
-  // exception that names neither the broker nor the field.
+  /** @brief Reads a whole number of seconds, or nothing when the text is not one. */
   static std::optional<std::int64_t> parse_seconds(std::string_view text) {
     std::int64_t seconds{0};
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), seconds);

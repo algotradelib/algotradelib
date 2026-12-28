@@ -110,29 +110,17 @@ public:
    * @param portfolio The portfolio.
    */
   void observe(const Portfolio<Broker>& portfolio) {
-    // **A figure of unknown coverage teaches nothing about resting orders, and would teach something
-    // false.** This probe reads the *distance* between what is held and what is sellable and watches
-    // how that distance moves. Both numbers have to describe the same shares for the distance to mean
-    // anything: if `rmnd_qty` is account-wide while `trde_able_qty` covers one venue -- exactly what
-    // `SellableBasis::Coverage::UNESTABLISHED` means at Kiwoom -- the distance is a venue split, and a
-    // position moving between venues would read as a resting convention. So an unenforceable basis is
-    // skipped whole rather than judged, and the verdict stays `UNDETERMINED`, which is true.
+    // Held and sellable must cover the same shares: Kiwoom's `trde_able_qty` can cover one venue beside an
+    // account-wide `rmnd_qty`, and a move between venues would then read as a resting convention.
     for (const auto& position : portfolio.positions_) {
       const auto reading = portfolio.sellable_reading_for(position.instrument_);
       if (!reading.basis_.is_enforceable()) {
-        // **Skipped, and the baseline is dropped with it.** Merely ignoring the reading would leave the
-        // previous one pending, so the *next* enforceable reading would be compared against a
-        // baseline from before the gap -- and the distance would appear to move by whatever happened
-        // in between. A declared 100/100/0, an undeclared 100/70/0, then a declared 100/70/30 would
-        // record a confident NET_OF_RESTING across a window the probe never observed.
-        //
-        // Resolved per instrument rather than per portfolio, because a per-instrument inquiry's basis
-        // lands on its own row: checking only the snapshot's would discard every Toss reading.
+        // The baseline is dropped too: the next reading would otherwise be compared across the gap.
+        // Per instrument, since a per-instrument inquiry's basis (Toss) is on its own row.
         forget(position.instrument_);
         continue;
       }
       if (!position.sellable_quantity_) {
-        // The broker did not publish it, so there is nothing to learn from this position.
         continue;
       }
       const auto resting = reported_resting(portfolio, position.instrument_);
@@ -202,13 +190,11 @@ public:
   }
 
 private:
-  // Returns the sell quantity **the broker reported** resting, ignoring the runner's reservations.
-  //
-  // A runner adds a row of its own for an order it has just sent, so that the next order in the
-  // pass cannot re-sell the same shares. Those rows are this library's arithmetic, and counting
-  // them here would be circular: the resting quantity would rise with no change in the broker's
-  // sellable figure, and the probe would record `GROSS_OF_RESTING` on evidence it manufactured
-  // itself -- every time, for any broker, whenever the sellable check happened to be enabled.
+  /**
+   * @brief Returns the sell quantity the broker reported resting, without the runner's reservations.
+   *
+   * Counting those would record `GROSS_OF_RESTING` with no change at the broker.
+   */
   static Decimal64 reported_resting(const Portfolio<Broker>& portfolio, const InstrumentId& instrument) {
     Decimal64 total = Decimal64::parse("0");
     for (const auto& order : portfolio.working_) {
@@ -229,22 +215,20 @@ private:
     return total;
   }
 
-  // One position as a poll reported it.
+  /** @brief One position as a poll reported it. */
   struct Reading {
     Decimal64 held_;
     Decimal64 sellable_;
     Decimal64 resting_;
   };
 
-  // Returns whether two decimals are numerically equal, across differing scales.
+  /** @brief Whether two decimals are numerically equal, across differing scales. */
   static bool same(const Decimal64& lhs, const Decimal64& rhs) {
-    // `operator==` compares the coefficient and the scale, so "70" and "70.0" are not equal by it.
-    // A broker is free to change the scale it reports between two polls, and a probe that read that
-    // as a change would conclude from noise.
+    // `operator==` also compares the scale, which a broker may change between two polls.
     return !decimal_less(lhs, rhs) && !decimal_less(rhs, lhs);
   }
 
-  // Records what the move from `before` to `now` says, if it says anything.
+  /** @brief Records what the move from `before` to `now` says, if it says anything. */
   void judge(const InstrumentId& instrument, const Reading& before, const Reading& now) {
     if (!same(before.held_, now.held_)) {
       return;
@@ -273,11 +257,10 @@ private:
     } else if (same(*moved, Decimal64::parse("0"))) {
       ++entry->gross_;
     }
-    // Anything else moved by an amount neither rule predicts -- a settlement in the same window,
-    // most likely -- and is discarded rather than forced into one of the two answers.
+    // Any other move, such as a settlement in the same window, says nothing.
   }
 
-  // Returns the entry for `instrument`, or null.
+  /** @brief Returns the entry for `instrument`, or null. */
   template <typename Entries>
   static auto find(Entries& entries, const InstrumentId& instrument) -> decltype(&entries.front().second) {
     for (auto& entry : entries) {

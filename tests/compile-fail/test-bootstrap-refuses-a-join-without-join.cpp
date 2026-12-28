@@ -1,6 +1,4 @@
 // expect: a bootstrap join needs the member double join
-// Deliberately does not compile. `bootstrap-refuses-a-join-without-join` builds this file and passes only when the
-// diagnostic is the `static_assert` in `resample_closes`, naming the member a join must have.
 #include <algotradelib/backtest>
 
 #include <vector>

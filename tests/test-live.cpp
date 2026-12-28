@@ -66,9 +66,7 @@ struct SellableInHoldings : strategy::NoCaps {
 /** A broker that answers a per-instrument inquiry, as Toss does. */
 struct SellableByInquiry : strategy::NoCaps {
   static constexpr SellableSource sellable_source = SellableSource::INQUIRY;
-  // Declares what Toss declares, because this stands for Toss. An inquiry answer carries its own
-  // basis rather than inheriting the holdings read's -- the poll established nothing about a figure
-  // it never reported -- so a capability set that says nothing here has its checked sells refused.
+  /** @brief What Toss declares; a capability set without it has its checked sells refused. */
   static constexpr SellableBasis sellable_inquiry_basis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -135,7 +133,7 @@ public:
       throw std::runtime_error("the fake session was told to throw");
     }
     if (local_refusal_) {
-      // Refused before the request is recorded, because a client refusing locally sends nothing.
+      // Not recorded: a client refusing locally sends nothing.
       auto refusal = *local_refusal_;
       local_refusal_.reset();
       return Result<Placed>(refusal);
@@ -144,10 +142,7 @@ public:
     if (observed_ != nullptr) {
       journal_at_send_ = observed_->records();
     }
-    // **Placement only**, so a test can have the broker refuse an *order* while every read still
-    // answers. The session-wide switch below fails the polls too, which makes a loop that never
-    // feeds a bar and therefore never places anything -- a fixture that arranges for the subject
-    // not to happen.
+    // Placement only, so the polls still answer; the session-wide switch below fails them too.
     if (place_error_) {
       return Result<Placed>(*place_error_);
     }
@@ -155,7 +150,6 @@ public:
       return Result<Placed>(*error_);
     }
     Placed ack;
-    // The broker's number for this order: the same one every time, unless a test queued its own.
     std::string id = "0001569139";
     if (!order_ids_.empty()) {
       id = order_ids_.front();
@@ -287,8 +281,6 @@ public:
   std::function<void(const BarQuery&)> on_bars_;
   /** Called as each sellable inquiry is made, likewise. */
   std::function<void()> on_sellable_;
-
-  // ---- the read side, which `SessionSource` polls ----
 
   /** Returns the scripted bar series, counting the call. */
   Result<BarSeries> bars(const BarQuery& query) {
@@ -662,9 +654,7 @@ WorkingOrder<FakeBroker> working() {
   order.order_.side_ = OrderSide::BUY;
   order.order_.status_ = OrderStatus::PENDING;
   order.order_.type_ = OrderType::LIMIT;
-  // As a real adapter reports them; leaving these `UNKNOWN` models a row no
-  // broker sends, and models it as the unreadable case recovery will not
-  // attribute.
+  // As a real adapter reports them: recovery attributes no row whose fields are `UNKNOWN`.
   order.order_.time_in_force_ = TimeInForce::DAY;
   order.order_.session_ = OrderSession::REGULAR;
   order.order_.price_ = Decimal64::parse("70000");
@@ -677,26 +667,16 @@ WorkingOrder<FakeBroker> working() {
 } // namespace
 
 TEST_CASE("an idempotency key a broker cannot honour is refused, never dropped") {
-  // Dropping it would make a retry look safe on a broker offering no such guarantee, which is the
-  // specific mistake OrderRequest::client_order_id_ documents. The strategy asked for a guarantee
-  // the binding cannot provide.
   FakeSession<WithoutKey> session;
   live::SessionExecutor<FakeSession<WithoutKey>> executor(session);
 
   auto order = planned();
   order.client_order_id_ = "idem-1";
-  // `REFUSED_LOCALLY`, not `REJECTED`: no broker refused this, because no broker was asked. The
-  // distinction is what stops the runner charging a rate-limit request to a send nobody made.
   REQUIRE(executor.place(order) == runner::SendOutcome::REFUSED_LOCALLY);
-  // Refused before the session was touched, so nothing went out without the guarantee.
   REQUIRE(session.placed().empty());
   REQUIRE(executor.last_error());
   REQUIRE(executor.last_error()->category_ == ErrorCategory::INVALID_ARGUMENT);
 }
-
-// ---------------------------------------------------------------------------
-// The whole pipeline over a session, with nothing on the wire
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -713,7 +693,7 @@ struct HoldTen {
 
 using LiveRunner = runner::Runner<HoldTen, WithoutKey, FakeBroker, live::SessionExecutor<FakeSession<WithoutKey>>>;
 
-// Records the session the last bar and the last announced phase were fed with.
+/** @brief Records the sessions the last bar and the last announced phase were fed with. */
 template <typename Base>
 struct RecordsSessions : Base {
   using Base::Base;
@@ -730,7 +710,7 @@ struct RecordsSessions : Base {
   }
 };
 
-// A runner of one's own with the old interface: one-argument feeds and none of the intraday policy's members.
+/** @brief A runner with one-argument feeds and none of the intraday policy's members. */
 template <typename Base>
 struct WithoutPolicy : Base {
   using Base::Base;
@@ -745,14 +725,14 @@ struct WithoutPolicy : Base {
   void note_session() = delete;
 };
 
-// A runner of one's own with the session feeds and `session_now` but not the loop's clocks.
+/** @brief A runner with the session feeds and `session_now` but not the loop's wall clock. */
 template <typename Base>
 struct WithoutWallClock : Base {
   using Base::Base;
   void set_wall_clock() = delete;
 };
 
-// A wrapper written before the session feeds: its own `feed` hides the base's overloads and forwards only one argument.
+/** @brief A wrapper whose own `feed` hides the base's overloads and forwards only one argument. */
 template <typename Base>
 struct ForwardsOneArgumentFeeds : Base {
   using Base::Base;
@@ -831,13 +811,9 @@ void state_sellable(HoldingsSnapshot& snapshot) {
 template <typename CapsType>
 strategy::Portfolio<FakeBroker> held_position(const char* held, const char* sellable) {
   strategy::Portfolio<FakeBroker> portfolio;
-  // Stamped, because an unstamped snapshot now means "never read" rather than "empty and current",
-  // and a plan derived from one is withheld. This helper stands for a listing the broker answered.
+  // An unstamped snapshot means "never read".
   portfolio.as_of_ = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 100);
-  // Declared for the same reason it is stamped: an unestablished basis now means "nobody said what
-  // this figure covers" and a checked sell refuses, so a helper standing for a broker's answered
-  // listing has to state what that broker states. This is the conservative pair every shipped
-  // adapter declares -- whole holding, and this library deducts the resting sells itself.
+  // What every shipped adapter declares: the whole holding, with the resting sells not deducted.
   portfolio.sellable_basis_ = SellableBasis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -856,11 +832,7 @@ strategy::Portfolio<FakeBroker> held_position(const char* held, const char* sell
 } // namespace
 
 TEST_CASE("a target restated before any listing poll places once, with no limit set", "[own-orders]") {
-  // A runner fed several bars before a listing -- by hand, as here, or as `SessionSource::poll_bars`
-  // fed a cold start's history before it fed history through `feed_warmup` -- and a target strategy
-  // restates its target on every one. The broker's listing is not read again between them. With no limit that reads
-  // what is outstanding, the second pass used to start from that listing, see nothing working, and
-  // send the same order again: one per history bar, all of them filled at the open.
+  // Several bars before a listing, as a runner fed by hand sees them; each restates the target.
   using ListedRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   FakeSession<WithWorkingOrders> session;
@@ -875,12 +847,9 @@ TEST_CASE("a target restated before any listing poll places once, with no limit 
   }
 
   REQUIRE(session.placed().size() == 1);
-  // The order is working as far as the next pass is concerned, and it is the reservation this runner
-  // wrote, which the broker's next listing replaces.
   REQUIRE(live_runner.context().portfolio().working_.size() == 1);
   CHECK(live_runner.context().portfolio().working_[0].reserved_);
   CHECK(live_runner.context().portfolio().working_quantity(samsung(), OrderSide::BUY) == Decimal64::parse("10"));
-  // And its money is not spent from the published figure, because no buying-power check asked for it.
   CHECK(live_runner.context().portfolio().buying_power_.empty());
 }
 
@@ -946,7 +915,7 @@ OrderSnapshot ended_row(const char* id, OrderSide side, const char* quantity, co
 
 /** What a holdings read and a listing read answered, both at hour `hour`. */
 strategy::Portfolio<FakeBroker> polled(int hour, const char* held, std::vector<WorkingOrder<FakeBroker>> rows) {
-  // Sellable as held, as a broker's holdings row states it (the guard checks a sell against it by default).
+  // Sellable as held, as a broker's holdings row states it.
   auto portfolio = held_position<WithWorkingOrders>(held, held);
   portfolio.as_of_ = std::chrono::system_clock::time_point{} + std::chrono::hours(500000 + hour);
   portfolio.working_as_of_ = portfolio.as_of_;
@@ -967,7 +936,6 @@ struct ConfirmRig {
   };
 
   ConfirmRig() {
-    // The bars here are an hour apart; the cases that are about the timeout set their own.
     runner_instance.set_confirmation_timeout(std::chrono::hours(24));
     runner_instance.context().set_instrument(samsung_reference());
     runner_instance.context().set_phase(strategy::MarketPhase::OPEN);
@@ -983,10 +951,6 @@ struct ConfirmRig {
 } // namespace
 
 TEST_CASE("an order that goes out between bars is counted in the rate window when it goes out", "[confirm][rate]") {
-  // The decision instant moves with bars; a loop's reading moves every iteration. A target the runner
-  // kept and released at a later read, or one whose mark a sweep settled between bars, is sent with the
-  // decision instant still at the last bar. Recorded there, the send already looked a window old to the
-  // next bar, which then sent a second order inside the limit.
   FakeSession<WithWorkingOrders> session;
   std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
   strategy::RiskLimits limits;
@@ -1001,7 +965,7 @@ TEST_CASE("an order that goes out between bars is counted in the rate window whe
   runner_instance.context().set_last_price(samsung(), Decimal64::parse("70000"));
   install(runner_instance, polled(0, "0", {}));
 
-  // A bar that decides nothing, then two minutes with no bar: the loop's reading alone has moved.
+  // A bar that decides nothing, then two minutes with no bar: only the loop's reading has moved.
   runner_instance.feed(bar_at(1, "70000"));
   const auto decided = runner_instance.context().now();
   const auto sent_at = decided + std::chrono::seconds(120);
@@ -1012,7 +976,6 @@ TEST_CASE("an order that goes out between bars is counted in the rate window whe
   REQUIRE(runner_instance.context().now() == decided);
   CHECK(runner_instance.guard().recent_orders(sent_at) == 1);
 
-  // A second later the next decision arrives. One order a minute: it is refused.
   runner_instance.context().set_now(sent_at + std::chrono::seconds(1));
   runner_instance.set_observed_at(sent_at + std::chrono::seconds(1));
   runner_instance.context().submit(target_of("20"));
@@ -1023,9 +986,7 @@ TEST_CASE("an order that goes out between bars is counted in the rate window whe
 }
 
 TEST_CASE("with no loop reading, the rate window runs on decision time, before the epoch too", "[confirm][rate]") {
-  // A replay gives the runner no reading of any clock, and its history may predate 1970. An unset
-  // reading is the epoch: taken for a real one, it filed every earlier send at zero and refused the
-  // rest of the history.
+  // An unset reading is the epoch, and must not be taken for a real one.
   FakeSession<WithWorkingOrders> session;
   std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
   strategy::RiskLimits limits;
@@ -1050,7 +1011,6 @@ TEST_CASE("with no loop reading, the rate window runs on decision time, before t
   REQUIRE(session.placed().size() == 1);
   CHECK(runner_instance.guard().recent_orders(epoch - std::chrono::seconds(100)) == 1);
 
-  // Sixty-one seconds later, still before the epoch: the first has left the window.
   runner_instance.context().set_now(epoch - std::chrono::seconds(59));
   runner_instance.context().submit(target_of("20"));
   const auto report = runner_instance.settle_closing();
@@ -1059,7 +1019,7 @@ TEST_CASE("with no loop reading, the rate window runs on decision time, before t
 }
 
 TEST_CASE("a withdrawal that goes out between bars is counted in the rate window when it goes out", "[confirm][rate]") {
-  // Accepted, refused or of unknown outcome, it spent a request then, not at the last bar.
+  // Accepted, refused, of unknown outcome.
   for (const int outcome : {0, 1, 2}) {
     ConfirmRig rig;
     const auto resting = listed_row("X", OrderSide::BUY, "10", "0", OrderType::LIMIT);
@@ -1090,8 +1050,7 @@ TEST_CASE("a withdrawal that goes out between bars is counted in the rate window
 }
 
 TEST_CASE("a filled market order no listing shows stays counted until holdings show it", "[confirm]") {
-  // A market order that filled at once is in no listing, and holdings lag the fill. The
-  // listing used to retire its reservation, and the next bar's target bought again.
+  // A market order that filled at once is in no listing, and holdings lag the fill.
   ConfirmRig rig;
   for (int at = 0; at < 3; ++at) {
     rig.script.push_back(target_of("10"));
@@ -1099,14 +1058,12 @@ TEST_CASE("a filled market order no listing shows stays counted until holdings s
   rig.runner_instance.feed(bar_at(1, "70000"));
   REQUIRE(rig.session.placed().size() == 1);
 
-  // The listing is empty and holdings still say nothing: the order is still counted.
   install(rig.runner_instance, polled(2, "0", {}));
   rig.runner_instance.feed(bar_at(2, "70000"));
   CHECK(rig.session.placed().size() == 1);
   CHECK(rig.working_buys() == Decimal64::parse("10"));
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
 
-  // Holdings show the ten: confirmed, the row is gone, and nothing more is sent.
   install(rig.runner_instance, polled(3, "10", {}));
   rig.runner_instance.feed(bar_at(3, "70000"));
   CHECK(rig.session.placed().size() == 1);
@@ -1128,14 +1085,12 @@ TEST_CASE("a listed partial fill is counted once, whatever holdings lag", "[conf
   CHECK(rig.session.placed().size() == 1);
   CHECK(rig.working_buys() == Decimal64::parse("10"));
 
-  // Holdings show the four: only the listing's six remain.
   install(rig.runner_instance, polled(3, "4", {listed_row("0001569139", OrderSide::BUY, "10", "4")}));
   rig.runner_instance.feed(bar_at(3, "70000"));
   CHECK(rig.session.placed().size() == 1);
   CHECK(rig.working_buys() == Decimal64::parse("6"));
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
 
-  // Filled and gone from the listing, holdings show all ten.
   install(rig.runner_instance, polled(4, "10", {}));
   rig.runner_instance.feed(bar_at(4, "70000"));
   CHECK(rig.session.placed().size() == 1);
@@ -1151,7 +1106,6 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
   install(rig.runner_instance, polled(2, "0", {listed_row("0001569139", OrderSide::BUY, "10", "0")}));
   rig.runner_instance.feed(bar_at(2, "70000"));
   REQUIRE(rig.session.placed().size() == 1);
-  // A listing carried it, so no history is needed while it does.
   CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
 
   // Gone from the listing, holdings unchanged: cancelled or filled, only its history says.
@@ -1183,8 +1137,7 @@ TEST_CASE("an order that left the listing is settled by its history", "[confirm]
     CHECK(rig.working_buys() == Decimal64::parse("10"));
   }
 
-  // Order numbers repeat across days, and the history is read from the day before. Yesterday's order
-  // under today's number, cancelled with nothing filled, used to settle today's filled order at zero.
+  // Order numbers repeat across days: yesterday's order, cancelled with nothing filled, under today's number.
   const auto sent = bar_at(1, "70000").bar_.timestamp_;
   auto yesterday = ended_row("0001569139", OrderSide::BUY, "10", "0");
   yesterday.ordered_at_ = sent - std::chrono::hours(24);
@@ -1263,8 +1216,6 @@ BrokerError reply_lost() {
 } // namespace
 
 TEST_CASE("an order whose reply was lost is counted until holdings show it, once a sweep finds it", "[confirm]") {
-  // The sweep once found the filled order in the listing and cleared the ledger; holdings lagged
-  // the fill, no listing carried it, and the next bar's target bought again -- twice the target.
   ConfirmRig rig;
   for (int at = 0; at < 4; ++at) {
     rig.script.push_back(target_of("10"));
@@ -1274,8 +1225,7 @@ TEST_CASE("an order whose reply was lost is counted until holdings show it, once
   rig.session.heal_place();
   REQUIRE(rig.session.placed().size() == 1);
   REQUIRE(rig.runner_instance.ledger().requires_reconcile(samsung()));
-  // Counted from the send, with no reference. While the ledger holds the question the row is not shown:
-  // nothing can be placed on the instrument, and a listing may already carry the order itself.
+  // While the ledger holds the question the row is not shown: a listing may already carry the order itself.
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
   rig.runner_instance.refresh_unconfirmed();
   CHECK(rig.working_buys() == Decimal64::parse("0"));
@@ -1334,8 +1284,7 @@ TEST_CASE("an order whose reply was lost is counted until holdings show it, once
 }
 
 TEST_CASE("an order whose reply was lost carries no reference, not the previous order's", "[confirm]") {
-  // `last_ref()` still names the last accepted order after a failed send. A row carrying it could be
-  // withdrawn in that order's place.
+  // After a failed send `last_ref()` still names the last accepted order.
   ConfirmRig rig;
   rig.script.push_back(target_of("10"));
   rig.script.push_back(target_of("0"));
@@ -1355,17 +1304,13 @@ TEST_CASE("an order whose reply was lost carries no reference, not the previous 
   REQUIRE(working.size() == 1);
   CHECK(working.front().ref_.primary_.empty());
 
-  // From the next pass the row is not shown while the ledger holds the question, and a target opposing
-  // it withdraws nothing at the broker.
   rig.runner_instance.feed(bar_at(3, "70000"));
   CHECK(rig.session.canceled().empty());
   CHECK(rig.session.placed().size() == 2);
 }
 
 TEST_CASE("a resting order whose reply was lost is not counted twice beside its own listed row", "[confirm]") {
-  // A listing carries the order before any sweep names it (a failed history read,
-  // an ambiguous sweep, no journal). Its reserved row beside the broker's own made 20 working for a
-  // target of 10, and the target withdrew the real order -- cancels are not held by the ledger.
+  // The listing carries the order before any sweep names it.
   ConfirmRig rig;
   auto limit_target = target_of("10");
   limit_target.limit_ = strategy::Price::checked(Decimal64::parse("69000"), samsung_reference().price_rule_);
@@ -1387,15 +1332,12 @@ TEST_CASE("a resting order whose reply was lost is not counted twice beside its 
 }
 
 TEST_CASE("an order whose reply was lost does not time out on its own", "[confirm]") {
-  // Its instrument is already withheld; a timeout's mark would change nothing, and dropping the entry
-  // would lose the count while the question is still open.
   ConfirmRig rig;
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(10));
   rig.script.push_back(target_of("10"));
   rig.session.fail_place_with(reply_lost());
   rig.runner_instance.feed(bar_at(1, "70000"));
   rig.session.heal_place();
-  // Twenty-nine hours on, by the loop's clock and by a holdings read, with an empty history answer.
   auto late = polled(30, "0", {});
   rig.runner_instance.set_observed_at(late.as_of_);
   install(rig.runner_instance, std::move(late));
@@ -1408,8 +1350,6 @@ TEST_CASE("an order whose reply was lost does not time out on its own", "[confir
 }
 
 TEST_CASE("an order whose reply was lost times out once the ledger is cleared by hand", "[confirm]") {
-  // An operator clearing an `ambiguous` sweep by hand lifts the hold without naming the order. If it
-  // never existed, nothing would ever cover it: it times out instead, visibly, and withholds again.
   ConfirmRig rig;
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(10));
   rig.script.push_back(target_of("10"));
@@ -1427,7 +1367,7 @@ TEST_CASE("an order whose reply was lost times out once the ledger is cleared by
     rig.runner_instance.confirm_from_history({});
   }
   SECTION("a history row whose number is missing is not taken for it") {
-    // An empty `odno`/`ord_no` reads as an empty string; it must not equal a reference not yet named.
+    // An empty `odno`/`ord_no` reads as an empty string.
     rig.runner_instance.confirm_from_history({ended_row("", OrderSide::BUY, "10", "0")});
   }
   rig.runner_instance.refresh_unconfirmed();
@@ -1450,9 +1390,7 @@ BrokerError already_finished() {
 } // namespace
 
 TEST_CASE("a target does not re-place an order it only reserved while holdings lag", "[confirm]") {
-  // A buy filled 7 of 10 (holdings show them), the signal turned (the 3 left withdrawn, 7 sold,
-  // not yet shown), and turned back. Seven reserved on the buy side met a need of three, so the side was
-  // withdrawn -- refused, the order was done -- and three sent beside it, every bar.
+  // A buy filled 7 of 10, the signal turned (3 withdrawn, 7 sold, not yet shown), and turned back.
   ConfirmRig rig;
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(10));
   rig.session.order_ids_ = {"B", "S", "B2", "B3"};
@@ -1473,13 +1411,10 @@ TEST_CASE("a target does not re-place an order it only reserved while holdings l
   }
   CHECK(rig.session.placed().size() == 2);
   CHECK(rig.session.canceled().size() > 1); // still withdrawing, only not replacing
-  // A refused withdrawal of a finished order neither halts the runner nor withholds the instrument
-  // (the reservation plan's unwritten test 7).
   CHECK_FALSE(rig.runner_instance.local_failure().has_value());
   CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
 
-  // Holdings catch up (7 bought, 7 sold: none held). Unchanged holdings settle an opposite pair only once
-  // each history has said what it filled -- for the sell, never listed, past the confirmation timeout.
+  // Holdings catch up: 7 bought, 7 sold. An opposite pair settles only once each history said what it filled.
   auto caught_up = polled(6, "0", {});
   rig.runner_instance.set_observed_at(caught_up.as_of_);
   install(rig.runner_instance, std::move(caught_up));
@@ -1495,8 +1430,6 @@ TEST_CASE("a target does not re-place an order it only reserved while holdings l
 }
 
 TEST_CASE("an unconfirmed order past the timeout withholds its instrument", "[confirm]") {
-  // A wrong timeout costs trading on the instrument, never a duplicate: the ledger mark is cleared
-  // only by an operator who has read the account.
   ConfirmRig rig;
   rig.script.push_back(target_of("10"));
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(1));
@@ -1508,13 +1441,11 @@ TEST_CASE("an unconfirmed order past the timeout withholds its instrument", "[co
     std::chrono::system_clock::time_point{} + std::chrono::hours(500001) + std::chrono::minutes(2)
   );
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
-  // The history has no answer, but the holdings in hand predate the deadline: not yet. It waits on
-  // holdings now, without asking for the history again on every listing poll.
+  // The history has no answer, but the holdings in hand predate the deadline.
   rig.runner_instance.confirm_from_history({});
   CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
   CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
-  // A holdings read taken past it that still does not show the order: withheld.
   auto late = polled(1, "0", {});
   late.as_of_ = late.working_as_of_ =
     std::chrono::system_clock::time_point{} + std::chrono::hours(500001) + std::chrono::minutes(2);
@@ -1527,15 +1458,12 @@ TEST_CASE("an unconfirmed order past the timeout withholds its instrument", "[co
 }
 
 TEST_CASE("a fill its history reports is not marked when holdings come after the timeout", "[confirm]") {
-  // A loop polling slower than the confirmation timeout reads the listing -- and so the history --
-  // before the holdings that show the fill. The history's answer must stand until holdings arrive.
   ConfirmRig rig;
   rig.script.push_back(target_of("10"));
   rig.script.push_back(target_of("10"));
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(1));
   rig.runner_instance.feed(bar_at(1, "70000"));
-  // A market order filled at once and never listed; an hour later, the listing (empty) comes before
-  // the holdings poll of that iteration, and the timeout sends the runner to the history.
+  // A market order filled at once and never listed; an hour later the empty listing comes before the holdings poll.
   install(rig.runner_instance, polled(1, "0", {}));
   rig.runner_instance.set_observed_at(std::chrono::system_clock::time_point{} + std::chrono::hours(500002));
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
@@ -1546,7 +1474,6 @@ TEST_CASE("a fill its history reports is not marked when holdings come after the
   CHECK(rig.runner_instance.orders_unconfirmed_timed_out() == 0);
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
   CHECK(rig.working_buys() == Decimal64::parse("10"));
-  // Settled, so it asks for no more history while it waits.
   CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
 
   SECTION("the holdings read of the same iteration confirms it; the next bar sends nothing") {
@@ -1564,12 +1491,10 @@ TEST_CASE("a fill its history reports is not marked when holdings come after the
   };
 
   SECTION("an hour of clock with no newer holdings read is not a timeout") {
-    // The next iteration's listing poll: the clock is past the timeout, holdings are not yet read.
     rig.runner_instance.set_observed_at(settled_at + std::chrono::hours(1));
     rig.runner_instance.refresh_unconfirmed();
     CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    // Then that iteration's holdings show the fill.
     install(rig.runner_instance, holdings_at(std::chrono::hours(1), "10"));
     rig.runner_instance.refresh_unconfirmed();
     CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
@@ -1590,9 +1515,6 @@ TEST_CASE("a fill its history reports is not marked when holdings come after the
 }
 
 TEST_CASE("a fill that confirmed one order is not counted again for the next", "[confirm]") {
-  // Two buys inside the lag, on one instrument. Holdings showing the first must leave the second
-  // counted: measured from its own baseline it would look confirmed too, and the target would buy
-  // its quantity a third time.
   ConfirmRig rig;
   rig.session.order_ids_ = {"A", "B"};
   rig.script.push_back(target_of("10"));
@@ -1616,8 +1538,6 @@ TEST_CASE("a fill that confirmed one order is not counted again for the next", "
 }
 
 TEST_CASE("a resting sell a listing shows does not hold up the buy beside it", "[confirm]") {
-  // Orders on both sides of one instrument are credited only together; a resting order a listing
-  // shows in full adds nothing, so a protective sell does not keep a filled buy counted forever.
   ConfirmRig rig;
   rig.session.order_ids_ = {"S", "B"};
   install(rig.runner_instance, polled(0, "10", {}));
@@ -1639,14 +1559,12 @@ TEST_CASE("a resting sell a listing shows does not hold up the buy beside it", "
 
   install(rig.runner_instance, polled(3, "15", {listed_row("S", OrderSide::SELL, "10", "0", OrderType::LIMIT)}));
   rig.runner_instance.feed(bar_at(3, "70000"));
-  // The buy is confirmed; the sell stays, explained by its listing, with no row of its own.
   CHECK(rig.runner_instance.unconfirmed_orders() == 1);
   CHECK(rig.working_buys() == Decimal64::parse("0"));
   CHECK(rig.runner_instance.context().portfolio().working_.size() == 1);
 }
 
 TEST_CASE("a withdrawal of a counted order asks its history what filled", "[confirm]") {
-  // Cancelled before any listing showed it: without this the entry would wait out the timeout.
   ConfirmRig rig;
   const auto rule = samsung_reference().price_rule_;
   rig.script.push_back(
@@ -1658,7 +1576,6 @@ TEST_CASE("a withdrawal of a counted order asks its history what filled", "[conf
   rig.script.push_back(target_of("0"));
   rig.runner_instance.feed(bar_at(1, "70000"));
   REQUIRE(rig.session.placed().size() == 1);
-  // The flat target withdraws the reserved buy.
   rig.runner_instance.feed(bar_at(2, "70000"));
   REQUIRE(rig.session.canceled_refs().size() == 1);
   install(rig.runner_instance, polled(2, "0", {}));
@@ -1669,8 +1586,7 @@ TEST_CASE("a withdrawal of a counted order asks its history what filled", "[conf
 }
 
 TEST_CASE("a DAY order's history row is final once its session closed", "[confirm]") {
-  // A broker may leave an expired DAY order's remainder on its history row, which then never reads
-  // as ended.
+  // A broker may leave an expired DAY order's remainder on its history row.
   ConfirmRig rig;
   rig.script.push_back(target_of("10"));
   rig.runner_instance.feed(bar_at(1, "70000"));
@@ -1694,9 +1610,6 @@ TEST_CASE("a runner that sends to no broker keeps no unconfirmed orders", "[conf
 }
 
 TEST_CASE("a withdrawal the binding refused says so on its own entry") {
-  // The cancellation half of the same rule. Both refusals land in `rejected_cancel_` because the
-  // order's fate is the same -- it was not withdrawn -- and the entry says which, because a later
-  // instruction in the same pass clears the executor's last error.
   FakeSession<SellableInHoldings> session;
   strategy::RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
@@ -1709,8 +1622,7 @@ TEST_CASE("a withdrawal the binding refused says so on its own entry") {
   live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
 
   strategy::Portfolio<FakeBroker> portfolio = held_position<SellableInHoldings>("10", "10");
-  // A row the broker listed with no reference of its own: nothing can address it, so the binding
-  // refuses rather than asking a broker to withdraw an order identified by an empty string.
+  // A row the broker listed with no reference of its own: nothing can address it.
   WorkingOrder<FakeBroker> unaddressable;
   unaddressable.order_.instrument_ = samsung();
   unaddressable.order_.side_ = OrderSide::SELL;
@@ -1721,8 +1633,7 @@ TEST_CASE("a withdrawal the binding refused says so on its own entry") {
   portfolio.working_.push_back(unaddressable);
   live_runner.context().set_portfolio(portfolio);
 
-  // Bar one targets flat, which the resting sell already achieves; bar two targets long, so the
-  // sell opposes it and must be withdrawn.
+  // Bar one targets flat, which the resting sell already achieves; bar two targets long, so the sell opposes it.
   live_runner.feed(bar_at(1, "70000"));
   const auto second = live_runner.feed(bar_at(2, "70000"));
 
@@ -1797,8 +1708,6 @@ struct LimitSell {
 };
 
 TEST_CASE("only a refusal for want of a broker is about the connection") {
-  // The rule `Runner` keeps an unsent instruction by: never written, and not the client's own
-  // validation, which would refuse the same instruction again.
   BrokerError error;
   error.reached_broker_ = false;
   for (
@@ -1810,21 +1719,17 @@ TEST_CASE("only a refusal for want of a broker is about the connection") {
   }
   error.category_ = ErrorCategory::INVALID_ARGUMENT;
   CHECK_FALSE(runner::broker_unreachable(error));
-  // A request that was written is never this, whatever its category: it may exist.
+  // A request that was written may exist, whatever the error's category.
   error.reached_broker_ = true;
   error.category_ = ErrorCategory::TRANSPORT;
   CHECK_FALSE(runner::broker_unreachable(error));
   CHECK_FALSE(runner::broker_rate_limited(error));
-  // A rate limit the broker answered is about the moment, not the instruction.
   error.category_ = ErrorCategory::RATE_LIMIT;
   CHECK(runner::broker_rate_limited(error));
   CHECK_FALSE(runner::broker_unreachable(error));
 }
 
 TEST_CASE("a target the broker could not be reached for is planned again once it answers") {
-  // A daily strategy's target, released at the open into a dropped connection, used to be
-  // dropped, so the trade waited a day for the next bar. It is kept -- and offered again only after a
-  // holdings read newer than the failure, so a dead connection is not retried every tick.
   FakeSession<WithoutKey> session;
   LiveRunner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithoutKey>>(session));
   live_runner.context().set_instrument(samsung_reference());
@@ -1840,14 +1745,11 @@ TEST_CASE("a target the broker could not be reached for is planned again once it
   CHECK(session.placed().empty());
   CHECK(live_runner.targets_retained() == 1);
 
-  // No holdings read since: not offered again.
   const auto quiet = live_runner.retry_retained_targets();
   CHECK(quiet.would_place_.empty());
   CHECK(session.placed().empty());
   CHECK(live_runner.targets_retained() == 1);
 
-  // A holdings read arrives, but the broker is gone again by the time the target is sent: kept once
-  // more, and gated on the next read, not offered again on the next pass.
   portfolio.as_of_ += std::chrono::minutes(1);
   live_runner.context().set_portfolio(portfolio);
   session.fail_next_token(ErrorCategory::TRANSPORT);
@@ -1856,7 +1758,6 @@ TEST_CASE("a target the broker could not be reached for is planned again once it
   CHECK(live_runner.retry_retained_targets().would_place_.empty());
   CHECK(session.placed().empty());
 
-  // The broker answered a holdings read: the target is planned against it and sent.
   portfolio.as_of_ += std::chrono::minutes(1);
   live_runner.context().set_portfolio(portfolio);
   const auto again = live_runner.retry_retained_targets();
@@ -1867,8 +1768,7 @@ TEST_CASE("a target the broker could not be reached for is planned again once it
 }
 
 TEST_CASE("a target the broker turned away for its rate limit is planned again once it answers") {
-  // KIS's `EGW00201` at a busy open: the broker answered and processed nothing. Dropped, a daily
-  // strategy's order waited a day. Kept, and gated on a newer holdings read as an unreachable send is.
+  // KIS's `EGW00201` at a busy open: the broker answered and processed nothing.
   FakeSession<WithoutKey> session;
   LiveRunner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithoutKey>>(session));
   live_runner.context().set_instrument(samsung_reference());
@@ -1906,8 +1806,6 @@ TEST_CASE("a target the broker turned away for its rate limit is planned again o
 }
 
 TEST_CASE("an order intent the broker turned away for its rate limit is kept") {
-  // Kept like a phase refusal the broker answered, with its holding, and sent once the broker answers.
-  // (A keyed one is not kept: it would reuse a key the broker has seen; `keep_intent_for_phase`.)
   using Runner = runner::Runner<BuysOne, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   Runner live_runner(BuysOne{}, {}, 512, live::SessionExecutor<FakeSession<WithKey>>(session));
@@ -1929,7 +1827,6 @@ TEST_CASE("an order intent the broker turned away for its rate limit is kept") {
 }
 
 TEST_CASE("a target the binding refuses for good is not kept") {
-  // The client's own validation would refuse it again; keeping it would only repeat the refusal.
   FakeSession<WithoutKey> session;
   LiveRunner live_runner(HoldTen{}, {}, 512, live::SessionExecutor<FakeSession<WithoutKey>>(session));
   live_runner.context().set_instrument(samsung_reference());
@@ -1950,8 +1847,6 @@ TEST_CASE("a target the binding refuses for good is not kept") {
 }
 
 TEST_CASE("an order intent the broker could not be reached for is kept and sent once it answers") {
-  // The protective-stop case: a kept intent released at the open into an outage was dropped, and the
-  // position went unprotected for the session. It is kept with its holding, as a phase refusal is.
   using Runner = runner::Runner<BuysOne, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   Runner live_runner(BuysOne{}, {}, 512, live::SessionExecutor<FakeSession<WithKey>>(session));
@@ -1979,9 +1874,6 @@ TEST_CASE("an order intent the broker could not be reached for is kept and sent 
 }
 
 TEST_CASE("a broker carrying the figure in its holdings is never asked for it") {
-  // The whole point of `sellable_source`: at KIS the answer is already on every position the
-  // runner polls, so the check costs nothing. A test counts the requests, because "it should not
-  // ask" is the kind of claim that quietly stops being true.
   FakeSession<SellableInHoldings> session;
   strategy::RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
@@ -2000,10 +1892,6 @@ TEST_CASE("a broker carrying the figure in its holdings is never asked for it") 
   REQUIRE(session.placed().size() == 1);
   REQUIRE(report.refused_.empty());
 
-  // And when such a broker's position somehow carries no figure -- a field that stopped arriving,
-  // a row that failed to yield one -- the capability is what stops a pointless request, not the
-  // presence of the value. Without that gate this asks a broker whose answer the runner has
-  // already decided comes from the snapshot.
   FakeSession<SellableInHoldings> silent;
   SellRunner<SellableInHoldings> strict(
     SellsAll{}, limits, 512, live::SessionExecutor<FakeSession<SellableInHoldings>>(silent)
@@ -2036,23 +1924,12 @@ TEST_CASE("an inquiry that fails leaves the quantity unknown, and unknown refuse
 
   const auto report = live_runner.feed(bar_at(1, "70000"));
 
-  // Nothing was sent on a figure nobody could establish, and the refusal names the reason rather
-  // than reporting a sellable quantity of zero the broker never stated.
   REQUIRE(session.placed().empty());
   REQUIRE(report.refused_.size() == 1);
   REQUIRE(report.refused_[0].reason_ == strategy::GuardReason::QUANTITY_NOT_SELLABLE);
 }
 
-// ---------------------------------------------------------------------------
-// Binding in one call
-// ---------------------------------------------------------------------------
-
 TEST_CASE("an order the broker refused after a band was withheld is counted, and only then") {
-  // What withholding costs, measured where the outcome is known. The band this runner is holding
-  // would have moved the price; the policy declined it, the strategy's own price went out, and the
-  // broker refused it. That is the whole of the argument for withholding being answerable rather
-  // than merely arguable -- a run whose count tracks its rejections is a run whose band policy is
-  // costing it orders.
   using Runner = runner::Runner<LimitBuy, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   Runner live_runner(LimitBuy{}, {}, 512, live::SessionExecutor<FakeSession<WithKey>>(session));
@@ -2065,7 +1942,6 @@ TEST_CASE("an order the broker refused after a band was withheld is counted, and
   live_runner.set_price_limits(samsung(), band);
 
   SECTION("the broker refuses it") {
-    // Reached the broker and was refused by it, which is `SendOutcome::REJECTED`.
     session.fail_with(ErrorCategory::INVALID_ARGUMENT);
     live_runner.feed(bar_at(1, "70000"));
     CHECK(live_runner.price_bands_withheld() == 1);
@@ -2073,16 +1949,12 @@ TEST_CASE("an order the broker refused after a band was withheld is counted, and
   }
 
   SECTION("the broker accepts it") {
-    // The band was still withheld -- that is the policy -- and nothing was lost by it.
     live_runner.feed(bar_at(1, "70000"));
     CHECK(live_runner.price_bands_withheld() == 1);
     CHECK(live_runner.unclamped_orders_rejected() == 0);
   }
 
   SECTION("the binding refuses it") {
-    // No broker was asked, so the counter about brokers stays still -- and the one about everything
-    // that never reached a broker moves, because a price the binding will not send is a price the
-    // withheld band might have moved into range.
     session.refuse_next_locally();
     live_runner.feed(bar_at(1, "70000"));
     CHECK(live_runner.price_bands_withheld() == 1);
@@ -2093,11 +1965,7 @@ TEST_CASE("an order the broker refused after a band was withheld is counted, and
 }
 
 TEST_CASE("an exit priced below a withheld floor is refused rather than lifted onto it") {
-  // **The case that costs something, named rather than argued away.** A stale lower bound can only
-  // raise a sell's price, so applying one makes an exit less willing -- but where the strategy's own
-  // price is below *today's real* floor, the exchange refuses the order outright, and the clamped
-  // price would have been accepted and could have traded. Withholding can therefore lose a fill, and
-  // this is what it looks like: a reducing sell, refused, counted.
+  // The strategy's own price is below the real floor: withholding a stale band loses a fill the clamp could have had.
   using Runner = runner::Runner<LimitSell, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   Runner live_runner(LimitSell{}, {}, 512, live::SessionExecutor<FakeSession<WithKey>>(session));
@@ -2114,7 +1982,6 @@ TEST_CASE("an exit priced below a withheld floor is refused rather than lifted o
   live_runner.feed(bar_at(1, "70000"));
 
   REQUIRE(session.placed().size() == 1);
-  // The strategy's own price went out, not the floor the runner was holding.
   CHECK(session.placed()[0].price_ == std::optional<Decimal64>(Decimal64::parse("60000")));
   CHECK(live_runner.price_bands_withheld() == 1);
   CHECK(live_runner.unclamped_orders_rejected() == 1);
@@ -2122,8 +1989,6 @@ TEST_CASE("an exit priced below a withheld floor is refused rather than lifted o
 }
 
 TEST_CASE("binding reads the capabilities and the tag off the session") {
-  // The repetition the factories remove, and the mismatch they make unexpressible: writing the four
-  // parameters out lets a caller pair one broker's tag with another's capabilities.
   FakeSession<WithKey> session;
   auto bound = live::bind(session, HoldTen{}, {});
 
@@ -2133,19 +1998,14 @@ TEST_CASE("binding reads the capabilities and the tag off the session") {
   bound.context().set_instrument(samsung_reference());
   bound.context().set_phase(strategy::MarketPhase::OPEN);
   bound.context().set_last_price(samsung(), Decimal64::parse("70000"));
-  // A session-backed runner requires an account it has read; this case is about the factory's
-  // wiring, so it supplies one rather than opting out of the requirement.
   bound.context().set_portfolio(held_position<WithKey>("0", nullptr));
 
   const auto report = bound.feed(bar_at(0, "70000"));
   REQUIRE(report.would_place_.size() == 1);
-  // It reached the session, which is what `bind` is for.
   REQUIRE(session.placed().size() == 1);
 }
 
 TEST_CASE("an observing binding has the same types and nothing to send through") {
-  // Same Caps and BrokerTag as the live binding, so a capability-gated strategy compiles the same
-  // branch in both and observing cannot diverge from trading.
   FakeSession<WithKey> session;
   auto observing = live::bind_observer(session, HoldTen{}, {});
 
@@ -2157,22 +2017,10 @@ TEST_CASE("an observing binding has the same types and nothing to send through")
   observing.context().set_last_price(samsung(), Decimal64::parse("70000"));
 
   const auto report = observing.feed(bar_at(0, "70000"));
-  // The decision is reported as a placement, where it belongs -- not as a refusal, which is what
-  // halting the guard would have produced.
   REQUIRE(report.would_place_.size() == 1);
   REQUIRE(report.refused_.empty());
-  // And the session was never touched: there is nothing to send through, rather than a check that
-  // declined to send.
   REQUIRE(session.placed().empty());
 }
-
-// ---------------------------------------------------------------------------
-// SessionSource: the read half of a live loop.
-//
-// Duck-typed on the session exactly as SessionExecutor is, so these run with no adapter and nothing
-// on the wire. What they assert is the part a real broker could not be asked to demonstrate on
-// demand: a rate-limit refusal, a failure mid-poll, and the same closed bar arriving twice.
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -2314,10 +2162,7 @@ private:
 } // namespace
 
 TEST_CASE("a cold start's history read places one order, not one per bar", "[own-orders]") {
-  // The shipped consumer path end to end: `SessionSource` feeds the first bar read, fifty bars, after
-  // the startup listing and holdings reads -- forty-nine as history (`Runner::feed_warmup`, which sends
-  // nothing) and the newest live. Default limits, a target strategy. The order the newest bar sent
-  // stays working until a listing replaces it; that a later bar respects it is the next case.
+  // The first read is fifty bars: forty-nine fed as history and the newest live.
   using LoopRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
@@ -2350,16 +2195,12 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   REQUIRE(live_runner.context().portfolio().working_.size() == 1);
   CHECK(live_runner.context().portfolio().working_[0].reserved_);
 
-  // The next working-order poll lists nothing -- a market order that filled at once is in no listing
-  // -- and holdings do not show the fill yet. The order stays counted, so nothing is sent again (a
-  // listing that retired it once let a target buy twice).
   loop.run(stop, 1);
   REQUIRE(live_runner.context().portfolio().working_.size() == 1);
   CHECK(live_runner.context().portfolio().working_[0].reserved_);
   CHECK(live_runner.unconfirmed_orders() == 1);
   CHECK(session.placed().size() == 1);
 
-  // Holdings show the ten: the order is confirmed, its row is gone, and still nothing more is sent.
   source.held_ = Decimal64::parse("10");
   loop.run(stop, 1);
   CHECK(live_runner.context().portfolio().working_.empty());
@@ -2381,11 +2222,10 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   wrapped_loop.set_maximum_portfolio_age(std::chrono::minutes(1));
   wrapped_loop.run(stop, 1);
   CHECK(wrapped_session.placed().size() == 1);
-  // Turning the policy on, it is refused rather than run without the sessions its sends are fenced against.
   wrapped.set_intraday_live(true);
   CHECK_THROWS_AS(wrapped_loop.run(stop, 1), std::logic_error);
 
-  // One with the old interface, none of the policy's members, compiles and trades as before.
+  // A wrapper with none of the policy's members.
   using Old = WithoutPolicy<LoopRunner>;
   STATIC_REQUIRE_FALSE(runner::runner_has_intraday_policy<Old>::value);
   STATIC_REQUIRE(runner::runner_has_intraday_policy<LoopRunner>::value);
@@ -2400,7 +2240,7 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
   old_loop.run(stop, 1);
   CHECK(old_session.placed().size() == 1);
 
-  // One that turns the policy on without the clocks it runs on is refused.
+  // A wrapper that turns the policy on without the clocks it runs on.
   using Partial = WithoutWallClock<LoopRunner>;
   STATIC_REQUIRE_FALSE(runner::runner_has_intraday_policy<Partial>::value);
   FakeSession<WithWorkingOrders> partial_session;
@@ -2414,9 +2254,6 @@ TEST_CASE("a cold start's history read places one order, not one per bar", "[own
 }
 
 TEST_CASE("a read longer than the portfolio age withholds its decision until a fresh read", "[own-orders]") {
-  // The loop ages holdings and the listing at the start of an iteration, and bars are read last: a slow
-  // read planned against an account older than the age allowed. The runner ages the plan on the loop's
-  // clock, by the older of the holdings and the listing.
   using LoopRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
@@ -2461,13 +2298,11 @@ TEST_CASE("a read longer than the portfolio age withholds its decision until a f
     }
   };
 
-  // The newest bar's target is withheld: nothing is placed or cancelled.
   loop.run(stop, 1);
   CHECK(session.placed().empty());
   CHECK(session.canceled_refs().empty());
   CHECK(live_runner.targets_retained() == 1);
 
-  // Quick reads: the next iteration's account is fresh, and the kept target is placed once.
   slowly = false;
   loop.run(stop, 1);
   REQUIRE(session.placed().size() == 1);
@@ -2475,9 +2310,6 @@ TEST_CASE("a read longer than the portfolio age withholds its decision until a f
 }
 
 TEST_CASE("a run that polls no working-order listing holds, whatever its age policy", "[own-orders]") {
-  // The reservation lives until a working-order listing replaces it, so a run that never polls one
-  // would keep an expired or refused order "working" and stop chasing its target. Opting out of a
-  // holdings age is not opting out of a listing, so an unbounded age does not lift this.
   using LoopRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
@@ -2517,8 +2349,6 @@ TEST_CASE("a run that polls no working-order listing holds, whatever its age pol
 }
 
 TEST_CASE("a listing older than the portfolio age policy holds the loop until one is read", "[own-orders]") {
-  // Polled, but failing: the listing ages past the policy and the loop holds, naming it once; the
-  // next listing that arrives lifts the hold.
   using LoopRunner =
     runner::Runner<HoldTen, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   using Source = FreshHoldingsSource<FakeSession<WithWorkingOrders>, runner::ManualClock>;
@@ -2545,7 +2375,6 @@ TEST_CASE("a listing older than the portfolio age policy holds the loop until on
   const auto early = loop.run(stop, 2);
   CHECK_FALSE(early.final_gate_.has_value());
 
-  // Four failing listings: fewer than the loop's abandonment limit, so the run is held, not given up.
   source.listing_fails_ = true;
   const auto late = loop.run(stop, 4);
   CHECK_FALSE(late.abandoned_);
@@ -2597,9 +2426,7 @@ BarSeries daily_with_forming(const char* second_close) {
 } // namespace
 
 TEST_CASE("a bar whose period has not ended is not fed, and its close is fed once it has", "[forming]") {
-  // Every shipped adapter's daily query runs up to today, and the broker answers today's row while
-  // the session trades. Fed, the strategy decided on the price so far as a close, and the real close
-  // never arrived because the bar's timestamp had already been seen.
+  // A daily query runs up to today, and the broker answers today's row while the session trades.
   using LoopRunner =
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   FakeSession<WithWorkingOrders> session;
@@ -2624,17 +2451,14 @@ TEST_CASE("a bar whose period has not ended is not fed, and its close is fed onc
   loop.run(stop, 3);
   REQUIRE(live_runner.strategy().closes_ == std::vector<std::string>{"70500"});
   CHECK(source.bars_not_yet_closed() >= 1);
-  // The decision instant is the first bar's period end, never ahead of the clock.
   CHECK_FALSE(midday < live_runner.context().now());
 
-  // The session closes at 72,000 and the day ends; the next poll feeds the bar once, closed.
   session.set_bars(daily_with_forming("72000"));
   loop.clock().advance(std::chrono::hours(22));
   loop.run(stop, 3);
   REQUIRE(live_runner.strategy().closes_ == std::vector<std::string>{"70500", "72000"});
 
-  // The loop has handed off: a poll by hand, on a reply received after the next day's bar ended, feeds it, though
-  // the loop's last observation is earlier (it bounds a poll only while a loop runs).
+  // Polled by hand after the loop: the loop's last observation bounds a poll only while a loop runs.
   auto next_day = daily_with_forming("72000");
   Bar third = next_day.bars_[1];
   third.timestamp_ += std::chrono::hours(24);
@@ -2647,11 +2471,7 @@ TEST_CASE("a bar whose period has not ended is not fed, and its close is fed onc
 }
 
 TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "[forming]") {
-  // KIS and Kiwoom stamp a minute bar with the start of its minute, and the newest row of a read is
-  // the minute in progress. A minute's end comes from its interval's length, not from a daily rule.
-  // And from the loop's reading before the read, not from the receipt: a read that began inside the
-  // minute and was received after it ended (KIS stamps its receipt after its last page) carries the
-  // minute as it stood when asked.
+  // KIS and Kiwoom stamp a minute bar with the start of its minute; the newest row is the minute in progress.
   using LoopRunner =
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   const auto minutes = [](const char* second_close) {
@@ -2686,7 +2506,6 @@ TEST_CASE("a minute bar stamped at its open is fed once its minute has ended", "
   REQUIRE(live_runner.strategy().closes_ == std::vector<std::string>{"70500"});
   CHECK(source.bars_not_yet_closed() == 1);
 
-  // The minute ends at 72,000; the next poll feeds it once, and later polls do not repeat it.
   session.set_bars(minutes("72000"));
   loop.clock().advance(std::chrono::seconds(40));
   loop.run(stop, 3);
@@ -2751,9 +2570,7 @@ constexpr int trading_day = 400;
 } // namespace
 
 TEST_CASE("a daily target decided before the open is placed once, at the open", "[phase-retain]") {
-  // Every shipped adapter stamps a daily bar at 00:00 KST, so its period ends at the next midnight
-  // and `SessionSource` feeds it then, while the market is shut. The default phase limit refused the
-  // entry and the target was dropped: a daily strategy under default limits never opened a position.
+  // Adapters stamp a daily bar at 00:00 KST, so it is fed at the next midnight, while the market is shut.
   FakeSession<WithCalendar> session;
   session.set_bars(kst_daily_before(trading_day));
   session.set_calendar(trading_around(trading_day));
@@ -2767,12 +2584,10 @@ TEST_CASE("a daily target decided before the open is placed once, at the open", 
   loop.set_maximum_portfolio_age(std::chrono::hours(1));
   runner::StopSource stop;
 
-  // 00:30 to 08:30 KST: the bar is fed, the entry refused for the phase, and the target kept.
   loop.run(stop, 17);
   CHECK(session.placed().empty());
   CHECK(live_runner.targets_retained_for_phase() == 1);
 
-  // Through the open: placed once, in the first open iteration, and not again.
   loop.run(stop, 6);
   REQUIRE(session.placed().size() == 1);
   CHECK(session.placed()[0].side_ == OrderSide::BUY);
@@ -2780,9 +2595,7 @@ TEST_CASE("a daily target decided before the open is placed once, at the open", 
 }
 
 TEST_CASE("an exit a broker refuses out of session is placed once the session opens", "[phase-retain]") {
-  // The phase limit admits an order that reduces a position in any phase, and a broker that is not
-  // taking orders at midnight refuses it. Refused, the target used to wait for its next bar -- the
-  // next midnight, refused again -- so a daily strategy could enter and never leave.
+  // A broker not taking orders at midnight refuses an exit the phase limit lets out.
   FakeSession<WithCalendar> session;
   session.set_bars(kst_daily_before(trading_day));
   session.set_calendar(trading_around(trading_day));
@@ -2805,16 +2618,12 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
   loop.set_maximum_portfolio_age(std::chrono::hours(1));
   runner::StopSource stop;
 
-  // The first poll feeds both history bars; only the newest may send, and its exit is sent and
-  // refused (the fake records every attempt). Then nothing more all night: a target kept for the
-  // phase is not retried until the phase admits it, so a closed market is not asked again every half
-  // hour.
+  // The first poll sends the newest bar's exit, which is refused; the phase admits no retry all night.
   const auto night = loop.run(stop, 17);
   CHECK(night.orders_broker_refused_ == 1);
   CHECK(session.placed().size() == 1);
   CHECK(live_runner.targets_retained_for_phase() == (opposing ? 0 : 1));
 
-  // The broker takes orders again, and the exit goes out once at the open.
   session.heal_place();
   loop.run(stop, 6);
   if (opposing) {
@@ -2828,10 +2637,6 @@ TEST_CASE("an exit a broker refuses out of session is placed once the session op
 }
 
 TEST_CASE("a runner that keeps no decision across phases places nothing at the open from before it", "[phase-retain]") {
-  // On intraday bars a decision kept past its session went out at the next open on a bar hours old.
-  // `set_intraday_live(true)` keeps neither kind the phase refuses (the guard's refusal of
-  // an entry, a broker's refusal of an exit let out of session), nor, across a phase change, a target
-  // kept for another reason (here stale holdings before the close).
   BrokerError closed;
   closed.category_ = ErrorCategory::INVALID_ARGUMENT;
   closed.broker_code_ = "40580000";
@@ -2900,17 +2705,14 @@ TEST_CASE("a runner that keeps no decision across phases places nothing at the o
     // 15:00: the bar read takes 40 minutes, past the age, and the target is kept for the holdings.
     loop.run(stop, 1);
     CHECK(live_runner.targets_retained() == 1);
-    // Every read stays slow until 09:10 the next day, so the kept target is never planned as far as the
-    // phase check: dropped at the close's phase change, not released at the open.
+    // Every read stays slow until 09:10 the next day, so the kept target never reaches the phase check.
     loop.run(stop, 15);
     CHECK(live_runner.targets_retained() == 0);
     source.before_poll_ = nullptr;
     loop.run(stop, 4);
     CHECK(session.placed().empty());
   }
-  // A target kept in the first iteration of a session is that session's: it is retried, not dropped by the
-  // announcement of the phase it was made in. And one kept until the next day's open, which the loop never
-  // saw close (a process suspended overnight), is dropped although the phase reads the same.
+  // Overnight: the process is suspended from one session to the next, so the loop never sees the close.
   for (const bool overnight : {false, true}) {
     FakeSession<WithCalendar> session;
     session.set_calendar(trading_around(trading_day));
@@ -2961,9 +2763,6 @@ Bar minute_bar(std::chrono::system_clock::time_point start) {
 } // namespace
 
 TEST_CASE("an intraday bar of another session or phase is fed as history", "[phase-retain]") {
-  // A run started at the open reads yesterday's last minute, then a pre-open minute, as its newest
-  // bar; under the open phase it acted on them. Only a bar that began in the phase the loop is in, on
-  // the same date, may send.
   const auto at = [](int minutes) {
     return kst_midnight(trading_day) + std::chrono::minutes(minutes);
   };
@@ -2999,8 +2798,7 @@ TEST_CASE("an intraday bar of another session or phase is fed as history", "[pha
   CHECK(session.placed().empty());
   CHECK(live_runner.warmup_instructions_discarded() == 2);
 
-  // 09:01:10: the 09:00 minute has ended, began in the session, and sends; the 09:01 row still forming is held back,
-  // and does not keep the minute before it from sending.
+  // 09:01:10: the 09:00 minute has ended and sends; the 09:01 row is still forming.
   series.bars_.push_back(minute_bar(at(9 * 60)));
   series.bars_.push_back(minute_bar(at(9 * 60 + 1)));
   session.set_bars(series);
@@ -3173,8 +2971,7 @@ struct ReplacesX {
 TEST_CASE(
   "under the intraday policy a read or a withdrawal that crosses the close sends nothing after it", "[phase-retain]"
 ) {
-  // At 15:29:50 the 15:28 minute is read. A read that returns after 15:30 delivers it as history; a withdrawal
-  // that returns after 15:30 leaves the rest of its pass unsent. Nothing of the session goes out after its close.
+  // At 15:29:50 the 15:28 minute is read; the read or the withdrawal returns after 15:30.
   BarSeries series;
   series.interval_ = BarInterval{1, BarUnit::MINUTE};
   series.stamp_ = BarStamp::OPEN;
@@ -3232,13 +3029,12 @@ TEST_CASE(
     loop.run(stop, 1);
     CHECK(session.canceled_refs().size() == 1);
     CHECK(session.placed().empty());
-    // Nor at the next open.
     session.on_cancel_ = nullptr;
     loop.clock().advance(std::chrono::hours(18));
     loop.run(stop, 2);
     CHECK(session.placed().empty());
   }
-  // A flat target withdrawing two resting buys: the first withdrawal crosses the close, the second is not sent.
+  // A flat target withdrawing two resting buys: the first withdrawal crosses the close.
   {
     FakeSession<WithCalendar> session;
     session.set_bars(series);
@@ -3265,8 +3061,7 @@ TEST_CASE(
     loop.run(stop, 1);
     CHECK(session.canceled_refs().size() == 1);
   }
-  // Two symbols read before the close: the first one's withdrawal crosses it, and the second bar is delivered as
-  // history, so its own withdrawal is not sent.
+  // Two symbols read before the close: the first one's withdrawal crosses it.
   {
     FakeSession<WithCalendar> session;
     session.set_bars_for(samsung().symbol_, series);
@@ -3300,7 +3095,7 @@ TEST_CASE(
     loop.run(stop, 1);
     CHECK(session.canceled_refs().size() == 1);
   }
-  // A quote read that returns after the close: its callback and the guard both see the close, so no buy goes out.
+  // A quote read that returns after the close.
   {
     FakeSession<WithCalendar> session;
     session.set_calendar(trading_around(trading_day));
@@ -3329,8 +3124,7 @@ TEST_CASE(
     loop.run(stop, 1);
     CHECK(session.placed().empty());
   }
-  // A handler that takes long enough for the close to pass while it decides sends nothing: on a bar delivered
-  // before the close (its pass carries the bar's session) and on the phase announced before it (the announcement's).
+  // A handler that the close passes while it decides: on a bar, and on the phase announced before it.
   for (const int handler : {0, 1}) {
     FakeSession<WithCalendar> session;
     session.set_bars(series);
@@ -3354,7 +3148,7 @@ TEST_CASE(
     INFO("handler " << handler);
     CHECK(session.placed().empty());
   }
-  // A sell whose sellable inquiry returns after the close is not sent.
+  // A sellable inquiry that returns after the close.
   {
     FakeSession<WithCalendarByInquiry> session;
     session.set_bars(series);
@@ -3390,13 +3184,10 @@ TEST_CASE(
 }
 
 TEST_CASE("under the intraday policy a pass is fenced against its event's own session", "[phase-retain]") {
-  // The clock already says the session has ended; the bar began, and the phase was announced, in the session before.
-  // A sale (which the guard lets out in any phase) decided on either is not sent: the pass is fenced against the
-  // event's session, not the one the clock gives when the pass begins.
+  // The clock says the session has ended; the bar began, and the phase was announced, in the session before.
   const strategy::MarketSession open{strategy::MarketPhase::OPEN, date_from_epoch_days(100), false};
   const strategy::MarketSession closed{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
-  // The third: the phase announced in the regular span's evening (stated hours), the clock in the gap after it; both are
-  // POST_CLOSE, but not one session.
+  // The evening of the regular span and the gap after it: both are POST_CLOSE, but not one session.
   const strategy::MarketSession evening{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), false};
   const strategy::MarketSession gap{strategy::MarketPhase::POST_CLOSE, date_from_epoch_days(100), true};
   const strategy::MarketSession yesterday{strategy::MarketPhase::OPEN, date_from_epoch_days(99), false};
@@ -3423,8 +3214,7 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
     INFO("event " << event);
     CHECK(session.placed().empty());
   }
-  // A `stop` called inside a callback whose session has ended: `on_stop`'s sale goes out, what the callback queued
-  // after it is still fenced, and what it queued before is discarded.
+  // `stop` called inside a callback whose session has ended.
   for (const bool queued_before : {false, true}) {
     FakeSession<WithCalendar> session;
     std::function<void()> inside;
@@ -3455,10 +3245,7 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
       CHECK(session.placed()[0].quantity_ == Decimal64::parse("5"));
     }
   }
-  // A feed nested in a callback settles only its own instructions: the outer callback's withdrawal is fenced against
-  // the outer batch's session, whether the nested feed's session is current (the outer crossed the close first: only
-  // the nested phase's withdrawal goes) or has ended (only the outer's goes). A nested announcement that throws after
-  // queueing, caught by the outer callback, leaves its withdrawal unsent: only the outer's goes.
+  // A feed nested in a callback: the outer session has ended, or the nested one has, or the nested one throws.
   for (const int nested : {0, 1, 2}) {
     const bool outer_crossed = nested == 0;
     FakeSession<WithCalendar> session;
@@ -3497,7 +3284,7 @@ TEST_CASE("under the intraday policy a pass is fenced against its event's own se
     REQUIRE(session.canceled_refs().size() == 1);
     CHECK(session.canceled_refs()[0].primary_ == (outer_crossed ? "Y" : "X"));
   }
-  // And `on_start`'s pass, whose session ends while it decides.
+  // `on_start`'s pass, whose session ends while it decides.
   FakeSession<WithCalendar> session;
   PhaseRunner<SellsAtStart> starting(
     SellsAtStart{}, {}, 512, live::SessionExecutor<FakeSession<WithCalendar>>(session)
@@ -3545,8 +3332,7 @@ TEST_CASE(
 }
 
 TEST_CASE("an intraday bar of a stated session is dated by the session, not by a window", "[phase-retain]") {
-  // A US session, 14:30-21:00 UTC: its 14:59 UTC minute, read at 15:00:05 UTC, is the same session, though the
-  // default window (KST) turns the date at 15:00 UTC.
+  // A US session, 14:30-21:00 UTC: its 14:59 minute is read at 15:00:05, when the default window (KST) turns the date.
   const auto day = std::chrono::system_clock::time_point{} + std::chrono::hours(24 * trading_day);
   TradingCalendar calendar;
   calendar.country_ = Country::US;
@@ -3586,13 +3372,11 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   runner::StopSource stop;
   loop.run(stop, 1);
   CHECK(session.placed().size() == 1);
-  // The source hands the runner the session the bar began in, which its sends are fenced against.
   REQUIRE(live_runner.began_);
   CHECK(live_runner.began_->phase_ == strategy::MarketPhase::OPEN);
   CHECK(live_runner.began_->date_ == date_from_epoch_days(trading_day));
 
-  // With post-market permitted, its last minute (19:59 New York) first read at 02:00 New York, in the gap after
-  // the stated span: both are the day's POST_CLOSE, but not one session, so it is history.
+  // The last post-market minute (19:59 New York), first read at 02:00 in the gap after the stated span.
   strategy::RiskLimits after_hours;
   after_hours.permitted_phases_ =
     std::vector<strategy::MarketPhase>{strategy::MarketPhase::OPEN, strategy::MarketPhase::POST_CLOSE};
@@ -3603,7 +3387,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   last.bars_ = {minute_bar(day + std::chrono::minutes(24 * 60 + 59))};
   late_session.set_bars(last);
   late_session.set_calendar(calendar);
-  // Its phase is announced with the session it was sampled in, the gap's, not only POST_CLOSE.
+  // The phase is announced with the session it was sampled in, the gap's.
   RecordsSessions<Runner> late_runner(
     HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session)
   );
@@ -3622,7 +3406,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   CHECK(late_runner.announced_->phase_ == strategy::MarketPhase::POST_CLOSE);
   CHECK(late_runner.announced_->between_spans_);
 
-  // A wrapper that turns the policy on and forwards no session feed is fed it as history, and counted.
+  // A wrapper that turns the policy on and forwards no session feed.
   ForwardsOneArgumentFeeds<Runner> phase_only(
     HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session)
   );
@@ -3634,8 +3418,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   CHECK(late_session.placed().empty());
   CHECK(forwarded.bars_without_session_feed() == 1);
 
-  // So is one that says the policy is on and gives the session now but lacks the loop's clocks: the source still
-  // admits by session, and the evening minute is history in the gap.
+  // A wrapper that gives the session now but lacks the loop's clocks.
   WithoutWallClock<Runner> partial(
     HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session)
   );
@@ -3650,7 +3433,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
   CHECK(late_session.placed().empty());
   CHECK(partial.warmup_instructions_discarded() == 1);
 
-  // Polled by hand, with no session clock to say which session it is, the same bar is history under the policy.
+  // Polled by hand, with no session clock to say which session it is.
   Runner by_hand(HoldTen{}, after_hours, 512, live::SessionExecutor<FakeSession<WithStatedHours>>(late_session));
   by_hand.context().set_instrument(samsung_reference());
   by_hand.set_intraday_live(true);
@@ -3661,8 +3444,7 @@ TEST_CASE("an intraday bar of a stated session is dated by the session, not by a
 }
 
 TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-retain]") {
-  // Decided at midnight, waiting for the open: an operator who halts at 08:50 and resumes at 10:00
-  // did not ask for a decision made before the halt to go out at 10:00.
+  // Halted at 08:50, resumed at 10:00.
   FakeSession<WithCalendar> session;
   session.set_bars(kst_daily_before(trading_day));
   session.set_calendar(trading_around(trading_day));
@@ -3687,7 +3469,6 @@ TEST_CASE("an operator's halt discards a target kept for the phase", "[phase-ret
 }
 
 TEST_CASE("a replay does not keep a target the phase refused", "[phase-retain]") {
-  // A replay never calls `retry_retained_targets`, so a kept target would only pile up.
   runner::DryRunner<HoldTen> dry;
   dry.context().set_instrument(samsung_reference());
   dry.context().set_phase(strategy::MarketPhase::PRE_OPEN);
@@ -3772,8 +3553,6 @@ struct WarmupRig {
 } // namespace
 
 TEST_CASE("a cold start does not act on an event in its history", "[warmup]") {
-  // The history read is fifty bars; the strategy's entry fires on the tenth. A restarted process used
-  // to send it, at today's price, for a signal forty bars old.
   WarmupRig<EntersOnTenth> rig({samsung()});
   rig.session.set_bars(history_bars(50));
   const auto report = rig.loop.run(rig.stop, 1);
@@ -3793,7 +3572,6 @@ TEST_CASE("only the newest of a backlog of bars sends", "[warmup]") {
   rig.session.set_bars(history_bars(3));
   rig.loop.run(rig.stop, 1);
   REQUIRE(rig.session.placed().size() == 1);
-  // An outage: the next read brings two new bars. Both are shown; only the newest's order goes out.
   rig.session.set_bars(history_bars(5));
   rig.loop.run(rig.stop, 1);
   CHECK(rig.session.placed().size() == 2);
@@ -3801,8 +3579,6 @@ TEST_CASE("only the newest of a backlog of bars sends", "[warmup]") {
 }
 
 TEST_CASE("the newest closed bar sends when the session's own bar is still forming", "[warmup]") {
-  // The read ends in a bar still trading, which is held; the closed bar before it is the newest the
-  // source can feed, and it sends.
   WarmupRig<BuysOne> rig({samsung()});
   rig.session.set_bars(daily_with_forming("71000"));
   rig.loop.clock() = runner::ManualClock{std::chrono::system_clock::time_point{} + std::chrono::hours(24 * 301 + 3)};
@@ -3827,9 +3603,7 @@ TEST_CASE("a read of several instruments is fed in time order, as a replay feeds
 }
 
 TEST_CASE("an instrument whose read ends early does not send before the others' history", "[warmup]") {
-  // A suspended name's last bar is days old, so it sorts ahead of the other names' older bars. Sent
-  // there, a cross-sectional strategy would act on a stale cross-section at today's price; it is fed
-  // as history, and the one live bar is the newest bar after all the history.
+  // A suspended name: its last bar is days old and sorts ahead of the other names' older bars.
   WarmupRig<BuysOne> rig({samsung(), hynix()});
   rig.session.set_bars_for(samsung().symbol_, history_bars(6));
   rig.session.set_bars_for(hynix().symbol_, history_bars(3));
@@ -3840,8 +3614,7 @@ TEST_CASE("an instrument whose read ends early does not send before the others' 
 }
 
 TEST_CASE("a name one bar behind waits, whatever order the universe lists it in", "[warmup]") {
-  // Hynix suspended today: its newest bar ties with Samsung's history bar of the same session, and
-  // it is that stale session whichever name is listed first.
+  // Hynix suspended today: its newest bar ties with Samsung's history bar of the same session.
   for (const bool hynix_first : {false, true}) {
     WarmupRig<BuysOne> rig(
       hynix_first ? std::vector<InstrumentId>{hynix(), samsung()} : std::vector<InstrumentId>{samsung(), hynix()}
@@ -3852,8 +3625,7 @@ TEST_CASE("a name one bar behind waits, whatever order the universe lists it in"
     REQUIRE(rig.session.placed().size() == 1);
     CHECK(rig.session.placed()[0].instrument_ == samsung());
 
-    // The next session: Samsung one new bar, Hynix resumed with two (its missed session and today).
-    // Both send, Hynix's missed session is history, and nothing already fed is fed again.
+    // The next session: Samsung has one new bar, Hynix two (its missed session and today).
     rig.session.set_bars_for(samsung().symbol_, history_bars(7));
     rig.session.set_bars_for(hynix().symbol_, history_bars(7));
     rig.loop.run(rig.stop, 1);
@@ -3893,7 +3665,6 @@ TEST_CASE("on_bars gets a cold start's history as slices and sends only the newe
   for (const auto& names : seen) {
     CHECK(names == std::vector<std::string>{samsung().symbol_, hynix().symbol_});
   }
-  // Three periods were history, so what they asked for was discarded; the newest one sent.
   CHECK(rig.session.placed().size() == 1);
   CHECK(rig.live_runner.warmup_instructions_discarded() == 3);
   CHECK(rig.source.bars_fed_as_warmup() == 6);
@@ -3901,8 +3672,7 @@ TEST_CASE("on_bars gets a cold start's history as slices and sends only the newe
 }
 
 TEST_CASE("a bar arriving after its period was delivered is cached and not delivered", "[warmup]") {
-  // Hynix misses the newest session in the first read, so that period is delivered with Samsung alone.
-  // Its bar for that session arrives in the next read: delivering it would decide the period twice.
+  // Hynix misses the newest session in the first read; its bar for that session arrives in the next.
   WarmupRig<BuysOnEverySlice> rig({samsung(), hynix()});
   rig.session.set_bars_for(samsung().symbol_, history_bars(6));
   rig.session.set_bars_for(hynix().symbol_, history_bars(5));
@@ -3912,8 +3682,7 @@ TEST_CASE("a bar arriving after its period was delivered is cached and not deliv
   CHECK(seen.back() == std::vector<std::string>{samsung().symbol_});
   const auto placed = rig.session.placed().size();
 
-  // A newer price for Hynix, as a quote would set it; the late bar must not overwrite it, nor turn the
-  // context's clock back to its period. Polled directly, so nothing but the source moves either.
+  // A newer price for Hynix, as a quote would set it: the late bar must not overwrite it.
   rig.live_runner.context().set_last_price(hynix(), Decimal64::parse("99999"));
   const auto later = rig.live_runner.context().now() + std::chrono::hours(48);
   rig.live_runner.context().set_now(later);
@@ -3925,12 +3694,10 @@ TEST_CASE("a bar arriving after its period was delivered is cached and not deliv
   CHECK(rig.source.bars_not_delivered() == 1);
   REQUIRE(rig.live_runner.context().last_price(hynix()));
   CHECK(*rig.live_runner.context().last_price(hynix()) == Decimal64::parse("99999"));
-  // Its own series is complete all the same.
   const auto* series = rig.live_runner.context().bars(hynix(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   CHECK(series->size() == 6);
 
-  // Read again: counted once, cached once.
   rig.loop.run(rig.stop, 1);
   CHECK(rig.source.bars_not_delivered() == 1);
   CHECK(seen.size() == 6);
@@ -4020,9 +3787,7 @@ BarSeries no_bars() {
 } // namespace
 
 TEST_CASE("a bar poll for on_bars that throws stops the source instead of losing a bar", "[warmup]") {
-  // Hynix's bar is already cached, so recording it again throws after Samsung's bar of the same period
-  // was recorded. Carrying that half-recorded period into a later poll would have to reconcile it with
-  // that poll's history and order; the source refuses to continue instead.
+  // Hynix's bar is already cached, so recording it again throws after Samsung's bar of the same period was recorded.
   WarmupRig<BuysOnEverySlice> rig({samsung(), hynix()});
   rig.session.set_bars(history_bars(1));
   rig.live_runner.record(
@@ -4030,7 +3795,6 @@ TEST_CASE("a bar poll for on_bars that throws stops the source instead of losing
   );
   CHECK_THROWS_AS(rig.source.poll(runner::PollKind::BARS, rig.live_runner), std::invalid_argument);
   CHECK(rig.live_runner.strategy().seen_.empty());
-  // Every later bar poll says so, whatever the broker returns now.
   rig.session.set_bars_for(hynix().symbol_, no_bars());
   CHECK_THROWS_AS(rig.source.poll(runner::PollKind::BARS, rig.live_runner), std::logic_error);
   CHECK(rig.live_runner.strategy().seen_.empty());
@@ -4062,7 +3826,6 @@ TEST_CASE("a bar fed as history changes the strategy and no counter or reservati
   const auto* series = dry.context().bars(samsung(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   CHECK(series->size() == 5);
-  // And the next ordinary bar sends as usual.
   CHECK(dry.feed(bar_at(5, "70000")).would_place_.size() == 1);
 }
 
@@ -4130,9 +3893,6 @@ struct KeptRig {
 } // namespace
 
 TEST_CASE("a protective stop refused out of hours rests at the open, once", "[kept-intents]") {
-  // A daily strategy decides at midnight; its stop reduces the position, so the phase limit lets it
-  // out, and a broker not taking orders refuses it. Kept, it goes out at the open instead of being
-  // restated -- and refused -- every midnight while the position stays unprotected.
   KeptRig<StopsWhatItHolds> rig;
   rig.source.held_ = Decimal64::parse("10");
   rig.refuse_out_of_hours();
@@ -4141,8 +3901,7 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
   CHECK(rig.live_runner.intents_kept_for_phase() == 1);
 
   rig.session.heal_place();
-  // And a slow read in the first open iteration, past the portfolio age, does not lose it: kept until the next
-  // fresh account, then placed.
+  // A slow read in the first open iteration, past the portfolio age.
   bool slowed = false;
   SECTION("first open iteration's read on time") {}
   SECTION("first open iteration's read past the age") {
@@ -4163,9 +3922,7 @@ TEST_CASE("a protective stop refused out of hours rests at the open, once", "[ke
 }
 
 TEST_CASE("under the intraday policy a stop decided after a slow read goes out once in its session", "[kept-intents]") {
-  // At 10:30 the read takes two hours, past the portfolio age: the stop's plan is too old when made and is withheld
-  // before it is sent. The account was fresh when it was decided, so it is kept against the holding, and sent once
-  // at the next fresh read of the same session.
+  // At 10:30 the read takes two hours, past the portfolio age; the account was fresh when the stop was decided.
   KeptRig<StopsWhatItHolds> rig;
   rig.live_runner.set_intraday_live(true);
   rig.source.held_ = Decimal64::parse("10");
@@ -4197,8 +3954,6 @@ TEST_CASE("an opening order decided at midnight is placed at the open, once", "[
 }
 
 TEST_CASE("a kept intent is dropped when the holding changed before the open", "[kept-intents]") {
-  // Another client traded the account overnight: the quantity decided at midnight is no longer one
-  // anybody decided for this book.
   KeptRig<BuysOne> rig;
   rig.loop.run(rig.stop, 17);
   REQUIRE(rig.live_runner.intents_kept_for_phase() == 1);
@@ -4276,7 +4031,6 @@ TEST_CASE("a target, a stop and a take-profit kept together go out once, in orde
   CHECK(rig.live_runner.intents_kept_for_phase() == 2);
   rig.session.heal_place();
   rig.loop.run(rig.stop, 6);
-  // Two midnight attempts (the target needed no trade), then both at the open, in the order stated.
   REQUIRE(rig.session.placed().size() == 4);
   CHECK(rig.session.placed()[2].type_ == OrderType::STOP_LIMIT);
   CHECK(rig.session.placed()[3].type_ == OrderType::LIMIT);
@@ -4289,9 +4043,7 @@ TEST_CASE("a later bar's statement supersedes every kept intent for the instrume
   rig.refuse_out_of_hours();
   rig.loop.run(rig.stop, 17);
   REQUIRE(rig.live_runner.intents_kept_for_phase() == 2);
-  // The strategy speaks again for the instrument before the open: a direct pass standing for the next
-  // bar. Its target is met (nothing to send), and both kept intents are forgotten rather than
-  // released beside the new pass's own.
+  // A direct pass standing for the next bar, before the open; its target is already met.
   rig.live_runner.context().submit([] {
     strategy::TargetPosition target;
     target.instrument_ = samsung();
@@ -4315,7 +4067,7 @@ TEST_CASE("an operator's halt discards a kept intent", "[kept-intents]") {
 }
 
 TEST_CASE("a keyed intent a broker answered is not kept", "[kept-intents]") {
-  // A second order at the open would reuse the idempotency key of the one refused at midnight.
+  // A second order at the open would reuse the refused one's key.
   KeptRig<StopsWhatItHolds, WithCalendarAndKeys> rig(StopsWhatItHolds{std::string("stop-1")});
   rig.source.held_ = Decimal64::parse("10");
   rig.refuse_out_of_hours();
@@ -4361,8 +4113,7 @@ public:
   runner::PollOutcome poll(runner::PollKind kind, Runner& runner_instance) {
     const auto outcome = inner_.poll(kind, runner_instance);
     if (kind == runner::PollKind::BARS) {
-      // The polling pass has had its refusal. From here the broker answers differently, so a report
-      // that reads the record *after* the stop names an order none of its figures counted.
+      // From here the broker answers differently, so a report that read the refusal after the stop would show it.
       if (closing_error_) {
         session_->fail_place_with(*closing_error_);
       }
@@ -4384,10 +4135,6 @@ private:
 };
 
 TEST_CASE("a closing refusal does not relabel the polling refusal the report counted") {
-  // **A report must not name an order none of its figures counted.** The counters stop at the moment
-  // a stop is honoured; the record used to be read *after* it, so a refusal from the closing pass
-  // replaced the polling one while the count still described the polling one. Different broker codes
-  // on the two passes are what makes that visible.
   using LoopRunner = runner::Runner<SellsOnStop, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   session.set_bars(two_bars("70000", "71000"));
@@ -4424,26 +4171,14 @@ TEST_CASE("a closing refusal does not relabel the polling refusal the report cou
 
   const auto report = loop.run(stop, 1);
 
-  // The stop's own flatten was refused too, under a different code -- and the record must still be
-  // the polling one, because that is what the counters describe.
   REQUIRE(report.orders_broker_refused_ >= 1);
   REQUIRE(report.last_broker_refusal_.has_value());
   CHECK(report.last_broker_refusal_->code_ == "WHILE-POLLING");
-  // And the runner does hold the later one, which is what makes this a boundary rather than an
-  // accident: the loop chose which refusal its report describes.
   REQUIRE(live_runner.last_broker_refusal().has_value());
   CHECK(live_runner.last_broker_refusal()->code_ == "WHILE-CLOSING");
 }
 
 TEST_CASE("an inquiry answers for one instrument and certifies no other") {
-  // **One declaration must not travel to a figure it says nothing about.** The inquiry is asked per
-  // instrument, so writing its basis to the whole portfolio would let the asked instrument's
-  // declaration make an undeclared figure on another row enforceable -- and a wrong-sized sell of
-  // that other instrument would reach the wire.
-  //
-  // Driven through `Runner::write_sellable` rather than by setting the fields, because that is the
-  // code under test: a version of this that built the portfolio by hand passed while the defect was
-  // present, which is how the defect got here.
   FakeSession<SellableByInquiry> session;
   session.set_sellable("10");
   strategy::RiskLimits limits;
@@ -4456,9 +4191,7 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
   live_runner.context().set_phase(strategy::MarketPhase::OPEN);
   live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
 
-  // Samsung has no figure, so it is the one asked about. Hynix arrives with a figure already
-  // populated and nothing said about it -- the third-party shape: a source whose author filled the
-  // field they found in their own broker's response and never heard of a basis.
+  // Samsung has no figure, so it is asked about; Hynix has one with no basis, as a third-party source may fill it.
   auto portfolio = held_position<SellableByInquiry>("10", nullptr);
   portfolio.sellable_basis_ = SellableBasis{};
   HoldingPosition undeclared;
@@ -4470,9 +4203,7 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
 
   const auto report = live_runner.feed(bar_at(1, "70000"));
 
-  // The inquiry ran for Samsung and its order went out, so the declared path works. The *count* of
-  // placements matters, not just the absence of refusals: a run that placed nothing would also have an
-  // empty refusal list, and this test would then pass while the declared path did nothing at all.
+  // The count matters: a run that placed nothing would have no refusal either.
   REQUIRE(session.sellable_asked().size() == 1);
   REQUIRE(session.sellable_asked()[0] == samsung());
   REQUIRE(report.refused_.empty());
@@ -4481,15 +4212,9 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
   const auto& after = live_runner.context().portfolio();
   REQUIRE(after.sellable_reading_for(samsung()).basis_.is_enforceable());
 
-  // **And Hynix is untouched.** This is the assertion the defect failed: its figure was populated
-  // before the inquiry and nobody has said what it covers.
   REQUIRE_FALSE(after.sellable_reading_for(hynix()).basis_.is_enforceable());
-  // The portfolio-wide basis stays unestablished too, which is what stops the promotion.
   REQUIRE_FALSE(after.sellable_basis_.is_enforceable());
 
-  // **Through the journaling executor, the inquiry is still made.** The journal forwards
-  // both the inquiry and its basis exactly when the wrapped executor has them; without the basis the
-  // answer would be unenforceable and the sell refused.
   using Session = live::SessionExecutor<FakeSession<SellableByInquiry>>;
   using Journaled = runner::JournalingExecutor<Session, runner::MemoryJournal>;
   using Dry = runner::JournalingExecutor<runner::RecordingExecutor<runner::DryTag>, runner::MemoryJournal>;
@@ -4504,7 +4229,7 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
   runner::Runner<SellsAll, SellableByInquiry, FakeBroker, Journaled> journaled_runner(
     SellsAll{}, limits, 512, Journaled(Session(journaled_session), journal)
   );
-  // This fake lists no working orders, so the runner cannot serialize; the inquiry is what is tested.
+  // This fake lists no working orders, so the runner cannot serialize.
   journaled_runner.allow_overlapping_orders();
   journaled_runner.context().set_instrument(samsung_reference());
   journaled_runner.context().set_phase(strategy::MarketPhase::OPEN);
@@ -4518,9 +4243,7 @@ TEST_CASE("an inquiry answers for one instrument and certifies no other") {
 }
 
 TEST_CASE("a broker that publishes no band compiles no request") {
-  // The `if constexpr` false branch. All three shipped adapters publish a band, so without this
-  // instantiation that branch is never compiled at all -- which is how a call to a member the
-  // capability set says does not exist survives in a header for a year.
+  // Every shipped adapter publishes a band; this instantiates the other branch.
   NoBandSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<NoBandSession> source(session, {samsung()});
@@ -4539,9 +4262,6 @@ TEST_CASE("a throttled band poll alone is a throttled poll, not an outage") {
 }
 
 TEST_CASE("a failed band poll leaves the band it could not refresh in place") {
-  // The same rule the calendar and the budget follow. Erasing the previous answer would turn a
-  // timed-out request into an unclamped order, and the age policy -- not the transport -- is what
-  // decides when a band has stopped being usable.
   BandSession session;
   session.set_price_limit_upper("71000");
   auto live_runner = live::bind_observer(session, CountEvents{});
@@ -4552,7 +4272,6 @@ TEST_CASE("a failed band poll leaves the band it could not refresh in place") {
   session.fail_price_limits_for(samsung());
   CHECK(source.poll(runner::PollKind::PRICE_LIMITS, live_runner) == runner::PollOutcome::FAILED);
 
-  // Still clamping, which is what "left in place" means where it can be observed.
   live_runner.context().set_instrument(samsung_reference());
   live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
   CHECK(live_runner.price_bands_withheld() == 0);
@@ -4567,7 +4286,6 @@ TEST_CASE("a bar or quote poll over an empty universe reads nothing and keeps th
 
   CHECK(source.poll(runner::PollKind::BUYING_POWER, live_runner) == runner::PollOutcome::FAILED);
   REQUIRE(source.last_error().has_value());
-  // Nothing is configured to read, so nothing succeeded: the failure stays the latest diagnostic.
   CHECK(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UNCHANGED);
   CHECK(source.poll(runner::PollKind::QUOTES, live_runner) == runner::PollOutcome::UNCHANGED);
   REQUIRE(source.last_error().has_value());
@@ -4598,13 +4316,10 @@ TEST_CASE("a buying-power poll that answers for every configured currency has su
   CHECK(outcome == runner::PollOutcome::UPDATED);
   CHECK_FALSE(source.last_error().has_value());
   CHECK(live_runner.context().portfolio().buying_power_.size() == 2);
-  // Published so the loop's gate can hold for a budget that never arrived at all.
   CHECK(source.buying_power_currencies().size() == 2);
 }
 
 TEST_CASE("a failing order-list read leaves the gate closed") {
-  // The gate exists because an empty ledger does not mean nothing is owed -- it means nothing is
-  // remembered. A read that failed has established nothing, so it must not satisfy the gate.
   HistorySession session;
   session.fail_with(ErrorCategory::HTTP, 503);
   auto live_runner = live::bind_observer(session, CountEvents{});
@@ -4616,8 +4331,6 @@ TEST_CASE("a failing order-list read leaves the gate closed") {
 }
 
 TEST_CASE("a broker without the working-order inquiry never polls for one") {
-  // A cadence is data, not a capability claim: a caller who sets one for an inquiry this broker lacks
-  // gets a poll that does nothing rather than a build failure.
   HistorySession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<HistorySession> source(session, {samsung()});
@@ -4625,15 +4338,6 @@ TEST_CASE("a broker without the working-order inquiry never polls for one") {
   CHECK(source.poll(runner::PollKind::WORKING_ORDERS, live_runner) == runner::PollOutcome::UNCHANGED);
   CHECK(session.working_calls() == 0);
 }
-
-// ---------------------------------------------------------------------------
-// Sweeping the ledger from a listing the source already fetched.
-//
-// The half of the order journal that needs a session. Everything about *what* a match means is
-// decided in `runner::match_against` and tested without one; what these assert is that the rows a
-// real inquiry returns reach it, that the ledger is cleared by what they settle, and that a source
-// with no journal behaves exactly as it did before.
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -4682,7 +4386,6 @@ struct UnwritableJournal : runner::MemoryJournal {
 } // namespace
 
 TEST_CASE("a sweep that finds an order whose reply was lost hands it to the runner", "[confirm]") {
-  // `SessionSource::reconcile` is the one place a sweep resolves in process; the runner must hear of it.
   ConfirmRig rig;
   rig.script.push_back(target_of("10"));
   rig.script.push_back(target_of("10"));
@@ -4709,7 +4412,6 @@ TEST_CASE("a sweep that finds an order whose reply was lost hands it to the runn
     CHECK(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
     CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    // The listing covers it now: one row, the broker's, and no reference-less one beside it.
     rig.runner_instance.refresh_unconfirmed();
     const auto& working_rows = rig.runner_instance.context().portfolio().working_;
     REQUIRE(working_rows.size() == 1);
@@ -4725,8 +4427,6 @@ TEST_CASE("a sweep that finds an order whose reply was lost hands it to the runn
     source.read_order_list(rig.runner_instance);
     CHECK(rig.runner_instance.local_failure().has_value());
     CHECK(rig.runner_instance.unconfirmed_orders() == 1);
-    // Not named: the resolution that would have named it was never written down, so the hold stands,
-    // and the broker's own row is the only one shown for the order.
     CHECK(rig.runner_instance.ledger().requires_reconcile(samsung()));
     rig.runner_instance.refresh_unconfirmed();
     const auto& rows = rig.runner_instance.context().portfolio().working_;
@@ -4736,10 +4436,7 @@ TEST_CASE("a sweep that finds an order whose reply was lost hands it to the runn
 }
 
 TEST_CASE("a sweep before any bar stamps its resolution with the loop's clock", "[recovery]") {
-  // Observed on a KIS demo account (2026-10-02): a process restarted after
-  // `kill -9` resolved its predecessor's order at the startup read, before any bar set the decision
-  // instant. The resolution line was stamped at the epoch, the journal reader takes such a line for
-  // damage, and the next start halted ("lines this library did not write").
+  // The startup sweep resolves before any bar set the decision instant; an epoch stamp reads as journal damage.
   WorkingSession session;
   WorkingOrders<FakeBroker> orders;
   auto listed = working();
@@ -4788,23 +4485,13 @@ TEST_CASE("a sweep before any bar stamps its resolution with the loop's clock", 
   }
 }
 
-// ---------------------------------------------------------------------------
-// The journal has to be in the runner's own send path, not beside it
-// ---------------------------------------------------------------------------
-
 TEST_CASE("a journaled binding keeps the session's capabilities and tag") {
-  // Same `Caps` and `BrokerTag` as a plain binding, so a capability-gated strategy compiles the
-  // same branch whether or not a journal is attached.
   runner::MemoryJournal journal("test:account");
   FakeSession<WithKey> session;
   auto live_runner = live::bind_journaled(session, journal, HoldTen{}, {});
   STATIC_REQUIRE(std::is_same_v<decltype(live_runner)::Tag, FakeBroker>);
   STATIC_REQUIRE(decltype(live_runner)::Context::caps::has_client_order_id);
 }
-
-// ---------------------------------------------------------------------------
-// The history query has to satisfy the production adapter, not just the fake
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -4903,10 +4590,6 @@ public:
 } // namespace
 
 TEST_CASE("a sent order's history is read from the day it was sent, whatever bar was last fed", "[confirm]") {
-  // The read's start is when the order was sent (the loop's
-  // clock), its end was the decision instant (the last bar's period end). A daily strategy sending on
-  // a Monday with Friday's bar fed asked KIS for an inverted range, which KIS's conversion refuses, so
-  // every working-order poll failed and the loop gave up.
   using KisRunner = runner::Runner<Scripted, KisLikeCaps, FakeBroker, live::SessionExecutor<KisContractTradingSession>>;
   KisContractTradingSession session;
   std::deque<std::variant<strategy::TargetPosition, strategy::OrderIntent>> script;
@@ -4917,13 +4600,12 @@ TEST_CASE("a sent order's history is read from the day it was sent, whatever bar
   live_runner.context().set_last_price(samsung(), Decimal64::parse("70000"));
   live_runner.context().set_portfolio(polled(0, "0", {}));
 
-  // Friday's bar, decided on Monday morning: three days between the decision instant and the clock.
+  // Friday's bar, decided on Monday morning: KIS refuses a range that ends before it starts.
   const auto friday = bar_at(1, "70000");
   live_runner.set_observed_at(friday.period_end_ + std::chrono::hours(72));
   live_runner.feed(friday);
   REQUIRE(live_runner.unconfirmed_orders() == 1);
 
-  // A listing carried it, and the next one does not: only its history can say what became of it.
   auto listed = polled(1, "0", {listed_row("KIS-1", OrderSide::BUY, "10", "0")});
   listed.working_as_of_ = listed.as_of_ = friday.period_end_ + std::chrono::hours(72);
   live_runner.context().set_portfolio(listed);
@@ -4941,15 +4623,12 @@ TEST_CASE("a sent order's history is read from the day it was sent, whatever bar
 TEST_CASE("the history-limit capability says what each broker does") {
   STATIC_REQUIRE_FALSE(BrokerCaps<kis::KisClient>::has_history_limit);
   STATIC_REQUIRE(BrokerCaps<tossinvest::TossClient>::has_history_limit);
-  // The range requirement is the mirror image, and the two are independent answers.
   STATIC_REQUIRE(BrokerCaps<kis::KisClient>::history_requires_range);
   STATIC_REQUIRE_FALSE(BrokerCaps<tossinvest::TossClient>::history_requires_range);
 }
 
 TEST_CASE("a failed calendar poll leaves the last answer standing") {
-  // The `poll_buying_power` rule, one field over. Erasing the calendar because a reference-data
-  // request timed out would take a run that knew the market was open and, with the default
-  // `permitted_phases_`, refuse every order in it -- an uncovered date is `UNKNOWN`.
+  // An erased calendar would make the date `UNKNOWN`, and the default phases would refuse every order.
   static_assert(
     !live::SessionSource<BlockingSession<kis::KisBlockingClient>>::states_calendar_sessions,
     "KIS fills no session hours, so its loops keep the session window"
@@ -4966,10 +4645,8 @@ TEST_CASE("a failed calendar poll leaves the last answer standing") {
   CHECK(source.poll(runner::PollKind::CALENDAR, live_runner) == runner::PollOutcome::FAILED);
   REQUIRE(source.last_error().has_value());
   CHECK(source.last_error()->category_ == ErrorCategory::TRANSPORT);
-  // Still there, which is the point.
   REQUIRE(live_runner.context().calendar().is_trading_day(today).has_value());
 
-  // A rate-limit refusal is the limiter working, not an outage, and it keeps the answer too.
   session.fail_calendar(ErrorCategory::RATE_LIMIT);
   CHECK(source.poll(runner::PollKind::CALENDAR, live_runner) == runner::PollOutcome::RATE_LIMITED);
   CHECK(live_runner.context().calendar().is_trading_day(today).has_value());
@@ -4980,8 +4657,6 @@ TEST_CASE("a failed calendar poll leaves the last answer standing") {
 }
 
 TEST_CASE("a broker that publishes no calendar is asked for none") {
-  // The capability is absent, and absent is not faked. The loop then never establishes a
-  // phase, which it reports rather than guesses at.
   NoCalendarSession session;
   session.set_calendar(one_day_calendar(Date{2026, 3, 10}));
   auto live_runner = live::bind_observer(session, CountEvents{});
@@ -5007,9 +4682,7 @@ struct MarketDataCaps : strategy::NoCaps {
 };
 
 TEST_CASE("a second session serves the market reads and the first the account") {
-  // `example-live-program` on a KIS demo account: the demo host refuses the calendar and reference
-  // data, so they come from a session that cannot trade. Different types, so the calendar and band
-  // polls are gated on the market-data session's capabilities -- the trading one publishes neither.
+  // As on a KIS demo account: the demo host refuses the calendar and reference data.
   FakeSession<AccountOnlyCaps> trading;
   FakeSession<MarketDataCaps> market;
   market.set_bars(two_bars("70000", "71000"));
@@ -5021,7 +4694,6 @@ TEST_CASE("a second session serves the market reads and the first the account") 
   );
   source.set_buying_power_currencies({Currency{"KRW"}});
 
-  // Every market read succeeds while the trading session fails everything, so none reached it.
   trading.fail_with(ErrorCategory::TRANSPORT);
   for (
     const auto kind :
@@ -5039,7 +4711,6 @@ TEST_CASE("a second session serves the market reads and the first the account") 
   CHECK(trading.calendar_calls() == 0);
   CHECK(trading.price_limits_asked().empty());
 
-  // And the account reads go to the trading session, never the market one.
   trading.succeed();
   market.fail_with(ErrorCategory::TRANSPORT);
   for (
@@ -5088,8 +4759,7 @@ void poll_rows(
 } // namespace
 
 TEST_CASE("an order that changes the currency of its charge is a conflict, not a replacement") {
-  // An order does not change the currency of its own charge. Replacing it would strand what was
-  // already accumulated in the first currency and base every later delta on the second.
+  // Replacing it would strand the first currency's sum.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5103,9 +4773,7 @@ TEST_CASE("an order that changes the currency of its charge is a conflict, not a
 }
 
 TEST_CASE("an order that starts stating nothing and later states a charge differences cleanly") {
-  // The run-scope failure: `orders_stating_none_` used to fall when an order first
-  // stated a charge, and `since` subtracts it as an unsigned count -- so the ordinary transition
-  // of one order across two runs reported a count of `0 - 1`, wrapping to an enormous number.
+  // An unsigned count subtracted across runs must not wrap below zero.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5122,11 +4790,7 @@ TEST_CASE("an order that starts stating nothing and later states a charge differ
 }
 
 TEST_CASE("a fee arriving after a silent row at the same new quantity is taken, not discarded") {
-  // The sharper form of the silence case. A silent row advanced the
-  // order's filled quantity while the held figure stayed at the quantity it was accepted at, so
-  // the fee that then arrived **for the new quantity** looked like a second opinion about the old
-  // one and was dropped as a conflict. The quantity a figure was accepted at therefore lives with
-  // the figure, not with the order.
+  // The silent row advances the filled quantity; the fee that follows is for that new quantity.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5136,19 +4800,15 @@ TEST_CASE("a fee arriving after a silent row at the same new quantity is taken, 
   poll_rows(source, live_runner, session, {charged_row("A1", "20", "150")});
 
   CHECK(source.charged_costs().commission_in(Currency::krw()) == std::optional<Decimal64>(Decimal64::parse("150")));
-  // New information, not a disagreement: nothing had been accepted at twenty shares.
   CHECK(source.charged_costs().conflicting_restatements_ == 0);
 
-  // And a second, differing figure at that same quantity *is* a disagreement.
   poll_rows(source, live_runner, session, {charged_row("A1", "20", "900")});
   CHECK(source.charged_costs().commission_in(Currency::krw()) == std::optional<Decimal64>(Decimal64::parse("150")));
   CHECK(source.charged_costs().conflicting_restatements_ == 1);
 }
 
 TEST_CASE("a sum that will not fit is counted, not silently left out of the total") {
-  // Each figure is representable on its own and their sum is not. The old accumulator swallowed the
-  // failed add and the caller recorded the amount as counted anyway, so the subtotal stayed at the
-  // first order's figure and nothing said it was short.
+  // Each figure is representable on its own; their sum is not.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5162,8 +4822,6 @@ TEST_CASE("a sum that will not fit is counted, not silently left out of the tota
   );
 
   CHECK(source.charged_costs().unrepresentable_sums_ == 1);
-  // The first figure stands; the second was left out rather than approximated, and the count is
-  // what says the total is incomplete.
   CHECK(
     source.charged_costs().commission_in(Currency::krw()) ==
     std::optional<Decimal64>(Decimal64::parse("5000000000000000000"))
@@ -5171,11 +4829,7 @@ TEST_CASE("a sum that will not fit is counted, not silently left out of the tota
 }
 
 TEST_CASE("a zero stated in a currency already seen is still an observation of that run") {
-  // The narrower half of the case before it. Keeping a zero only when
-  // its currency was *new* left the ordinary case broken: a run whose only observation is an order
-  // stating zero, in a currency an earlier run already saw, moves no total -- so a delta computed
-  // from the money alone omitted it and the run reported absence where the broker had spoken.
-  // What decides whether something was stated is the count of accepted statements, not the money.
+  // The run's only observation is a zero, in a currency an earlier run already saw.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5190,14 +4844,11 @@ TEST_CASE("a zero stated in a currency already seen is still an observation of t
   poll_rows(source, live_runner, session, {second});
 
   const auto second_run = source.charged_costs().since(after_first_run);
-  // The broker stated zero, so the run states zero -- not nothing.
   CHECK(second_run.commission_in(Currency::krw()) == std::optional<Decimal64>(Decimal64::parse("0")));
   CHECK(second_run.tax_in(Currency::krw()) == std::optional<Decimal64>(Decimal64::parse("0")));
   CHECK(second_run.commission_statements_in(Currency::krw()) == 1);
   CHECK(second_run.orders_stating_cost_ == 1);
 
-  // And a run that observed nothing new still reports nothing, which is the other half: the
-  // distinction is between a statement of zero and no statement, not between zero and non-zero.
   const auto after_second_run = source.charged_costs();
   poll_rows(source, live_runner, session, {second});
   const auto third_run = source.charged_costs().since(after_second_run);
@@ -5206,9 +4857,6 @@ TEST_CASE("a zero stated in a currency already seen is still an observation of t
 }
 
 TEST_CASE("a per-order delta that cannot be represented is counted, not dropped") {
-  // The same failure one step earlier, and it was silent for the same reason: `take_figure`
-  // returned without contributing when the delta between two stated figures would not fit, so the
-  // subtotal stayed put and nothing said a figure had been left out.
   WorkingSession session;
   auto live_runner = live::bind_observer(session, CountEvents{});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5218,8 +4866,6 @@ TEST_CASE("a per-order delta that cannot be represented is counted, not dropped"
   poll_rows(source, live_runner, session, {charged_row("A1", "20", "0.1")});
 
   CHECK(source.charged_costs().unrepresentable_sums_ == 1);
-  // The held figure stands, because nothing was contributed: the invariant survives, and the
-  // count is what says the answer is short.
   CHECK(
     source.charged_costs().commission_in(Currency::krw()) ==
     std::optional<Decimal64>(Decimal64::parse("5000000000000000000"))
@@ -5227,10 +4873,6 @@ TEST_CASE("a per-order delta that cannot be represented is counted, not dropped"
 }
 
 TEST_CASE("a hand-assembled live runner will not place against an account it never read") {
-  // `live::bind` is not the only way to reach a broker: `doxygen/vignettes/binding-a-broker.md`
-  // shows a `Runner` assembled directly on a `SessionExecutor`, and that path has no factory and no
-  // `PollingLoop` to hold anything. The requirement therefore travels with the executor --
-  // `SessionExecutor::reaches_a_broker` -- rather than being installed by whoever built the runner.
   using Runner = runner::Runner<HoldTen, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
 
@@ -5242,7 +4884,6 @@ TEST_CASE("a hand-assembled live runner will not place against an account it nev
 
     const auto report = live_runner.feed(bar_at(0, "70000"));
 
-    // Nothing reached the broker, which is the assertion that matters.
     CHECK(session.placed().empty());
     CHECK(report.would_place_.empty());
     REQUIRE(report.withheld_plans_.size() == 1);
@@ -5279,11 +4920,8 @@ TEST_CASE("a hand-assembled live runner will not place against an account it nev
 }
 
 TEST_CASE("a dry run is not caught by the live requirement") {
-  // The other side of the executor property, and the reason it is a property of the executor rather
-  // than a default on every runner: a dry run has no holdings inquiry that could have failed.
   STATIC_REQUIRE_FALSE(runner::runner_detail::sends_to_a_broker<runner::RecordingExecutor<runner::DryTag>>::value);
   STATIC_REQUIRE(runner::runner_detail::sends_to_a_broker<live::SessionExecutor<FakeSession<WithKey>>>::value);
-  // And journalling does not change who receives the order.
   STATIC_REQUIRE(
     runner::runner_detail::sends_to_a_broker<
       runner::JournalingExecutor<live::SessionExecutor<FakeSession<WithKey>>, runner::MemoryJournal>
@@ -5325,10 +4963,6 @@ private:
 } // namespace
 
 TEST_CASE("an executor that says nothing is assumed to reach a broker") {
-  // The default is `true` and an executor opts out, because the two directions fail differently: an
-  // unmarked adapter assumed harmless sends a real order against an account nobody read, and an
-  // unmarked double assumed live refuses until it is given a portfolio. Only the second is
-  // discoverable, so silence means live.
   STATIC_REQUIRE(runner::runner_detail::sends_to_a_broker<UnmarkedAdapter<FakeSession<WithKey>>>::value);
 
   using Runner = runner::Runner<HoldTen, WithKey, FakeBroker, UnmarkedAdapter<FakeSession<WithKey>>>;
@@ -5391,9 +5025,7 @@ WorkingOrder<FakeBroker> update_row(
 } // namespace
 
 TEST_CASE("a stop's trigger moved on its own is reported, and a disagreement about it is not") {
-  // A stop's trigger can be amended at the same limit and quantity, through this library or any
-  // other channel. A strategy holding the stop is owed that event, and two rows for one order that
-  // disagree only about the trigger are a contradiction like any other.
+  // A stop's trigger can be amended at the same limit and quantity, also from another channel.
   const auto stop_row = [](const char* trigger) {
     auto row = update_row("A1", "", "0");
     row.order_.type_ = OrderType::STOP_LIMIT;
@@ -5521,8 +5153,7 @@ void record_stop(WorkingSession& session, OrderStatus status, const char* filled
 }
 
 TEST_CASE("a deferred flatten does not sell again after the stop filled", "[trigger]") {
-  // Holdings still say ten -- stale, the broker's endpoints promise no consistency -- and the stop's own
-  // record says it filled.
+  // Holdings still say ten (stale), and the stop's own record says it filled.
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5537,8 +5168,7 @@ TEST_CASE("a deferred flatten does not sell again after the stop filled", "[trig
 }
 
 TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiting on its stop", "[trigger]") {
-  // Deferred after the close behind a stop's withdrawal; the next session begins before the withdrawal is
-  // confirmed. The flatten is yesterday's decision and does not go out; the withdrawal stays accounted for.
+  // The next session begins before the withdrawal is confirmed.
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5548,7 +5178,6 @@ TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiti
     return now;
   });
   leave_behind_a_stop(bound, session);
-  // The next session begins while the history is read: the read's release finds it and drops the flatten first.
   now = strategy::MarketSession{strategy::MarketPhase::OPEN, date_from_epoch_days(101), false};
   poll_holdings_at(source, bound, session, "10", 2);
   record_stop(session, OrderStatus::CANCELED, "0");
@@ -5558,8 +5187,7 @@ TEST_CASE("a runner that keeps no decision across sessions drops a flatten waiti
 }
 
 TEST_CASE("a deferred flatten is not released by another day's order under the stop's number", "[trigger]") {
-  // The history reads from the day before. Yesterday's STOP-1, cancelled with nothing filled, came first and
-  // released the flatten although today's STOP-1 filled: a second sale of the ten.
+  // Yesterday's STOP-1, cancelled with nothing filled, comes before today's filled STOP-1.
   WorkingSession session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<WorkingSession> source(session, {samsung()});
@@ -5623,7 +5251,6 @@ void a_dated_stop_is_decided_by_its_own_row() {
   poll_holdings_at(source, bound, session, "10", 2);
   const auto yesterday = stop_row(OrderStatus::CANCELED, "0", placed_at - std::chrono::hours(24));
 
-  // Today's row has not reached the history yet: yesterday's does not answer for it.
   OrderPage lagging;
   lagging.orders_ = {yesterday};
   session.set_history(std::move(lagging));
@@ -5665,14 +5292,12 @@ TEST_CASE("a deferred flatten waits while the stop's record is not terminal, or 
   live::SessionSource<WorkingSession> source(session, {samsung()});
   leave_behind_a_stop(bound, session);
 
-  // History lags the listing: still open. Asked again on each working-order poll, and nothing sent.
   record_stop(session, OrderStatus::PENDING, "0");
   poll_listing_at(source, bound, session, {}, 1);
   CHECK(session.history_calls() >= 1);
   CHECK(session.placed().empty());
   REQUIRE(bound.deferred_targets().size() == 1);
 
-  // The history read fails: reported like any poll failure, and the target still waits.
   session.fail_history_with(ErrorCategory::TRANSPORT);
   WorkingOrders<FakeBroker> listing;
   listing.received_at_ = live_hour(2);
@@ -5712,10 +5337,7 @@ TEST_CASE("a deferred flatten behind a good-till-cancelled stop waits for a row 
 }
 
 TEST_CASE("a row from another day under the same order number is a different order", "[recovery]") {
-  // Kiwoom numbers orders per day, and a sweep
-  // read one date at a time can see yesterday's order under today's number. Merged by the number alone,
-  // today's row -- the journalled order, filled and gone from the working list -- was dropped, the
-  // older row failed the time window, and recovery said `NOT_PLACED`.
+  // Kiwoom numbers orders per day, so a sweep can see yesterday's order under today's number.
   WorkingSession session;
   session.set_working_orders(WorkingOrders<FakeBroker>{});
   auto yesterday = listed_order("KRX-1");
@@ -5747,8 +5369,7 @@ TEST_CASE("a row from another day under the same order number is a different ord
   CHECK(source.last_reconcile().matches_.front().verdict_ == runner::MatchVerdict::MATCHED);
   CHECK(source.last_reconcile().matches_.front().order_id_ == "KRX-1");
 
-  // Yesterday's row with no readable time does not swallow today's either: the pages
-  // are never merged against each other.
+  // Yesterday's row with no readable time.
   yesterday.ordered_at_.reset();
   runner::MemoryJournal again;
   again.append(journaled_placement());
@@ -5759,26 +5380,15 @@ TEST_CASE("a row from another day under the same order number is a different ord
   other.set_journal(again);
   CHECK(other.read_order_list(second) == runner::PollOutcome::UPDATED);
   REQUIRE_FALSE(other.last_reconcile().matches_.empty());
-  // Both rows are kept. The unstamped one cannot be ruled out by time, so the verdict is an ambiguity
-  // an operator settles -- never `NOT_PLACED`, and never today's order silently attributed away.
   CHECK(other.last_reconcile().matches_.front().verdict_ == runner::MatchVerdict::AMBIGUOUS);
 
-  // Against the working list: an exact copy of a resting row is one candidate; a terminal row under
-  // the same number is kept.
+  // Against the working list: an exact copy of a resting row, then a terminal row under the same number.
   auto resting = listed_order("KRX-1");
   resting.status_ = OrderStatus::PENDING;
   std::vector<OrderSnapshot> candidates{resting};
   runner::merge_dated_history(candidates, {resting, yesterday});
   CHECK(candidates.size() == 2);
 }
-
-// ---------------------------------------------------------------------------
-// The live program: examples/live_program.hpp, driven against the in-memory session.
-//
-// What `main` cannot be tested for, its wiring can: the order of journal, recovery, loop and report,
-// and which exit each ending takes. No broker is involved, so what these cannot show is any real
-// broker's behaviour.
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -5893,9 +5503,7 @@ live_program::Settings program_settings(const TempPath& journal, const TempPath&
 } // namespace
 
 TEST_CASE("the live program reads reference data and bars from its market-data session", "[live][program]") {
-  // The trading session has no reference data and no bars, as a KIS demo host has no reference data:
-  // the run gets past both only by reading them from the second session, and still places through
-  // the first.
+  // The trading session has no reference data and no bars, as a KIS demo host has no reference data.
   const TempPath journal("atl-test-program-market-data.jsonl");
   const TempPath control("atl-test-program-market-data.stop");
   ProgramSession session;
@@ -5920,8 +5528,6 @@ TEST_CASE("the live program reads reference data and bars from its market-data s
   CHECK(session.bar_calls() == 0);
   CHECK(market.holdings_calls() == 0);
 
-  // The one-session form is the same program with nothing read from elsewhere: no reference data,
-  // so it stops before trading.
   const TempPath again("atl-test-program-market-data-own.jsonl");
   std::ostringstream own;
   const auto alone = live_program::trade(
@@ -5934,9 +5540,7 @@ TEST_CASE("the live program withholds what a previous run left pending", "[live]
   const TempPath journal("atl-test-program-pending.jsonl");
   const TempPath control("atl-test-program-pending.stop");
   {
-    // A predecessor that died between writing the line and hearing the answer. Stamped at the
-    // program's own start, so the startup sweep's window is still open and cannot call it
-    // `NOT_PLACED` from an empty listing.
+    // A predecessor that died before the answer, stamped at the program's start so the sweep's window is still open.
     runner::FileJournal previous(journal.str(), "fake:demo:1");
     REQUIRE(previous.open());
     runner::JournalEntry entry;
@@ -5962,7 +5566,6 @@ TEST_CASE("the live program withholds what a previous run left pending", "[live]
   CHECK(exit == live_program::Exit::CLEAN);
   CHECK(out.str().find("recovery: NOT clean") != std::string::npos);
   CHECK(out.str().find("withheld until the broker's lists resolve it: 005930") != std::string::npos);
-  // The share it might already have bought is not bought again.
   CHECK(session.placed().empty());
 }
 
@@ -6006,7 +5609,6 @@ TEST_CASE("the live program's observer sends nothing and opens no journal", "[li
   CHECK(session.placed().empty());
   CHECK_FALSE(file_exists(journal.str()));
   CHECK(out.str().find("observing: nothing can be sent") != std::string::npos);
-  // The observer's report does not claim a close it could not have made.
   CHECK(out.str().find("closing complete") == std::string::npos);
   CHECK(out.str().find("simulated") != std::string::npos);
 }
@@ -6026,9 +5628,7 @@ TEST_CASE("the live program stops by its control file and reports the closing pa
 
   INFO(out.str());
   CHECK(out.str().find("stopped by      : withdraw") != std::string::npos);
-  // Written before the program started, so the stop is pending at its first iteration. It reads the
-  // broker's order list first -- which it used to skip, so it could never be complete and the program
-  // always exited `CLOSING_INCOMPLETE` -- finds nothing resting, and exits clean.
+  // The stop is written before the program started, so it is pending at the first iteration.
   CHECK(out.str().find("order list read : yes") != std::string::npos);
   CHECK(out.str().find("closing complete: yes") != std::string::npos);
   CHECK(exit == live_program::Exit::CLEAN);
@@ -6054,10 +5654,6 @@ TEST_CASE("the live program exits as abandoned when polling keeps failing", "[li
   CHECK(out.str().find("ABANDONED") != std::string::npos);
   CHECK(session.placed().empty());
 }
-
-// ---------------------------------------------------------------------------
-// `on_fill` on a live runner: reported, never refused.
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -6116,10 +5712,6 @@ TEST_CASE("the live program says on_fill never fires before it trades", "[live][
   CHECK(text.find("strategy defines on_fill; it never fires on this runner") != std::string::npos);
 }
 
-// ---------------------------------------------------------------------------
-// The order a loop reads the account in: the listing, then holdings, then anything that can send.
-// ---------------------------------------------------------------------------
-
 namespace {
 
 /** Restates a ten-share target whenever the broker reports a change to one of its orders. */
@@ -6168,7 +5760,6 @@ TEST_CASE("an order intent stated against a superseded account is withheld and n
 
   CHECK(session.placed().empty());
   CHECK(bound.plans_withheld() == withheld_before + 1);
-  // A fixed quantity decided against the wrong picture is not replayed later.
   CHECK(bound.targets_retained() == 0);
   poll_holdings_at(source, bound, session, "5", 3);
   bound.retry_retained_targets();
@@ -6211,9 +5802,7 @@ private:
 TEST_CASE(
   "an update's target withheld for an unread account at startup is planned after holdings", "[live][poll-order]"
 ) {
-  // The first scheduled listing runs before the first holdings read, so a target stated from its update
-  // meets an account never read. It is retained and planned after the iteration's polls -- here against
-  // holdings that (by this fake's script) show nothing held, so five of the ten are still wanted.
+  // The first scheduled listing runs before the first holdings read.
   WorkingSession session;
   WorkingOrders<FakeBroker> startup;
   startup.orders_.push_back(update_row("B-1", "", "0"));
@@ -6277,9 +5866,6 @@ struct WantsHalf {
 } // namespace
 
 TEST_CASE("a live run's report says why reconciliation could not build an instruction") {
-  // A weight-sized strategy through `live_program` once reported "not buildable: 80" and nothing else,
-  // because the source discards each pass's report and its reasons with it. The run now carries the
-  // last one, as it carries the broker's last refusal.
   using LoopRunner = runner::Runner<WantsHalf, WithKey, FakeBroker, live::SessionExecutor<FakeSession<WithKey>>>;
   FakeSession<WithKey> session;
   session.set_bars(two_bars("70000", "71000"));
@@ -6310,7 +5896,6 @@ TEST_CASE("a live run's report says why reconciliation could not build an instru
   CHECK(report.last_unbuildable_->instrument_ == samsung());
   CHECK(session.placed().empty());
 
-  // A run that refuses nothing reports nothing, although the runner still holds the record.
   session.set_bars({});
   const auto quiet = loop.run(stop, 1);
   CHECK(quiet.orders_unbuildable_ == 0);
@@ -6436,7 +6021,6 @@ struct HeldTen {
 } // namespace
 
 TEST_CASE("a broker that reports no buying power holds a run without a budget and runs one with it") {
-  // Nothing else bounds a buy there, so the loop fails closed until the operator states a budget.
   static_assert(!live::SessionSource<FakeSession<WithoutBuyingPower>>::reports_buying_power);
   using Bare = live::SessionSource<FakeSession<WithoutBuyingPower>>;
 
@@ -6452,7 +6036,6 @@ TEST_CASE("a broker that reports no buying power holds a run without a budget an
   }
 
   SECTION("a source that does not declare it holds the same way, and the note names the declaration") {
-    // Over a broker that does report buying power: the wrapper's silence is what holds it.
     FakeSession<WithKey> session;
     BrokerRunner<WithKey> live_runner(
       LimitBuy{}, budget_limits(false), 512, live::SessionExecutor<FakeSession<WithKey>>(session)
@@ -6491,13 +6074,13 @@ TEST_CASE("a broker that reports no buying power holds a run without a budget an
   }
 
   SECTION("a dry run in dollars counts the buy it placed on the pass before") {
-    // Room for one buy at 80,000: the second pass sees the first's reserved row and is refused.
+    // Room for one buy at 80,000.
     runner::DryRunner<LimitBuy> dry(LimitBuy{}, budget_limits(true, "100000", "USD"));
     auto reference = samsung_reference();
     reference.currency_ = Currency{"USD"};
     dry.context().set_instrument(reference);
     REQUIRE(dry.feed(bar_at(1, "70000")).would_place_.size() == 1);
-    // A working-order listing replaces the rows, and cannot carry a dry run's order: the run keeps it itself.
+    // A working-order listing replaces the rows, and cannot carry a dry run's order.
     dry.context().set_portfolio(strategy::Portfolio<runner::DryTag>{});
     const auto second = dry.feed(bar_at(2, "70000"));
     CHECK(second.would_place_.empty());
@@ -6507,8 +6090,6 @@ TEST_CASE("a broker that reports no buying power holds a run without a budget an
   }
 
   SECTION("an order-list read that feeds, and a flatten pending or later, place nothing") {
-    // No budget, or a budget with the buying-power check on: held before any call into the source, and through
-    // a stop's closing pass.
     auto checked = budget_limits(true);
     checked.enforce_buying_power_ = true;
     for (const auto& limits : {budget_limits(false), checked}) {
@@ -6576,17 +6157,15 @@ TEST_CASE("an unknown outcome refuses every budgeted buy until it is resolved") 
   auto hynix = samsung_reference();
   hynix.id_ = InstrumentId{Country::KR, Venue::COMBINED, "000660"};
   dry.context().set_instrument(hynix);
-  // In the same pass: Samsung's send is unknown, so Hynix's buy, which the cash covers, is refused.
   const auto first = dry.feed(bar_at(1, "70000"));
   CHECK(first.indeterminate_.size() == 1);
   REQUIRE(first.refused_.size() == 1);
   CHECK(first.refused_.front().reason_ == strategy::GuardReason::RUN_LEDGER_UNSETTLED);
-  // And on the next pass, while the ledger withholds Samsung.
   const auto second = dry.feed(bar_at(2, "70000"));
   CHECK(second.would_place_.empty());
   REQUIRE(second.refused_.size() == 1);
   CHECK(second.refused_.front().reason_ == strategy::GuardReason::RUN_LEDGER_UNSETTLED);
-  // Resolved: the unknown buy still holds its 80,000, so one of the two buys fits and the other is refused.
+  // Resolved: the unknown buy still holds its 80,000, so one of the two buys fits.
   dry.ledger().resolve_after_reading_orders(samsung());
   const auto third = dry.feed(bar_at(3, "70000"));
   CHECK(third.would_place_.size() == 1);
@@ -6595,8 +6174,6 @@ TEST_CASE("an unknown outcome refuses every budgeted buy until it is resolved") 
 }
 
 TEST_CASE("a file journal reads back a resolution a startup sweep wrote", "[recovery][file]") {
-  // Through the reader that failed: a `RESOLVED` line stamped at the epoch was damage to
-  // `FileJournal`, so the next open counted it as a line this library did not write and recovery halted.
   const TempPath path("atl-test-startup-sweep.jsonl");
   const auto sent = std::chrono::system_clock::now() - std::chrono::minutes(5);
   {
@@ -6628,7 +6205,6 @@ TEST_CASE("a file journal reads back a resolution a startup sweep wrote", "[reco
     CHECK_FALSE(live_runner.ledger().requires_reconcile(samsung()));
   }
 
-  // The next start: every line readable, nothing owed.
   runner::FileJournal next(path.str(), "fake:demo:1");
   REQUIRE(next.open());
   const auto replay = next.replay();
@@ -6637,10 +6213,6 @@ TEST_CASE("a file journal reads back a resolution a startup sweep wrote", "[reco
   auto restarted = live::bind_observer(session, CountEvents{});
   CHECK(runner::recover_runner(restarted, next).clean());
 }
-
-// ---------------------------------------------------------------------------
-// A history page that says there is more is never read as the whole history
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -6673,9 +6245,7 @@ runner::JournalEntry journaled_cancellation(const char* order_id) {
 } // namespace
 
 TEST_CASE("a history page saying more, from a broker with no cursor, concludes nothing", "[history]") {
-  // Page one does not hold the journaled order and says there is another page this adapter cannot ask
-  // for. Read as the whole history, the absence would conclude the order was never placed and clear its
-  // hold -- for an order that may be on page two.
+  // Page one lacks the journaled order and says there is another page, which this adapter cannot ask for.
   WorkingSession session;
   session.set_working_orders(WorkingOrders<FakeBroker>{});
   session.set_history(saying_more(OrderPage{}));
@@ -6688,7 +6258,6 @@ TEST_CASE("a history page saying more, from a broker with no cursor, concludes n
   live::SessionSource<WorkingSession, runner::MemoryJournal> source(session, {samsung()});
   source.set_journal(journal);
 
-  // The listing itself arrived, so the poll reports it; the history read failed and decided nothing.
   CHECK(source.poll(runner::PollKind::WORKING_ORDERS, live_runner) == runner::PollOutcome::UPDATED);
   REQUIRE(source.last_reconcile().matches_.size() == 1);
   CHECK(source.last_reconcile().matches_.front().verdict_ == runner::MatchVerdict::UNDECIDED);
@@ -6724,8 +6293,6 @@ TEST_CASE("a page that says no more, or says nothing, is the whole history", "[h
 }
 
 TEST_CASE("the startup read refuses a page saying more from a broker with no cursor", "[history]") {
-  // No working-order listing, so the gate reads history. A page saying more, with no way to ask for it,
-  // is not the broker's record; the gate stays unread.
   HistorySession session;
   session.set_history(saying_more(OrderPage{}));
   auto live_runner = live::bind_observer(session, CountEvents{});
@@ -6755,7 +6322,7 @@ std::vector<OrderHistoryQuery> history_beside_a_nameless_tail() {
   };
   runner::MemoryJournal journal;
   journal.append(journaled_placement());
-  // What a reader's replay holds for a torn tail that named no instrument: no time, so the epoch.
+  // A torn tail that named no instrument has no time, so it reads as the epoch.
   journal.append(runner::unattributable_journal_entry(R"({"id":"run-2","ac)"));
   auto live_runner = live::bind_observer(session, CountEvents{});
   live_runner.context().set_now(swept_at());
@@ -6767,14 +6334,12 @@ std::vector<OrderHistoryQuery> history_beside_a_nameless_tail() {
 }
 
 TEST_CASE("an operator-only instruction sets no bound on the history a sweep reads", "[history]") {
-  // Counted, the nameless entry's epoch would start the inquiry on 1969-12-31, not the day before the
-  // placement: decades of history in one range, or a date read for every day between.
+  // The nameless entry's epoch would start the inquiry on 1969-12-31.
   for (
     const auto& queries :
     {history_beside_a_nameless_tail<RangedHistoryNoListing>(), history_beside_a_nameless_tail<DatedHistoryNoListing>()}
   ) {
-    // The startup read states no date; the sweep's own inquiries do.
-    // No earlier than the day before the placement was journaled (100 days after the epoch).
+    // The startup read states no date; the sweep's inquiries start the day before the placement at the earliest.
     const auto floor = runner::date_of(journaled_at() - std::chrono::hours(24));
     std::size_t dated = 0;
     for (const auto& query : queries) {
@@ -6833,8 +6398,6 @@ TEST_CASE("a sweep asks the history once per symbol for each UTC day", "[history
 }
 
 TEST_CASE("the startup read follows a declared cursor", "[history]") {
-  // The order a journaled cancellation names is on page two. Read as one page, the cancellation is
-  // matched against a history that does not hold it.
   FakeSession<HistoryWithCursor> session;
   session.history_by_query_ = [](const OrderHistoryQuery& query) {
     OrderPage page;
@@ -6872,8 +6435,6 @@ TEST_CASE("the startup read sends no limit to a broker that does not honour one"
 }
 
 TEST_CASE("a deferred stop's evidence that runs past the page limit releases nothing", "[history][trigger]") {
-  // The evidence path reports `*last_error_` when its read fails; running out of pages used to fail with no
-  // error set. Every page here holds the stop's cancelled row and says there is more.
   FakeSession<WorkingWithCursor> session;
   auto bound = live::bind(session, FlattensOnPhase{}, {});
   live::SessionSource<FakeSession<WorkingWithCursor>> source(session, {samsung()});
@@ -6909,10 +6470,6 @@ TEST_CASE("a deferred stop's evidence that runs past the page limit releases not
   CHECK(bound.deferred_targets().size() == 1);
 }
 
-// ---------------------------------------------------------------------------------------------------
-// Serialized mode (`Runner::serialized`): a journaled runner owns one order per instrument until
-// holdings, or the order's own ended history row, account for it.
-
 namespace {
 
 using Instruction = std::variant<strategy::TargetPosition, strategy::OrderIntent, strategy::AmountIntent>;
@@ -6943,14 +6500,14 @@ struct Batched {
 struct SwitchableJournal : runner::MemoryJournal {
   using runner::MemoryJournal::MemoryJournal;
   bool fail_{false};
-  // From this attempt on, an append writes the line and answers `false`, as a failed `fsync` does.
+  /** @brief From this attempt on, an append writes the line and answers `false`, as a failed `fsync` does. */
   std::size_t written_but_failed_from_{std::numeric_limits<std::size_t>::max()};
   std::size_t attempts_{0};
   bool append(const runner::JournalEntry& entry) {
     const auto attempt = attempts_++;
     return !fail_ && runner::MemoryJournal::append(entry) && attempt < written_but_failed_from_;
   }
-  // Used only over a broker whose fee can come out of what a buy bought.
+  /** @brief The settlements appended, used only over a broker whose fee can come out of what a buy bought. */
   std::vector<runner::OrderSettlement> settlements_;
   bool append(const runner::JournalEntry& entry, const runner::OrderSettlement& settlement) {
     settlements_.push_back(settlement);
@@ -7098,13 +6655,11 @@ TEST_CASE("a journaled runner is serialized unless told to overlap", "[serialize
   SerialRig rig;
   CHECK(SerialRunner::journals_to_a_broker);
   CHECK(rig.runner_instance.serialized());
-  // Chosen before recovery and trading, or not at all.
   CHECK_THROWS_AS(rig.runner_instance.allow_overlapping_orders(), std::logic_error);
 
   SerialRig overlapping({}, /*recover=*/false);
   overlapping.runner_instance.allow_overlapping_orders();
   CHECK_FALSE(overlapping.runner_instance.serialized());
-  // An unjournaled runner never is.
   CHECK_FALSE(ScriptedRunner::journals_to_a_broker);
 }
 
@@ -7138,9 +6693,7 @@ TEST_CASE(
 TEST_CASE(
   "a buy and a sell on one instrument never overlap, so no fill is credited to the wrong order", "[serialized]"
 ) {
-  // A mixed pair: a buy and a sell of 100 that both fill before holdings move. Overlapping, both are
-  // retired by the unchanged holdings, and a later buy is confirmed by the first one's fill. Serialized,
-  // the sell waits for the buy.
+  // A buy and a sell of 100 that both fill before holdings move leave them unchanged.
   SerialRig rig;
   rig.show(polled(0, "100", {}));
   rig.session.order_ids_ = {"B", "C", "D"};
@@ -7154,12 +6707,10 @@ TEST_CASE(
   REQUIRE(rig.lines(runner::JournalOutcome::PENDING).size() == 1);
   CHECK(rig.lines(runner::JournalOutcome::PENDING).front().baseline_ == Decimal64::parse("100"));
 
-  // Holdings lag the buy: unchanged, nothing is accounted for, and a target of 200 is held back too.
   rig.show(polled(3, "100", {}));
   rig.bar(4, {target_of("200")});
   CHECK(rig.session.placed().size() == 1);
 
-  // Holdings show the buy: accounted for, in the journal first, and the target is met by it.
   rig.show(polled(5, "200", {}));
   rig.runner_instance.refresh_unconfirmed();
   REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
@@ -7168,7 +6719,6 @@ TEST_CASE(
   rig.bar(6, {target_of("200")});
   CHECK(rig.session.placed().size() == 1);
 
-  // The sell, stated again, goes now, measured from 200.
   rig.bar(7, {sell("100")});
   REQUIRE(rig.session.placed().size() == 2);
   CHECK(rig.session.placed().back().side_ == OrderSide::SELL);
@@ -7176,8 +6726,6 @@ TEST_CASE(
 }
 
 TEST_CASE("a second order for one instrument in one pass waits, and another instrument trades", "[serialized]") {
-  // An entry and its exit stated together: the exit waits for the entry, which is the protective-order
-  // restriction serialized mode documents. Another instrument is not held by it.
   SerialRig rig;
   const InstrumentId hynix{Country::KR, Venue::COMBINED, "000660"};
   auto hynix_reference = samsung_reference();
@@ -7196,7 +6744,6 @@ TEST_CASE("a second order for one instrument in one pass waits, and another inst
 }
 
 TEST_CASE("a plan that would withdraw and place behind an unaccounted order is withheld whole", "[serialized]") {
-  // A reversal would otherwise withdraw the resting order and leave its replacement waiting.
   SerialRig rig;
   rig.show(polled(0, "10", {}));
   rig.session.order_ids_ = {"S1", "B2"};
@@ -7211,7 +6758,6 @@ TEST_CASE("a plan that would withdraw and place behind an unaccounted order is w
   CHECK_FALSE(report.withheld_plans_.front().not_canceled_.empty());
   CHECK(rig.runner_instance.targets_retained() == 1);
 
-  // An explicit withdrawal still goes.
   rig.runner_instance.context().cancel(OrderRef<FakeBroker>{"S1", ""}, "operator");
   rig.runner_instance.settle_closing();
   CHECK(rig.session.canceled().size() == 1);
@@ -7243,7 +6789,6 @@ TEST_CASE("a serialized order is accounted for only by exact holdings or its own
     REQUIRE(rig.lines(runner::JournalOutcome::HELD).size() == 1);
     CHECK(rig.lines(runner::JournalOutcome::HELD).front().requires_operator_);
     CHECK(rig.runner_instance.ledger().requires_reconcile(samsung()));
-    // Holdings that later look exact do not undo it.
     rig.show(polled(5, "10", {}));
     rig.runner_instance.refresh_unconfirmed();
     CHECK(rig.owed() == runner::ObligationState::OPERATOR);
@@ -7318,14 +6863,12 @@ TEST_CASE("an order whose reply was lost is named only by the sweep that matched
   rig.runner_instance.refresh_unconfirmed();
   CHECK(rig.owed() == runner::ObligationState::UNNAMED);
 
-  // Absence is not proof it was never placed, and another line's answer names nothing.
   rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, std::nullopt, line);
   rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, std::string("X"), "another-line");
   rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, std::string("X"));
   CHECK(rig.owed() == runner::ObligationState::UNNAMED);
 
-  // Named by its own line; the name counts once a dated row of its send confirms it, and the holdings
-  // already in hand then account for it.
+  // Named by its own line; the name counts once a dated row of its send confirms it.
   rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, std::string("B"), line);
   CHECK(rig.owed() == runner::ObligationState::NAMED);
   REQUIRE(rig.runner_instance.obligations(samsung()).size() == 1);
@@ -7336,7 +6879,6 @@ TEST_CASE("an order whose reply was lost is named only by the sweep that matched
   CHECK(rig.owed() == runner::ObligationState::NONE);
   REQUIRE(rig.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
   CHECK(rig.lines(runner::JournalOutcome::CONFIRMED).front().order_id_ == "B");
-  // A late answer to an order already accounted for changes nothing.
   rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, std::string("B"), line);
   CHECK(rig.runner_instance.unconfirmed_orders() == 0);
 }
@@ -7417,13 +6959,11 @@ std::unique_ptr<SerialRig> opened_run() {
 } // namespace
 
 TEST_CASE("a run opens new and books its orders and resumes and applies a deposit once", "[serialized][run-budget]") {
-  // A resume on an intact journal with no run opens nothing and writes nothing, without a halt.
   SerialRig none({}, true, budgeted(), resume());
   CHECK_FALSE(none.runner_instance.local_failure().has_value());
   CHECK(none.runner_instance.run_recovery()->refusal_ == runner::RunRefusal::NO_RUN);
   CHECK(none.journal.attempts_ == 0);
 
-  // A new run is the default, and opens at once on a journal with no run.
   SerialRig rig({}, true, budgeted());
   REQUIRE(rig.runner_instance.run_recovery().has_value());
   CHECK(rig.runner_instance.run_recovery()->opened_);
@@ -7450,7 +6990,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
   CHECK(cash_of(rig) == "299300");
   CHECK(rig.runner_instance.run_holding(samsung())->str() == "10");
 
-  // A market sell, booked the same way: its proceeds less the estimated commission.
   rig.session.order_ids_ = {"S"};
   rig.bar(4, {target_of("0")});
   REQUIRE(rig.session.placed().size() == 2);
@@ -7461,7 +7000,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
   CHECK(cash_of(rig) == "1008590");
   CHECK(rig.runner_instance.run_holding(samsung())->str() == "0");
 
-  // A restart resumes the run; a deposit is written once, and skipped on the next restart.
   SerialRig resumed(rig.journal.records(), true, budgeted(), transfer("d-1", "1000"));
   CHECK(resumed.runner_instance.run_recovery()->resumed_);
   CHECK(resumed.runner_instance.run_recovery()->transfers_applied_ == 1);
@@ -7489,7 +7027,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
     const auto id = held->runner_instance.run_unsettled().front().id_;
     const auto amount = Money{Decimal64::parse("700000"), Currency::krw()};
     const auto ten = Decimal64::parse("10");
-    // Still owed, it is released first.
     CHECK_FALSE(held->runner_instance.book_run_fill(id, ten, amount, Decimal64::parse("700"), "x"));
     CHECK(held->runner_instance.release_obligations(samsung(), "read the broker's history"));
     CHECK(held->runner_instance.run_unsettled().front().state_ == runner::RunPlacementState::UNBOOKED);
@@ -7514,7 +7051,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
     auto listed = listed_row("R", OrderSide::BUY, "10", "0", OrderType::LIMIT);
     listed.ref_.secondary_ = "01234";
     next.show(polled(2, "0", {listed}));
-    // An operator's hold sends nothing and keeps the attempt; once it lifts, the cancellation goes out once.
     next.runner_instance.guard().halt();
     next.bar(3, {target_of("10")});
     CHECK(next.session.canceled_refs().empty());
@@ -7562,7 +7098,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
     REQUIRE(next.runner_instance.run_recovery()->closing_);
     CHECK(next.runner_instance.release_obligations(samsung(), "read the broker's history"));
     CHECK_FALSE(next.runner_instance.run_recovery()->opened_);
-    // A restart between the release and the booking still closes the old run.
     SerialRig again(next.journal.records(), true, budgeted());
     REQUIRE(again.runner_instance.run_recovery()->closing_);
     REQUIRE(again.runner_instance.run_unsettled().size() == 1);
@@ -7571,7 +7106,6 @@ TEST_CASE("a run opens new and books its orders and resumes and applies a deposi
     CHECK(again.runner_instance.book_run_fill(id, Decimal64::parse("10"), amount, Decimal64::parse("700"), "its row"));
     REQUIRE(again.runner_instance.run_recovery()->opened_);
     CHECK(cash_of(again) == "1000000");
-    // Exactly one booking of the old order, written before the new run's opening.
     std::vector<runner::RunRecordKind> kinds;
     for (const auto& entry : again.journal.records()) {
       if (entry.action_ == runner::JournalAction::LEDGER) {
@@ -7771,7 +7305,6 @@ void buy_unseen(CoinRig& rig, const char* held) {
 TEST_CASE("a buy whose fee came out of the coin is accounted for by its own history row", "[serialized][base-fee]") {
   CoinRig rig;
   buy_unseen(rig, "9.99");
-  // Shown in part and off the book, it is asked for before the timeout.
   REQUIRE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
   rig.runner_instance.confirm_from_history({coin_row(rig, "0.01")});
   CHECK(rig.owed() == runner::ObligationState::NONE);
@@ -7816,7 +7349,6 @@ TEST_CASE("a fee in a third currency takes neither the run's cash nor its shares
   CoinRig rig({}, true, budgeted());
   buy_unseen(rig, "10");
   rig.runner_instance.refresh_unconfirmed();
-  // Holdings show it whole, so only its booking is missing.
   REQUIRE(rig.owed() == runner::ObligationState::NAMED);
   rig.runner_instance.confirm_from_history({coin_row(rig, "0.0005", "BNB")});
   CHECK(rig.owed() == runner::ObligationState::NONE);
@@ -7894,7 +7426,6 @@ TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[s
   REQUIRE(rig.session.placed().size() == 1);
   CHECK(rig.session.placed().front().order_amount_ == Decimal64::parse("105000"));
   CHECK(rig.session.placed().front().quantity_.coefficient() == 0);
-  // Holdings that show the estimate exactly prove nothing.
   rig.show(polled(2, "1.5", {}));
   rig.runner_instance.refresh_unconfirmed();
   CHECK(rig.owed() == runner::ObligationState::NAMED);
@@ -7911,7 +7442,6 @@ TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[s
   CHECK(resumed.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
   CHECK(resumed.lines(runner::JournalOutcome::HELD).empty());
 
-  // A strategy that sends no amount leaves an earlier run's to the operator.
   CHECK(WatchingRig(rig.journal.records()).owed() == runner::ObligationState::OPERATOR);
 
   // An amount the broker does not take is a quantity: on its other instruments, and at any other broker.
@@ -7924,7 +7454,6 @@ TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[s
   REQUIRE(whole.session.placed().size() == 1);
   CHECK(whole.session.placed().front().quantity_ == Decimal64::parse("2"));
 
-  // Overlapping, nothing could account for it.
   AmountRig overlapping({}, /*recover=*/false);
   overlapping.runner_instance.allow_overlapping_orders();
   const auto report = overlapping.bar(1, {spend("105000")});
@@ -7945,7 +7474,6 @@ TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[
   CHECK(rig.owed() == runner::ObligationState::OPERATOR);
   CHECK(rig.runner_instance.obligations().front().order_id_.empty());
 
-  // Its hold unwritten, a restart still holds it, though a sweep named it.
   auto lines = rig.lines(runner::JournalOutcome::INDETERMINATE);
   lines.push_back(lines.front());
   lines.back().outcome_ = runner::JournalOutcome::RESOLVED;
@@ -7954,7 +7482,6 @@ TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[
   CHECK(resumed.owed() == runner::ObligationState::OPERATOR);
   CHECK(resumed.runner_instance.obligations().front().order_id_.empty());
 
-  // A market buy by quantity is restored as at any other broker: the sweep's name holds.
   lines.front().detail_.clear();
   lines.back().detail_.clear();
   AmountRig quantity(lines);
@@ -8000,7 +7527,6 @@ TEST_CASE("a buy filling in parts past the timeout keeps its history read for it
     rig.bar(hour, {});
     rig.show(polled(hour, "4.995", {listed_row("B", OrderSide::BUY, "10", "5", OrderType::LIMIT)}));
     CHECK_FALSE(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
-    // What holdings do not show stays counted, as for any order.
     CHECK(rig.runner_instance.obligations_unexplained() == 1);
   }
   CHECK(rig.runner_instance.orders_unconfirmed_timed_out() == 0);
@@ -8028,7 +7554,6 @@ TEST_CASE("a restart restores every order the journal leaves unaccounted for", "
     CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
     rig.bar(1, {target_of("10")});
     CHECK(rig.session.placed().empty());
-    // No listing ever carried it in this process, and its history is asked for all the same.
     CHECK(rig.runner_instance.unconfirmed_awaiting_evidence().has_value());
     rig.runner_instance.confirm_from_history({dated_row("B", at_hour(-1), "10", OrderStatus::FILLED)});
     rig.show(polled(2, "10", {}));
@@ -8127,8 +7652,7 @@ TEST_CASE("a restart restores every order the journal leaves unaccounted for", "
 }
 
 TEST_CASE("a holdings read older than the one an order was decided against cannot account for it", "[serialized]") {
-  // A sell decided against the read that confirmed a buy must not be discharged by an older, empty
-  // read, or a later read lets a target sell a second time.
+  // A sell decided against the read that confirmed the buy, then an older, empty read.
   SerialRig rig;
   rig.bar(1, {target_of("10")});
   rig.show(polled(4, "10", {}));
@@ -8159,7 +7683,6 @@ TEST_CASE("history that contradicts an order is never read as accounting for it"
     CHECK(rig.owed() == runner::ObligationState::OPERATOR);
     CHECK(rig.lines(JournalOutcome::CONFIRMED).empty());
     REQUIRE(rig.lines(JournalOutcome::HELD).size() == 1);
-    // And across a restart, whatever holdings then say.
     SerialRig restarted(rig.journal.records());
     restarted.show(polled(2, "10", {}));
     restarted.runner_instance.refresh_unconfirmed();
@@ -8196,8 +7719,6 @@ TEST_CASE("history that contradicts an order is never read as accounting for it"
 }
 
 TEST_CASE("a name a ranged sweep gave from an undated row does not account for an order", "[serialized]") {
-  // Through a broker whose history takes a range, the sweep named a restored order from
-  // an undated row and holdings then accounted for it.
   SerialRigOf<RangedWorkingOrders> rig({serial_line("p-1", runner::JournalOutcome::PENDING)});
   REQUIRE(rig.owed() == runner::ObligationState::UNNAMED);
   rig.show(polled(0, "10", {}));
@@ -8217,7 +7738,7 @@ TEST_CASE("a name a ranged sweep gave from an undated row does not account for a
   CHECK(rig.owed() == runner::ObligationState::NAMED);
   CHECK(rig.lines(runner::JournalOutcome::CONFIRMED).empty());
 
-  // A dated row of its send confirms the name, and the holdings in hand then account for it.
+  // A dated row of its send confirms the name.
   page.orders_.front().ordered_at_ = at_hour(-1);
   rig.session.set_history(page);
   REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
@@ -8225,7 +7746,6 @@ TEST_CASE("a name a ranged sweep gave from an undated row does not account for a
 }
 
 TEST_CASE("a target behind this runner's own resting stop is withheld before the stop is withdrawn", "[serialized]") {
-  // A target must not withdraw the stop and then wait on it, leaving the position unprotected.
   auto stop = serial_line("s-1", runner::JournalOutcome::PENDING, "", "10");
   stop.side_ = OrderSide::SELL;
   stop.type_ = OrderType::STOP_LIMIT;
@@ -8248,7 +7768,7 @@ TEST_CASE("a target behind this runner's own resting stop is withheld before the
   CHECK(rig.runner_instance.targets_retained() == 1);
   CHECK(rig.runner_instance.deferred_targets().empty());
 
-  // A stop this runner does not owe withdraws and defers as before.
+  // A stop this runner does not owe.
   SerialRig unowed;
   unowed.show(polled(0, "10", {resting}));
   unowed.bar(1, {target_of("0")});
@@ -8289,8 +7809,6 @@ TEST_CASE("an order accounted for just before a restart needs a holdings read ma
 }
 
 TEST_CASE("a final fill the history supplies is taken in before holdings can account for the order", "[serialized]") {
-  // The preliminary refresh must not account for the order from holdings, or from an earlier
-  // cap, before the rows just supplied were read.
   using runner::JournalOutcome;
   const std::vector<runner::JournalEntry> accepted{
     serial_line("p-1", JournalOutcome::PENDING), serial_line("p-1", JournalOutcome::ACCEPTED, "B")
@@ -8327,8 +7845,6 @@ TEST_CASE("a final fill the history supplies is taken in before holdings can acc
 }
 
 TEST_CASE("a listing reporting more filled than an order's history said it ended with holds it", "[serialized]") {
-  // A listing must do more than delay the discharge: once it moved on, the old cap would account for the
-  // order and a target would buy six more.
   using runner::JournalOutcome;
   SerialRig rig({serial_line("p-1", JournalOutcome::PENDING), serial_line("p-1", JournalOutcome::ACCEPTED, "B")});
   rig.runner_instance.confirm_from_history({dated_row("B", at_hour(-1), "4")});
@@ -8344,11 +7860,9 @@ TEST_CASE("a listing reporting more filled than an order's history said it ended
   orders.orders_.push_back(listed);
   rig.session.set_working_orders(orders);
   REQUIRE(source.poll(runner::PollKind::WORKING_ORDERS, rig.runner_instance) == runner::PollOutcome::UPDATED);
-  // Within the poll itself, before anything else runs.
   CHECK(rig.owed() == runner::ObligationState::OPERATOR);
   CHECK(rig.lines(JournalOutcome::HELD).size() == 1);
 
-  // Gone from the listing, holdings still four: no account, no second buy, across a restart too.
   rig.session.set_working_orders(WorkingOrders<FakeBroker>{});
   REQUIRE(source.poll(runner::PollKind::WORKING_ORDERS, rig.runner_instance) == runner::PollOutcome::UPDATED);
   rig.runner_instance.ledger().resolve_after_reading_orders(samsung());
@@ -8363,8 +7877,6 @@ TEST_CASE("a listing reporting more filled than an order's history said it ended
 TEST_CASE(
   "a hold the journal could not record is kept, written later, and never turned into an account", "[serialized]"
 ) {
-  // A failed HELD write must not leave the order an ordinary one: a later refresh would account for it
-  // from its old cap, and after a restart a target would buy six more.
   using runner::JournalOutcome;
   SerialRig rig({serial_line("p-1", JournalOutcome::PENDING), serial_line("p-1", JournalOutcome::ACCEPTED, "B")});
   rig.runner_instance.confirm_from_history({dated_row("B", at_hour(-1), "4")});
@@ -8375,7 +7887,6 @@ TEST_CASE(
   CHECK(rig.owed() == runner::ObligationState::OPERATOR);
   CHECK(rig.lines(JournalOutcome::HELD).empty());
 
-  // The journal works again: the hold is written, nothing is accounted for, and the halt stays.
   rig.journal.fail_ = false;
   rig.runner_instance.refresh_unconfirmed();
   CHECK(rig.lines(JournalOutcome::HELD).size() == 1);
@@ -8393,7 +7904,6 @@ TEST_CASE(
 TEST_CASE(
   "a serialized order past the timeout is counted, and its instrument trades once holdings show it", "[serialized]"
 ) {
-  // A timeout mark outlived the holdings that accounted for the order, and only an operator could lift it.
   SerialRig rig;
   rig.session.order_ids_ = {"B", "C"};
   rig.runner_instance.set_confirmation_timeout(std::chrono::minutes(1));
@@ -8446,7 +7956,6 @@ TEST_CASE("a serialized order never named still marks the ledger past the timeou
   rig.bar(1, {target_of("10")});
   rig.session.heal_place();
   REQUIRE(rig.owed() == runner::ObligationState::UNNAMED);
-  // A sweep found nothing and lifted its hold; the order stays owed, unnamed.
   rig.runner_instance.ledger().resolve_after_reading_orders(samsung());
   for (const int hour : {2, 3}) {
     rig.runner_instance.set_observed_at(at_hour(hour));
@@ -8473,8 +7982,7 @@ BrokerError declared_refusal() {
 TEST_CASE(
   "a target that could only withdraw an order still owed is kept until the order is accounted for", "[serialized]"
 ) {
-  // A buy fills at once and holdings lag it. The strategy says flat, once: the stale picture is met by
-  // withdrawing the buy alone, the broker refuses (the order is done), and the exit used to be forgotten.
+  // A buy fills at once and holdings lag it; the strategy says flat, once, and its withdrawal is refused.
   SerialRig rig;
   rig.session.order_ids_ = {"B", "S"};
   rig.bar(1, {target_of("10")});
@@ -8490,13 +7998,11 @@ TEST_CASE(
     CHECK(rig.runner_instance.targets_retained() == 1);
     CHECK(rig.owed() == runner::ObligationState::NAMED);
 
-    // A newer read that still lags: the target waits for the order, so no second withdrawal goes.
     rig.show(polled(3, "0", {}));
     rig.runner_instance.retry_retained_targets();
     CHECK(rig.session.canceled().size() == 1);
     CHECK(rig.runner_instance.targets_retained() == 1);
 
-    // Holdings show the ten: accounted for, and the exit goes, once, as an order of its own.
     rig.show(polled(4, "10", {}));
     rig.runner_instance.retry_retained_targets();
     REQUIRE(rig.session.placed().size() == 2);
@@ -8517,8 +8023,6 @@ TEST_CASE(
     REQUIRE(rig.runner_instance.ledger().requires_reconcile(samsung()));
     CHECK(rig.runner_instance.targets_retained() == 1);
 
-    // Holdings show the ten before a listing has settled the withdrawal: the exit is planned, withheld for
-    // the mark and kept, read after read, with nothing sent.
     for (const int hour : {3, 4}) {
       rig.show(polled(hour, "10", {}));
       const auto retried = rig.runner_instance.retry_retained_targets();
@@ -8530,7 +8034,7 @@ TEST_CASE(
     }
     CHECK(rig.session.canceled().size() == 1);
 
-    // A listing settles the withdrawal. The same holdings read sends nothing; the next one sends the exit.
+    // A listing settles the withdrawal; only a later holdings read sends the exit.
     rig.runner_instance.ledger().resolve_after_reading_orders(samsung());
     rig.runner_instance.retry_retained_targets();
     CHECK(rig.session.placed().size() == 1);
@@ -8544,9 +8048,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a reduction behind an unconfirmed exit is bought back once holdings show the exit", "[serialized]") {
-  // The other branch of target reconciliation: twenty held, a sell of twenty fills, holdings still say
-  // twenty, and the strategy says ten. The sell side is withdrawn and the replacement, net of the reserved
-  // row, is nothing.
+  // Twenty held, a sell of twenty fills, holdings still say twenty, and the strategy says ten.
   SerialRig rig;
   rig.show(polled(0, "20", {}));
   rig.session.order_ids_ = {"S", "B"};
@@ -8577,19 +8079,16 @@ TEST_CASE(
   const auto sent = rig.runner_instance.context().now();
   const auto resting = listed_row("B", OrderSide::BUY, "10", "0", OrderType::LIMIT);
 
-  // Flat, said once: the broker's own row for the owed order is withdrawn, and the target is kept.
   rig.show(polled(2, "0", {resting}));
   rig.bar(2, {target_of("0")});
   CHECK(rig.session.canceled().size() == 1);
   CHECK(rig.runner_instance.targets_retained() == 1);
 
-  // Still listed at a newer read: a second withdrawal would be refused, and none goes.
   rig.show(polled(3, "0", {resting}));
   rig.runner_instance.retry_retained_targets();
   CHECK(rig.session.canceled().size() == 1);
   CHECK(rig.runner_instance.targets_retained() == 1);
 
-  // Its own dated row says it ended with nothing filled: accounted for, and the target is already met.
   rig.show(polled(4, "0", {}));
   rig.runner_instance.confirm_from_history({dated_row("B", sent, "0")});
   rig.runner_instance.retry_retained_targets();
@@ -8610,8 +8109,7 @@ TEST_CASE("a target withheld for an unresolved order is kept unless the same pas
   };
 
   SECTION("a later target that needs nothing still wins") {
-    // Every instruction is planned before any order is sent, so the buy is withheld after the flat target
-    // has spoken. Kept, it would be bought when the mark cleared.
+    // Every instruction is planned before any order is sent, so the buy is withheld after the flat target has spoken.
     const auto report = rig.bar(1, {target_of("10"), target_of("0")});
     REQUIRE(report.withheld_.size() == 1);
     CHECK(rig.runner_instance.targets_retained() == 0);
@@ -8655,8 +8153,7 @@ TEST_CASE("a target behind a restored order is kept whichever of its rows it wit
     CHECK_FALSE(report.rejected_cancel_.front().by_broker_);
     CHECK(rig.runner_instance.targets_retained() == 1);
 
-    // The listing later supplies the whole reference. The kept target does not withdraw again by itself;
-    // stated again, it does.
+    // The listing later supplies the whole reference.
     auto listed = listed_row("B", OrderSide::BUY, "10", "0");
     listed.ref_ = OrderRef<FakeBroker>{"B", "branch-7"};
     rig.show(polled(2, "0", {listed}));
@@ -8679,8 +8176,7 @@ TEST_CASE("a target behind a restored order is kept whichever of its rows it wit
 }
 
 TEST_CASE("a statement queued before a retry replaces what was retained for its instrument", "[serialized]") {
-  // `retry_retained_targets` appends what it releases to the context's queue. A caller driving the runner
-  // itself may have queued a newer statement there, and the older one must not be settled after it.
+  // The retry appends to the queue, where the caller already put a newer statement.
   SerialRig rig;
   rig.session.order_ids_ = {"B", "S"};
 
@@ -8745,9 +8241,7 @@ TEST_CASE("a statement queued before a retry replaces what was retained for its 
 }
 
 TEST_CASE("a target below zero on a cash account is refused before anything is sent", "[serialized][short]") {
-  // What a short target becomes at a broker that takes cash orders only: a sell of shares the account does
-  // not hold. Sent, the broker refuses it in its reply, which reads as an unknown outcome and leaves the
-  // order owed until an operator releases it. The guard's sellable check, on by default, refuses it here.
+  // Sent, the broker's refusal would read as an unknown outcome and leave the order owed.
   SerialRig rig;
   rig.session.order_ids_ = {"A", "B"};
 
@@ -8782,9 +8276,7 @@ TEST_CASE("a target below zero on a cash account is refused before anything is s
 TEST_CASE(
   "a short target behind a resting stop withdraws the stop before the guard can refuse its sell", "[serialized][short]"
 ) {
-  // The guard refuses placements, and a target's withdrawals go out before the guard sees its orders. So a
-  // target below zero behind a protective stop withdraws the stop and waits for it; the sell it then needs
-  // would be refused. Pinned as what happens: a refused short is not always "nothing was sent".
+  // A target's withdrawals go out before the guard sees its orders, so a refused short can still withdraw a stop.
   auto resting = listed_row("STOP-1", OrderSide::SELL, "10", "0", OrderType::STOP_LIMIT);
   resting.order_.price_ = Decimal64::parse("69000");
   resting.order_.trigger_price_ = Decimal64::parse("69500");
@@ -8797,8 +8289,6 @@ TEST_CASE(
   CHECK(report.refused_.empty());
   REQUIRE(rig.runner_instance.deferred_targets().size() == 1);
 
-  // The stop is gone from the listing and holdings are read again: the target is released, and the sell
-  // of fifteen it needs is refused. The ten are still held, and the stop is not.
   rig.show(polled(2, "10", {}));
   const auto released = rig.runner_instance.retry_deferred_on_one_snapshot();
   CHECK(rig.runner_instance.deferred_targets().empty());
@@ -8916,9 +8406,7 @@ TEST_CASE(
   "a flatten that lands on an order holdings do not show yet waits for them and then closes",
   "[live][program][closing-wait]"
 ) {
-  // The production program, journaled and serialized. The order fills at once; holdings show it three
-  // seconds later; the operator's flatten arrives in between. Built at once, the closing pass withdraws
-  // an order that has filled and closes nothing; seen on both brokers' demo servers.
+  // The order fills at once and holdings show it three seconds later; the flatten arrives in between.
   const TempPath journal("atl-test-program-closing-wait.jsonl");
   const TempPath control("atl-test-program-closing-wait.stop");
   runner::ManualClock clock{program_start()};
@@ -8963,8 +8451,6 @@ TEST_CASE(
     CHECK(exit == live_program::Exit::CLOSING_INCOMPLETE);
     CHECK(session.placed().size() == 1);
     CHECK(out.str().find("the stop waited") != std::string::npos);
-    // The read at the start, one every five seconds while the wait lasts, and a last one as its limit
-    // passes: not once, and not every tick.
     CHECK(session.holdings_reads_ == 7);
     CHECK(clock.now() - program_start() >= std::chrono::seconds(30));
     CHECK(clock.now() - program_start() < std::chrono::seconds(40));
@@ -8981,7 +8467,7 @@ TEST_CASE(
   }
 
   SECTION("an order whose reply was lost stays owed through empty listings and the whole wait") {
-    // Serialized, a sweep only names an order: absence from a listing is not proof it was never placed.
+    // Absence from a listing is not proof it was never placed.
     session.lose_first_reply_ = true;
     session.set_history(OrderPage{});
     settings.closing_wait_ = std::chrono::seconds(200);
@@ -9063,8 +8549,7 @@ SerialLoop loop_over(SerialRig& rig, QuietSource& source, int hour) {
 TEST_CASE(
   "a stop does not withdraw again an order whose withdrawal the broker already took", "[serialized][closing-wait]"
 ) {
-  // Seen on Kiwoom's demo: a far limit withdrawn six seconds before a flatten was withdrawn again by the
-  // closing pass, refused, and the refusal read as an unknown outcome.
+  // Kiwoom's demo refuses a second withdrawal, and the refusal reads as an unknown outcome.
   enum class Row { SAME_ORDER, NEXT_DAY, UNDATED };
   for (const auto word : {runner::StopIntent::WITHDRAW, runner::StopIntent::FLATTEN}) {
     for (const auto shown : {Row::SAME_ORDER, Row::NEXT_DAY, Row::UNDATED}) {
@@ -9078,8 +8563,7 @@ TEST_CASE(
       rig.runner_instance.context().cancel(resting.ref_, "strategy");
       rig.runner_instance.settle_closing();
       REQUIRE(rig.session.canceled().size() == 1);
-      // A broker reuses its order numbers from day to day: the same number a day later, or with no date
-      // at all, is not known to be the order that was withdrawn.
+      // A broker reuses its order numbers from day to day, so a later or undated row may be another order.
       if (shown == Row::NEXT_DAY) {
         resting.order_.ordered_at_ = sent + std::chrono::hours(24);
         rig.show(polled(26, "0", {resting}));
@@ -9094,8 +8578,7 @@ TEST_CASE(
       stop.request(word);
       const auto report = loop.run(stop, 0);
 
-      // It waited for the order's history to account for it, which this source never brings, and then ran
-      // its pass with the row still listed.
+      // This source never brings the history the wait is for, and the row is still listed.
       CAPTURE(runner::stop_intent_name(word), static_cast<int>(shown));
       CHECK(report.closing_wait_expired_);
       CHECK(rig.session.placed().size() == 1);
@@ -9129,7 +8612,6 @@ TEST_CASE("a stop discards a target waiting on a resting stop order", "[serializ
   }
 
   SECTION("when the run is abandoned in the iteration that first saw the stop") {
-    // Before the stop is taken up at all: the first poll fails and the run ends there.
     source.holdings_fail_ = true;
     runner::FailurePolicy policy;
     policy.consecutive_limit_ = 1;
@@ -9141,13 +8623,11 @@ TEST_CASE("a stop discards a target waiting on a resting stop order", "[serializ
     CHECK(rig.runner_instance.guard().halted(strategy::HaltReason::STOPPING));
   }
 
-  // Released after the stop, by a resumed runner, it would sell what the operator stopped to keep.
   CHECK(rig.runner_instance.deferred_targets().empty());
 }
 
 TEST_CASE("a flatten waits for a mark on what it has to close", "[serialized][closing-wait]") {
-  // A cancel of unknown outcome marks its instrument, and a closing sell for a marked instrument is
-  // withheld. A listing read that settles the mark is worth waiting for.
+  // A cancellation of unknown outcome marks its instrument.
   SerialRig rig;
   rig.session.order_ids_ = {"S"};
   rig.show(polled(1, "10", {}));
@@ -9191,15 +8671,12 @@ TEST_CASE("a flatten waits for a mark on what it has to close", "[serialized][cl
     CHECK_FALSE(report.closing_wait_expired_);
     CHECK(rig.session.placed().empty());
     CHECK_FALSE(report.closing_complete());
-    // And nothing paced: the poll after the order-list read is made in this iteration, as without a wait.
     CHECK(source.working_polls_ == 1);
   }
 }
 
 TEST_CASE("a flatten whose withdrawal is slow still sends its close", "[serialized][closing-wait]") {
-  // Ten held behind a resting sell of four: the pass withdraws the four and closes six, sized before the
-  // withdrawal went out. The withdrawal takes two minutes, past the portfolio age: the close is aged when it was
-  // sized, not when it goes out, so the flatten does not become a bare withdrawal.
+  // The withdrawal takes two minutes, past the portfolio age; the close is aged when it was sized.
   SerialRig rig;
   rig.session.order_ids_ = {"S"};
   rig.show(polled(1, "10", {listed_row("R", OrderSide::SELL, "4", "0", OrderType::LIMIT)}));
@@ -9220,8 +8697,7 @@ TEST_CASE("a flatten whose withdrawal is slow still sends its close", "[serializ
 }
 
 TEST_CASE("a flatten does not wait for an order held for an operator", "[serialized][closing-wait]") {
-  // No read gives an account of it: only `release_obligations` does. Fifteen held where a buy of ten from
-  // none explains ten; then still held, and marked with it, or gone since.
+  // Fifteen held where a buy of ten from none explains ten; then still held, or gone since.
   for (const char* held : {"15", "0"}) {
     SerialRig rig;
     rig.session.order_ids_ = {"B"};
@@ -9250,8 +8726,6 @@ TEST_CASE(
   "a flatten does not wait for an order that is simply resting, and cannot close behind it in one pass",
   "[serialized][closing-wait]"
 ) {
-  // The limit of the wait, pinned: only the pass can withdraw a resting order, and a serialized runner
-  // then owes that order until it is accounted for, so the holding is not closed by this stop.
   SerialRig rig;
   rig.session.order_ids_ = {"B", "S"};
   rig.show(polled(0, "10", {}));
@@ -9274,10 +8748,6 @@ TEST_CASE(
   CHECK(report.closing_withheld_ == 1);
   CHECK_FALSE(report.closing_complete());
 }
-
-// ---------------------------------------------------------------------------------------------------
-// An order a sweep did not find (a serialized runner keeps it owed): the search goes on, and a run stops
-// placing once nobody has been able to account for it for too long.
 
 namespace {
 
@@ -9357,14 +8827,12 @@ TEST_CASE("an order no sweep found is named once its dated row appears", "[seria
     REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
     REQUIRE(rig.owed() == runner::ObligationState::UNNAMED);
 
-    // Nothing new: the search is made and changes nothing.
     const auto calls = rig.session.history_calls();
     REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
     CHECK(rig.session.history_calls() > calls);
     CHECK(rig.lines(JournalOutcome::RESOLVED).size() == 1);
     CHECK(rig.owed() == runner::ObligationState::UNNAMED);
 
-    // The broker's history shows it at last, filled. Marked meanwhile, as its timeout would.
     rig.runner_instance.ledger().mark(samsung(), "not accounted for within the confirmation timeout");
     rig.session.set_history(page_of({market_row("B", at_hour(1))}));
     REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
@@ -9372,9 +8840,7 @@ TEST_CASE("an order no sweep found is named once its dated row appears", "[seria
     CHECK(rig.lines(JournalOutcome::RESOLVED).back().order_id_ == "B");
     CHECK(rig.owed() == runner::ObligationState::NAMED);
     CHECK_FALSE(rig.runner_instance.ledger().requires_reconcile(samsung()));
-    // The one whose reply was lost; never a second.
     CHECK(rig.session.placed().size() == 1);
-    // A named order is not searched for again.
     REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
     CHECK(rig.lines(JournalOutcome::RESOLVED).size() == 2);
     rig.show(polled(3, "10", {}));
@@ -9382,7 +8848,6 @@ TEST_CASE("an order no sweep found is named once its dated row appears", "[seria
     CHECK(rig.owed() == runner::ObligationState::NONE);
     REQUIRE(rig.lines(JournalOutcome::CONFIRMED).size() == 1);
     CHECK(rig.lines(JournalOutcome::CONFIRMED).front().order_id_ == "B");
-    // And the search ends with the name.
     const auto after = rig.session.history_calls();
     REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
     CHECK(rig.session.history_calls() == after);
@@ -9398,7 +8863,6 @@ TEST_CASE("an order no sweep found is named once its dated row appears", "[seria
     REQUIRE(rig.runner_instance.obligations().size() == 1);
     CHECK(rig.runner_instance.obligations().front().order_id_ == "B");
     CHECK(rig.runner_instance.obligations().front().instrument_ == samsung());
-    // A second restart reads the name from the second line.
     SerialRig again(rig.journal.records());
     CHECK(again.owed() == runner::ObligationState::NAMED);
   }
@@ -9413,7 +8877,7 @@ TEST_CASE("the later search acts on one dated row of the order's own and on noth
   };
 
   SECTION("an undated row of the same shape may be another day's order") {
-    // In the order list, where KIS dates no row: the first sweep would take it, within its window.
+    // In the order list, where KIS dates no row, and within the first sweep's window.
     WorkingOrder<FakeBroker> undated;
     undated.order_ = market_row("B", at_hour(-1), "0", OrderStatus::PENDING);
     undated.order_.ordered_at_.reset();
@@ -9468,8 +8932,7 @@ TEST_CASE("the later search acts on one dated row of the order's own and on noth
 }
 
 TEST_CASE("while the journal's own question about an order is open, its sweep alone decides", "[serialized][unfound]") {
-  // Two candidates, one of them undated: the journal's sweep calls it ambiguous and leaves it to an
-  // operator. The later search, which sets undated rows aside, must not then settle it on the other.
+  // Two candidates, one of them undated: the journal's sweep calls it ambiguous.
   SerialRig rig({serial_line("p-1", runner::JournalOutcome::PENDING)});
   REQUIRE(rig.owed() == runner::ObligationState::UNNAMED);
   auto source = source_over(rig, page_of({market_row("B", at_hour(-1))}));
@@ -9491,9 +8954,7 @@ TEST_CASE("while the journal's own question about an order is open, its sweep al
 TEST_CASE(
   "the later search never takes an order this runner sent just before for the one it looks for", "[serialized][unfound]"
 ) {
-  // A is accepted and accounted for; B, of the same shape, is sent within the
-  // matching window and its request is lost. A's row reaches the history after B's negative sweep, as
-  // the only candidate; named A, B could never be accounted for.
+  // A is accounted for; B, of the same shape, is sent within the matching window and its request is lost.
   using runner::JournalOutcome;
   SerialRig rig({
     serial_line("p-1", JournalOutcome::PENDING),
@@ -9507,7 +8968,6 @@ TEST_CASE(
   auto source = source_over(rig);
   rig.runner_instance.set_observed_at(at_hour(1));
 
-  // The first sweep finds nothing, and A's row then appears alone: it is A's.
   REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
   REQUIRE(source.last_reconcile().matches_.size() == 1);
   CHECK(source.last_reconcile().matches_.front().verdict_ == runner::MatchVerdict::NOT_PLACED);
@@ -9515,8 +8975,6 @@ TEST_CASE(
   REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
   CHECK(rig.owed() == runner::ObligationState::UNNAMED);
   CHECK(rig.lines(JournalOutcome::RESOLVED).size() == 1);
-  // B's own row beside it fits A's send as well as B's: neither is named by exclusion, and B stays for
-  // a person (the run stops for it).
   rig.session.set_history(page_of({market_row("A", at_hour(-1)), market_row("B", at_hour(-1))}));
   REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
   CHECK(rig.owed() == runner::ObligationState::UNNAMED);
@@ -9526,8 +8984,7 @@ TEST_CASE(
 TEST_CASE(
   "the first sweep never names an order with the number of one this runner sent just before", "[serialized][unfound]"
 ) {
-  // A is accepted and accounted for; B, of the same shape, is sent within the matching window and its
-  // request is lost. A's row is the only one in the history the sweep reads.
+  // A is accounted for; B, of the same shape, loses its request. A's row is the only one in the history.
   using runner::JournalOutcome;
 
   SECTION("serialized: B stays owed without a name, which the run stops for") {
@@ -9548,7 +9005,6 @@ TEST_CASE(
     CHECK(rig.lines(JournalOutcome::RESOLVED).empty());
     CHECK(rig.owed() == runner::ObligationState::UNNAMED);
     CHECK(rig.runner_instance.ledger().requires_reconcile(samsung()));
-    // Nothing is sent for the instrument meanwhile.
     rig.bar(2, {target_of("20")});
     CHECK(rig.session.placed().empty());
   }
@@ -9581,8 +9037,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a listed row whose day the adapter assumed names no order", "[serialized][unfound]") {
-  // A row of the same shape listed with a time of day and no date, which the adapter dated today: it may
-  // be another day's order at that time, still listed.
+  // Listed with a time of day and no date, which the adapter dated today.
   using runner::JournalOutcome;
   const auto when = at_hour(-1) + std::chrono::seconds(5);
   WorkingOrder<FakeBroker> assumed;
@@ -9629,8 +9084,7 @@ TEST_CASE("a listed row whose day the adapter assumed names no order", "[seriali
   }
 
   SECTION("the number at that time of day on an order of another shape establishes nothing") {
-    // The send's own day has order S at that second, a buy of twenty: not this order. The listed S is a
-    // later day's, its number reused.
+    // The send's own day has order S at that second, a buy of twenty; the listed S is a later day's.
     auto twenty = market_row("S", when, "0", OrderStatus::PENDING);
     twenty.quantity_ = Decimal64::parse("20");
     SECTION("the first sweep") {
@@ -9654,8 +9108,7 @@ TEST_CASE("a listed row whose day the adapter assumed names no order", "[seriali
   }
 
   SECTION("the number at that time of day on an order of another time in force establishes nothing") {
-    // The send's day has S at that second, a market order good only immediately: not this order. The
-    // listed S, good for the day, is the next day's under a reused number, its date assumed.
+    // The send's day has S at that second, immediate-or-cancel; the listed S, good for the day, is a later day's.
     auto immediate = market_row("S", when, "0", OrderStatus::PENDING);
     immediate.time_in_force_ = TimeInForce::IMMEDIATE_OR_CANCEL;
     auto next_day = listing;
@@ -9688,9 +9141,7 @@ TEST_CASE(
   "an earlier order whose journal lines record no route still keeps its row from the later search",
   "[serialized][unfound][loop]"
 ) {
-  // A is accepted and accounted for by a journal written before routes were
-  // recorded; B, of the same shape, loses its request twenty seconds later. A's row cannot be confirmed
-  // as A's (its route is unknown), which must not make it B's.
+  // A's journal lines record no route, so its row cannot be confirmed as A's; B, of the same shape, loses its request.
   using runner::JournalOutcome;
   auto unrouted = [](JournalOutcome outcome, const char* order_id = "", const char* baseline = "0") {
     auto line = serial_line("p-1", outcome, order_id, baseline);
@@ -9719,7 +9170,6 @@ TEST_CASE(
   REQUIRE(source.read_order_list(rig.runner_instance) == runner::PollOutcome::UPDATED);
   CHECK(rig.owed() == runner::ObligationState::UNNAMED);
   CHECK(rig.lines(JournalOutcome::RESOLVED).size() == 1);
-  // And so the run stops for B.
   QuietSource quiet;
   auto loop = loop_over(rig, quiet, 1);
   runner::StopSource stop;
@@ -9732,10 +9182,7 @@ TEST_CASE(
   "a number a sweep once gave another order wrongly does not lend that order's row to the later search",
   "[serialized][unfound]"
 ) {
-  // X is accepted hours earlier. A, of the same shape, loses its reply; the first
-  // sweep, which has no such filter, names it X, and A's real fill lets holdings confirm that name. B
-  // loses its request a little after A. When A's dated row reaches the history at last it is the only
-  // candidate for B, and the journal's name for A does not say so.
+  // A's lost reply is named X by the first sweep, so when A's row appears it is the only candidate for B.
   using runner::JournalOutcome;
   auto x = [](JournalOutcome outcome, const char* order_id = "", const char* baseline = "0") {
     auto line = serial_line("p-1", outcome, order_id, baseline);
@@ -9779,9 +9226,7 @@ TEST_CASE(
 TEST_CASE(
   "a listing that dates no row does not hide the dated history row of the same order", "[serialized][unfound]"
 ) {
-  // KIS dates its history and no working-order row. A resting order the lists
-  // show at last is in both; merged by number, the undated listing row stood in for the history row
-  // and was then set aside, so nothing could name the order.
+  // KIS dates its history and no working-order row; a resting order shown at last is in both.
   SerialRigOf<RangedWorkingOrders> rig(unfound_lines());
   REQUIRE(rig.owed() == runner::ObligationState::UNNAMED);
   WorkingOrder<FakeBroker> resting;
@@ -9802,9 +9247,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a name that turns the order into an operator's leaves the ledger marked", "[serialized][unfound]") {
-  // Naming rebuilds the runner's picture at once, and a listing row of that
-  // number reporting more filled than the order was for holds it for an operator, with a mark. The
-  // later search must not then lift it.
+  // The listing row under that number reports more filled than the order was for.
   SerialRig rig(unfound_lines());
   WorkingOrder<FakeBroker> overfilled;
   overfilled.order_ = market_row("B", at_hour(-1), "20", OrderStatus::PARTIAL_FILLED);
@@ -9820,8 +9263,7 @@ TEST_CASE("a name that turns the order into an operator's leaves the ledger mark
 }
 
 TEST_CASE("a cancellation of unknown outcome still finds the order it names in the listing", "[serialized][unfound]") {
-  // The row a cancellation names is another placement's by definition. Filtered out of the first sweep
-  // as such, the journal would say the order was no longer listed while it was.
+  // The row a cancellation names is another placement's by definition.
   using runner::JournalOutcome;
   auto cancel = serial_line("c-1", JournalOutcome::PENDING, "B");
   cancel.action_ = runner::JournalAction::CANCEL;
@@ -9960,8 +9402,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("a list read less often than the limit gets its read before the run stops") {
-    // Sent as the loop starts and read at once; the next read of the list is ten seconds later. A limit
-    // of two and a half seconds has passed long before it, and the sweep at that read has its chance.
+    // Sent as the loop starts, limit 2.5 s, the list read every 10 s.
     SerialRig rig;
     rig.session.fail_place_with(reply_lost());
     rig.bar(1, {target_of("10")});
@@ -9983,8 +9424,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("the read that decides runs under the hold: what its handlers ask for is not sent") {
-    // Sent as the loop starts, limit 2.5 s, the list read every 10 s. A handler
-    // called inside the second read of the list submits on another instrument.
+    // Sent as the loop starts, limit 2.5 s, the list read every 10 s; the second read's handler submits elsewhere.
     for (const bool limit_off : {false, true}) {
       SerialRig rig;
       rig.session.fail_place_with(reply_lost());
@@ -10003,7 +9443,6 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
       loop.set_owed_order_limit(limit_off ? std::chrono::milliseconds(0) : std::chrono::milliseconds(2500));
       runner::StopSource stop;
       const auto report = loop.run(stop, 15);
-      // The placement whose reply was lost, and with the limit off the handler's order too.
       CHECK(rig.session.placed().size() == (limit_off ? 2u : 1u));
       CHECK(report.owed_stop_.has_value() == !limit_off);
       if (!limit_off) {
@@ -10032,11 +9471,9 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
     loop.allow_unbounded_portfolio_age();
     loop.set_owed_order_limit(std::chrono::milliseconds(2500));
     runner::StopSource stop;
-    // Held from the limit to the read...
     CHECK_FALSE(loop.run(stop, 6).owed_stop_.has_value());
     CHECK(rig.runner_instance.guard().halted(strategy::HaltReason::STOPPING));
     CHECK_FALSE(stop.requested());
-    // ...and free again after the read that named it.
     const auto report = loop.run(stop, 9);
     CHECK_FALSE(report.owed_stop_.has_value());
     CHECK_FALSE(report.stopped_by_.has_value());
@@ -10045,7 +9482,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("a startup read that feeds is held too") {
-    // The source is a template parameter: its first read of the order list may call a handler.
+    // The first read of the order list calls a handler.
     struct FeedingStartup : QuietSource {
       std::function<void()> on_read_;
       runner::PollOutcome read_order_list(SerialRunner&) {
@@ -10081,7 +9518,6 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("a source that publishes no working orders stops at its startup read") {
-    // Such a source never refreshes a listing, and a restored order must still stop the run.
     struct NoListing {
       runner::PollOutcome poll(runner::PollKind, SerialRunner&) {
         return runner::PollOutcome::UNCHANGED;
@@ -10107,8 +9543,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("a read that fails keeps the hold, at a start and when the run gives up, and a later run takes it up") {
-    // The loop's hold for an unread list or for failing polls lets a withdrawal through, and must not
-    // replace the owed-order stop.
+    // The hold for an unread list or failing polls lets a withdrawal through, and must not replace this stop.
     struct Failing : QuietSource {
       bool list_fails_{true};
       runner::PollOutcome read_order_list(SerialRunner&) {
@@ -10123,7 +9558,6 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
     schedule.tick_ = std::chrono::seconds(1);
     const auto stopping = strategy::HaltReason::STOPPING;
 
-    // A start with an old order and a list that cannot be read.
     SerialRig restored(unfound_lines());
     Failing unreadable;
     FailingLoop first(restored.runner_instance, unreadable, schedule, runner::ManualClock{at_hour(1)});
@@ -10137,12 +9571,10 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
     CHECK(*report.final_gate_ == stopping);
     CHECK(restored.runner_instance.guard().halted(stopping));
     CHECK_FALSE(restored.runner_instance.guard().halted(strategy::HaltReason::ORDER_LIST_UNREAD));
-    // The list is read at last: the order is still nobody's, and the run stops.
     unreadable.list_fails_ = false;
     report = first.run(stop, 2);
     CHECK(report.owed_stop_.has_value());
 
-    // Sent as the loop starts; holdings fail until the loop gives up, before any read could decide.
     SerialRig rig;
     rig.session.fail_place_with(reply_lost());
     rig.bar(1, {target_of("10")});
@@ -10163,7 +9595,6 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
     CHECK(*report.final_gate_ == stopping);
     CHECK(rig.runner_instance.guard().halted(stopping));
     CHECK_FALSE(rig.runner_instance.guard().halted(strategy::HaltReason::POLL_FAILING));
-    // Recovery on the same loop: a read names the order, and the hold goes.
     source.holdings_fail_ = false;
     source.act_on_working_poll_ = source.working_polls_ + 1;
     source.act_ = [&rig, line] {
@@ -10177,8 +9608,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
   }
 
   SECTION("a call in flight when the limit passes is not interrupted; the next one is held") {
-    // The limit of the hold rather than a guarantee: the loop checks its holds
-    // before each poll, and a read that began before the limit and took three seconds feeds its handler.
+    // The read began before the limit and took three seconds: the loop checks its holds before each poll.
     SerialRig rig(unfound_lines());
     QuietSource source;
     trade_elsewhere(rig, source);
@@ -10195,7 +9625,6 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
     CHECK_FALSE(report.owed_stop_.has_value());
     REQUIRE(report.final_gate_.has_value());
     CHECK(*report.final_gate_ == strategy::HaltReason::STOPPING);
-    // From the next check on nothing goes out, and the next read of the list decides.
     report = loop.run(stop, 3);
     CHECK(rig.session.placed().size() == 1);
     CHECK(report.owed_stop_.has_value());
@@ -10217,9 +9646,7 @@ TEST_CASE("a run stops placing for an order nobody has been able to account for"
 TEST_CASE(
   "a journal set aside while an order it tracks can still fill lets that order be sent again", "[serialized][unfound]"
 ) {
-  // Why the example's way on after exit 8 demands that every order has
-  // ended first. Y, a buy of ten, was accepted and rests. It then fills and leaves the order list while
-  // a holdings read made after that still shows nothing.
+  // Y, a buy of ten, rests, then fills and leaves the order list while holdings still show nothing.
   using runner::JournalOutcome;
 
   SECTION("the journal that tracked it holds the instrument through that") {
@@ -10236,7 +9663,6 @@ TEST_CASE(
     CHECK(fresh.session.placed().empty());
     fresh.show(polled(2, "0", {}));
     fresh.bar(3, {target_of("10")});
-    // The second ten: nothing remembered the first.
     CHECK(fresh.session.placed().size() == 1);
   }
 }
@@ -10244,8 +9670,6 @@ TEST_CASE(
 TEST_CASE(
   "the live program exits apart when it stopped for an order nobody can account for", "[live][program][unfound]"
 ) {
-  // Left by an earlier day on an instrument this run does not even trade: the run would buy its share
-  // on the first bars, and places nothing.
   const InstrumentId hynix{Country::KR, Venue::COMBINED, "000660"};
   for (const bool limit_off : {false, true}) {
     const TempPath journal_path("atl-test-program-owed.jsonl");
@@ -10312,12 +9736,9 @@ TEST_CASE(
   INFO(out.str());
   CHECK(exit == live_program::Exit::RECOVERY_HALTED);
   CHECK(session.placed().empty());
-  // The procedure gives up the whole journal, so it has to demand what the owed-order exit demands:
-  // every order ended and its fills in holdings, before the file is moved.
   CHECK(out.str().find("only once no order the journal may track can execute any more") != std::string::npos);
   CHECK(out.str().find("each must have ended") != std::string::npos);
   CHECK(out.str().find("holdings must show the final fills of each") != std::string::npos);
-  // A damaged journal cannot be trusted to list its own orders.
   CHECK(out.str().find("every order sent on this") != std::string::npos);
   CHECK(out.str().find("on every day and every page of the order history") != std::string::npos);
   CHECK(out.str().find("leave the journal where it") != std::string::npos);
@@ -10359,8 +9780,6 @@ struct CountsSliceOverloads : Base {
 } // namespace
 
 TEST_CASE("a live source hands a runner its slices only as const", "[warmup]") {
-  // A delivered slice finds its bars through the bucket's table, which describes the bars as delivered; a
-  // runner able to change them must not be given one. History and the newest period both go to the const overloads.
   using Rig = WarmupRig<BuysOnEverySlice>;
   Rig rig({samsung(), hynix()});
   CountsSliceOverloads<Rig::LoopRunner> counted(
@@ -10407,7 +9826,7 @@ public:
     }
   }
 
-  // Gives up once the loop's clock reaches `give_up_at_`, as a connection lost while the loop waits.
+  /** @brief The inbox; it gives up once the loop's clock reaches `give_up_at_`, as a lost connection does. */
   OrderNoticeInbox& inbox() {
     if (clock_ != nullptr && give_up_at_ && clock_->monotonic_now() >= *give_up_at_) {
       inbox_.gave_up("lost");
@@ -10431,7 +9850,6 @@ using StreamingSource = live::SessionSource<
   FakeSession<WithWorkingOrders>, runner::MemoryJournal, FakeSession<WithWorkingOrders>, CountingStream
 >;
 static_assert(StreamingSource::streams_order_notices, "a source with a stream says so");
-// A streaming source cannot be built without its stream.
 static_assert(!std::is_constructible_v<StreamingSource, FakeSession<WithWorkingOrders>&, std::vector<InstrumentId>>);
 static_assert(
   std::is_constructible_v<StreamingSource, FakeSession<WithWorkingOrders>&, CountingStream&, std::vector<InstrumentId>>
@@ -10439,7 +9857,7 @@ static_assert(
 
 } // namespace
 
-// As on main: a source without a stream instantiates explicitly.
+// A source without a stream instantiates explicitly.
 template class algotradelib::live::SessionSource<FakeSession<WithWorkingOrders>>;
 
 TEST_CASE("a source's order stream makes the loop read soon after a notice, until the stream gives up", "[stream]") {
@@ -10447,7 +9865,6 @@ TEST_CASE("a source's order stream makes the loop read soon after a notice, unti
     runner::Runner<RecordsCloses, WithWorkingOrders, FakeBroker, live::SessionExecutor<FakeSession<WithWorkingOrders>>>;
   FakeSession<WithWorkingOrders> session;
   LoopRunner live_runner(RecordsCloses{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
-  // As on main: deduced from a market-data session, not taken for a stream.
   live::SessionSource deduced(session, session, std::vector<InstrumentId>{samsung()});
   static_assert(std::is_same_v<decltype(deduced), live::SessionSource<FakeSession<WithWorkingOrders>>>);
   (void)deduced;
@@ -10481,7 +9898,6 @@ TEST_CASE("a source's order stream makes the loop read soon after a notice, unti
   CHECK(session.holdings_calls() == 3);
   CHECK(stream.inbox().given_up());
 
-  // A stream that gives up in start(), or whose prepare throws: the poll is unaffected, and prepare is not called again.
   CountingStream refused;
   refused.give_up_at_start_ = true;
   StreamingSource refused_source(session, session, refused, {samsung()});
@@ -10582,8 +9998,7 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   flow.add(bought(1, day, 0, 1));
   flow.add(bought(1, day, 1, 2));
   flow.add(bought(1, day, 2, 3));
-  // Samsung's minute 1 closes while Hynix's bars are read, and that read fails: too late for Samsung's bar, read
-  // first, in this poll and in the next.
+  // Samsung's minute 1 closes while Hynix's bars are read, and that read fails: too late for Samsung's bar.
   bool close_samsung = true;
   bool fail_hynix = true;
   session.on_bars_ = [&](const BarQuery& query) {
@@ -10611,8 +10026,7 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   REQUIRE(flows[1]);
   CHECK(flows[1]->buy_ == Decimal64(1, 0));
 
-  // Minute 2: Samsung's volume matches at its read, but Hynix's read fails and the retry's Samsung row has changed;
-  // Hynix's REST bar disagrees with the trades.
+  // Minute 2: Hynix's read fails and the retry's Samsung row has changed; Hynix's REST bar disagrees with the trades.
   flow.add(bought(0, day, 3, 4));
   flow.add(bought(1, day, 3, 4));
   session.set_bars_for(samsung().symbol_, minute_bar(day, 2, 1));
@@ -10666,8 +10080,7 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   REQUIRE(flows.size() == 7);
   CHECK_FALSE(flows[6]);
 
-  // A refusal at the cutoff stays one: Samsung's minute 6 mismatches REST at its read (8 against 1), Hynix's read
-  // fails, and the retry's row agrees with the trades but gets none.
+  // A refusal stays one: Samsung's minute 6 mismatches REST at its read (8 against 1), then the retry's row agrees.
   failures = 1;
   session.set_bars_for(samsung().symbol_, minute_bar(day, 6, 8));
   REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::FAILED);
@@ -10677,7 +10090,6 @@ TEST_CASE("a trade stream's flow is frozen as each symbol's bars arrive and atta
   REQUIRE(flows.size() == 8);
   CHECK_FALSE(flows[7]);
 
-  // Without a trade stream the same bar carries no flow.
   FlowRunner plain_runner(RecordsFlow{}, {}, 512, live::SessionExecutor<FakeSession<WithWorkingOrders>>(session));
   plain_runner.context().set_instrument(samsung_reference());
   live::SessionSource<FakeSession<WithWorkingOrders>> plain(session, {samsung()});
@@ -10807,14 +10219,11 @@ TEST_CASE("a depth stream's latest book reaches on_depth once and no warm-up bar
   loop.run(stop, 1);
 
   const auto& seen = live_runner.strategy();
-  // Two warm-up bars saw no book; the newest, live, saw the book polled before it.
   CHECK(seen.bar_saw_book_ == std::vector<bool>{false, false, true});
-  // Only the third frame, keyed by the instrument subscribed.
   REQUIRE(seen.books_.size() == 1);
   CHECK(seen.books_[0].book_.sequence_ == 3);
   CHECK(seen.books_[0].instrument_.venue_ == Venue::COMBINED);
   CHECK(seen.books_[0].book_.instrument_.venue_ == Venue::KRX);
-  // Its order met the startup hold and nothing was sent.
   CHECK(hold_at_depth == strategy::HaltReason::ORDER_LIST_UNREAD);
   CHECK(live_runner.orders_guard_refused() == 1);
   CHECK(session.placed().empty());
@@ -10951,14 +10360,12 @@ TEST_CASE("a books-only stream feeds books, claims no notices, and gives up on a
   runner::StopSource stop;
   loop.run(stop, 1);
 
-  // The first poll gave the stream its lanes, then started it; the depth poll delivered its book.
   CHECK(stream.calls_ == std::vector<std::string>{"set_books", "start"});
   REQUIRE(live_runner.strategy().books_.size() == 1);
   CHECK(live_runner.strategy().books_[0].book_.sequence_ == 1);
   const int prepared = stream.prepares_;
   CHECK(prepared >= 1);
 
-  // A throwing prepare() gives the books up, and no later poll calls it.
   stream.throw_at_prepare_ = true;
   source.poll(runner::PollKind::DEPTH, live_runner);
   CHECK(stream.books().given_up());
@@ -11031,7 +10438,6 @@ TEST_CASE("a live bar takes the top published before its end on an acknowledged 
     return day + std::chrono::seconds(seconds);
   };
 
-  // Fed directly, before any source said books come, a live bar is refused.
   CHECK_THROWS_AS(
     live_runner.feed(
       strategy::make_bar_event(
@@ -11065,8 +10471,7 @@ TEST_CASE("a live bar takes the top published before its end on an acknowledged 
   books.put(0, top_book(4, at(190)), at(190));
 
   const auto& tops = live_runner.strategy().tops_;
-  // Bars ending 09:00 (warm-up) and 09:01 (live): Samsung's takes the 09:00:30 book, not the one at 09:01:00 exactly;
-  // Hynix's book came before its acknowledgement.
+  // Bars ending 09:00 (warm-up) and 09:01 (live): Samsung's takes the 09:00:30 book, not the one at 09:01:00 exactly.
   session.set_bars_for(samsung().symbol_, two_minutes(day, -1));
   session.set_bars_for(hynix().symbol_, two_minutes(day, -1));
   REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
@@ -11080,7 +10485,7 @@ TEST_CASE("a live bar takes the top published before its end on an acknowledged 
   CHECK(tops[2]->ask_quantity_ == Decimal64(2, 0));
   CHECK_FALSE(tops[3]);
 
-  // Bars ending 09:02 (warm-up, which a live bar's top would have reached) and 09:03 (live, after the loss).
+  // Bars ending 09:02 (warm-up) and 09:03 (live, after the loss).
   session.set_bars_for(samsung().symbol_, two_minutes(day, 1));
   session.set_bars_for(hynix().symbol_, two_minutes(day, 1));
   REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
@@ -11089,7 +10494,6 @@ TEST_CASE("a live bar takes the top published before its end on an acknowledged 
     return top.has_value();
   }));
 
-  // The bar ending 09:04 takes the book put after the new acknowledgement.
   session.set_bars_for(samsung().symbol_, minute_bar(day, 3, 1));
   REQUIRE(source.poll(runner::PollKind::BARS, live_runner) == runner::PollOutcome::UPDATED);
   REQUIRE(tops.size() == 9);

@@ -13,8 +13,7 @@
 #include <cstring>
 #include <limits>
 
-// `ATL_SIMD_VECTOR` (internal) is 1 where GCC/Clang vector extensions are available, 0 elsewhere; users write `simd::Batch`.
-// Nested: `#if defined(__has_attribute) && __has_attribute(...)` fails to preprocess where the probe is absent.
+// Nested: `__has_attribute(...)` in the same `#if` fails to preprocess where the probe is absent.
 #if defined(__has_attribute)
 #if __has_attribute(vector_size) && (defined(__clang__) || defined(__GNUC__)) && !defined(__INTEL_COMPILER) && \
   !defined(__NVCOMPILER) && !defined(__PGI)
@@ -33,7 +32,7 @@ static_assert(sizeof(Scalar) == 8, "a batch holds two 8-byte values in 16 bytes"
 
 /** @cond */
 
-// Two values in a struct, for compilers without vector extensions.
+/** @brief Two values in a struct, for compilers without vector extensions. */
 struct PortableBatch {
   Scalar lane_[2];
 };
@@ -46,9 +45,9 @@ static_assert(sizeof(PortableBatch) == 2 * sizeof(Scalar), "a portable batch has
 
 #if ATL_SIMD_VECTOR
 
-// Two values in one 16-byte NEON or SSE2 register.
+/** @brief Two values in one 16-byte NEON or SSE2 register. */
 typedef Scalar VectorBatch __attribute__((vector_size(16)));
-// All ones in a lane where a comparison holds, zeros elsewhere.
+/** @brief All ones in a lane where a comparison holds, zeros elsewhere. */
 using VectorMask = decltype(VectorBatch{} == VectorBatch{});
 static_assert(sizeof(VectorBatch) == 2 * sizeof(Scalar), "a vector batch holds two values");
 static_assert(sizeof(VectorMask) == sizeof(VectorBatch), "a comparison mask has the size of the vector it compares");
@@ -58,7 +57,7 @@ static_assert(sizeof(VectorMask) == sizeof(VectorBatch), "a comparison mask has 
 template <class B>
 inline constexpr Index lanes_v = static_cast<Index>(sizeof(B) / sizeof(Scalar));
 
-// `load` and `store` copy `lanes_v<B>` values; `data` needs only `Scalar` alignment.
+/** @brief Reads `lanes_v<B>` values; `data` needs only `Scalar` alignment. */
 template <class B>
 B load(const Scalar* data);
 
@@ -69,6 +68,7 @@ inline PortableBatch load<PortableBatch>(const Scalar* data) {
   return x;
 }
 
+/** @brief Writes a batch's values; `data` needs only `Scalar` alignment. */
 inline void store(PortableBatch x, Scalar* data) {
   std::memcpy(data, x.lane_, sizeof x.lane_);
 }
@@ -102,7 +102,7 @@ inline PortableMask operator==(PortableBatch a, PortableBatch b) {
   return PortableMask{{a.lane_[0] == b.lane_[0], a.lane_[1] == b.lane_[1]}};
 }
 
-// `a` where `mask` holds, `b` elsewhere, copied exactly.
+/** @brief `a` where `mask` holds, `b` elsewhere, copied exactly. */
 inline Scalar select(bool mask, Scalar a, Scalar b) {
   return mask ? a : b;
 }
@@ -111,7 +111,7 @@ inline PortableBatch select(PortableMask mask, PortableBatch a, PortableBatch b)
   return PortableBatch{{mask.lane_[0] ? a.lane_[0] : b.lane_[0], mask.lane_[1] ? a.lane_[1] : b.lane_[1]}};
 }
 
-// Lane 0 plus lane 1.
+/** @brief Lane 0 plus lane 1. */
 inline Scalar reduce(PortableBatch x) {
   return x.lane_[0] + x.lane_[1];
 }
@@ -134,7 +134,7 @@ inline VectorBatch broadcast<VectorBatch>(Scalar value) {
   return VectorBatch{value, value};
 }
 
-// Bit by bit, through equal-width casts; each lane of `mask` is all ones or all zeros, as a comparison gives.
+/** @brief `a` or `b` bit by bit; each lane of `mask` must be all ones or all zeros. */
 inline VectorBatch select(VectorMask mask, VectorBatch a, VectorBatch b) {
   return (VectorBatch)((mask & (VectorMask)a) | (~mask & (VectorMask)b));
 }
@@ -145,7 +145,7 @@ inline Scalar reduce(VectorBatch x) {
 
 #endif
 
-// `value` where `x` is observed, zero where `x` is absent (any NaN).
+/** @brief `value` where `x` is observed, zero where `x` is absent (any NaN). */
 template <class T>
 T keep_present(T x, T value) {
   return select(x == x, value, broadcast<T>(0));

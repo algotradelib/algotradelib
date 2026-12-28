@@ -1,4 +1,4 @@
-// Sharing KIS's trading calendar through a calendar cache: blocking clients on one cache standing in for programs on one machine, through the client's own request path against the loopback server, and the file cache's writer.
+// Blocking clients on one cache stand in for programs on one machine.
 
 #include <algotradelib/kis>
 #include <algotradelib/network>
@@ -451,7 +451,6 @@ TEST_CASE("interleaved publications each rename a whole file of their own", "[ne
   CHECK(cache.load("kis-kr").value()->days_.size() == 3);
   std::filesystem::rename(folder.at("calendars/" + a), folder.at("calendars/kis-kr.calendar"));
   CHECK(cache.load("kis-kr").value()->days_.size() == 2);
-  // No temporary file is left.
   const std::filesystem::directory_iterator files(folder.at("calendars"));
   CHECK(std::distance(begin(files), end(files)) == 1);
 }

@@ -25,8 +25,11 @@ struct Summary {
   std::size_t count_{0};
   Scalar mean_{0};
   Scalar squared_{0};
-  // Whether at least two observations are present and all equal, as far as rounding can hide it
-  // (`constant_detail::rounded_constant`); an exactly zero deviation is the caller's own test.
+  /**
+   * @brief Whether at least two observations are all equal up to rounding (`constant_detail::rounded_constant`).
+   *
+   * The caller tests for an exactly zero deviation itself.
+   */
   bool constant_{false};
 };
 
@@ -100,8 +103,7 @@ inline MaxDrawdown max_drawdown(math::SeriesView levels) {
       result.trough_row_ = row;
     }
   }
-  // Levels were present but no ratio could be formed from them -- every running peak was at or
-  // below zero. That is "undefined", not "no data".
+  // Levels but no ratio, every running peak at or below zero: undefined, not missing.
   if (observations > 0 && !observed(result.magnitude_)) {
     result.magnitude_ = math::undefined();
   }
@@ -126,8 +128,7 @@ inline Scalar sharpe(math::SeriesView period_returns, Scalar risk_free = Scalar{
   }
   const Scalar deviation = std::sqrt(summary.squared_ / static_cast<Scalar>(summary.count_ - 1));
   if (deviation == Scalar{0} || summary.constant_) {
-    // Returns were present and never varied. `undefined()` rather than `missing()`, because a
-    // caller ranking strategies should be able to tell this from "not enough history".
+    // Returns that never varied: undefined, not missing.
     return math::undefined();
   }
   return (summary.mean_ - risk_free) / deviation;
@@ -166,14 +167,10 @@ inline Scalar sortino(math::SeriesView period_returns, Scalar target = Scalar{0}
     return missing();
   }
   if (below == 0) {
-    // Nothing fell short of the target. There is no downside risk to divide by, and an infinity
-    // would survive every later comparison as the best strategy ever measured. `undefined()`
-    // says "computed, and does not exist" rather than "no data", so a caller ranking strategies
-    // can treat the two differently.
+    // No shortfall, so no downside risk to divide by: undefined, not infinite.
     return math::undefined();
   }
-  // Divided by the whole count, not by `below`. That is the definition, and the difference
-  // is a systematic flattery of strategies with rare losses.
+  // Divided by the whole count, not by `below`: the definition of downside deviation.
   const Scalar downside = std::sqrt(shortfall / static_cast<Scalar>(count));
   if (downside == Scalar{0}) {
     return math::undefined();

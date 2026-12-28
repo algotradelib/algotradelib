@@ -300,8 +300,6 @@ struct BrokerCaps {
  * @tparam Caps `BrokerCaps<Client>`, or a hand-written set such as `strategy::NoCaps`.
  * @return Always `true`.
  */
-// A constant added to `BrokerCaps` must be added here, except the two a set may leave out: `has_base_fee` and
-// `has_fractional_quantity`.
 template <typename Caps>
 constexpr bool reads_every_capability() {
   constexpr bool read[] = {

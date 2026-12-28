@@ -1,19 +1,6 @@
-// Asserts, in source and at compile time, that the strategy surface stays isolated.
-//
-// This translation unit includes **only** `<algotradelib/strategy>`. That is the whole design:
-// with nothing else in the unit, every macro visible below arrived through the strategy surface,
-// so the assertions cannot be fooled by include order and there is no compiler dependency output
-// to parse. A violation fails the build rather than a test run.
-//
-// The property being guarded is the one that makes a strategy portable: it names no broker and
-// performs no I/O, so one source compiles against every broker and runs unchanged under a
-// dry-run, a live session, and later a backtest. It degrades silently — one convenience include
-// in a strategy header would couple every strategy to a vendor, and nothing would fail until
-// somebody built the same source against the other broker.
+// Every macro checked below arrived through <algotradelib/strategy>, the only header included.
 
 #include <algotradelib/strategy>
-
-// --- The layers announce themselves; see ATL_TRANSPORT_LAYER_PRESENT in src/network. ---
 
 #if defined(ATL_TRANSPORT_LAYER_PRESENT)
 #error \
@@ -29,11 +16,6 @@ broker-specific feature through the context under a capability gate, never by in
 adapter. Move the include to the runner."
 #endif
 
-// --- Third-party transport, checked independently of our own sentinels. ---
-//
-// Belt and braces: a future transport header that forgot its sentinel would still be caught
-// here, because anything doing socket or TLS work pulls one of these in.
-
 #if defined(BOOST_ASIO_VERSION) || defined(BOOST_ASIO_HPP)
 #error "<algotradelib/strategy> reached Boost.Asio. A strategy performs no I/O."
 #endif
@@ -45,10 +27,6 @@ adapter. Move the include to the runner."
 #if defined(OPENSSL_VERSION_NUMBER) || defined(OPENSSL_VERSION_TEXT)
 #error "<algotradelib/strategy> reached OpenSSL. A strategy establishes no TLS connection."
 #endif
-
-// --- A positive check, so the file cannot pass by including nothing useful. ---
-//
-// Without this, deleting the include above would make every assertion above vacuously true.
 
 #if !defined(ATL_STRATEGY_SURFACE_PRESENT)
 #error \

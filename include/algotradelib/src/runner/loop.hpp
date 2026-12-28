@@ -113,15 +113,14 @@ inline constexpr PollKind all_poll_kinds[] = {
   PollKind::CALENDAR,
   // Second, before every poll that can feed, so this iteration's orders use this iteration's bands.
   PollKind::PRICE_LIMITS,
-  // The listing, then holdings, before anything that feeds. A fill between the two reads then
-  // over-counts the position (harmless) rather than under-counting it (which would buy again).
+  // The listing before holdings: a fill between the two reads then over-counts the position instead of buying again.
   PollKind::WORKING_ORDERS,
   PollKind::HOLDINGS,
   // After holdings, so money and positions are equally fresh.
   PollKind::BUYING_POWER,
   // Before bars, so a bar read in the same iteration sees the records received with it.
   PollKind::DATA,
-  // After data and before bars, so a bar read in the same iteration sees the books received before it.
+  // After data and before bars, for the same reason.
   PollKind::DEPTH,
   PollKind::BARS,
   PollKind::QUOTES,
@@ -358,8 +357,10 @@ struct source_streams_order_notices<Source, std::void_t<decltype(Source::streams
 
 namespace loop_detail {
 
-// For a streaming source: whether notices trigger a read, when the triggered read is due, and when the current
-// iteration began (monotonic). An empty base otherwise, so a loop without a stream is laid out as before.
+/**
+ * @brief A streaming loop's trigger: whether notices trigger a read, when it is due, and when the iteration began;
+ *   empty without a stream.
+ */
 template <bool Streams>
 struct TriggerState {
   bool trigger_on_{false};
@@ -370,7 +371,7 @@ struct TriggerState {
 template <>
 struct TriggerState<false> {};
 
-// Whether a source declares `reports_buying_power` at all, which only words the loop's note.
+/** @brief Whether a source declares `reports_buying_power` at all. */
 template <typename Source, typename = void>
 struct source_declares_buying_power : std::false_type {};
 
@@ -632,7 +633,6 @@ struct ChargedCosts {
         }
         const auto moved = decimal_subtract(held.amount_.amount_, earlier);
         if (!moved) {
-          // Counted, not skipped: something was stated and its amount cannot be represented.
           ++refused;
           continue;
         }
@@ -1059,15 +1059,9 @@ public:
       outcome = queued_[at].front();
       queued_[at].erase(queued_[at].begin());
     }
-    // The one kind whose answer goes somewhere: the loop reads the calendar back out of the context,
-    // so a source that did not put it there would leave every phase assertion in this header testing
-    // an empty calendar.
     if (kind == PollKind::CALENDAR && calendar_ && outcome == PollOutcome::UPDATED) {
       runner_instance.context().set_calendar(*calendar_);
     }
-    // The second kind whose answer goes somewhere -- onto the runner rather than into the context,
-    // which is where reconciliation reads a band from. Installed on every successful poll, as a real
-    // source does, so a test can age one by letting the loop's clock run.
     if (kind == PollKind::PRICE_LIMITS && outcome == PollOutcome::UPDATED) {
       for (const auto& band : price_limits_) {
         runner_instance.set_price_limits(band.first, band.second);
@@ -1086,11 +1080,7 @@ public:
   }
 
 private:
-  // Every kind's default outcome, filled rather than listed.
-  //
-  // It used to be a list with one entry per `PollKind`, and `PollOutcome::UPDATED` is the zero value
-  // -- so adding an enumerator silently defaulted the new kind to "new data arrived" in every test
-  // that had not set it. Filling cannot be one short.
+  /** @brief Returns `UNCHANGED` for every poll kind. */
   static std::array<PollOutcome, poll_kind_count> unchanged_defaults() {
     std::array<PollOutcome, poll_kind_count> filled{};
     filled.fill(PollOutcome::UNCHANGED);
@@ -1169,8 +1159,6 @@ public:
    */
   PollingLoop(Runner& runner, Source& source, PollSchedule schedule = {}, Clock clock = {})
   : runner_(&runner), source_(&source), schedule_(std::move(schedule)), clock_(std::move(clock)) {
-    // The strategy reads the loop's window (`Context::session`); under stated calendar sessions the phase does not
-    // come from it.
     runner_->context().set_session(session_window_);
   }
 
@@ -1198,11 +1186,7 @@ public:
   }
 
 private:
-  // Every monotone instruction-outcome figure the runner holds, read at one instant.
-  //
-  // Twelve of them, read together rather than one call at a time, because they are differenced
-  // against each other's snapshot: a set taken at two instants describes one interval, and twelve
-  // separately captured values do not.
+  /** @brief The runner's instruction-outcome counts at one instant. */
   struct InstructionOutcomes {
     std::size_t unbuildable_{0};
     std::size_t unconfirmed_timed_out_{0};
@@ -1219,7 +1203,7 @@ private:
     std::size_t instructions_unavailable_{0};
   };
 
-  // Reads them all from the runner.
+  /** @brief Reads the counts from the runner. */
   InstructionOutcomes instruction_outcomes() const {
     InstructionOutcomes at;
     at.unbuildable_ = runner_->orders_unbuildable();
@@ -1238,7 +1222,7 @@ private:
     return at;
   }
 
-  // Writes the difference between two snapshots onto `report`.
+  /** @brief Writes the difference between two snapshots onto `report`. */
   static void note_instruction_outcomes(
     LoopReport& report, const InstructionOutcomes& before, const InstructionOutcomes& after
   ) {
@@ -1270,10 +1254,6 @@ public:
    */
   void set_maximum_portfolio_age(std::chrono::nanoseconds age) {
     maximum_portfolio_age_ = age;
-    // Pushed down as the **policy**, not as a verdict. The runner re-evaluates it against whatever
-    // snapshot is in hand when it settles, which is the only version that cannot describe a
-    // portfolio that has since been replaced -- a source callback can feed, and settle, between this
-    // loop's own checks.
     runner_->set_maximum_portfolio_age(age);
   }
 
@@ -1404,9 +1384,6 @@ public:
    */
   void allow_absent_portfolio() {
     allow_absent_portfolio_ = true;
-    // Pushed down for the same reason the age policy is: this loop's hold is not in force at every
-    // point an instruction can be settled, so the runner enforces the absence rule itself and an
-    // opt-out that stopped at the hold would not actually opt out of anything.
     runner_->allow_absent_portfolio();
   }
 
@@ -1497,8 +1474,6 @@ public:
    */
   LoopReport run(StopSource& stop, std::size_t max_iterations = 0) {
     LoopReport report;
-    // Under the intraday policy the runner reads this loop's clocks while the run lasts; cleared on every way out. A
-    // runner that turns the policy on without its interface is refused.
     if constexpr (runner_reports_intraday_live<Runner>::value && !runner_has_intraday_policy<Runner>::value) {
       if (runner_->intraday_live()) {
         throw std::logic_error(
@@ -1522,34 +1497,17 @@ public:
         loop_->set_runner_clocks(false);
       }
     } forget_clock{this};
-    // Carried in rather than left false: the field says whether the order list has been read at
-    // least once, and the loop remembers that across runs. A second `run` on the same loop had been
-    // reporting it as unread, which reads as a startup gate that never opened.
     report.order_list_read_ = order_list_read_;
-    // **Differenced around the run, not accumulated from the passes.** An order can leave the
-    // process from inside a source's `poll`, which calls `Runner::feed` itself and discards the
-    // report it gets back, so a per-pass figure would only ever see what a stop did. The runner's
-    // counter is monotonic for exactly this reason, and reading it at both ends is how
-    // `RiskGuard::total_sent` is already used around a callback. Taken per `run` so a second run on
-    // the same loop reports its own sends rather than the first one's as well.
+    // Read at both ends of the run: an order can also leave from inside a source's `poll`, which no pass report counts.
     const auto outside_phase_before = runner_->sends_outside_permitted_phase();
-    // Differenced for the reason above: both are monotone on the runner, which outlives this call.
     const auto bands_withheld_before = runner_->price_bands_withheld();
     const auto unclamped_rejected_before = runner_->unclamped_orders_rejected();
     const auto unclamped_refused_before = runner_->unclamped_orders_refused();
-    // **The polling path's own figures, taken before any stop is honoured.** `honour` runs the stop
-    // handler and the closing pass through the same `Runner::settle`, so a snapshot taken at the end
-    // of `run` would count a refused flatten here *and* in `closing_refused_` -- one failure reported
-    // twice, under a contract that says this family describes the polling path.
+    // Taken before any stop is honoured: the closing pass moves the same counters.
     const auto outcomes_before = instruction_outcomes();
     auto outcomes_after = outcomes_before;
-    // **The record travels with the counters, and for the same reason.** Read after `honour`, a
-    // refusal from the *closing* pass would have replaced it while the count still described a
-    // polling one -- a report naming an order none of its figures counted.
     std::optional<BrokerRefusal> refusal_at_boundary;
     std::optional<strategy::Rejection> unbuildable_at_boundary;
-    // Differenced around the run for the same reason, and the reason is sharper here: the source
-    // survives `run` returning, so an absolute figure would report the previous run's charges again.
     const auto charged_before = [&]() {
       if constexpr (source_states_charged_costs<Source>::value) {
         return source_->charged_costs();
@@ -1598,15 +1556,12 @@ public:
           refusal_at_boundary = runner_->last_broker_refusal();
           unbuildable_at_boundary = runner_->last_unbuildable();
         }
-        // As for a stop: retained work lives for one run. A run resumed after an outage of unknown
-        // length must not place what was decided before it.
+        // Retained work lives for one run: a resumed run must not place it.
         runner_->clear_retained_targets();
         if (const auto intent = stop.intent()) {
           interrupt_stop(*intent, report);
         } else if (owed_past_limit(clock_.now())) {
-          // Giving up took `POLL_FAILING`, which lets a withdrawal through. The hold for an order nobody
-          // can account for (`set_owed_order_limit`) is the stronger one and stays, with no stop
-          // requested: no read has decided yet, and a later run on this loop takes it up again.
+          // The stronger hold for an order owed too long replaces `POLL_FAILING`, which lets a withdrawal through.
           hold(strategy::HaltReason::STOPPING);
           report.final_gate_ = runner_->guard().blocking_reason();
         }
@@ -1614,9 +1569,7 @@ public:
       }
       if (const auto intent = stop.intent()) {
         if (!closing_) {
-          // Sampled here, before the stop runs anything, for the reason stated where this began. Once,
-          // when the stop is first seen: what a strategy asks for while the stop waits is refused by
-          // the hold, and those refusals describe the stop, not the polling path.
+          // Once, before the stop runs anything: refusals under the stop are not the polling path's.
           outcomes_after = instruction_outcomes();
           refusal_at_boundary = runner_->last_broker_refusal();
           unbuildable_at_boundary = runner_->last_unbuildable();
@@ -1642,45 +1595,24 @@ public:
       clock_.wait_for(until_next(iteration.at_));
     }
 
-    // Deliberately **not** released here. A run that ended because an operator asked it to, or
-    // because a poll kept failing, must leave the runner unable to send: releasing the halt on the
-    // way out would reopen the gate at exactly the moment the loop stopped watching it. A caller who
-    // genuinely wants to trade again resumes the guard themselves, which is a deliberate act.
-    //
-    // A healthy run that simply exhausted `max_iterations` never halted anything, so there is
-    // nothing to leave behind in that case.
+    // The hold is not released here: a stopped or abandoned run leaves the runner unable to send.
     report.sends_outside_permitted_phase_ = runner_->sends_outside_permitted_phase() - outside_phase_before;
     report.price_bands_withheld_ = runner_->price_bands_withheld() - bands_withheld_before;
     report.unclamped_orders_rejected_ = runner_->unclamped_orders_rejected() - unclamped_rejected_before;
     report.unclamped_orders_refused_ = runner_->unclamped_orders_refused() - unclamped_refused_before;
-    // Taken at the loop's exit for a run nothing stopped, and at the stop for one something did.
     if (!report.stopped_by_ && !report.abandoned_) {
       outcomes_after = instruction_outcomes();
       refusal_at_boundary = runner_->last_broker_refusal();
       unbuildable_at_boundary = runner_->last_unbuildable();
     }
     note_instruction_outcomes(report, outcomes_before, outcomes_after);
-    // **Carried only when this run's polling saw one**, which the count already decides: any refusal
-    // during this run overwrote whatever the runner held before it, so a non-zero count means the
-    // record is this run's. Comparing the records instead would need an equality `BrokerRefusal` has
-    // no reason to have.
+    // The record is this run's only if the count moved.
     if (report.orders_broker_refused_ != 0) {
       report.last_broker_refusal_ = refusal_at_boundary;
     }
-    // The same rule for the reconciliation's own refusals.
     if (report.orders_unbuildable_ != 0) {
       report.last_unbuildable_ = unbuildable_at_boundary;
     }
-    // **Said only when a band was actually held back**, not merely because no policy was stated. A
-    // run that registers no band and polls none has nothing to decide, and a note telling it to
-    // state a policy would be advice about a mechanism it is not using. Once per loop, like the
-    // portfolio's own note, because a run that ignores it does not need it every iteration.
-    //
-    // **Asked of the runner rather than remembered here.** This loop borrows a mutable runner and
-    // does not own its policy: a maximum stated directly on the runner before this loop existed
-    // would have read as "nobody stated one", and a withdrawal made directly on the runner would
-    // have been suppressed by this loop's memory of its own wrapper being called. One policy, one
-    // place that answers for it.
     if (report.price_bands_withheld_ > 0 && !runner_->price_limits_age_policy_stated() && !said_no_band_age_policy_) {
       said_no_band_age_policy_ = true;
       report.notes_.emplace_back(
@@ -1709,15 +1641,10 @@ public:
   }
 
 private:
-  // Puts the sellable-convention probe's verdict in the report, when it reached one.
-  //
-  // The probe answers a question no broker's documentation is known to -- whether the sellable figure
-  // already excludes resting sells -- and it answers it as a by-product of ordinary polling. An
-  // operator should not have to write code to read that, so a run that learned something says so,
-  // with the counts behind it because one observation is evidence rather than proof.
-  //
-  // Silent when nothing was observed, which is most runs: a note saying "undetermined" on every run
-  // that never sold anything is noise, and noise is how a report stops being read.
+  /**
+   * @brief Reports whether the broker's sellable quantity excludes resting sells, which no broker is known to
+   *   document, when the run observed it.
+   */
   void note_sellable_convention(LoopReport& report) const {
     const auto evidence = runner_->sellable_convention().overall();
     if (evidence.total() == 0) {
@@ -1729,7 +1656,7 @@ private:
     );
   }
 
-  // Returns how many instructions the runner has discarded as history, where it counts them.
+  /** @brief Returns how many instructions the runner has discarded as history, where it counts them. */
   std::size_t warmup_discarded() const {
     if constexpr (runner_counts_warmup<Runner>::value) {
       return runner_->warmup_instructions_discarded();
@@ -1738,12 +1665,7 @@ private:
     }
   }
 
-  // Says, once per run, how many instructions were decided on bars fed as history and not sent.
-  //
-  // Only the newest bar of each instrument's read may send (`Runner::feed_warmup`), so a cold start's
-  // history and a backlog after an outage are shown to the strategy and nothing decided on them goes
-  // out. Worth a line because it is also what a bar cadence slower than the bars' interval costs: a
-  // poll bringing five minute bars acts on the newest one only.
+  /** @brief Says how many instructions were decided on bars fed as history and not sent. */
   void note_warmup_discarded(LoopReport& report) const {
     const auto discarded = warmup_discarded() - warmup_discarded_at_start_;
     if (discarded == 0) {
@@ -1756,7 +1678,7 @@ private:
     );
   }
 
-  // Says, once per run, how many order intents kept for the phase were dropped at release.
+  /** @brief Says how many order intents kept for the phase were dropped at release. */
   void note_kept_intents_dropped(LoopReport& report) const {
     if constexpr (runner_counts_kept_drops<Runner>::value) {
       const auto dropped = runner_->kept_intents_dropped() - kept_dropped_at_start_;
@@ -1772,10 +1694,7 @@ private:
     }
   }
 
-  // Says, once per run, that the strategy's `on_fill` never fires on this runner.
-  //
-  // See `Runner::on_fill_never_fires`. On every run rather than only the first, because a report is
-  // read on its own, and a note that appeared only in a run nobody kept would be no note at all.
+  /** @brief Says that the strategy's `on_fill` never fires on this runner. */
   void note_on_fill_never_fires(LoopReport& report) const {
     if constexpr (Runner::on_fill_never_fires) {
       report.notes_.push_back(
@@ -1787,12 +1706,7 @@ private:
     }
   }
 
-  // Says, once per run, that working orders are polled more often than holdings.
-  //
-  // Not refused: it is a legitimate choice for a strategy that mostly watches its orders. But every
-  // plan made between a listing and the next holdings read is withheld (`PollSchedule::working_orders_`
-  // says why), and an operator reading a report full of `portfolio_superseded` should find the cause
-  // stated beside it.
+  /** @brief Says that working orders are polled more often than holdings, which withholds plans in between. */
   void note_listing_outpaces_holdings(LoopReport& report) const {
     const auto& listing = schedule_.working_orders_;
     const auto& holdings = schedule_.holdings_;
@@ -1804,61 +1718,25 @@ private:
     }
   }
 
-  // Runs one iteration: poll what is due, then let the runner act if the gate is open.
+  /** @brief Runs one iteration: polls what is due, then lets the runner act if the gate is open. */
   IterationReport step(StopSource& stop, LoopReport& report) {
     IterationReport iteration;
     iteration.at_ = clock_.now();
 
-    // Read before polling, so an operator's stop is honoured without first spending requests on a
-    // broker the loop is about to walk away from.
+    // Before polling, so that a stop spends no requests.
     check_control_file(stop, report);
-    // A stop discards what was retained for a better account read: nothing decided before it is to be
-    // replayed after it.
     if (stop.requested()) {
       runner_->clear_retained_targets();
     }
 
-    // **Installed before anything can send, and announced only after the polls.** The two halves are
-    // separate on purpose and neither is optional.
-    //
-    // A source's `poll` calls `Runner::feed`, which settles, so an order can leave the process from
-    // inside a poll -- the same fact the gate below is computed early for. If the phase were installed
-    // after the polls, the first bar arriving after the close would be settled while the context still
-    // said `OPEN`, and an opening order would pass a phase limit that exists to refuse it. Once per
-    // session, on the close.
-    //
-    // Announcing the change is the opposite case: `on_phase` may place orders, and it should see this
-    // iteration's polls rather than the previous one's -- fresh prices, a fresh portfolio, and a gate
-    // re-evaluated against them. That is what the replay's step does (`backtest/engine.hpp`, "The price moves with the portfolio"), with
-    // the same argument: a handler deciding on a mark from one moment beside a price from another is
-    // not looking at a fresher picture, it is looking at an incoherent one.
+    // Installed before anything can send, and announced only after the polls, so that `on_phase` sees their results.
     install_phase(iteration);
 
-    // **Before anything this loop calls can feed, because several of them can.** The runner measures
-    // a snapshot's age against the later of this and its own decision instant, and its decision
-    // instant is a bar's period end -- which on a daily bar is yesterday's close. Set here, a plan
-    // settled from inside `read_order_list` or a poll is aged against the clock rather than against
-    // the event that triggered it.
+    // Before anything that can feed, so that a snapshot is aged against the clock and not a bar's period end.
     runner_->set_observed_at(iteration.at_);
-    // Stated here too, and for the same reason: the runner enforces the absence rule at the moment
-    // an instruction is decided, which is the only place that is inside every callback this loop
-    // makes. A run that opted out says so, and the runner then places as it did before.
     runner_->require_known_portfolio(!allow_absent_portfolio_);
 
-    // **Established before any poll runs, because a poll is what feeds the runner.** A source's
-    // `poll` calls `Runner::feed` itself -- `live::SessionSource::poll_bars` does, per instrument --
-    // and `feed` settles, so an order can leave the process from inside a poll. Computing the gate
-    // afterwards would mean the startup gate and the staleness gate were installed one poll too
-    // late, and on the very first iteration they would not be installed at all: a bar arriving
-    // before the first order-list read could place an order against a position a predecessor may
-    // have left, which is the exact hazard the startup gate exists for.
-    // **The strategy starts before anything this loop calls can feed it**, once per runner: before the
-    // order-list read below (a source's read may feed) and before every poll (a poll feeds `on_bar`,
-    // warm-up included, `on_quote` and `on_order_update`). Under a gate that does not read, so what
-    // `on_start` asks for meets the holds standing now: on a cold start the account is unread, an
-    // order intent is withheld and a target retained until a holdings read lets it through. The clock
-    // moves forwards to this reading, as it does for `on_phase`. The hold that stood before is put
-    // back afterwards, so the read below runs under the same hold as it does without `on_start`.
+    // Before any read or poll, since each can feed. `on_start` runs under the holds standing now, put back afterwards.
     if (!runner_->started()) {
       const auto before = held_;
       hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
@@ -1876,33 +1754,12 @@ private:
       if (!is_due(kind, iteration.at_)) {
         continue;
       }
-      // **Re-established immediately before every poll**, because a poll is a point at which an order
-      // can leave the process and anything that ran before it may have replaced the calendar the phase
-      // was derived from. Three things can have: a previous poll in this same loop, the calendar poll
-      // in particular since it is polled first, and `gate_for`'s out-of-band `read_order_list` above.
-      //
-      // Before rather than after, which is the correction: "after every poll" closed the first two and
-      // left the third, because the pre-loop install runs *before* `gate_for` and nothing re-derived
-      // the phase between that call and the first poll. Placing it here makes the rule positional
-      // instead of enumerated -- every send site is preceded by an install, and no list of which polls
-      // can change what has to stay correct.
-      //
-      // The cost is a date comparison per due poll.
+      // Before every poll: an earlier one, or the order-list read, may have replaced the calendar.
       install_phase(iteration);
-      // **And the gate, for the same reason.** The polls before this one may have read the account: on
-      // a cold start the hold for an account never read was installed before the polls, and without
-      // re-evaluating it here it would still stand when the bars read after this iteration's holdings
-      // are fed -- withholding the first decision against an account that has, by then, been read.
-      // `may_read` is false: the order list is attempted once per iteration, above.
+      // The gate too: an earlier poll may have read the account.
       hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
       const auto watch = watch_phase(iteration);
-      // **Sampled before the poll, not after it.** A poll can send: `Runner::feed` settles, and a
-      // working-order poll now feeds `on_order_update` as well as the bar and quote polls feeding
-      // their handlers. An order a handler places during the working-order poll was sent *after*
-      // the listing was fetched and cannot be in it -- so counting placements afterwards would
-      // stamp that listing as though it covered the order, and `closing_source_verified` would
-      // then approve a flatten against a picture missing a resting order. The count taken here is
-      // the one that was true when the listing was read.
+      // Sampled before the poll: an order sent during it is not in the listing it fetched.
       const auto placements_before_poll = runner_->placements_at_broker();
       const auto outcome = kind == PollKind::DATA ? poll_data(iteration.at_) : source_->poll(kind, *runner_);
       if (kind == PollKind::WORKING_ORDERS) {
@@ -1911,9 +1768,7 @@ private:
         holdings_asked_at_ = clock_.monotonic_now();
       }
       note_revised_phase(std::string(poll_kind_name(kind)) + " poll", watch, report);
-      // `UNCHANGED` counts, because a listing that is identical to the last one is still a listing
-      // -- but only on a source that publishes them at all, which `note_working_orders_read`
-      // enforces: a broker without the inquiry answers `UNCHANGED` without asking anybody.
+      // `UNCHANGED` counts too: an identical listing is still a listing.
       if (kind == PollKind::WORKING_ORDERS && (outcome == PollOutcome::UPDATED || outcome == PollOutcome::UNCHANGED)) {
         note_working_orders_read(iteration.at_, placements_before_poll);
       }
@@ -1925,57 +1780,27 @@ private:
         iteration.fed_ = true;
       }
       if (report.abandoned_) {
-        // Recorded before returning, so the report does not claim sending was permitted while the
-        // guard `note_outcome` just halted says otherwise.
         iteration.gate_ = runner_->guard().blocking_reason();
         return iteration;
       }
     }
 
-    // Observed after the polls, not before: a poll can refresh the listing without a bar arriving,
-    // and that is precisely when an order of ours begins showing as resting. Observing first would
-    // read every iteration's portfolio one iteration late. A repeat observation of unchanged state
-    // concludes nothing, so a quiet iteration costs a scan and teaches the probe nothing.
+    // After the polls, which can refresh the listing without a bar.
     runner_->observe_sellable_convention();
 
-    // Re-evaluated after the polls so the report and the next iteration reflect what those polls
-    // changed -- a holdings refresh should lift the staleness hold now, not one iteration later.
-    // The order list is deliberately not attempted a second time: one attempt per iteration, and
-    // the gate simply stands until the next one.
-    // The last send site: the announcement below settles what `on_phase` asks for, and the final poll
-    // may have replaced the calendar after its own pre-poll install.
+    // Again after the polls: `on_phase` below can send, and a poll may have changed the calendar or the account.
     install_phase(iteration);
     hold(gate_for(stop, iteration.at_, report, /*may_read=*/false));
 
-    // Announced last, so the handler runs on everything this iteration established. A change is
-    // announced once, not every iteration it persists for.
     if (announced_ != iteration.phase_) {
-      // **The clock moves with the phase, and only forwards.** `Runner::feed(MarketPhase)` does not
-      // advance `Context::now_`; only a bar or a quote does, from a broker's stamp. So a daily-bar run
-      // would hand `on_phase` an instant hours old, and `RiskGuard` files a send at
-      // `GuardInputs::now_` and counts sends within `rate_window_` of it -- the phase order and the
-      // next bar's order would be filed at what the guard thinks are two unrelated moments, and two
-      // orders would pass a one-order window. The replay's step (`backtest/engine.hpp`) documents the same hazard
-      // for the replay.
-      //
-      // Forwards only: a broker stamp ahead of this machine's clock must not be walked backwards,
-      // because a handler deciding at an instant *earlier* than the bar it has already been shown is
-      // the same incoherence with the sign flipped. The skew is the broker's and is not this loop's
-      // to quietly correct.
-      //
-      // A bar fed earlier in this same iteration set `now_` to its own period end, which on a daily bar
-      // is yesterday's close. Its order is still counted in the rate window at this iteration's
-      // reading, beside this one: the runner counts a send at the later of the decision instant and
-      // the reading this loop gave it.
+      // A phase does not move `now_`, which may still be a daily bar's close. Never moved backwards.
       if (runner_->context().now() < iteration.at_) {
         runner_->context().set_now(iteration.at_);
       }
       announced_ = iteration.phase_;
       iteration.phase_changed_ = true;
-      // Watched for the same reason a poll is: `Context::set_calendar` is public, so an `on_phase`
-      // handler can revise the calendar and submit in one call, and `settle` runs before this returns.
+      // Watched like a poll: `on_phase` can revise the calendar and submit in one call.
       const auto watch = watch_phase(iteration);
-      // Under the intraday policy, with the session the phase was sampled in.
       if constexpr (runner_feeds_announced_session<Runner>::value) {
         if (announced_session_) {
           runner_->feed(iteration.phase_, *announced_session_);
@@ -1988,30 +1813,22 @@ private:
       note_revised_phase("on_phase handler", watch, report);
     }
 
-    // **Last of all the iteration's decisions**, so every handler that could restate the instrument --
-    // the bars, the quotes, the listing's updates, and `on_phase` just above -- has spoken first, and
-    // its instruction has replaced the retained target; a retry before `on_phase` could send an entry
-    // the phase change was about to countermand. And after every account poll and the gate they
-    // refreshed, so what is retried is sized against this iteration's holdings, listing and budget,
-    // under this iteration's holds -- inside the holdings poll it ran before the gate lifted and before
-    // buying power was read.
+    // Last, after every handler that could restate the instrument, and under this iteration's account and gate.
     runner_->retry_retained_targets();
 
-    // Reported from the guard rather than from what the loop just computed, so the report names the
-    // most fundamental hold in force whoever owns it -- an operator's halt, or a journal that
-    // failed, outranks anything the loop decided.
+    // From the guard, so that it also names an operator's or the runner's own hold.
     iteration.gate_ = runner_->guard().blocking_reason();
     return iteration;
   }
 
-  // What the phase and the send count were before the loop handed control to somebody else.
+  /** @brief The phase and the send count before a call into the source or the strategy. */
   struct PhaseWatch {
     std::chrono::system_clock::time_point at_{};
     strategy::MarketPhase phase_{strategy::MarketPhase::UNKNOWN};
     std::size_t sends_{0};
   };
 
-  // Records the phase and the send count, for comparison after a call into user code.
+  /** @brief Records the phase and the send count, for comparison after a call. */
   PhaseWatch watch_phase(const IterationReport& iteration) const {
     // Under the intraday policy, at the clock's reading now (`install_phase`).
     if (intraday_live()) {
@@ -2021,23 +1838,10 @@ private:
     return PhaseWatch{iteration.at_, iteration.phase_, runner_->guard().total_sent()};
   }
 
-  // Counts and names a call that sent an order and left the phase changed behind it.
-  //
-  // **The one hazard here the loop cannot prevent and can only witness.** It re-derives the phase before
-  // every call it makes that could send, but nothing of its runs *inside* such a call: a
-  // source that replaces the calendar and then feeds, or an `on_phase` handler that does the same before
-  // submitting, settles an order against the phase as it stood when the call began. So the loop looks
-  // afterwards, which turns an invisible violation into a line in the report -- the same choice
-  // `closing_source_unverified_` makes about a listing it could not trust.
-  //
-  // **Both halves are required, and each one removes a wrong answer.** The phase must have moved, or an
-  // ordinary send would be reported. Something must have been sent, or an ordinary calendar poll would be
-  // reported on every iteration -- which is why this no longer excludes the calendar poll by kind. That
-  // exclusion was a false-positive workaround and it hid this case: a source obeying
-  // the letter of the contract, writing the calendar in the calendar poll and *then* feeding.
-  //
-  // `total_sent()` rather than the guard's rate-window deque, because that one prunes and can fall, so
-  // it cannot be differenced across a call.
+  /**
+   * @brief Counts a call that sent a request and also changed the market phase, and notes the first one. The send count
+   *   compared is `total_sent()`, which never falls; the guard's rate window does.
+   */
   void note_revised_phase(const std::string& what, const PhaseWatch& before, LoopReport& report) {
     if (runner_->guard().total_sent() == before.sends_) {
       return;
@@ -2047,13 +1851,7 @@ private:
     }
     ++report.sends_under_a_revised_phase_;
     if (report.sends_under_a_revised_phase_ == 1) {
-      // Once per run, not once per call: a strategy doing this on every bar would otherwise bury every
-      // other note under thousands of copies of this one.
-      // **Worded to exactly what was observed**, which is co-occurrence and not causation. Two cases
-      // the stronger claim would have got wrong: a call that sent *first* and revised the calendar
-      // afterwards, where no order used the stale answer; and a call that only cancelled, since
-      // `Runner::send_cancel` never consults the phase at all. Both still break the writer contract and
-      // are worth reporting, so the note states the facts and names the check rather than the verdict.
+      // States only what was observed: the call may have sent first, or only cancelled, which needs no phase.
       report.notes_.push_back(
         "the " + what +
         " changed the market phase and sent a request in the same call; check whether "
@@ -2063,31 +1861,15 @@ private:
     }
   }
 
-  // Computes the phase for this iteration and installs it, so nothing can send under a stale one.
-  //
-  // **Called immediately before every point at which this loop hands control to the source**: once
-  // before `gate_for`, which performs an out-of-band order-list read; once before each due poll; and
-  // once before the phase announcement. So the invariant is exactly this, and no stronger:
-  // **whenever the loop calls into the source, `Context::phase_` is derived from the calendar as it
-  // stood at that call.**
-  //
-  // **What that deliberately does not promise**, because it cannot: a source is free to replace the
-  // calendar and then feed the runner inside a single `poll`, and no loop code runs in between, so
-  // that order would settle against the phase as it stood when the poll began. `PollKind::CALENDAR`
-  // documents the contract that rules it out, `SessionSource` satisfies it -- it writes the calendar in
-  // the calendar poll and nowhere else -- and `note_revised_phase` reports a source that
-  // breaks it, because a violation nobody is told about is one nobody fixes. The stronger at-send-site
-  // invariant does not hold.
-  //
-  // The instant is the iteration's own `at_` throughout, never re-read from the clock, so a poll that
-  // took a second does not move the session boundary mid-iteration.
+  /**
+   * @brief Computes the phase and installs it in the context; called before every call into the source. A source that
+   *   replaces the calendar and then feeds in one poll still sends under the old phase.
+   */
   void install_phase(IterationReport& iteration) {
     // Under the intraday policy, at the clock's reading, which the runner's callbacks read too.
     const bool live = intraday_live();
     const auto at = live ? clock_.now() : iteration.at_;
     iteration.phase_ = phase_at(at);
-    // Recorded here rather than derived later, and it outlives a `run` for the same reason `announced_`
-    // does: "this loop has never known the phase" is a claim about the loop, not about one call.
     if (iteration.phase_ != strategy::MarketPhase::UNKNOWN) {
       phase_ever_known_ = true;
     }
@@ -2104,7 +1886,7 @@ private:
     }
   }
 
-  // Whether the runner's intraday policy is on; false for a runner without its interface.
+  /** @brief Whether the runner's intraday policy is on; false for a runner without its interface. */
   bool intraday_live() const {
     if constexpr (runner_has_intraday_policy<Runner>::value) {
       return runner_->intraday_live();
@@ -2113,7 +1895,10 @@ private:
     }
   }
 
-  // Gives the runner this loop's clocks, or takes them back; nothing for a runner without the policy's interface.
+  /**
+   * @brief Gives the runner this loop's clocks, or takes them back; nothing for a runner without the policy's
+   *   interface.
+   */
   void set_runner_clocks(bool give) {
     if constexpr (runner_has_intraday_policy<Runner>::value) {
       if (!give) {
@@ -2135,7 +1920,7 @@ private:
     }
   }
 
-  // The session `at` belongs to: from the calendar's stated hours where the source states them, else the window.
+  /** @brief Returns the session `at` belongs to, from the calendar's stated hours or the configured window. */
   strategy::MarketSession session_at(std::chrono::system_clock::time_point at) const {
     if constexpr (source_states_calendar_sessions<Source>::value) {
       return strategy::stated_market_session(runner_->context().calendar(), at);
@@ -2144,22 +1929,10 @@ private:
     }
   }
 
-  // Returns the phase at `at`, from whatever calendar has arrived and either the hours it states or the
-  // configured window.
-  //
-  // A source declaring `states_calendar_sessions` gets the phase from the calendar's hours, as instants: the gap
-  // between two consecutive stated days is `POST_CLOSE` or `CLOSED` even across unlisted dates, and an instant
-  // the hours do not decide is `UNKNOWN`.
-  //
-  // Otherwise the composition `ReplayClock` already performs, with a polled calendar in place of a replay's
-  // per-bar answer. An uncovered date is `UNKNOWN` and never "closed": `TradingCalendar` draws that
-  // distinction because assuming closed stops a strategy on a day that is in fact open, and assuming
-  // open lets one order into a holiday. The date is the *market's*, not this process's. `SessionWindow` owns
-  // the offset and derives both answers from it, so the day the calendar is asked about and the day the
-  // session boundaries are computed for cannot disagree.
-  //
-  // An undeclared source over a calendar with hours is `UNKNOWN`: the window would put a broker that states
-  // its own hours on KRX's.
+  /**
+   * @brief Returns the phase at `at`, from the calendar's stated hours or the configured window. `UNKNOWN`, not closed,
+   *   for a date the calendar does not cover or for stated hours the source does not declare.
+   */
   strategy::MarketPhase phase_at(std::chrono::system_clock::time_point at) const {
     const auto& calendar = runner_->context().calendar();
     if constexpr (source_states_calendar_sessions<Source>::value) {
@@ -2172,8 +1945,7 @@ private:
     }
   }
 
-  // Whether the source does not declare `states_calendar_sessions` but the installed calendar states hours on an
-  // open day: the contradiction `phase_at` refuses to resolve.
+  /** @brief Whether the calendar states hours on an open day though the source does not declare that it does. */
   bool undeclared_hours() const {
     if constexpr (source_states_calendar_sessions<Source>::value) {
       return false;
@@ -2185,11 +1957,7 @@ private:
     }
   }
 
-  // The clause naming unreadable calendar rows, or nothing when there were none.
-  //
-  // A row whose date the broker sent unreadably is dropped, so the day it was for is uncovered and
-  // the note above would otherwise send an operator to check a span or a broker that is fine. The
-  // count says the broker *did* answer, and what it answered could not be read.
+  /** @brief Returns the clause naming unreadable calendar rows, or nothing when there were none. */
   std::string unreadable_calendar_rows() const {
     const auto unreadable = runner_->context().calendar().unreadable_days_;
     if (unreadable == 0) {
@@ -2199,36 +1967,12 @@ private:
       " whose date could not be read";
   }
 
-  // Says so when a run never established the phase, and names which reason applies.
-  //
-  // Silent otherwise, like `note_sellable_convention`: a line on every healthy run is how a report
-  // stops being read. But a run that placed nothing because the phase was never known must not look
-  // like a quiet market -- and this is **not** a hold on the guard, deliberately. A hold would also
-  // stop cancellations, which `Runner::send_cancel` refuses on any blocking reason while never
-  // consulting the phase at all; taking one because a reference-data poll failed would make an
-  // unknown phase more restrictive than a closed one, and a withdrawal only ever reduces exposure.
-  // `RiskGuard` already refuses every placement that opens or increases a position with
-  // `PHASE_NOT_PERMITTED`, and permits one that closes a held position -- which is exactly what a
-  // hold would wrongly stop, for the same reason it would wrongly stop a cancellation.
+  /** @brief Says when a run ended without knowing the phase, and why. */
   void note_unestablished_phase(LoopReport& report) const {
     if (report.iterations_ == 0 || report.final_phase_ != strategy::MarketPhase::UNKNOWN) {
       return;
     }
-    // **"Never" is a claim, so it is tracked rather than derived.** A loop can establish the phase and
-    // then lose it -- the local date rolls past what the calendar covers, or the broker revises it --
-    // and telling an operator it was never established would send them looking for a configuration
-    // fault that is not there.
-    //
-    // This used to read `report.phase_transitions_ > 0`, which was wrong: `announced_`
-    // outlives a `run` while the report's counter restarts at zero, so a run with nothing left to
-    // announce reports no transitions and would claim the phase had never been known -- of a loop that
-    // spent its first run open. The verdict was right in the case that was tested and the reasoning was
-    // wrong, which is the worse of the two.
     const bool ever_known = phase_ever_known_;
-    // "The poll never came due" is not among the reasons, because it is unreachable: `run` resets
-    // `next_due_`, so a configured cadence makes the calendar due on the first iteration of every
-    // run. A branch describing a state that cannot happen is worse than no branch, because a reader
-    // who sees it believes it can.
     std::string reason;
     if (undeclared_hours()) {
       // First: the calendar outlives failed polls and runs, so this can hold whatever else does.
@@ -2240,17 +1984,13 @@ private:
     } else if (report.failed(PollKind::CALENDAR) == report.attempted(PollKind::CALENDAR)) {
       reason = "every calendar poll failed";
     } else if (runner_->context().calendar().days_.empty()) {
-      // What the loop can actually tell: a poll reported success and no calendar arrived. It does
-      // **not** claim to know why, because it cannot distinguish a broker that publishes none -- where
-      // the request is not even compiled -- from a source that fetched one and installed nothing.
+      // The loop cannot tell a broker without a calendar from a source that installed none.
       reason = "a calendar poll succeeded but no calendar arrived (this broker may publish none)";
       reason += unreadable_calendar_rows();
     } else if (source_states_calendar_sessions<Source>::value) {
       reason = "the calendar's session hours do not decide " + format_iso8601_utc(last_.at_);
       reason += unreadable_calendar_rows();
     } else {
-      // Named, not merely called uncovered. "The calendar does not cover today" sends a reader to
-      // check a span they cannot see; the date is the one thing that turns this note into an action.
       const auto date = session_window_.local_date(last_.at_);
       reason = "the calendar does not cover " + std::to_string(date.year_) + "-" + std::to_string(date.month_) + "-" +
         std::to_string(date.day_);
@@ -2265,20 +2005,13 @@ private:
     );
   }
 
-  // Attempts the startup order-list read once, and returns whether it succeeded.
-  //
-  // The startup gate's read and a pending stop's both come here, so the two cannot drift apart.
+  /** @brief Attempts the startup order-list read once, and returns whether it succeeded. */
   bool read_order_list_once(std::chrono::system_clock::time_point at, LoopReport& report) {
-    // Watched like a poll, because it is the same kind of thing: a call into the source, from which a
-    // source that revised the calendar and sent would reach the identical hazard through a different
-    // door. The phase in force here is the one `step` installed immediately before calling this.
     const auto watch = PhaseWatch{at, phase_at(at), runner_->guard().total_sent()};
-    // As in `step`, and here the startup read dispatches nothing at all -- but the count is taken
-    // before the call for the same reason, so that the rule holds positionally rather than by an
-    // argument about which reads can send.
+    // Sampled before the read, as before a poll in `step`.
     const auto placements_before_read = runner_->placements_at_broker();
     const auto outcome = source_->read_order_list(*runner_);
-    // The working-order endpoint, where the source has one: a closing wait counts this as asking it.
+    // A closing wait counts this as asking the working-order endpoint.
     working_asked_at_ = clock_.monotonic_now();
     note_revised_phase("order-list read", watch, report);
     if (outcome != PollOutcome::UPDATED && outcome != PollOutcome::UNCHANGED) {
@@ -2287,46 +2020,24 @@ private:
     order_list_read_ = true;
     report.order_list_read_ = true;
     order_list_at_ = at;
-    // The startup read is a working-order read *on a source that has the inquiry*. On one that
-    // does not, it reads order history for the journal and never populates `working_`, so
-    // `note_working_orders_read` deliberately does nothing and a closing pass stays unverified.
+    // Does nothing on a source without a listing, whose startup read is order history.
     note_working_orders_read(at, placements_before_read);
     return true;
   }
 
-  // Returns which of the loop's *own* conditions blocks sending, reading the order list if due.
-  //
-  // Only conditions the loop computes, because a hold is released by whoever took it. `OPERATOR`
-  // belongs to a person and `LOCAL_FAILURE` to the runner; a loop that took either would be a
-  // second holder of someone else's hold -- the defect `HaltReason` exists to prevent,
-  // reintroduced one layer up.
-  //
-  // **Always evaluated, even while someone else's hold stands.** Short-circuiting on a foreign hold
-  // would leave the loop's own hold un-maintained underneath it, so the moment an operator resumed,
-  // the guard would be wide open against a portfolio nobody had rechecked.
-  //
-  // Called twice per iteration -- before the polls, which is what actually protects anything, and
-  // after them so the report is current. `may_read` is false on the second call so the order-list
-  // read is attempted at most once per iteration.
+  /**
+   * @brief Returns which of the loop's own conditions blocks sending, if any; may first read the order list where
+   *   `may_read`. Call it even while another hold stands: without the loop's own hold, releasing that one would open
+   *   the guard.
+   */
   std::optional<strategy::HaltReason> gate_for(
     StopSource& stop, std::chrono::system_clock::time_point at, LoopReport& report, bool may_read
   ) {
     if (stop.requested()) {
-      // **A withdraw or a flatten reads the broker's order list first, if it never has.** Each builds
-      // its instructions from the picture, and a stop pending before the first iteration -- a process
-      // started with `flatten` in its control file -- used to return here before the startup read, so
-      // its closing pass was unverified and a flatten closed nothing, for any position. That also left
-      // no way to flatten a position behind a resting stop: the in-process flatten withdraws the stop
-      // and, rightly, sends nothing beside it, and the restart that should finish the job could not.
-      // The read is the startup gate's own, under its conditions; a quiesce sends nothing and needs no
-      // picture, so it does not spend the request.
-      //
-      // **`STOPPING` on every path, the failed read included.** `ORDER_LIST_UNREAD` lets reducing
-      // orders through (`halt_blocks`), and nothing but the stop's own may go out once one is pending.
-      // Held before the read as well, because the source is a template parameter and may feed.
+      // A stop that closes needs the order list first. `STOPPING` is held even before that read, which may feed:
+      // `ORDER_LIST_UNREAD` would let reducing orders through.
       const auto intent = stop.intent();
-      // Once a stop is waiting, on the wait's own floor: a read that failed is not asked again at
-      // every tick. The iteration that takes the stop up reads as any other.
+      // A waiting stop asks again on its own floor, not at every tick.
       const bool on_the_floor = !closing_ || !asked_within_floor(PollKind::WORKING_ORDERS);
       if (
         intent && stop_intent_closes(*intent) && !order_list_read_ && may_read && on_the_floor &&
@@ -2338,14 +2049,7 @@ private:
       return strategy::HaltReason::STOPPING;
     }
     if (!order_list_read_) {
-      // Not attempted when the caller says not to, and not attempted at all while the runner's
-      // journal is broken: a runner that cannot record what it does must not be sent looking for
-      // more work to fail at. Either way the gate stands, which is the safe answer.
-      //
-      // `STOPPING` rather than `ORDER_LIST_UNREAD` on each path here while an order nobody can account
-      // for is past the limit (below): the stronger hold, which also refuses a withdrawal, must not be
-      // traded for the weaker one because a read failed. And held before the read, since the source is
-      // a template parameter and its read may feed.
+      // Held before the read, which may feed. `STOPPING` is the stronger hold, for an order owed past the limit.
       const bool owed = owed_past_limit(clock_.now());
       const auto unread = owed ? strategy::HaltReason::STOPPING : strategy::HaltReason::ORDER_LIST_UNREAD;
       if (!may_read || runner_->guard().halted(strategy::HaltReason::LOCAL_FAILURE)) {
@@ -2361,14 +2065,8 @@ private:
         return unread;
       }
     }
-    // **An order nobody can account for, owed too long, stops the run's placements**
-    // (`set_owed_order_limit`), in two steps. Once the limit has passed on the clock, this gate holds
-    // `STOPPING`; it is evaluated before every poll, so an order-list read that begins after a check
-    // that found the limit passed, and whatever its handlers ask for, runs under the hold (what was
-    // already under way at the limit runs on the check before it). Once a read in an iteration that
-    // began after the limit has succeeded and left the order unaccounted for, the stop is requested:
-    // that iteration's every check found the limit passed, so that read ran under the hold. A read
-    // whose sweep names the order lifts the hold instead.
+    // Past the limit this gate holds `STOPPING`; the stop is requested once a later read still leaves the order
+    // unaccounted for.
     if (auto owed = owed_too_long()) {
       report.notes_.push_back(owed_stop_note(*owed));
       report.owed_stop_ = std::move(owed);
@@ -2378,46 +2076,16 @@ private:
     if (owed_past_limit(clock_.now())) {
       return strategy::HaltReason::STOPPING;
     }
-    // Measured from the snapshot's own `as_of_` rather than from when the poll returned, because
-    // that is when the broker says the positions were true. A poll that succeeded at noon carrying
-    // a snapshot the broker took at 11:00 is an hour stale, and the poll's own timestamp would call
-    // it fresh.
+    // Aged from the snapshot's own `as_of_`, not from when the poll returned.
     const auto as_of = runner_->context().portfolio().as_of_;
     if (as_of == std::chrono::system_clock::time_point{}) {
-      // A default-constructed `Portfolio` carries the epoch, and no broker ever reports a snapshot
-      // taken in 1970, so the epoch means **never populated** -- which is not the same as old, and
-      // is the more dangerous of the two: an empty portfolio is the *permissive* answer to every
-      // question the send path asks it, so a run that has never read the account sizes an entry as
-      // though it were flat.
-      //
-      // **No longer inside the age check.** It was, and hoisting it was not a one-line change:
-      // the hold would reach cancellations, and an order that cannot be withdrawn keeps resting and
-      // can fill. That objection is answered rather than avoided -- `strategy::halt_blocks` lets a
-      // named withdrawal through a hold that only means this runner is uninformed, and
-      // `Runner::plan_withhold_reason` stops the *derived* cancellation that objection overlooked.
-      //
-      // The opt-out reaches the age comparison below as well, not just this hold. The epoch is 1970
-      // and therefore older than any bound an operator would state, so an absence opt-out that did
-      // not skip the comparison would simply move the refusal to `PORTFOLIO_STALE`.
+      // The epoch means never read, which is not the same as old: an empty portfolio reads as flat.
       if (!allow_absent_portfolio_) {
         return strategy::HaltReason::PORTFOLIO_ABSENT;
       }
-      // Opted out, so the age comparison is skipped rather than fallen through to -- and the checks
-      // after this one still run, because an absent portfolio says nothing about buying power.
+      // Opted out: the age comparison is skipped too, since the epoch is older than any bound.
     }
 
-    // **A run must state how old a snapshot may be, or state that it accepts any age.**
-    //
-    // This was optional, and optional meant that a run which never thought about holdings sent
-    // orders sized against whatever the portfolio happened to contain -- including nothing at all.
-    // Fail-open by default was the defect. The library states no default
-    // duration of its own, because any constant it picked would be a risk policy it has no basis
-    // for: how stale a position may be before it must not be sized against is the operator's
-    // judgement about their own market and cadence, not this library's.
-    // **Checked after absence, not before it.** Both can be true at once, and "you have never read
-    // this account" is the more useful of the two to be told: the missing policy is a configuration
-    // fact the note below states in full, while absence is a fact about the data every ceiling and
-    // every target subtraction is about to be measured against.
     if (!maximum_portfolio_age_ && !allow_unbounded_portfolio_age_) {
       if (!said_no_age_policy_) {
         said_no_age_policy_ = true;
@@ -2432,14 +2100,7 @@ private:
     ) {
       return strategy::HaltReason::PORTFOLIO_STALE;
     }
-    // **A runner that keeps its orders until the broker accounts for them needs the listing.** A holdings
-    // poll refreshes positions and keeps `working_`; only a working-order poll replaces it. A runner
-    // that sends to a broker keeps each order it sent in `working_` until that listing arrives
-    // (`Runner::persist_reservation`), so with no listing -- none published, none polled, or one
-    // older than the policy -- an order that expired or was refused would stay "working" for ever,
-    // a target would stop being chased, and a filled one would be cancelled again on every pass.
-    // Held, with the missing piece named once, whatever the portfolio age policy: opting out of a
-    // holdings age is not opting out of a listing.
+    // Only a working-order poll replaces `working_`: without one, an expired order would stay working for ever.
     if constexpr (runner_keeps_sent_orders<Runner>::value) {
       if (const auto missing = listing_missing(at)) {
         if ((said_listing_ & missing->first) == 0) {
@@ -2453,8 +2114,6 @@ private:
       return buying_power_configuration_hold(report);
     }
     if (runner_->guard().limits().enforce_buying_power_) {
-      // Checked only when the caller asked for the limit. A loop with no buying-power cadence and
-      // no check configured is an ordinary loop, and must not be held for a reading nobody wants.
       if (const auto unread = buying_power_unread(at)) {
         return *unread;
       }
@@ -2462,19 +2121,12 @@ private:
     return std::nullopt;
   }
 
-  // Returns whether some budget the run needs is missing or too old to size against.
-  //
-  // **Every configured currency must have its own fresh reading**, not merely one of them. A source
-  // that names its currencies is asked, because an account trading two and answering for one is a
-  // partial answer: the per-order guard would still refuse the unread currency, but the loop would
-  // go on reporting an open gate while a budget it was told to watch never arrived at all.
-  //
-  // A source that names none falls back to "any reading at all", which is the most the loop can
-  // check without knowing what was asked for.
+  /**
+   * @brief Returns the hold when a currency the source names has no reading, or a reading is too old. A source that
+   *   names none needs at least one reading.
+   */
   std::optional<strategy::HaltReason> buying_power_unread(std::chrono::system_clock::time_point at) const {
     const auto& readings = runner_->context().portfolio().buying_power_;
-    // Aged against the reading's own stamp, for the same reason the portfolio is: a figure that
-    // arrived an hour ago is an hour old however recently the poll succeeded.
     const auto usable = [&](const BuyingPower& reading) {
       return !maximum_buying_power_age_ || at - reading.received_at_ <= *maximum_buying_power_age_;
     };
@@ -2507,11 +2159,10 @@ private:
     return std::nullopt;
   }
 
-  // The hold over a source that reports no buying power (or does not say): the run budget is then the only
-  // figure that bounds a buy, and a reading for `enforce_buying_power_` never arrives
-  // (`live::SessionSource::poll_buying_power`). `BUYING_POWER_UNREAD` without a budget, or with one while
-  // `enforce_buying_power_` is on; nothing otherwise, and nothing for a source that reports it, which compiles
-  // none of this. Installed before every call into the source and kept through a stop's closing pass.
+  /**
+   * @brief Returns `BUYING_POWER_UNREAD` for a source that reports no buying power, or does not say, when no run budget
+   *   is set or `enforce_buying_power_` is on.
+   */
   std::optional<strategy::HaltReason> buying_power_configuration_hold(LoopReport& report) {
     if constexpr (source_reports_buying_power<Source>::value) {
       (void)report;
@@ -2541,7 +2192,7 @@ private:
     }
   }
 
-  // Adds a configuration note once per loop; `bit` names which.
+  /** @brief Adds a configuration note once per loop; `bit` names which. */
   void say_buying_power_once(unsigned bit, LoopReport& report, const char* note) {
     if ((said_buying_power_ & bit) == 0) {
       said_buying_power_ |= bit;
@@ -2549,7 +2200,6 @@ private:
     }
   }
 
-  // Sets how old a buying-power reading may be before the gate closes on it.
 public:
   /**
    * @brief Sets how old buying-power readings may be.
@@ -2568,7 +2218,7 @@ public:
   }
 
 private:
-  // Reads the control file, escalating `stop` when it names an intent.
+  /** @brief Reads the control file, escalating `stop` when it names an intent. */
   void check_control_file(StopSource& stop, LoopReport& report) {
     if (!control_.enabled()) {
       return;
@@ -2578,13 +2228,11 @@ private:
       return;
     }
     if (!control_.unrecognized().empty()) {
-      // Reported rather than guessed at, because picking the nearest intent would decide how much of
-      // an operator's position to close on their behalf.
       report.notes_.push_back("control file names no intent: '" + control_.unrecognized() + "'");
     }
   }
 
-  // Counts an outcome, and abandons the run when one kind keeps failing.
+  /** @brief Counts an outcome, and abandons the run when one kind keeps failing. */
   void note_outcome(PollKind kind, PollOutcome outcome, LoopReport& report) {
     const int at = static_cast<int>(kind);
     if (outcome == PollOutcome::FAILED) {
@@ -2605,19 +2253,16 @@ private:
         // Counted above.
         return;
       case PollOutcome::RATE_LIMITED:
-        // The limiter working says nothing either way, so the count stands: a kind alternating
-        // failure and refusal is still broken.
+        // The count stands: a kind alternating failure and refusal is still broken.
         return;
       case PollOutcome::UPDATED:
       case PollOutcome::UNCHANGED:
-        // A poll that answered, with something new or with nothing new, ends a run of failures.
         consecutive_failures_[at] = 0;
         return;
     }
   }
 
-  // Enters a stop, once per run: the hold, the strategy's notice, and the end of whatever it had pending.
-  // A stop that closes may then wait (`closing_should_wait`) before `finish_stop` builds its pass.
+  /** @brief Enters a stop, once per run: takes the hold, tells the strategy, and ends what it had pending. */
   void begin_stop(LoopReport& report) {
     closing_ = ClosingWait{};
     closing_->began_ = clock_.monotonic_now();
@@ -2626,46 +2271,22 @@ private:
         closing_wait_ > std::chrono::nanoseconds::zero() ? closing_wait_ : std::chrono::nanoseconds::zero()
       );
     hold(strategy::HaltReason::STOPPING);
-    // Whenever the stop was requested -- before the iteration or during one of its polls -- nothing
-    // retained before it is to be replayed after it, by this run or a resumed one. A target waiting on
-    // a resting stop is the same kind of work.
+    // Nothing decided before the stop goes out after it.
     runner_->clear_retained_targets();
     runner_->clear_deferred_targets();
 
-    // **The strategy is told first, and cannot trade on the way out.** `on_stop` is dispatched here,
-    // while the hold stands, so every instruction it asks for is refused by the guard and counted.
-    // It must not be dispatched later: from the moment the loop queues its own closing orders, a
-    // strategy's order would be planned against the same snapshot and settled in the same window,
-    // going through none of the sizing the closing pass does -- a second full-size close beside the
-    // first, or a placement during a `WITHDRAW`, which promises none.
-    // **Not watched, and it does not need to be.** `on_stop` runs with a mutable context and can revise
-    // the calendar like any other handler, but `hold(STOPPING)` above is already in force, so every
-    // instruction it asks for is refused before anything is sent -- which `stop_handler_sent_` asserts as
-    // a report field precisely so that ordering cannot be broken silently. The revision it may have made
-    // *is* answered, one call later: the closing derive below picks it up.
-    //
-    // For the record, the complete list of calls this loop makes out of itself is: `source_->poll`,
-    // `source_->read_order_list`, `source_->buying_power_currencies` (a const accessor that is handed no
-    // runner and so can neither feed nor write a calendar), `runner_->observe_sellable_convention` (which
-    // reads the portfolio and dispatches nothing), this one, and `settle_closing`. The two that can send
-    // under a phase are watched.
+    // `on_stop` runs under the hold: any later, its orders would be settled together with the closing ones.
     const auto parting = runner_->notify_stop();
-    // `withheld_plans_` counts here for the same reason it counts in `Report::quiet`: an `on_stop`
-    // handler may state a target, `STOPPING` is held by then, and a plan that would have cancelled
-    // something is withheld whole. Left out of this total, the loop would report that a parting
-    // instruction met no resistance while the instruction never went anywhere.
+    // A target `on_stop` states that would cancel something is withheld as a whole plan.
     report.stop_handler_refused_ = parting.refused_.size() + parting.refused_cancel_.size() + parting.rejected_.size() +
       parting.withheld_.size() + parting.withheld_plans_.size() + parting.unavailable_.size();
     report.stop_handler_sent_ = parting.would_place_.size() + parting.would_cancel_.size();
   }
 
-  // Leaves the runner unable to send when a run is abandoned with a stop pending, and says the stop's
-  // closing pass did not run. The abandonment took `POLL_FAILING`, under which a named withdrawal still
-  // goes; a stop asked for more than that.
+  /** @brief Holds sending when a run is abandoned with a stop pending, and says the stop's closing pass did not run. */
   void interrupt_stop(StopIntent intent, LoopReport& report) {
     hold(strategy::HaltReason::STOPPING);
-    // The stop may never have been taken up (`begin_stop`): a target waiting on a resting stop order is
-    // not to go out after it either.
+    // The stop may never have been taken up by `begin_stop`.
     runner_->clear_deferred_targets();
     report.stopped_by_ = intent;
     if (closing_) {
@@ -2682,7 +2303,7 @@ private:
     }
   }
 
-  // Carries out `intent`, which is where the three stops actually differ.
+  /** @brief Carries out `intent`. */
   void finish_stop(StopIntent intent, LoopReport& report) {
     report.closing_waited_ =
       std::chrono::duration_cast<std::chrono::nanoseconds>(clock_.monotonic_now() - closing_->began_);
@@ -2690,43 +2311,28 @@ private:
     if (!stop_intent_closes(intent)) {
       return;
     }
-    // **Whatever a strategy queued without settling goes nowhere.** The closing instructions below are
-    // settled with the loop's hold lifted, and anything else still on the queue would be settled with
-    // them. Settled here, under the hold, it is refused like the rest of what a strategy asks during a stop.
+    // Settles, under the hold, what a strategy queued, so that it does not go out with the closing orders.
     {
       const auto stale = runner_->settle_closing();
       report.stop_handler_refused_ += stale.refused_.size() + stale.refused_cancel_.size() + stale.rejected_.size() +
         stale.withheld_.size() + stale.withheld_plans_.size() + stale.unavailable_.size();
       report.stop_handler_sent_ += stale.would_place_.size() + stale.would_cancel_.size();
     }
-    // Nothing decided under the hold is kept, so this clears nothing today. It stands so that a change
-    // to that rule cannot let kept work out with the closing orders below.
+    // Nothing kept may go out with the closing orders below.
     runner_->clear_retained_targets();
     runner_->clear_deferred_targets();
 
-    // **Both intents state their instructions outright rather than expressing them as a target.**
-    //
-    // A withdraw always had to: there is no target to reconcile against, so the working orders are
-    // named one by one. A flatten used to state a zero `TargetPosition` and let reconciliation do
-    // the cancelling, which was wrong twice over -- reconciliation keeps a resting order that points
-    // the same way as the target, so the flatten could send nothing at all, and it skipped orders on
-    // instruments with no position to target. Stating both halves here means one withdrawal per
-    // resting order, no instruction derived from another, and no case where the two disagree.
-    //
-    // Recorded before anything is queued, because it is a statement about the picture the pass is
-    // built from rather than about any instruction in it.
+    // Read before anything is queued: it describes the picture the pass is built from.
     report.closing_source_unverified_ = !closing_source_verified(clock_.now());
 
-    // Sized from what is working, which counts an order this runner sent and holdings do not show yet
-    // only once that row is rebuilt: a sell that filled while holdings lag is otherwise sold again.
+    // First, since a sell that filled while holdings lag would otherwise be sold again.
     runner_->refresh_unconfirmed();
-    // Counted before the pass, so its own new orders are not: what a serialized runner owes that no
-    // listing or holdings explain is exposure this pass cannot withdraw or size around.
+    // Counted before the pass, so that its own new orders are not.
     report.closing_unconfirmed_ = runner_->obligations_unexplained();
     const auto& portfolio = runner_->context().portfolio();
     if (!stop_intent_closes_positions(intent)) {
       for (const auto& working : portfolio.working_) {
-        // Already withdrawn by this runner, and the broker took the request: asked again it refuses.
+        // Already withdrawn by this runner; the broker refuses a second request.
         if (runner_->withdrawal_accepted_for(working)) {
           continue;
         }
@@ -2734,22 +2340,8 @@ private:
         ++report.withdrawn_;
       }
     } else {
-      // **A flatten withdraws everything, then closes only what it cannot double-sell.**
-      //
-      // Two ways to get this wrong, and the library has now had both. Expressing the flatten as a
-      // zero `TargetPosition` lets reconciliation treat a resting same-side order as progress and
-      // send nothing at all -- a limit sell that may never fill is not being out of the market.
-      // Sending the *whole* holding instead ignores that order, and since a cancellation is a
-      // request rather than an outcome, the resting sell can fill while its cancellation is still
-      // pending: ten long becomes ten short. The second error is much worse than the first, because
-      // it manufactures a position in the opposite direction rather than leaving the one that was
-      // already there.
-      //
-      // So the close is sized to what cannot double up: the holding minus whatever is still working
-      // on the same side. Every working order is withdrawn either way, so a cancellation that
-      // completes leaves part of the position open rather than a resting order nobody is watching,
-      // and a cancellation that fails because the order filled leaves the account flat. Neither
-      // outcome can overshoot, and the pass says it could not prove which one happened.
+      // Not a zero target, which would keep a resting same-side order. The close leaves out what is working on its
+      // side: that order can fill while its cancellation is pending.
       for (const auto& working : portfolio.working_) {
         if (runner_->withdrawal_accepted_for(working)) {
           continue;
@@ -2757,14 +2349,7 @@ private:
         runner_->context().cancel(working.ref_, "stop-flatten");
         ++report.withdrawn_;
       }
-      // **One close per instrument, sized from the net of its rows.** This looped over rows, and a
-      // broker reporting one instrument as several lots is ordinary -- so it went wrong twice at
-      // once. Rows of +100 and -40 are a holding of +60, and it submitted SELL 100 *and* BUY 40:
-      // outside the session the phase rule refuses both, so the operator's flatten sent nothing
-      // although SELL 60 was permitted all along. And the deduction below subtracts what is working
-      // on the closing side, which is a figure for the whole instrument -- subtracted once per row,
-      // it was charged twice, so rows of +60 and +40 against a working SELL 20 sent 40 and 20 and
-      // left 20 of the position behind. Neither is reachable once the instrument is the unit.
+      // One close per instrument, from the net of its rows: a broker may report one instrument as several lots.
       std::vector<InstrumentId> closed;
       for (const auto& position : portfolio.positions_) {
         bool seen = false;
@@ -2779,42 +2364,24 @@ private:
         }
         closed.push_back(position.instrument_);
 
-        // The net, not this row. A snapshot whose rows will not add up cannot say what flattening
-        // would take, and guessing is the one thing a closing pass must not do.
         const auto net = portfolio.net_quantity_of(position.instrument_);
         if (!net) {
-          // **Not `closing_contended_`.** That one means a competing order, and its note sends an
-          // operator to the order list. What failed here is the holding's own arithmetic.
+          // Not contended: the holding's own arithmetic failed, not a competing order.
           ++report.closing_unsizable_;
           continue;
         }
         if (net->coefficient() == 0) {
-          // Flat on the net, however many rows say so. A closed position can sit in a snapshot at
-          // zero, and two rows can cancel; an order for none of it is one the broker would reject,
-          // for nothing.
           continue;
         }
         if (report.closing_source_unverified_) {
-          // **Nothing is placed against a listing that cannot be trusted.** The deduction below
-          // subtracts what is *known* to be working on the closing side, and an unverified picture
-          // is precisely one where that is not all of it: an order this runner sent after the last
-          // listing, or a source that cannot enumerate orders at all. Sending a full-size close
-          // beside an order nobody can see is the same double sell, reached by a different door --
-          // and reporting it afterwards does not recall the instruction.
-          //
-          // The withdrawals above still went, because cancelling only ever reduces exposure. What
-          // is left is the position, held and reported, which is the safe end of every branch here.
+          // An unverified listing may miss a working close, and a full close beside it would sell twice.
           ++report.closing_contended_;
           continue;
         }
         const bool held_long = decimal_less(Decimal64{}, *net);
         const auto magnitude = held_long ? std::optional<Decimal64>(*net) : decimal_subtract(Decimal64{}, *net);
         if (!magnitude) {
-          // **A representable net can have no representable magnitude**: two rows summing to the
-          // most negative `Decimal64` have no positive counterpart, so the size of the buy that
-          // would close them cannot be stated. This used to `continue` in silence, which moved no
-          // count -- so `closing_complete()` returned true over a position the pass had never
-          // sized, which is the one thing that call promises it will not do.
+          // The most negative `Decimal64` has no positive counterpart.
           ++report.closing_unsizable_;
           continue;
         }
@@ -2822,23 +2389,16 @@ private:
         const auto contending = portfolio.working_quantity(position.instrument_, closing_side);
         const auto sendable = decimal_subtract(*magnitude, contending);
         if (!sendable) {
-          // The same silence for the same reason: a size that cannot be computed is not a size of
-          // zero, and a pass that skipped it did not knowingly send nothing. **Unlike the two cases
-          // above, this one can fail with both inputs representable** -- a held magnitude and a
-          // working quantity whose scales cannot be aligned -- which is why the note names the
-          // working orders as well as the holdings.
+          // Two representable quantities can still fail to subtract: their scales may not align.
           ++report.closing_unsizable_;
           continue;
         }
         if (contending.coefficient() != 0) {
-          // Sized down, and the reduction is a fact about what this pass could not establish rather
-          // than about what the operator asked for. Counted so `closing_complete()` cannot claim a
-          // flatten that may have left part of the position open.
+          // The reduced close may leave part of the position open.
           ++report.closing_contended_;
         }
         if (decimal_less(*sendable, Decimal64{}) || sendable->coefficient() == 0) {
-          // Everything held is already working on the closing side. Sending anything at all here is
-          // the over-close, so the withdrawal above is the whole of this instrument's flatten.
+          // Everything held is already working on the closing side.
           continue;
         }
         runner_->context().submit(
@@ -2849,26 +2409,10 @@ private:
       }
     }
 
-    // Lifted so the closing instructions can actually go out -- a withdraw that cannot send is not a
-    // withdraw -- and closed again immediately afterwards. The window is exactly one `stop()` call
-    // wide, and it is the only point at which a stop in progress can send anything.
-    //
-    // Only the loop's *own* hold lifts. An operator who halted by hand, or a runner whose journal
-    // failed, still refuses every closing instruction -- placements through `RiskGuard::check` and
-    // cancellations through the same holds in `Runner::send_cancel` -- and the closing counts say
-    // so, so `closing_complete()` is false and the notes say the position is still held. A stop
-    // arriving by signal or control file therefore cannot send anything through a halt somebody had
-    // already set. Over a source that reports no buying power, the configuration's hold stays
-    // (`buying_power_configuration_hold`): a closing placement is refused while a withdrawal still goes.
+    // The only point at which a stop can send. An operator's hold, the runner's own and the buying-power
+    // configuration's stay.
     hold(buying_power_configuration_hold(report));
-    // **Derived once more, immediately before the only call that can send during a stop.** `on_stop` ran
-    // a few lines above with a mutable context, so it may have revised the calendar -- and unlike a
-    // strategy's write inside `on_phase`, this one the loop *can* answer, because `settle_closing` is a
-    // separate call it makes itself. Without this, a handler that revised the calendar to closed
-    // saw the flatten go out under the `OPEN` it replaced.
-    //
-    // At `clock_.now()` rather than the iteration's instant, because a stop is honoured after the
-    // iteration and a closing pass should be checked against the session as it is now.
+    // Derived again at the current time: `on_stop` may have revised the calendar.
     const auto closing_at = clock_.now();
     runner_->context().set_phase(phase_at(closing_at));
     const auto watch = PhaseWatch{closing_at, phase_at(closing_at), runner_->guard().total_sent()};
@@ -2890,15 +2434,11 @@ private:
     }
     note_revised_phase("closing pass", watch, report);
     hold(strategy::HaltReason::STOPPING);
-    // What the pass itself caused to be kept (a close the phase or the broker's hours refused) is not to
-    // go out later either: a stop makes each request once.
+    // A close the phase or the broker's hours refused is not kept for later: a stop asks once.
     runner_->clear_retained_targets();
     runner_->clear_deferred_targets();
 
     report.closing_placed_ = closing.would_place_.size();
-    // **Both halves of every bucket.** A closing instruction is a placement or a cancellation, and
-    // each can fail in the same five ways; counting only the placement half is how a stop that sent
-    // nothing reported itself complete.
     report.closing_rejected_ = closing.rejected_.size() + closing.rejected_cancel_.size();
     report.closing_refused_ = closing.refused_.size() + closing.refused_cancel_.size();
     // Whole plans too: a serialized runner withholds a closing order's plan while the instrument owes one.
@@ -2907,8 +2447,6 @@ private:
     report.closing_unavailable_ = closing.unavailable_.size() + closing.unavailable_cancel_.size();
     report.closing_unresolved_ = closing.unresolved_cancel_.size();
 
-    // Named individually rather than summarized, because "your flatten did not go out" is the one
-    // note in this whole report an operator must not have to infer.
     if (!closing.refused_.empty() || !closing.refused_cancel_.empty()) {
       report.notes_.push_back(
         "a guard refused " + std::to_string(report.closing_refused_) +
@@ -2916,11 +2454,6 @@ private:
       );
     }
     if (!closing.rejected_.empty()) {
-      // Deliberately does not name who decided. The bucket holds three things -- reconciliation
-      // could not build the instruction, the broker refused it, or the binding refused to send it
-      // -- and an operator reading a stop report needs the consequence, which is the same for all
-      // three. The report's own entries carry which it was, on `RejectReason` for a placement and
-      // on `by_broker_` for a cancellation.
       report.notes_.push_back(
         std::to_string(closing.rejected_.size()) + " closing instruction(s) were not placed; the position is still held"
       );
@@ -2985,14 +2518,6 @@ private:
       );
     }
     if (report.closing_unsizable_ != 0) {
-      // **Names both inputs, because the three causes do not share one.** Two of them are the
-      // holdings rows alone -- they will not add up, or the net has no representable closing
-      // magnitude. The third subtracts what is already working on the closing side, and that
-      // subtraction can fail with both inputs perfectly representable: a held quantity of
-      // 1,000,000,000,000,000,000 and a working close of 0.1 cannot be aligned. An earlier note
-      // blamed the holdings snapshot alone and would have sent an operator to check one of two
-      // inputs. It still does not say "contended", which means a competing order reduced the close;
-      // here nothing could be sized at all.
       report.notes_.push_back(
         "no closing order could be sized for " + std::to_string(report.closing_unsizable_) +
         " position(s): the holdings quantities would not add up or fit, or could not be combined"
@@ -3015,16 +2540,10 @@ private:
     }
   }
 
-  // Takes `gate`'s hold on the guard and releases the one this loop took before it.
-  //
-  // There is no "did I halt it" flag any more, and that is the point: the loop names the hold it
-  // takes and releases only that one, so an operator halting by hand into a loop's closed gate is
-  // no longer invisible, and the loop reopening its gate no longer lifts their halt with it. The
-  // hold is released and retaken rather than diffed, because taking a hold is idempotent.
-  //
-  // Only the loop's *own* conditions are held. `OPERATOR` belongs to a person and `LOCAL_FAILURE`
-  // to the runner; both outlive any gate the loop computes, so they are reported and never taken or
-  // released here.
+  /**
+   * @brief Takes `gate`'s hold on the guard and releases the one this loop took before it; a hold the loop does not own
+   *   is left alone.
+   */
   void hold(std::optional<strategy::HaltReason> gate) {
     if (gate && !owns(*gate)) {
       gate.reset();
@@ -3041,8 +2560,10 @@ private:
     held_ = gate;
   }
 
-  // Says what is missing for a runner that keeps its sent orders until the broker accounts for them, as a
-  // note bit and the note, or nothing when the listing is in hand.
+  /**
+   * @brief Returns what is missing from the working-order listing, as a note bit and the note, or nothing when it is in
+   *   hand.
+   */
   std::optional<std::pair<unsigned, std::string>> listing_missing(std::chrono::system_clock::time_point at) const {
     if constexpr (!source_provides_working_orders<Source>::value) {
       (void)at;
@@ -3079,9 +2600,7 @@ private:
     }
   }
 
-  // Returns the oldest order nobody can account for that was sent longer than the limit before `at`: one
-  // no sweep has named, or one held for an operator (`set_owed_order_limit`). None with the limit off, or
-  // from a runner that is not serialized.
+  /** @brief Returns the oldest unaccounted order sent longer than the limit before `at`; none with the limit off. */
   std::optional<Obligation> owed_longer_than_limit(std::chrono::system_clock::time_point at) const {
     std::optional<Obligation> oldest;
     if (owed_order_limit_ <= std::chrono::nanoseconds::zero()) {
@@ -3098,16 +2617,15 @@ private:
     return oldest;
   }
 
-  // Whether such an order is past the limit as of `now`: placing is held from here on.
+  /** @brief Whether an unaccounted order is past the limit as of `now`. */
   bool owed_past_limit(std::chrono::system_clock::time_point now) const {
     return owed_longer_than_limit(now).has_value();
   }
 
-  // The order the run stops for: one still unaccounted for after the last successful order-list read,
-  // where that read's iteration began longer after the order's send than the limit (`order_list_at_` is
-  // the iteration's instant, which is not later than any check made in it). Measured to that read and
-  // not to now, so that a loop reading the list less often than the limit gives a sweep its chance to
-  // name the order first. None before the order list was read.
+  /**
+   * @brief Returns the order the run stops for: one past the limit as of the last successful order-list read. Measured
+   *   to that read and not to now, so that a sweep can name the order first.
+   */
   std::optional<Obligation> owed_too_long() const {
     if (!order_list_read_ || !order_list_at_) {
       return std::nullopt;
@@ -3115,7 +2633,7 @@ private:
     return owed_longer_than_limit(*order_list_at_);
   }
 
-  // The note for a run the loop stopped for `owed`.
+  /** @brief Returns the note for a run the loop stopped for `owed`. */
   static std::string owed_stop_note(const Obligation& owed) {
     return "stopped placing: the " + std::string(owed.side_ == OrderSide::BUY ? "buy" : "sell") + " of " +
       owed.quantity_.str() + " " + owed.instrument_.symbol_ + " sent " + format_iso8601_utc(owed.sent_at_) +
@@ -3125,17 +2643,12 @@ private:
       "it with Runner::release_obligations; until then every start stops here again";
   }
 
-  // Returns whether a stop that closes should let the loop read again before its pass is built.
-  //
-  // True while a read could still give the pass what it lacks and the wait has not reached its limit;
-  // `STOPPING` is held throughout (`begin_stop`, `gate_for`), so the loop only reads meanwhile: what a
-  // strategy asks for is refused. See `set_closing_wait` for what it waits for and what it does not.
+  /** @brief Returns whether a stop that closes should read again before its pass is built. */
   bool closing_should_wait(StopIntent intent, LoopReport& report) {
     if (!stop_intent_closes(intent) || closing_wait_ <= std::chrono::nanoseconds::zero()) {
       return false;
     }
-    // A source that lists no working orders can never verify the pass, however long the loop reads:
-    // waiting would only delay the same result.
+    // Without a listing no read can verify the pass.
     if constexpr (!source_provides_working_orders<Source>::value) {
       return false;
     }
@@ -3162,14 +2675,12 @@ private:
     return true;
   }
 
-  // Whether a further read could change what the closing pass would do: the picture it is built from is
-  // not verified, an order of this runner awaits an account, or an instrument that is held is marked.
+  /** @brief Whether a further read could change what the closing pass would do. */
   bool closing_needs_evidence(std::chrono::system_clock::time_point at) const {
     if (!closing_source_verified(at) || runner_->obligations_awaiting_account() != 0) {
       return true;
     }
-    // A mark on something held, unless only an operator can lift it. Held by the instrument's net, as the
-    // pass sizes it; rows that cannot be netted count as held.
+    // Held by the instrument's net, as the pass sizes it; rows that cannot be netted count as held.
     const auto& portfolio = runner_->context().portfolio();
     for (const auto& position : portfolio.positions_) {
       const auto net = portfolio.net_quantity_of(position.instrument_);
@@ -3183,10 +2694,7 @@ private:
     return false;
   }
 
-  // Whether a closing wait may read `kind` (working orders or holdings) now: it wants the read, and that
-  // endpoint was last asked at least `closing_reread_` ago, whoever asked -- the ordinary cadence, the
-  // startup read, or this wait. The iteration in which the limit passes may still read, like the startup
-  // read: the pass that follows is built from it, and nothing reads after it.
+  /** @brief Whether a closing wait may read `kind` (working orders or holdings) now. */
   bool closing_read_due(PollKind kind) const {
     if (!closing_ || !closing_->reads_wanted_) {
       return false;
@@ -3194,15 +2702,16 @@ private:
     return !asked_within_floor(kind);
   }
 
-  // Whether `kind`'s endpoint (working orders or holdings) was last asked less than `closing_reread_` ago.
+  /** @brief Whether `kind`'s endpoint (working orders or holdings) was last asked less than `closing_reread_` ago. */
   bool asked_within_floor(PollKind kind) const {
     const auto& asked = kind == PollKind::WORKING_ORDERS ? working_asked_at_ : holdings_asked_at_;
     return asked && clock_.monotonic_now() - *asked < closing_reread_;
   }
 
-  // Returns how long a waiting stop sleeps: until the next read it may make, its limit, an ordinary poll
-  // of another kind, or the tick, whichever is first. The ordinary due times of the two closing reads are
-  // left out: the wait reads them on its own floor, and an overdue one would otherwise spin the loop.
+  /**
+   * @brief Returns how long a waiting stop sleeps: until its next read, its limit, another kind's poll, or the tick.
+   *   Leaves out the ordinary due times of the two closing reads: an overdue one would spin the loop.
+   */
   std::chrono::nanoseconds closing_until_next() const {
     auto wait = schedule_.tick_;
     const auto wall = clock_.now();
@@ -3224,29 +2733,19 @@ private:
     return wait > std::chrono::nanoseconds::zero() ? wait : std::chrono::nanoseconds::zero();
   }
 
-  // Returns whether the loop knows what a closing pass at `at` would have to send.
-  //
-  // Two sources, both required. The broker's own order list must have been read once, which is what
-  // the startup gate exists for, and what a stop requested before the first iteration attempts itself
-  // (a failed attempt leaves it unread). And the
-  // holdings snapshot -- which is where a `WITHDRAW`'s working orders and a `FLATTEN`'s positions
-  // actually come from -- must exist, be within the configured age, and be **no older than the
-  // working-order listing**: a fill between the two reads leaves the listing before it reaches the
-  // holdings, so a flatten would see neither the order nor the shares it bought.
+  /**
+   * @brief Returns whether the listing and the holdings are current enough to build a closing pass from. The holdings
+   *   must be no older than the listing.
+   */
   bool closing_source_verified(std::chrono::system_clock::time_point at) const {
     if (!order_list_read_) {
       return false;
     }
-    // The working-order picture is its own source with its own freshness, and `as_of_` is not its
-    // timestamp: `SessionSource::poll_holdings` refreshes positions and `as_of_` while *keeping* the
-    // working orders it already had, and only a working-order poll replaces those. So a stop can
-    // have a snapshot stamped a second ago whose resting orders were last read an hour ago.
+    // Not `as_of_`: a holdings read refreshes that stamp and keeps the old working orders.
     if (!working_orders_at_) {
       return false;
     }
-    // And the decisive one, which no timestamp catches: an order this runner sent after that read
-    // cannot be in it. A listing is out of date the moment the next placement is accepted, and an
-    // indeterminate send counts too, because the order may exist.
+    // An order sent after that read is not in it. An indeterminate send counts, since the order may exist.
     if (runner_->placements_at_broker() != placements_at_working_read_) {
       return false;
     }
@@ -3257,26 +2756,19 @@ private:
     if (as_of == std::chrono::system_clock::time_point{}) {
       return false;
     }
-    // On one clock: both stamps are the local arrival time of their replies, which
-    // `working_orders_at_` above is not.
+    // Both stamps are local arrival times of the replies, which `working_orders_at_` is not.
     if (runner_->context().portfolio().listing_newer_than_holdings()) {
       return false;
     }
     return !maximum_portfolio_age_ || at - as_of <= *maximum_portfolio_age_;
   }
 
-  // Records that the working-order picture was just refreshed, with what it could not contain.
-  //
-  // Does nothing when the source does not publish working orders, so a stop on such a broker stays
-  // unverified rather than being told a history read or a no-op poll refreshed a listing it never
-  // built.
+  /** @brief Records a working-order read at `at`; does nothing when the source does not publish working orders. */
   void note_working_orders_read(std::chrono::system_clock::time_point at, std::size_t placements_before_poll) {
     if constexpr (source_provides_working_orders<Source>::value) {
       working_orders_at_ = at;
       order_list_at_ = at;
-      // **The caller's count, taken before the poll ran.** Reading it here instead would include
-      // an order an `on_order_update` handler placed *during* the poll -- an order sent after the
-      // listing was fetched, which the listing therefore cannot contain.
+      // The caller's count, taken before the poll: an order sent during it is not in the listing.
       placements_at_working_read_ = placements_before_poll;
     } else {
       (void)at;
@@ -3284,7 +2776,7 @@ private:
     }
   }
 
-  // Returns which half of the closing source is missing, for the operator's note.
+  /** @brief Returns which half of the closing source is missing, for the operator's note. */
   std::string unverified_source_reason() const {
     if constexpr (!source_provides_working_orders<Source>::value) {
       return "this source does not publish the broker's outstanding orders";
@@ -3307,7 +2799,7 @@ private:
     return "the holdings snapshot is older than the configured maximum";
   }
 
-  // Calls the data poll and feeds each record it returns, known at `at`.
+  /** @brief Calls the data poll and feeds each record it returns, known at `at`. */
   PollOutcome poll_data(std::chrono::system_clock::time_point at) {
     if constexpr (Runner::takes_records) {
       auto records = data_poll_(at);
@@ -3327,11 +2819,9 @@ private:
     }
   }
 
-  // Returns whether `kind` is due at `at`.
+  /** @brief Returns whether `kind` is due at `at`. */
   bool is_due(PollKind kind, std::chrono::system_clock::time_point at) const {
-    // A waiting stop reads the two closing kinds on its own floor, whatever their cadence (a disabled
-    // one included), and nothing reads them faster than that meanwhile. The iteration that takes the
-    // stop up is not waiting yet: it reads as any other.
+    // A waiting stop reads the two closing kinds on its own floor, whatever their cadence.
     if (closing_ && closing_->reads_wanted_ && (kind == PollKind::WORKING_ORDERS || kind == PollKind::HOLDINGS)) {
       return closing_read_due(kind);
     }
@@ -3343,7 +2833,7 @@ private:
     return !due || at >= *due;
   }
 
-  // Records when `kind` is next due.
+  /** @brief Records when `kind` is next due. */
   void schedule_next(PollKind kind, std::chrono::system_clock::time_point at) {
     const auto interval = schedule_.interval_for(kind);
     if (!interval) {
@@ -3352,11 +2842,10 @@ private:
     next_due_[static_cast<int>(kind)] = at + std::chrono::duration_cast<std::chrono::system_clock::duration>(*interval);
   }
 
-  // Returns how long to wait before the next iteration.
-  //
-  // The soonest due poll, capped at the tick so a stop through the control file is noticed within
-  // one tick however sparse the polling is. Never negative: a loop that has fallen behind catches up
-  // rather than pausing once per overdue poll.
+  /**
+   * @brief Returns how long to wait before the next iteration: until the soonest due poll, at most a tick, never
+   *   negative.
+   */
   std::chrono::nanoseconds until_next(std::chrono::system_clock::time_point at) const {
     auto wait = schedule_.tick_;
     for (const auto kind : all_poll_kinds) {
@@ -3372,8 +2861,7 @@ private:
     return wait > std::chrono::nanoseconds::zero() ? wait : std::chrono::nanoseconds::zero();
   }
 
-  // After an ordinary iteration: a failed or refused account read turns the trigger off; reading both kinds turns it on,
-  // and covers a notice whose read was due by the time the iteration began.
+  /** @brief Turns the trigger off after a failed or refused account read, and on once an iteration read both kinds. */
   template <typename S = Source>
   void note_account_reads(const IterationReport& iteration) {
     int read = 0;
@@ -3396,9 +2884,10 @@ private:
     }
   }
 
-  // Waits `wait`, as `clock_.wait_for` would, in slices, and returns at once at a stop. A notice taken from the source
-  // arms the triggered read `settle` later, and never sooner than `settle` after the last account read; at it,
-  // `read_after_notice` runs and the wait goes on, unless the iteration ending the wait then reads both kinds itself.
+  /**
+   * @brief Waits `wait` in slices, returning at once at a stop. A notice from the source triggers an account read, at
+   *   least the source's settle time after the last one.
+   */
   template <typename S = Source>
   void wait_with_trigger(StopSource& stop, LoopReport& report, std::chrono::nanoseconds wait) {
     using Steady = std::chrono::steady_clock;
@@ -3444,10 +2933,7 @@ private:
     }
   }
 
-  // The triggered read: the listing, then holdings, each under the phase and gate `step` installs before a poll, with
-  // a fresh clock reading. The control file is read first, as `step` reads it, and a stop ends the read before any
-  // poll. Not rescheduled and not counted by the failure policy; a failed or refused read skips the rest and turns the
-  // trigger off.
+  /** @brief Reads the listing, then holdings, after a notice; a failed or refused read turns the trigger off. */
   template <typename S = Source>
   void read_after_notice(StopSource& stop, LoopReport& report) {
     check_control_file(stop, report);
@@ -3479,7 +2965,7 @@ private:
 
   Runner* runner_;
   Source* source_;
-  // The data poll, if installed; see `set_data_poll`.
+  /** @brief The data poll, if installed. */
   std::function<std::optional<std::vector<typename Runner::DataRecord>>(std::chrono::system_clock::time_point)>
     data_poll_;
   PollSchedule schedule_;
@@ -3487,56 +2973,50 @@ private:
   FileStopChannel control_;
   FailurePolicy failure_policy_;
   strategy::SessionWindow session_window_{strategy::SessionWindow::krx()};
-  // The phase most recently announced, which is not the same as the phase in force.
-  //
-  // `UNKNOWN` to begin with rather than "nothing announced yet", because that is genuinely what the
-  // loop knows before its first calendar arrives -- and it means a run that starts knowing nothing and
-  // then learns the market is open announces that as a change, which is exactly right.
+  /** @brief The phase most recently announced; the phase in force may differ. */
   strategy::MarketPhase announced_{strategy::MarketPhase::UNKNOWN};
-  // The session the last `install_phase` sampled, under the intraday policy.
+  /** @brief The session the last `install_phase` sampled, under the intraday policy. */
   std::optional<strategy::MarketSession> announced_session_;
-  // Whether this loop has ever derived a phase that was not `UNKNOWN`, across every `run`.
+  /** @brief Whether this loop has ever known the phase, across every `run`. */
   bool phase_ever_known_{false};
   std::optional<std::chrono::nanoseconds> maximum_portfolio_age_;
-  // How long a stop that closes may wait for the reads that account for this runner's orders, and how
-  // often it repeats them.
+  /** @brief How long a stop that closes may wait for its reads. */
   std::chrono::nanoseconds closing_wait_{std::chrono::seconds(30)};
   std::chrono::nanoseconds owed_order_limit_{std::chrono::minutes(10)};
+  /** @brief How long a closing wait leaves an endpoint before asking it again. */
   static constexpr std::chrono::seconds closing_reread_{5};
-  // A stop in progress in this run: when it was entered and when its wait ends, on the monotonic reading,
-  // and whether the wait currently wants the two closing reads.
+  /** @brief A stop in progress: when it began, when its wait ends, and whether it wants the two closing reads. */
   struct ClosingWait {
     std::chrono::steady_clock::time_point began_{};
     std::chrono::steady_clock::time_point deadline_{};
     bool reads_wanted_{false};
   };
   std::optional<ClosingWait> closing_;
-  // When each closing read's endpoint was last asked, on the monotonic reading: by its ordinary poll, by
-  // the startup order-list read (the working-order endpoint), or by a closing wait.
+  /** @brief When the working-order endpoint was last asked, by any read. */
   std::optional<std::chrono::steady_clock::time_point> working_asked_at_;
   std::optional<std::chrono::steady_clock::time_point> holdings_asked_at_;
   static constexpr std::chrono::milliseconds trigger_slice_{250};
-  // Whether the missing-band-policy note has been said; it is said once per loop.
+  /** @brief Whether the missing-band-policy note has been said. */
   bool said_no_band_age_policy_{false};
-  // Whether the operator stated that any snapshot age is acceptable; see the setter.
+  /** @brief Whether the operator accepted a snapshot of any age. */
   bool allow_unbounded_portfolio_age_{false};
-  // Whether the operator stated that this run may act with no snapshot at all; see the setter.
+  /** @brief Whether the operator allowed the run to act with no snapshot. */
   bool allow_absent_portfolio_{false};
-  // Whether the missing-age-policy note has been reported, so it is said once and not per poll.
+  /** @brief Whether the missing-age-policy note has been said. */
   bool said_no_age_policy_{false};
-  // Which of `listing_missing`'s notes have been given, so each is said once per loop.
+  /** @brief Which of `listing_missing`'s notes have been said. */
   unsigned said_listing_{0};
-  // Which of the no-buying-power notes have been given, so each is said once per loop.
+  /** @brief Which of the no-buying-power notes have been said. */
   unsigned said_buying_power_{0};
-  // The runner's discarded-history count when this run began; see `note_warmup_discarded`.
+  /** @brief The runner's discarded-history count when this run began. */
   std::size_t warmup_discarded_at_start_{0};
-  // The runner's dropped-kept-intent count when this run began; see `note_kept_intents_dropped`.
+  /** @brief The runner's dropped-kept-intent count when this run began. */
   std::size_t kept_dropped_at_start_{0};
   std::optional<std::chrono::nanoseconds> maximum_buying_power_age_;
   std::optional<std::chrono::system_clock::time_point> next_due_[poll_kind_count];
   std::size_t consecutive_failures_[poll_kind_count] = {};
   bool order_list_read_{false};
-  // Returns whether `reason` is a condition this loop computes, and may therefore hold.
+  /** @brief Returns whether `reason` is a condition this loop computes, and may therefore hold. */
   static constexpr bool owns(strategy::HaltReason reason) noexcept {
     switch (reason) {
       // A person's hold and a local failure are released by their owners, never by the loop.
@@ -3554,16 +3034,17 @@ private:
     return false;
   }
 
-  // When the working-order picture was last refreshed, or nothing while it never has been.
+  /** @brief When the working orders were last read. */
   std::optional<std::chrono::system_clock::time_point> working_orders_at_;
-  // The instant of the iteration in which the source last read the broker's order list, of either kind:
-  // a working-order listing, or the startup read of a source without that inquiry (which reads order
-  // history for its journal). The sweep that can name an order runs inside that read.
+  /**
+   * @brief The instant of the iteration that last read the broker's order list: the listing, or the startup read of a
+   *   source without one.
+   */
   std::optional<std::chrono::system_clock::time_point> order_list_at_;
-  // `Runner::placements_at_broker()` as of that read, so a later send invalidates it.
+  /** @brief `Runner::placements_at_broker()` before the last working-order read. */
   std::size_t placements_at_working_read_{0};
 
-  // The hold this loop currently owns, and the only one it will ever release.
+  /** @brief The hold this loop owns, the only one it releases. */
   std::optional<strategy::HaltReason> held_;
   IterationReport last_;
 };

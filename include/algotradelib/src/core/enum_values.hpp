@@ -22,8 +22,11 @@ namespace algotradelib {
 /// \cond ATL_ENUM_VALUES_DETAIL
 namespace enum_values_detail {
 
-// A scoped enum (`enum class`) always has a fixed underlying type, so every value of that type is a value of
-// the enum and the conversions below are defined. An unscoped one converts to an integer implicitly.
+/**
+ * @brief Whether `Enum` is a scoped enum (`enum class`).
+ *
+ * Its underlying type is fixed, so converting any value of that type to the enum is defined.
+ */
 template <typename Enum, bool = std::is_enum<Enum>::value>
 struct is_scoped_enum : std::false_type {};
 
@@ -50,8 +53,7 @@ constexpr bool lists_every_value(const Enum* values, std::size_t count, IsEnumer
       }
     }
   }
-  // `count` distinct values below `count` that fill the underlying type leave nothing beyond them, and
-  // converting `count` would wrap onto 0 (an `enum class : bool` with both values listed).
+  // With the underlying type full, converting `count` would wrap onto 0 (an `enum class : bool`).
   if (count > static_cast<std::size_t>(std::numeric_limits<Underlying>::max())) {
     return true;
   }

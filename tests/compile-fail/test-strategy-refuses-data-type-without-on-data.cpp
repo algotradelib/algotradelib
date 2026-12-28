@@ -1,6 +1,5 @@
 // expect: this strategy declares no on_data, so no record would reach it
-// Deliberately does not compile. `strategy-refuses-data-type-without-on-data` builds this file and passes only
-// when the diagnostic is the `data_type` with no handler: a misspelled `on_data` would otherwise take no record.
+// `on_dta` is misspelled on purpose.
 #include <algotradelib/strategy>
 
 using namespace algotradelib;

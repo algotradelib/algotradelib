@@ -31,8 +31,6 @@
 
 namespace algotradelib::upbit {
 
-// https://docs.upbit.com/kr/reference/api-overview
-
 /** @brief Upbit's tag, naming the broker. */
 struct Broker {
   /** @brief The broker's name. */
@@ -1576,28 +1574,28 @@ private:
     BrokerError error_;
   };
 
-  // Today's UTC day count.
+  /** @brief Today's UTC day count. */
   std::int64_t today() const {
     return std::chrono::floor<std::chrono::hours>(clock_()).time_since_epoch().count() / 24;
   }
 
-  // An instant as epoch milliseconds.
+  /** @brief An instant as epoch milliseconds. */
   static std::string millis(std::chrono::system_clock::time_point at) {
     return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count());
   }
 
-  // A listing that would not end.
+  /** @brief The error of a listing that does not end. */
   static BrokerError incomplete(std::string message) {
     return adapter::incomplete_listing(std::move(message));
   }
 
-  // Runs a reader; any failure is the library's error.
+  /** @brief Runs a reader; any failure is the library's error. */
   template <typename T, typename Make>
   Result<T> attempt(Make make) {
     return adapter::attempt<T, Failure>(std::move(make), "Upbit: ", "invalid_response");
   }
 
-  // The balances, as a list.
+  /** @brief The balances, as a list. */
   json::array balances() {
     const auto reply = get("/v1/accounts", {}, network::RateLimitGroup::ACCOUNT, true);
     if (!reply.is_array()) {
@@ -1606,7 +1604,7 @@ private:
     return reply.as_array();
   }
 
-  // GETs JSON, throwing the failure.
+  /** @brief GETs JSON, throwing the failure. */
   json::value get(const std::string& path, const detail::Fields& fields, network::RateLimitGroup group, bool signed_) {
     auto reply = send(http::verb::get, path, fields, group, signed_);
     if (!reply) {
@@ -1619,7 +1617,7 @@ private:
     return detail::parse_exact(reply.value().body());
   }
 
-  // A send's success reply, checked by `check`; an unreadable body is an unknown outcome.
+  /** @brief Reads a send's success reply with `check`; an unreadable body is an unknown outcome. */
   template <typename T, typename Check>
   Result<T> read_send(const network::HttpResponse& response, Check check) {
     try {
@@ -1638,7 +1636,7 @@ private:
     return Result<T>(std::move(error));
   }
 
-  // The error a failed reply carries; a 418 or 429 also holds every later request.
+  /** @brief The error a failed reply carries; a 418 or 429 also holds every later request. */
   BrokerError failure(detail::Call call, const network::HttpResponse& response) {
     const auto status = static_cast<int>(response.result_int());
     const auto retry = broker_detail::integer_header(response, "Retry-After");
@@ -1649,7 +1647,7 @@ private:
     return error;
   }
 
-  // Holds the connection's admission: a 418 for its stated wait, a 429 to the next second or its `Retry-After`.
+  /** @brief Holds later requests: a 418 for its stated wait, a 429 to the next second or its `Retry-After`. */
   void hold(int status, std::chrono::seconds retry_after, std::optional<std::int64_t> header) {
     auto* limiter = http_->rate_limits();
     if (limiter == nullptr) {
@@ -1670,7 +1668,7 @@ private:
     limiter->hold(wait);
   }
 
-  // The request, signed when `signed_`: a GET's fields in the query, others' in a JSON body.
+  /** @brief Builds a request, signed when `signed_`: a GET's fields in the query, others' in a JSON body. */
   network::HttpRequest make_request(
     http::verb method, const std::string& path, const detail::Fields& fields, network::RateLimitGroup group,
     bool signed_
@@ -1692,7 +1690,7 @@ private:
     return request;
   }
 
-  // Sends one request and runs the private loop until it completes; a signing failure sends nothing.
+  /** @brief Sends one request and waits for its reply; sends nothing when signing fails. */
   Result<network::HttpResponse> send(
     http::verb method, const std::string& path, const detail::Fields& fields, network::RateLimitGroup group,
     bool signed_ = true

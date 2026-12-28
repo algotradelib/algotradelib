@@ -1,12 +1,5 @@
-// Asserts, at compile time, that the mock broker reaches no HTTP, WebSocket or TLS code.
-//
-// Same design as `test-runner-isolation.cpp`: this translation unit includes **only**
-// `<algotradelib/mock>`, so every macro visible below arrived through it.
-//
-// `ATL_TRANSPORT_LAYER_PRESENT` is not checked: the core broker session includes
-// `network/rate_limit.hpp` (a pacer's statistics, no I/O), which defines it. What a mock must never
-// reach is a client that could contact a broker: Boost.Beast (the HTTP client and the WebSocket
-// sessions are built on it) and OpenSSL.
+// Every macro checked below arrived through <algotradelib/mock>, the only header included.
+// ATL_TRANSPORT_LAYER_PRESENT is not checked: network/rate_limit.hpp, which does no I/O, defines it.
 
 #include <algotradelib/mock>
 

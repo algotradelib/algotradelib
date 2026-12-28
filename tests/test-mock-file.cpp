@@ -31,13 +31,14 @@
 
 namespace {
 
-// While set, `fsync` fails as a disk that cannot confirm a write does: on every descriptor, or on folders only.
+/** @brief While set, `fsync` fails on every descriptor. */
 bool fail_fsync = false;
+/** @brief While set, `fsync` fails on folders only. */
 bool fail_folder_fsync = false;
 
 } // namespace
 
-// Replaces the C library's `fsync` in this test program only, so a flush can fail after a write succeeded.
+/** @brief Replaces the C library's `fsync` in this program only, so a flush can fail after its write succeeded. */
 extern "C" int fsync(int descriptor) {
   struct stat status{};
   const bool folder = ::fstat(descriptor, &status) == 0 && S_ISDIR(status.st_mode);
@@ -344,7 +345,6 @@ TEST_CASE("a mock market reopened from its file equals one never closed", "[mock
       step(opened->market());
       check_same(opened->market(), plain);
     }
-    // Opened again, the file replays to the same market.
     check_same(kept(file)->market(), plain);
   }
   CHECK(kept(file)->market().cash() == plain.cash());
@@ -571,7 +571,6 @@ TEST_CASE("a mock market file of another format or rules or no such file is refu
     CHECK_FALSE(other.open());
     CHECK(other.rejection().find(reason) != std::string::npos);
     CHECK(bytes_of(file.str()) == changed);
-    // A file that did not open takes no change.
     CHECK(
       other.market().place(limit_order(samsung(), OrderSide::BUY, "1", "100")).error().broker_code_ ==
       "state_not_written"
@@ -611,7 +610,6 @@ TEST_CASE("a mock market's file refuses a caller's own price function", "[mock][
     CHECK_FALSE(refused.open());
     CHECK(refused.rejection().find("caller's own function") != std::string::npos);
   }
-  // Nothing was created.
   CHECK_FALSE(std::ifstream(file.str()).good());
   const auto text = started(file);
   mock::MarketFile refused(file.str(), two_instruments(), settings, references());

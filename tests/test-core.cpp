@@ -42,7 +42,6 @@ struct KisClientTestAccess {
   /** The series a bar walk delivers once `descending` (newest first) has been read. */
   static BarSeries compose_bars(BarQuery query, std::vector<Bar> descending) {
     KisClient::BarOperation operation(std::move(query), KisClient::BarsHandler());
-    // As `start_bars` sets it for a real request.
     operation.minutes_ = operation.query_.interval_ == BarInterval{1, BarUnit::MINUTE};
     operation.descending_ = std::move(descending);
     return KisClient::compose_bars(operation);
@@ -144,11 +143,6 @@ struct KisClientTestAccess {
   static std::optional<BrokerError> amendment_division(
     const KisAmendment& amendment, std::string& division, const KisConfig& config = live_config()
   ) {
-    // `validate_amendment`, not `order_division`: the submission path's own
-    // decision. Calling `order_division` here re-derived the answer from the
-    // same inputs, so the test agreed with a submission path that had stopped
-    // passing the amendment's condition and session -- verified by mutation,
-    // which this shim survived.
     return KisClient::validate_amendment(config, amendment, division);
   }
 
@@ -423,7 +417,6 @@ TEST_CASE("ISO 8601 timestamps normalize offsets", "[core][time]") {
   REQUIRE(parse_iso8601_timestamp("2026-03-25T00:30:00.123456Z") == utc);
   REQUIRE(parse_iso8601_timestamp("2026-03-24T15:30:00.123-09:00") == utc);
 
-  // Anything but the exact layout is refused rather than read as some other instant.
   for (
     const char* malformed : {
       "2026-03-25T09:30:00+99:99",
@@ -482,8 +475,7 @@ constexpr bool is_small(Small value) noexcept {
 TEST_CASE("a list of every value is checked at compile time in any order and at the type's edge", "[core][enum]") {
   using enum_list_probe::Bit;
   using enum_list_probe::Small;
-  // Both values of a `bool`-based enum fill its type: there is no value past them to probe, and converting
-  // the count would wrap onto `ZERO`.
+  // Both values of a `bool`-based enum fill its type: there is no value past them to probe.
   static_assert(lists_every_value(std::array<Bit, 2>{Bit::ONE, Bit::ZERO}, enum_list_probe::is_bit));
   static_assert(!lists_every_value(std::array<Bit, 1>{Bit::ZERO}, enum_list_probe::is_bit));
   static_assert(!lists_every_value(std::array<Bit, 2>{Bit::ONE, Bit::ONE}, enum_list_probe::is_bit));
@@ -522,8 +514,7 @@ TEST_CASE("KIS refuses the intraday intervals it publishes no chart for", "[core
     CHECK_FALSE(BrokerCaps<kis::KisClient>::supports_interval(interval));
   }
 
-  // The client's own entry point refuses them too, before it asks for a token: a caller of the client does not
-  // go through the session's guard. Unrefused, a daily chart came back labelled with the intraday interval.
+  // The client's own entry point, which does not go through the session's guard.
   net::io_context ioc;
   ssl::context context(ssl::context::tls_client);
   auto client = std::make_shared<kis::KisClient>(ioc.get_executor(), context, kis::KisConfig{});
@@ -589,8 +580,7 @@ TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]"
     decimal_divide(Decimal64::parse("136732.1720520282"), Decimal64::parse("2.277779"), 4) ==
     quotient(Decimal64::parse("60028.7262"))
   );
-  // Trailing zeros removed; then the same digits from a dividend whose 10^4 multiple does not fit, where
-  // a zero digit is kept back until the digit after it.
+  // Trailing zeros removed, then the same digits from a dividend whose 10^4 multiple does not fit.
   CHECK(decimal_divide(Decimal64(101, 0), Decimal64(100, 0), 4) == quotient(Decimal64(101, 2)));
   CHECK(
     decimal_divide(Decimal64(1000000000000000001LL, 0), Decimal64(100, 0), 4) ==
@@ -617,8 +607,6 @@ TEST_CASE("decimal division returns every quotient that fits", "[core][decimal]"
 }
 
 TEST_CASE("The version macros agree with the version CMake read out of the header", "[core][version]") {
-  // CMake parses version.hpp before project(); this checks the parse against the preprocessor's view
-  // of the same file, and that the string is built from the parts rather than typed twice.
   REQUIRE(std::string_view(ATL_VERSION_STRING) == ATL_TEST_PROJECT_VERSION);
   const std::string parts = std::to_string(ATL_VERSION_MAJOR) + "." + std::to_string(ATL_VERSION_MINOR) + "." +
     std::to_string(ATL_VERSION_PATCH) + (ATL_VERSION_DEV != 0 ? "." + std::to_string(ATL_VERSION_DEV) : std::string());
@@ -700,8 +688,7 @@ TEST_CASE("A KIS credential file is demo unless its demo key says false", "[brok
   missing_config.from_json(missing.str());
   REQUIRE(missing_config.is_demo_);
 
-  // A file refused for any reason leaves an already loaded config as it was. A refusal that changed
-  // half the fields could leave a live config pointed at the wrong keys, or the reverse.
+  // A refused file leaves a loaded config as it was.
   const TempCredentialFile malformed_secret("kis-malformed", R"({"app_key":"other-key","app_secret":7,"demo":true})");
   CHECK_FALSE(refusal_of([&] {
     live_config.from_json(malformed_secret.str());
@@ -759,7 +746,6 @@ TEST_CASE(
   static_assert(
     std::is_same_v<order_stream_t<BlockingSession<kis::KisBlockingClient>>, kis::KisOrderStream<kis::KisBlockingClient>>
   );
-  // The books ride the notice connection: an order and a depth stream, not a trade stream.
   using KisDepth = depth_stream_t<BlockingSession<kis::KisBlockingClient>>;
   static_assert(std::is_same_v<KisDepth, kis::KisDepthStream<kis::KisBlockingClient>>);
   static_assert(
@@ -908,7 +894,6 @@ TEST_CASE("Credentials load from JSON text as from a file", "[broker][config][js
   CHECK(toss_from_text.key() == toss_from_file.key());
   CHECK(toss_from_text.secret() == toss_from_file.secret());
 
-  // A refusal names the source as the caller named it.
   kis::KisConfig refused;
   const auto message = refusal_of([&] {
     refused.from_json_text("[]", "stored login kis/demo");
@@ -1028,7 +1013,6 @@ TEST_CASE("Broker clients reject unsupported instruments before network I/O", "[
 }
 
 TEST_CASE("a Toss sellable-quantity inquiry refuses a symbol that would change its URL", "[toss][account]") {
-  // The symbol goes into the query string; one carrying `&` or `?` must not reach the wire.
   net::io_context ioc;
   ssl::context context(ssl::context::tls_client);
   auto client = std::make_shared<tossinvest::TossClient>(ioc.get_executor(), context, tossinvest::TossConfig{});
@@ -1115,9 +1099,7 @@ TEST_CASE("Async HTTP retries GET once but never replays POST", "[http][tls][ret
 }
 
 TEST_CASE("A POST after an idle pause is not written into a connection the server closed", "[http][tls][retry][idle]") {
-  // The server closes a kept-alive connection idle for 200 ms, as KIS's hosts do after five seconds.
-  // A POST is never replayed, so written into that connection it failed after its bytes left: an
-  // order nobody received, reported as one that may exist (observed on a KIS demo account).
+  // KIS's hosts close a connection idle for five seconds; this server does after 200 ms.
   const auto post_after_pause =
     [](std::chrono::milliseconds limit, std::chrono::milliseconds pause, bool server_closes_idle = true) {
       test::LocalHttpsServer server;
@@ -1173,8 +1155,7 @@ TEST_CASE("A POST after an idle pause is not written into a connection the serve
   }
 
   SECTION("a limit of zero or below reconnects once per request, never in a loop") {
-    // A fresh connection starts its own idle clock; without the once-per-request bound it would trip
-    // its own check and the POST would never be written.
+    // At a limit of zero or below, a fresh connection must not trip its own idle check.
     for (const auto limit : {std::chrono::milliseconds(0), std::chrono::milliseconds(-1)}) {
       const auto [outcome, connections] =
         post_after_pause(limit, std::chrono::milliseconds(50), /*server_closes_idle=*/false);
@@ -1185,8 +1166,7 @@ TEST_CASE("A POST after an idle pause is not written into a connection the serve
   }
 
   SECTION("without the limit it fails as a request that may have reached the broker") {
-    // The control: the case the limit exists for, reproduced.
-    // A second's pause against a 200 ms server timeout, so a slow test thread cannot hide the close.
+    // The control. A second's pause against a 200 ms timeout, so a slow test thread cannot hide the close.
     const auto [outcome, connections] = post_after_pause(std::chrono::hours(1), std::chrono::milliseconds(1000));
     REQUIRE_FALSE(outcome);
     CHECK(outcome.error().category_ == ErrorCategory::TRANSPORT);
@@ -1214,8 +1194,7 @@ TEST_CASE(
   "With fresh_connection_for_orders_ on, an order is written only on a connection no request has used",
   "[http][tls][retry][idle]"
 ) {
-  // A server can close a connection that has carried requests well inside its idle timeout (the KIS demo server closed one 0.66 s after an order's reply), and an order written into it is an order of unknown outcome.
-  // With the option on, an order (`RateLimitGroup::TRADING`) goes on a connection no request has begun writing on, whatever the idle limit says.
+  // The KIS demo server closed a connection 0.66 s after an order's reply, well inside its idle timeout.
   const auto make_client =
     [](
       test::LocalHttpsServer& server, net::io_context& ioc, ssl::context& context, network::HttpClientOptions options
@@ -1236,7 +1215,7 @@ TEST_CASE(
   };
 
   SECTION("after a read, inside the idle limit, an order still takes a fresh connection") {
-    // The server closes the read's connection after 100 ms; the order follows 300 ms later, far inside a ten-second limit that would let any other request reuse it, which leaves a wide margin for scheduling delays.
+    // Closed after 100 ms, with the order 300 ms later: a ten-second idle limit would reuse the connection.
     test::LocalHttpsServer server;
     server.set_idle_timeout(std::chrono::milliseconds(100));
     net::io_context ioc;
@@ -1306,7 +1285,7 @@ TEST_CASE(
       if (limit.count() > 0) {
         CHECK(server.connectionCount() == 3u);
       } else {
-        // At a limit of zero or below, the first order's new connection may count as aged once, depending on whether the steady clock moved since it opened.
+        // The first order's new connection may count as aged once, if the steady clock moved since it opened.
         CHECK(server.connectionCount() >= 3u);
         CHECK(server.connectionCount() <= 4u);
       }
@@ -1314,9 +1293,8 @@ TEST_CASE(
   }
 
   SECTION("a token request that overtakes an order waiting for admission does not leave it a used connection") {
-    // One request a second: after the read, the order waits for admission, and the token request queued behind it is moved ahead (AUTH outranks TRADING) and written on the read's connection.
-    // The order must then go to a connection of its own, not the one the token request just used.
-    // On a slow runner the order's wait can be over before the token request arrives; the token request then goes on the order's new connection instead, and the order must still be first on a connection of its own.
+    // One request a second: the token request (AUTH) overtakes the waiting order and takes the read's connection.
+    // On a slow runner it takes the order's new connection instead, and the order still needs one of its own.
     test::LocalHttpsServer server;
     net::io_context ioc;
     ssl::context context(ssl::context::tls_client);
@@ -1507,11 +1485,7 @@ TEST_CASE("KIS holdings request selects environment and continuation", "[broker]
 }
 
 TEST_CASE("two KIS rows for one holding that disagree cannot authorize a sell", "[broker][kis][holdings]") {
-  // **It starts at the wire rather than at a hand-built portfolio.** `parse_holdings_page` appends every `output1` row and `append_holdings_page`
-  // concatenates pages, neither checking for a repeated `pdno` -- so a KIS response listing one
-  // instrument twice with different `ord_psbl_qty` reaches the guard, and every row carries the same
-  // enforceable basis the completed traversal assigns. Picking the first row's figure would put a sell
-  // above the real limit on the wire whenever the larger row comes first.
+  // KIS can list one holding on two rows with different `ord_psbl_qty`, and the parser keeps both.
   network::HttpResponse response{http::status::ok, 11};
   response.body() = R"({
     "rt_cd":"0",
@@ -1551,7 +1525,6 @@ TEST_CASE("two KIS rows for one holding that disagree cannot authorize a sell", 
   const auto parsed =
     kis::KisClientTestAccess::parse_holdings_page(std::move(response), foreign_cursor, domestic_cursor);
   REQUIRE(parsed);
-  // The parser does not dedupe, which is the premise rather than the defect: two rows arrive.
   REQUIRE(parsed.value().positions_.size() == 2);
 
   // The basis a completed KIS traversal assigns, applied to the whole snapshot as the client does.
@@ -1582,9 +1555,7 @@ TEST_CASE("two KIS rows for one holding that disagree cannot authorize a sell", 
   REQUIRE(refused);
   REQUIRE(refused->reason_ == strategy::GuardReason::SELLABLE_BASIS_UNESTABLISHED);
 
-  // **And in the other row order**, because a first-row rule is right by accident in one of them: with
-  // 30 first, a sell of 100 would be refused for the quantity and the test would pass while the defect
-  // stood. Asking for 30 is what exposes it.
+  // The other row order, where a rule that trusts the first row would allow a sell of 30.
   strategy::Portfolio<kis::Broker> reversed = portfolio;
   std::swap(reversed.positions_[0], reversed.positions_[1]);
   sell.quantity_ = Decimal64::parse("30");
@@ -1721,7 +1692,6 @@ TEST_CASE("Toss holdings normalize multiple currencies and reject unknown countr
   REQUIRE(result);
   REQUIRE(result.value().positions_.size() == 2);
   REQUIRE(result.value().positions_[0].instrument_.country_ == Country::KR);
-  // The fourth of the four places that must agree; see kKoreanInstrumentVenue.
   REQUIRE(result.value().positions_[0].instrument_.venue_ == kKoreanInstrumentVenue);
   REQUIRE(result.value().positions_[0].sellable_quantity_ == std::nullopt);
   REQUIRE(result.value().positions_[1].instrument_.country_ == Country::US);
@@ -1875,8 +1845,7 @@ OrderRequest us_market_amount_buy() {
 } // namespace
 
 TEST_CASE("KIS refuses a client order id through the whole placement path", "[broker][kis][order][validation]") {
-  // No credentials and no reachable server: the refusal has to arrive before
-  // authentication, which is the only way this test can pass at all.
+  // No credentials and no server: the refusal must come before authentication.
   ssl::context tls(ssl::context::tls_client);
   kis::KisConfig config;
   kis::KisBlockingClient client(tls, std::move(config));
@@ -1889,7 +1858,6 @@ TEST_CASE("KIS refuses a client order id through the whole placement path", "[br
   REQUIRE(result.error().category_ == ErrorCategory::INVALID_ARGUMENT);
   REQUIRE(result.error().broker_code_ == "idempotency_key_unsupported");
 
-  // The predicate is shared, so the broker port cannot disagree with the client.
   const auto direct = kis::unsupported_client_order_id(order);
   REQUIRE(direct);
   REQUIRE(direct->broker_code_ == result.error().broker_code_);
@@ -1911,9 +1879,7 @@ TEST_CASE("Calendar dates validate Gregorian boundaries", "[core][order][date]")
 }
 
 TEST_CASE("Every date in a leap-year span round-trips through its day count", "[core][date]") {
-  // A spot check proves the cases somebody thought of. Walking a span proves the ones they did
-  // not: the day count is incremented independently of the date, so a conversion that drifts by a
-  // day anywhere in four years -- which is exactly how these are usually wrong -- fails here.
+  // Every day of the span, with the day count kept apart from the conversion under test.
   const auto days_in = [](int year, unsigned month) -> unsigned {
     static constexpr unsigned table[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
@@ -1977,9 +1943,7 @@ TEST_CASE("KIS order request selects the transaction id for side and environment
     REQUIRE(body.at("ORD_DVSN").as_string() == "00");
     REQUIRE(body.at("ORD_QTY").as_string() == "10");
     REQUIRE(body.at("ORD_UNPR").as_string() == "70000");
-    // `korean_limit_buy` states no routing venue, so the field is omitted and
-    // KIS applies its documented default. Routing is `OrderRequest::venue_`;
-    // the instrument's venue is identity and naming a venue there is refused.
+    // No route is stated, so the field is omitted, which KIS takes as KRX.
     REQUIRE_FALSE(body.contains("EXCG_ID_DVSN_CD"));
   }
 
@@ -1987,10 +1951,7 @@ TEST_CASE("KIS order request selects the transaction id for side and environment
     auto order = korean_limit_buy();
     order.venue_ = Venue::COMBINED;
     const auto request = kis::KisClientTestAccess::place_order_request(account, live, order, "00");
-    // Expressing no venue is not the same as expressing the combined one: the
-    // broker's documented default is the honest outcome for a caller who asked
-    // for nothing, and a substitution for a caller who asked for something.
-    // The combined book is routed, which is what KIS calls SOR.
+    // KIS calls the combined book SOR.
     REQUIRE(json::parse(request.body_).as_object().at("EXCG_ID_DVSN_CD").as_string() == "SOR");
   }
 
@@ -2076,22 +2037,11 @@ OrderRequest shaped_order(const ShapeCase& shape, Venue venue) {
   order.type_ = shape.type_;
   order.time_in_force_ = shape.condition_;
   order.session_ = shape.session_;
-  // A basis priced by the caller keeps the fixture's price; one priced by the
-  // book must carry none, because `validate_price` refuses a stray price and
-  // would mask the answer this test is asking for.
-  //
-  // This read `!= OrderType::LIMIT`, which cleared the price on
-  // `CONDITIONAL_LIMIT` too -- so every `02` case in this table was a
-  // priceless conditional-limit order, and the table agreed with a validator
-  // that refused the priced one. A fixture that arranges for the defect not to
-  // matter; `carries_caller_price` is the same predicate production uses.
+  // A type the book prices must state none, or `validate_price` refuses the order first.
   if (!carries_caller_price(shape.type_)) {
     order.price_.reset();
   }
-  // The same for the trigger: `22` needs one and `validate_trigger` would refuse it without, which
-  // is an answer about the trigger rather than about the code. Before `22` was requestable this row
-  // expected a refusal and got one for exactly that reason, so the table could not tell the two
-  // apart.
+  // `22` needs a trigger, or `validate_trigger` refuses the order first.
   if (carries_trigger_price(shape.type_)) {
     order.trigger_price_ = Decimal64::parse("59000");
   }
@@ -2121,9 +2071,6 @@ TEST_CASE(
         } else {
           REQUIRE(error);
           REQUIRE(error->category_ == ErrorCategory::INVALID_ARGUMENT);
-          // Nothing was sent, so nothing may be charged to the broker or the
-          // rate limiter. This is the property that makes the refusal a
-          // correction rather than a wasted order.
           REQUIRE_FALSE(error->reached_broker_);
         }
       }
@@ -2144,8 +2091,7 @@ TEST_CASE(
     const auto before = composed.size();
     std::sort(composed.begin(), composed.end());
     composed.erase(std::unique(composed.begin(), composed.end()), composed.end());
-    // A collision would mean two different orders arriving at KIS as the same
-    // one, which no single-shape assertion above can detect.
+    // Two shapes under one code would reach KIS as the same order.
     REQUIRE(composed.size() == before);
   }
 
@@ -2156,9 +2102,7 @@ TEST_CASE(
     order.venue_ = Venue::NXT;
     std::string division;
     const auto error = kis::KisClientTestAccess::validate_order(order, division);
-    // The sheet lists 01 under [KRX] and [SOR] and not under [NXT]. This used
-    // to compose 01 regardless and let the broker refuse it, at the far end of
-    // a POST that may never be replayed.
+    // The sheet lists `01` under [KRX] and [SOR], not under [NXT].
     REQUIRE(error);
     REQUIRE_FALSE(error->reached_broker_);
     REQUIRE(division.empty());
@@ -2178,11 +2122,6 @@ TEST_CASE(
 }
 
 TEST_CASE("naming a venue on the instrument is refused rather than routed on", "[broker][order][identity]") {
-  // The refusal that keeps an order's identity equal to its holding's. Written
-  // without a test, and a surviving mutation said so: deleting it failed
-  // nothing, because every other case in this file already uses the identity
-  // venue. The value it refuses is one callers once wrote, so the
-  // path is reachable and the refusal is what makes the round trip hold.
   SECTION("KIS") {
     auto order = korean_limit_buy();
     order.instrument_.venue_ = Venue::KRX;
@@ -2230,11 +2169,7 @@ TEST_CASE("naming a venue on the instrument is refused rather than routed on", "
 TEST_CASE(
   "an order routed to a named venue is still the instrument it was placed in", "[broker][kis][order][identity]"
 ) {
-  // The end-to-end shape of the defect the venue split exists to prevent, from
-  // the request a caller writes to the verdict recovery reaches. Routing an
-  // order to NXT must change nothing about *which instrument* it is, at any
-  // step, because every limit and every reconciliation asks that question by
-  // comparing `InstrumentId`s and a holding carries no venue at all.
+  // A holding carries no venue, so a routed order must keep the instrument its holding has.
   const kis::KisAccount account{"12345678", "01"};
   kis::KisConfig live;
   live.is_demo_ = false;
@@ -2242,7 +2177,6 @@ TEST_CASE(
   auto order = korean_limit_buy();
   order.venue_ = Venue::NXT;
 
-  // 1. The request routes to NXT and still names the identity instrument.
   std::string division;
   REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division, live));
   const auto body =
@@ -2250,8 +2184,6 @@ TEST_CASE(
   REQUIRE(body.at("EXCG_ID_DVSN_CD").as_string() == "NXT");
   REQUIRE(order.instrument_.venue_ == kKoreanInstrumentVenue);
 
-  // 2. The holding and the listing of that order agree on the instrument, and
-  //    the listing reports the routing venue beside it.
   auto holdings = kis::KisClientTestAccess::parse_holdings(json_response(
     R"({"rt_cd":"0","ctx_area_fk100":"","ctx_area_nk100":"","output1":[{)"
     R"("pdno":"005930","prdt_name":"Samsung","hldg_qty":"10","ord_psbl_qty":"10",)"
@@ -2275,8 +2207,6 @@ TEST_CASE(
   REQUIRE(resting.instrument_ == order.instrument_);
   REQUIRE(resting.venue_ == Venue::NXT);
 
-  // 3. A portfolio built from both finds the resting order against the
-  //    instrument the caller named. This is the number that silently read zero.
   strategy::Portfolio<kis::Broker> portfolio;
   portfolio.positions_ = holdings.value().positions_;
   WorkingOrder<kis::Broker> working;
@@ -2285,21 +2215,15 @@ TEST_CASE(
   REQUIRE(portfolio.working_quantity(order.instrument_, OrderSide::BUY) == Decimal64::parse("10"));
   REQUIRE(portfolio.net_quantity_of(order.instrument_) == Decimal64::parse("10"));
 
-  // 4. A cancellation of it addresses the venue it was routed to.
   working.amendable_quantity_ = Decimal64::parse("10");
   REQUIRE(cancel_all(working).venue_ == Venue::NXT);
 
-  // 5. And recovery, after the window has closed, finds it. This is the leg the
-  //    whole split exists for: a journal entry recorded for an NXT-routed order
-  //    and the broker's listing of that same order must be the same
-  //    instrument, or the verdict is NOT_PLACED, the hold clears, and the
-  //    runner sends a second live order.
+  // NOT_PLACED here would let the runner send a second order.
   runner::JournalEntry entry;
   entry.id_ = "run-1";
   entry.action_ = runner::JournalAction::PLACE;
   entry.outcome_ = runner::JournalOutcome::PENDING;
-  // The adapter reads no order time from KIS's open-order inquiry, and a row without one contradicts
-  // no send window; so the entry is stamped at a fixed instant (13:14:38 KST, as listed).
+  // The adapter reads no order time from KIS's open-order inquiry; the entry is stamped at 13:14:38 KST, as listed.
   REQUIRE_FALSE(resting.ordered_at_);
   entry.recorded_at_ = std::chrono::system_clock::from_time_t(1773116078);
   entry.instrument_ = order.instrument_;
@@ -2318,16 +2242,10 @@ TEST_CASE(
   const auto match = runner::match_against(instruction, {resting}, closed);
   REQUIRE(match.verdict_ == runner::MatchVerdict::MATCHED);
   REQUIRE(match.order_id_ == "0001569139");
-  // Stated as its own assertion because it is the harm, not the mechanism.
   REQUIRE(match.verdict_ != runner::MatchVerdict::NOT_PLACED);
 }
 
 TEST_CASE("every KIS market-data request reads the tape the adapter was told to", "[broker][kis]") {
-  // The defect this replaces: five of the seven domestic market-data verbs sent `J` (KRX alone)
-  // unconditionally while the quote derived its code from `InstrumentId::venue_`, whose default
-  // means the consolidated tape. So a caller's last price and their bars described different
-  // markets, and `Context::last_price` -- what the exposure ceiling is measured against -- is
-  // written from both.
   kis::KisConfig config;
 
   SECTION("consolidated is the default") {
@@ -2352,10 +2270,6 @@ TEST_CASE("every KIS market-data request reads the tape the adapter was told to"
   }
 
   SECTION("the instrument cannot influence it, by construction") {
-    // `market_query` takes a symbol and a config and **no `InstrumentId`**, which is the guarantee
-    // rather than an assertion about it: there is no identity for a tape to be derived from. That
-    // matters because the first draft of this change did derive it from `InstrumentId::venue_`,
-    // and setting that field to name a book makes an order invalid -- see the next test.
     REQUIRE(
       kis::KisClientTestAccess::market_query(config, "000660").find("FID_INPUT_ISCD=000660") != std::string::npos
     );
@@ -2363,8 +2277,7 @@ TEST_CASE("every KIS market-data request reads the tape the adapter was told to"
 }
 
 TEST_CASE("a KIS client hands its token on and adopts only a live one", "[broker][kis]") {
-  // KIS issues one token per key per minute (EGW00133), so a process run per action keeps its token
-  // for the next. No request is made here: adopting is a local decision.
+  // KIS issues one token per key per minute (EGW00133).
   boost::asio::ssl::context tls(boost::asio::ssl::context::tls_client);
   kis::KisBlockingClient client(tls, kis::KisConfig{});
   REQUIRE(client.token().access_token_.empty());
@@ -2400,13 +2313,7 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
   live.is_demo_ = false;
 
   SECTION("the default order names no venue and works on either account") {
-    // Routing is opt-in. An order that states no `venue_` omits
-    // `EXCG_ID_DVSN_CD`, and KIS documents an omitted field as proceeding at
-    // KRX -- which a demo account can reach. This is the state an earlier
-    // version broke by routing on `instrument_.venue_`, whose
-    // default is `COMBINED` and which had started meaning `SOR`: every default
-    // demo order would have been refused, at the far end of a POST this library
-    // never replays.
+    // No route is stated: KIS takes the omitted `EXCG_ID_DVSN_CD` as KRX.
     auto order = korean_limit_buy();
     std::string division;
     for (const auto& config : {demo, live}) {
@@ -2424,9 +2331,7 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
     auto order = korean_limit_buy();
     order.venue_ = Venue::COMBINED;
     std::string division;
-    // SOR is a venue the sheet says a demo account does not have, and asking
-    // for it explicitly is a request this adapter can answer before I/O rather
-    // than after a POST.
+    // The combined venue is SOR, which a demo account does not have.
     const auto error = kis::KisClientTestAccess::validate_order(order, division, demo);
     REQUIRE(error);
     REQUIRE(error->broker_code_ == "venue_unavailable");
@@ -2449,8 +2354,6 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
     REQUIRE(error);
     REQUIRE(error->broker_code_ == "venue_unavailable");
     REQUIRE_FALSE(error->reached_broker_);
-    // The same request is fine on a live account, so the refusal is about the
-    // configuration rather than about the order.
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division, live));
   }
 
@@ -2465,12 +2368,7 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
   }
 
   SECTION("a demo order is checked against KRX's code set, not the route's") {
-    // 중간가 (`21`) is published for KRX and NXT and not for SOR. A demo
-    // account reaches KRX whatever it asks for, so checking an explicit
-    // combined route against SOR's smaller list would refuse an order the
-    // account can actually place -- if the route were not already refused
-    // above, which it is. The case that matters is an explicit KRX route,
-    // which demo does allow.
+    // 중간가 (`21`) is published for KRX and NXT, not for SOR.
     auto order = korean_limit_buy();
     order.type_ = OrderType::MID_PRICE;
     order.price_.reset();
@@ -2479,8 +2377,6 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division, demo));
     REQUIRE(division == "21");
 
-    // And an explicit SOR route does not publish 21 on a live account, so the
-    // per-venue table is still what decides.
     order.venue_ = Venue::COMBINED;
     REQUIRE(kis::KisClientTestAccess::validate_order(order, division, live));
   }
@@ -2488,9 +2384,7 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
   SECTION("an amendment on a demo account omits the venue too") {
     kis::KisAmendment amendment;
     amendment.order_ = kis::KisOrderRef{"0000117057", "00950"};
-    // A demo listing reports no venue this adapter recognizes, so an amendment
-    // built from one carries `UNSPECIFIED` and omits the field, exactly as the
-    // placement does.
+    // A demo listing names no venue the adapter knows, so an amendment built from it carries `UNSPECIFIED`.
     amendment.venue_ = Venue::UNSPECIFIED;
     amendment.quantity_ = Decimal64::parse("1");
     amendment.price_ = Decimal64::parse("70000");
@@ -2518,11 +2412,7 @@ TEST_CASE("KIS reads back every order code the workbook publishes", "[broker][ki
 
   SECTION("a code outside the preservation alphabet leaves the field empty, not wrong") {
     OrderSnapshot order;
-    // `Code` takes A-Z, 0-9 and `_`. Every code either broker sends today fits,
-    // so this is about a future one. Empty is the same answer as "the broker
-    // reported no code", which is the honest one: the alternative is an
-    // allocation on every row, or throwing out of a response parse over a
-    // single odd value.
+    // `Code` holds A-Z, 0-9 and `_` only; a code it cannot hold reads as none.
     kis::KisClientTestAccess::apply_order_shape("00-a", order);
     REQUIRE(order.shape_code_.view().empty());
     REQUIRE(order.type_ == OrderType::UNKNOWN);
@@ -2560,9 +2450,7 @@ TEST_CASE("a KIS amendment restates the shape it is amending", "[broker][kis][or
 
     std::string division;
     REQUIRE_FALSE(kis::KisClientTestAccess::amendment_division(amendment, division));
-    // 11, not 00. The amendment path sent `DAY` unconditionally, so this order
-    // reached KIS as a plain day order at the new price -- a different order
-    // from the one being amended, and one nobody asked for.
+    // Not `00`, a plain day order.
     REQUIRE(division == "11");
 
     const auto body =
@@ -2604,9 +2492,7 @@ TEST_CASE("KIS rejects unrepresentable orders before any network I/O", "[broker]
   std::string division;
 
   SECTION("an order carrying a client order id is rejected") {
-    // KIS has nowhere to put it — `gt_uid` is documented `[법인 전용]` — and dropping
-    // it would leave a caller believing a resubmission after an indeterminate POST
-    // is safe when it would place a second live order.
+    // KIS has no field for the key: it documents `gt_uid` for corporate accounts only ([법인 전용]).
     auto order = korean_limit_buy();
     order.client_order_id_ = std::string("key-1");
     const auto error = kis::KisClientTestAccess::validate_order(order, division);
@@ -2614,15 +2500,13 @@ TEST_CASE("KIS rejects unrepresentable orders before any network I/O", "[broker]
     REQUIRE(error->category_ == ErrorCategory::INVALID_ARGUMENT);
     REQUIRE(error->broker_code_ == "idempotency_key_unsupported");
 
-    // The same order without the field is representable.
     order.client_order_id_.reset();
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division));
     REQUIRE(division == "00");
   }
 
   SECTION("a high-value confirmation is accepted and ignored") {
-    // Unlike a client order id, this gates an order rather than describing one:
-    // ignoring it cannot make KIS transmit an order the caller did not describe.
+    // Ignoring this flag cannot change the order KIS receives.
     auto order = korean_limit_buy();
     order.confirm_high_value_ = true;
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division));
@@ -2690,8 +2574,7 @@ TEST_CASE("KIS rejects unrepresentable orders before any network I/O", "[broker]
   }
 
   SECTION("a seven-character ETN product number is accepted") {
-    // KIS documents PDNO as six characters, or seven for an ETN, so a
-    // seven-character symbol must not be rejected before the wire.
+    // KIS documents `PDNO` as six characters, or seven for an ETN.
     auto order = korean_limit_buy();
     order.instrument_.symbol_ = "5800010";
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division));
@@ -2721,10 +2604,7 @@ TEST_CASE("KIS rejects unrepresentable orders before any network I/O", "[broker]
 }
 
 TEST_CASE("KIS amendment validates an order reference before authentication", "[broker][kis][order][validation]") {
-  // KIS's own documented order-rvsecncl request example sends
-  // KRX_FWDG_ORD_ORGNO blank, so an empty branch number must stay usable. The
-  // predicate is checked directly for the accepted cases because a valid
-  // reference would otherwise continue to authentication and network I/O.
+  // KIS's own `order-rvsecncl` example sends `KRX_FWDG_ORD_ORGNO` blank.
   SECTION("an empty branch number is accepted with a ten-digit order number") {
     REQUIRE(kis::KisClientTestAccess::valid_order_reference(kis::KisOrderRef{"", "0001569157"}));
   }
@@ -2791,7 +2671,7 @@ TEST_CASE(
 }
 
 TEST_CASE("KIS answers the modifiable-order read on demo from today's order history", "[broker][kis][order]") {
-  // Demo has no `TTTC0084R`. Refused, it kept a demo loop's startup gate closed for good.
+  // Demo has no `TTTC0084R`.
   const kis::KisAccount account{"12345678", "01"};
   kis::KisConfig demo;
   demo.is_demo_ = true;
@@ -2809,10 +2689,7 @@ TEST_CASE("KIS answers the modifiable-order read on demo from today's order hist
   }
 
   SECTION("each row with a remaining quantity is listed, and only those") {
-    // Each row is of a kind the filter must handle, not a sequence a demo session produced; the
-    // observed sequence is in the next section. Row 5 is a hypothesis, since a partial cancel has not
-    // been observed: a remnant that still rests is listed whatever `cncl_yn` says, because hiding a
-    // resting order is the error that sends it twice.
+    // Constructed, one row of each kind; row 5, a partly cancelled order still resting, has not been observed.
     auto result = kis::KisClientTestAccess::parse_open_orders(
       json_response(
         R"({"rt_cd":"0","output1":[)"
@@ -2864,12 +2741,8 @@ TEST_CASE("KIS answers the modifiable-order read on demo from today's order hist
   }
 
   SECTION("the rows a demo session produced: place, amend, cancel") {
-    // Observed on 2026-10-02 at 09:01-09:06 KST on a demo account: the fields the probe printed from
-    // `CCLD_DVSN=00`, with placeholders for the rest. After an amendment the original keeps `cncl_yn`
-    // `N` and drops to `rmn_qty` 0; the cancel is a row of its own (`cncl_yn` `Y`, price 0, `rmn_qty`
-    // 0) naming the order it cancels, which keeps `cncl_yn` `N` (and `cncl_cfrm_qty` 1, not read). A
-    // new order's `orgn_odno` is all zeros. `CCLD_DVSN=02`, which the client sends, returned one row
-    // after the amendment and none after the cancel, as asserted here on the wider rows.
+    // On demo an amended original keeps `cncl_yn` `N` and drops to `rmn_qty` 0; a cancel is a row of its own,
+    // `Y` and price 0. `CCLD_DVSN=02`, as the client sends, returned one row after the amend and none after the cancel.
     const auto row =
       [](const char* odno, const char* original, const char* price, const char* remaining, const char* canceled) {
         return std::string(R"({"ord_dt":"20261002","ord_gno_brno":"00950","odno":")") + odno + R"(","orgn_odno":")" +
@@ -2943,8 +2816,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
   }
 
   SECTION("a Toss rate-limit refusal carries both hints it publishes") {
-    // Toss reports its allowance and its retry delay as headers, and the hints are
-    // read where the refusal is built, so no operation can omit one of them.
+    // Toss reports its allowance and its retry delay as headers.
     network::HttpResponse response(http::status::too_many_requests, 11);
     response.set(http::field::content_type, "application/json");
     response.set("Retry-After", "2");
@@ -2963,10 +2835,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
   }
 
   SECTION("a Toss opposite-order or hours refusal is an answer, and nothing else is") {
-    // Toss 1.2.32 documents `409 opposite-pending-order-exists` as refusing the order while an opposite
-    // order is open or being cancelled. Only that status and the whole code, on a placement or an
-    // amendment; the other 409 (`request-in-progress`) names a request that may still be placed. A
-    // fractional placement outside its hours is refused with a `422` of its own.
+    // Toss 1.2.32 documents this refusal as a 409; the other 409, `request-in-progress`, may still be placed.
     using Operation = tossinvest::TossClientTestAccess::Operation;
     const std::string code = "opposite-pending-order-exists";
     const auto body = [](const std::string& error_code) {
@@ -3014,9 +2883,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
   }
 
   SECTION("a rate limit declared in the response body is categorized as one") {
-    // KIS reports a rate limit as a message code in an HTTP 200 body, with no
-    // Retry-After header, so it has to be recognized while parsing or it reaches
-    // the caller as an ordinary protocol failure.
+    // KIS reports a rate limit in an HTTP 200 body, without a `Retry-After` header.
     auto ledger = kis::KisClientTestAccess::parse_order_ack(json_response(
       R"({"rt_cd":"1","msg_cd":"EGW00215",)"
       R"("msg1":"원장에서 허용 가능한 초당 거래건수를 초과하였습니다."})"
@@ -3033,7 +2900,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
   }
 
   SECTION("a rate limit KIS answers with HTTP 500 is one on a read, and stays undecided on an order") {
-    // The shape KIS actually sent on 2026-10-02, on reads: HTTP 500 and a gateway body.
+    // As KIS sent it on reads: HTTP 500 and a gateway body.
     const char* body =
       R"({"rt_cd":"1","msg1":"초당 거래건수를 초과하였습니다.","msg_cd":"EGW00201","message":"EGW00201"})";
 
@@ -3048,21 +2915,18 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
     REQUIRE_FALSE(listing);
     CHECK(listing.error().category_ == ErrorCategory::RATE_LIMIT);
 
-    // An order keeps the code but not the classification: as `HTTP` it is indeterminate and held
-    // for the order list, where a rate limit would be retried -- and doubled, had KIS processed it.
+    // An order stays `HTTP`, an unknown outcome, since KIS may have processed it.
     auto order = kis::KisClientTestAccess::parse_order_ack(json_response(body, 500));
     REQUIRE_FALSE(order);
     CHECK(order.error().category_ == ErrorCategory::HTTP);
     CHECK(order.error().broker_code_ == "EGW00201");
     CHECK(runner::outcome_of(order.error()) == runner::SendOutcome::INDETERMINATE);
     CHECK_FALSE(runner::broker_rate_limited(order.error()));
-    // The read's error, by contrast, is what the rate-limit retry and the loop's pacing read.
     CHECK(runner::broker_rate_limited(read.error()));
   }
 
   SECTION("a non-2xx KIS body keeps its category and gains its code") {
-    // A gateway code that is not a rate limit, on HTTP 500: still `HTTP`, so an order stays
-    // indeterminate rather than refused.
+    // A gateway code that is not a rate limit.
     auto other = kis::KisClientTestAccess::parse_order_history(
       json_response(R"({"rt_cd":"1","msg1":"token","msg_cd":"EGW00123"})", 500)
     );
@@ -3078,7 +2942,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
     CHECK(token.error().category_ == ErrorCategory::HTTP);
     CHECK(token.error().broker_code_ == "EGW00133");
 
-    // A body that is not JSON is today's error, unchanged.
+    // A body that is not JSON.
     auto gateway = kis::KisClientTestAccess::parse_order_history(json_response("Bad Gateway", 502));
     REQUIRE_FALSE(gateway);
     CHECK(gateway.error().category_ == ErrorCategory::HTTP);
@@ -3087,8 +2951,7 @@ TEST_CASE("KIS order acknowledgement preserves the branch code needed to amend",
   }
 
   SECTION("a scheduled trading-control window is not a rate limit") {
-    // EGW00317 reports a window during which the endpoint is unavailable. Backing
-    // off would misreport a closed window as congestion.
+    // EGW00317 states a window when the endpoint is closed, not congestion.
     auto result = kis::KisClientTestAccess::parse_order_ack(json_response(
       R"({"rt_cd":"1","msg_cd":"EGW00317",)"
       R"("msg1":"09:00 ~ 09:30 시간 동안에는 조회하실 수 없습니다."})"
@@ -3143,8 +3006,7 @@ TEST_CASE("KIS derives an order status from quantity columns alone", "[broker][k
   }
 
   SECTION("nothing filled and nothing remaining, with no cancel flag, is CANCELED") {
-    // Observed on demo (2026-10-02): a cancelled order and an amended original both read so; the
-    // cancel flag is on the cancel request's own row.
+    // Observed on demo for a cancelled order and an amended original: the cancel flag is on the cancel's own row.
     REQUIRE(derive(quantity("10"), quantity("0"), quantity("0"), quantity("0"), false) == OrderStatus::CANCELED);
   }
 
@@ -3186,12 +3048,7 @@ TEST_CASE("KIS modifiable-order inquiry reports the amendable quantity", "[broke
     REQUIRE(open_order.order_.status_ == OrderStatus::PARTIAL_FILLED);
   }
 
-  // This section used `23` as its unrecognized code, which this library now
-  // recognizes as a mid-price immediate-or-cancel order. The case it was
-  // written for is still real -- KIS may return a code added after this
-  // release -- so it keeps its shape with a code the workbook does not
-  // publish, and the combination it used to reach by accident is asserted
-  // deliberately in the section below it.
+  // `99` stands for a code KIS adds later.
   SECTION("an order division outside the published table does not fail the listing") {
     auto result = kis::KisClientTestAccess::parse_open_orders(json_response(
       R"({"rt_cd":"0","output":[{"ord_gno_brno":"06010","odno":"1","orgn_odno":"",)"
@@ -3205,7 +3062,6 @@ TEST_CASE("KIS modifiable-order inquiry reports the amendable quantity", "[broke
     REQUIRE(open_order.order_.type_ == OrderType::UNKNOWN);
     REQUIRE(open_order.order_.time_in_force_ == TimeInForce::UNKNOWN);
     REQUIRE(open_order.order_.session_ == OrderSession::UNKNOWN);
-    // Unknown is not the same as discarded: the caller still gets the code.
     REQUIRE(open_order.order_.shape_code_.view() == "99");
     REQUIRE_FALSE(open_order.order_.price_);
     REQUIRE(open_order.order_.side_ == OrderSide::SELL);
@@ -3469,8 +3325,7 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
   };
 
   SECTION("a trigger is refused by the client itself, not only by the session") {
-    // A caller of `TossClient` does not pass through `BrokerSession`, and Toss has no field for a
-    // trigger: sent, this would be acknowledged as the plain limit it is not.
+    // Toss has no field for a trigger: sent, this would be taken as a plain limit.
     auto order = korean_limit_buy();
     order.trigger_price_ = Decimal64::parse("69000");
     expect_rejection(std::move(order), "unsupported_trigger_price");
@@ -3483,8 +3338,7 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
   }
 
   SECTION("a fraction is refused everywhere but a US market sell") {
-    // Toss's `fractionalQuantityUsSellOnly`: a US buy, a US limit sell and a Korean market sell
-    // all carry a fraction Toss refuses, so the library refuses them first.
+    // Toss takes a fraction only on a US market sell.
     auto us_buy = us_market_fractional_sell();
     us_buy.side_ = OrderSide::BUY;
     expect_rejection(std::move(us_buy), "invalid_quantity");
@@ -3538,8 +3392,7 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
   }
 
   SECTION("an amendment quantity stays whole even for a US market order") {
-    // A US amendment cannot change the quantity at all (`us-modify-quantity-not-supported`), and a
-    // Korean one is whole shares, so the fractional rule never reaches the modify path.
+    // Toss takes no quantity on a US amendment, and whole shares on a Korean one.
     bool completed = false;
     tossinvest::TossAmendment amendment;
     amendment.order_id_ = "abc";
@@ -3593,9 +3446,6 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
     amendment.order_id_ = "abc";
     amendment.type_ = OrderType::MID_PRICE;
     amendment.quantity_ = Decimal64::parse("1");
-    // The modify path had no basis check at all, and `order_type_code` answered
-    // "LIMIT" for everything that was not MARKET, so this reached Toss as a
-    // limit order with no price.
     REQUIRE(tossinvest::TossClientTestAccess::validate_amendment_shape(amendment.type_));
   }
 
@@ -3722,9 +3572,7 @@ TEST_CASE("Toss order responses normalize fills and tolerate unknown codes", "[b
     ));
     REQUIRE(result);
     const auto& order = result.value().orders_.front();
-    // An amount order states money and lets the fill decide the quantity. The
-    // snapshot dropped `orderAmount` entirely, so it reported a quantity of
-    // zero and could not say what the order had actually committed.
+    // An amount order states money; the fill decides the quantity.
     REQUIRE(order.order_amount_ == std::optional<Decimal64>(Decimal64::parse("100.5")));
     REQUIRE(order.quantity_ == Decimal64::parse("0"));
     REQUIRE(order.session_ == OrderSession::CLOSING_AUCTION);
@@ -3733,8 +3581,7 @@ TEST_CASE("Toss order responses normalize fills and tolerate unknown codes", "[b
   }
 
   SECTION("an order amount with more digits than Decimal64 holds is rounded, not refused") {
-    // Constructed. A real Toss order list carried an `orderAmount` with twenty fractional digits,
-    // and refusing that one field failed the whole list.
+    // Constructed: a real Toss list carried an `orderAmount` with twenty fractional digits.
     const auto amount_of = [](std::string_view amount) {
       return tossinvest::TossClientTestAccess::parse_orders(json_response(
         std::string(
@@ -3828,8 +3675,7 @@ TEST_CASE("Toss order responses normalize fills and tolerate unknown codes", "[b
     REQUIRE_FALSE(result.value().next_cursor_);
 
     const auto& korean = result.value().orders_.front();
-    // A quantity order reports no amount, and a day order is the regular
-    // session -- Toss spells the session on its `timeInForce` field.
+    // Toss spells the session on its `timeInForce` field.
     REQUIRE_FALSE(korean.order_amount_);
     REQUIRE(korean.session_ == OrderSession::REGULAR);
     REQUIRE(korean.time_in_force_ == TimeInForce::DAY);
@@ -3938,8 +3784,6 @@ TEST_CASE("A dropped connection during an order POST is never replayed", "[broke
   REQUIRE(order_request.method_ == http::verb::post);
   REQUIRE_FALSE(order_request.body_.empty());
 
-  // The transport decides replay policy from the method, so the real order
-  // body is sent against a server that drops the connection mid-response.
   order_request.target_ = "/drop-post";
 
   test::LocalHttpsServer server;
@@ -3961,12 +3805,15 @@ TEST_CASE("A dropped connection during an order POST is never replayed", "[broke
   REQUIRE(server.connectionCount() == 1);
 }
 
-// The bodies below are constructed from KIS's documented reply envelope with the code and the message
-// the demo server sent (2026-10-12 to 2026-10-14). No reply body was recorded.
 namespace {
 
 using KisOperation = kis::KisClientTestAccess::Operation;
 
+/**
+ * @brief As KIS's demo server sent it, like the messages below (2026-10-12 to 2026-10-14).
+ *
+ * No reply body was recorded: the envelopes around the messages are constructed.
+ */
 constexpr const char* KIS_NOTHING_TO_CANCEL = "모의투자 정정/취소할 수량이 없습니다.";
 constexpr const char* KIS_NOTHING_HELD = "모의투자 잔고내역이 없습니다.";
 constexpr const char* KIS_MARKET_CLOSED = "모의투자 장종료 입니다.";
@@ -4265,9 +4112,6 @@ TEST_CASE("a KIS order refusal outside the recognized replies stays an unknown o
   }
 }
 
-// Through the client's own request and reply path, against a loopback server that answers the token
-// request and then the order request with a constructed reply: the operation and the environment the
-// parser is given are the ones the public call fixes, not a test's argument.
 namespace {
 
 constexpr const char* KIS_ORDER_CASH = "/uapi/domestic-stock/v1/trading/order-cash";
@@ -4554,20 +4398,17 @@ TEST_CASE("an HTTP error carries at most the start of its reply body", "[broker]
   const auto limit = broker_detail::reply_excerpt_limit;
   REQUIRE(limit == 512);
 
-  // A broker's error envelope fits and is carried whole.
   const std::string envelope = R"({"rt_cd":"1","msg_cd":"EGW00201","msg1":"초당 거래건수를 초과하였습니다."})";
   const auto small = json_response(envelope, 500);
   REQUIRE(small);
   CHECK(broker_detail::http_error(small.value()).message_ == envelope);
 
-  // A long body is cut at the limit and says how much was left out.
   const auto long_reply = json_response(std::string(limit + 100, 'x'), 502);
   REQUIRE(long_reply);
   const auto cut = broker_detail::http_error(long_reply.value());
   CHECK(cut.http_status_ == 502);
   CHECK(cut.message_ == std::string(limit, 'x') + "... (100 more bytes)");
 
-  // Exactly at the limit is whole.
   CHECK(broker_detail::reply_excerpt(std::string(limit, 'y')) == std::string(limit, 'y'));
 
   // A three-byte Korean character straddling the limit is left out whole rather than split.
@@ -4649,8 +4490,6 @@ TEST_CASE("Toss candles normalize into ascending bars with its stamp convention"
     REQUIRE(bars.front().close_ == Decimal64::parse("72000"));
     REQUIRE(bars.back().close_ == Decimal64::parse("71600"));
 
-    // The stamp and currency belong to the series and are asserted where the series
-    // is built; a bar carries neither.
     REQUIRE(bars.front().open_.has_value());
     REQUIRE(*bars.front().open_ == Decimal64::parse("71600"));
     REQUIRE(bars.front().volume_ == Decimal64::parse("3521000"));
@@ -4723,8 +4562,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
   }
 
   SECTION("a trading day with no trade has no open, and that is not zero") {
-    // KIS sets mod_yn when the day produced no execution, so there is no open price
-    // to report. Substituting zero or the previous close would invent a bar.
+    // KIS sets `mod_yn` on a day without a trade.
     query.interval_ = BarInterval{1, BarUnit::DAY};
     const auto failure = kis::KisClientTestAccess::parse_bars_page(
       json_response(
@@ -4754,8 +4592,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
     REQUIRE(bars.size() == 1);
     REQUIRE(bars.front().close_ == Decimal64::parse("72050"));
     REQUIRE(bars.front().volume_ == Decimal64::parse("15200"));
-    // `stck_cntg_hour` is the start of the minute (a day's continuous trading ends with a 15:19 row),
-    // so the series is open-stamped and the bar ends a minute after its timestamp.
+    // KIS stamps a minute bar at the start of its minute: a day's continuous trading ends with a 15:19 row.
     const auto series = kis::KisClientTestAccess::compose_bars(query, bars);
     CHECK(series.stamp_ == BarStamp::OPEN);
     // The raw time is kept: 09:32:00 KST is 00:32:00 UTC.
@@ -4795,8 +4632,7 @@ TEST_CASE("KIS bars normalize from its period and minute endpoints", "[broker][k
 }
 
 TEST_CASE("a KIS minute page repeating the previous page's oldest bar adds it once", "[broker][kis][bars]") {
-  // Observed on 2026-10-04: a read before 2026-09-01 13:22 KST returned the bar at each page join
-  // twice, identical. The runner's bar cache throws on a repeated timestamp, so the series must not carry one.
+  // Observed: a read of 005930 before 2026-09-01 13:22 KST returned the bar at each page join twice.
   BarQuery query;
   query.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
   query.interval_ = BarInterval{1, BarUnit::MINUTE};
@@ -4844,18 +4680,14 @@ TEST_CASE("a KIS minute page repeating the previous page's oldest bar adds it on
 }
 
 TEST_CASE("a KIS period page spans enough calendar days to hold a page of bars", "[broker][kis][bars]") {
-  // KIS selects period bars by date range, so the range has to be sized in calendar
-  // days. A fixed span would under-deliver badly for the longer intervals: a
-  // hundred monthly bars would need thirty pages and a hundred yearly bars would
-  // exhaust the page budget, returning a fraction of the request silently.
+  // KIS selects period bars by date range, not by count.
   using kis::KisClientTestAccess;
   REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::DAY}) == 1);
   REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::WEEK}) == 7);
   REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::MONTH}) == 28);
   REQUIRE(KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::YEAR}) == 365);
 
-  // The multiplier is the shortest a bar of that interval can be, so one page's
-  // range can never hold more than the hundred rows KIS returns.
+  // KIS returns at most a hundred rows a page.
   REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::WEEK}) == 700);
   REQUIRE(100 * KisClientTestAccess::shortest_days_per_bar(BarInterval{1, BarUnit::YEAR}) == 36500);
 }
@@ -4864,9 +4696,7 @@ TEST_CASE("an order book is ordered best first whatever order the broker sent", 
   const auto samsung = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
 
   SECTION("Toss asks arrive descending in its own example and are still corrected") {
-    // Toss documents `asks` as ascending and its worked example lists them
-    // descending. Trusting either would be a guess, and taking the best offer off
-    // the wrong end of the book makes the spread negative.
+    // Toss documents `asks` as ascending, and its example lists them descending.
     auto result = tossinvest::TossClientTestAccess::parse_depth(
       samsung,
       json_response(
@@ -4947,8 +4777,7 @@ TEST_CASE("an order book is ordered best first whatever order the broker sent", 
   }
 
   SECTION("a KIS level that is not resting is skipped, not recorded at zero") {
-    // Outside trading hours KIS reports the far levels as zero or blank. An offer
-    // at nothing would be the best offer in the book.
+    // Outside trading hours KIS reports the far levels as zero or blank.
     auto result = kis::KisClientTestAccess::parse_depth(
       samsung,
       json_response(
@@ -4986,8 +4815,6 @@ TEST_CASE("price bounds distinguish a market with no limit from a limit of zero"
   }
 
   SECTION("Toss reports null bounds for a market without a price limit") {
-    // A bound of zero would read as "may not trade above nothing", which is the
-    // opposite of what an unlimited market means.
     auto result = tossinvest::TossClientTestAccess::parse_price_limits(json_response(
       R"({"result":{"timestamp":"2026-03-25T22:30:00.456+09:00",)"
       R"("upperLimitPrice":null,"lowerLimitPrice":null,"currency":"USD"}})"
@@ -5053,8 +4880,7 @@ TEST_CASE("recent executions normalize from both brokers") {
   }
 
   SECTION("a KIS count trims the fixed window KIS returns") {
-    // KIS answers with a window of its own choosing rather than a requested size,
-    // so the count trims what arrived instead of asking for less.
+    // KIS chooses the window itself, so the count trims what arrived.
     auto result = kis::KisClientTestAccess::parse_trades(
       json_response(
         R"({"rt_cd":"0","output":[)"
@@ -5075,8 +4901,6 @@ TEST_CASE("a batch quote keeps the instrument identities the caller stated") {
   };
 
   SECTION("each row is matched back to the instrument it was asked about") {
-    // Rebuilding an instrument from the symbol alone would lose the country and
-    // venue the caller stated, which is how a KRX-only quote becomes ambiguous.
     auto result = tossinvest::TossClientTestAccess::parse_prices(
       requested,
       json_response(
@@ -5117,9 +4941,6 @@ TEST_CASE("a trading calendar tells closed apart from not covered") {
   REQUIRE(calendar.is_trading_day(Date{2026, 3, 20}) == true);
   REQUIRE(calendar.is_trading_day(Date{2026, 3, 21}) == false);
 
-  // A date the calendar does not cover is unknown, not closed. Reporting closed
-  // would stop a strategy on a day that is in fact open; reporting open would let
-  // it place orders into a holiday.
   REQUIRE_FALSE(calendar.is_trading_day(Date{2026, 3, 24}).has_value());
   REQUIRE_FALSE(calendar.is_trading_day(Date{2026, 3, 19}).has_value());
 
@@ -5144,10 +4965,7 @@ TEST_CASE("a trading calendar tells closed apart from not covered") {
 
 TEST_CASE("both brokers' calendars normalize to the same trading days") {
   SECTION("KIS reports four flags per date and only the market-open one is read") {
-    // KIS separately reports a banking business day, a securities business day, a
-    // market-open day, and a settlement day. It directs callers placing an order to
-    // use opnd_yn, so that is the one normalized; folding the four into one would
-    // silently pick a meaning.
+    // KIS tells callers placing an order to read `opnd_yn`.
     TradingCalendar calendar;
     std::string search;
     std::string next;
@@ -5171,8 +4989,7 @@ TEST_CASE("both brokers' calendars normalize to the same trading days") {
   }
 
   SECTION("a bank holiday that is not a market holiday still closes the market") {
-    // bzdy_yn and opnd_yn genuinely disagree on some dates, which is the reason
-    // only one of them is the answer.
+    // `bzdy_yn` and `opnd_yn` disagree on some dates.
     TradingCalendar calendar;
     std::string search;
     std::string next;
@@ -5188,9 +5005,7 @@ TEST_CASE("both brokers' calendars normalize to the same trading days") {
   }
 
   SECTION("Toss reports three days and marks the open one by its trading hours") {
-    // Toss documents the hours as null when both KRX and NXT are closed, so the
-    // presence of the hours is the answer; the hours themselves are Toss's own and
-    // are not normalized.
+    // Toss sends null hours when both KRX and NXT are closed.
     auto result = tossinvest::TossClientTestAccess::parse_calendar(
       Country::KR,
       json_response(
@@ -5225,8 +5040,7 @@ TEST_CASE("both brokers' calendars normalize to the same trading days") {
   }
 
   SECTION("Toss's US calendar marks the open day by its regular session") {
-    // Constructed from Toss's published example. The US reply has no `integrated` field, and
-    // reading it reported every US trading day as closed.
+    // Constructed from Toss's example: the US reply has no `integrated` field.
     auto open = tossinvest::TossClientTestAccess::parse_calendar(
       Country::US,
       json_response(
@@ -5269,7 +5083,6 @@ TEST_CASE("both brokers' calendars normalize to the same trading days") {
   }
 
   SECTION("a Toss day whose date cannot be read produces no row and is counted") {
-    // This used to fail the whole response, which cost `today` whenever a neighbour was damaged.
     auto alone = tossinvest::TossClientTestAccess::parse_calendar(
       Country::KR, json_response(R"({"result":{"today":{"date":"2026-13-45"}}})")
     );
@@ -5313,17 +5126,13 @@ TEST_CASE("the KIS calendar cache covers a day only where it holds that day's ro
   calendar.days_.push_back(TradingDay{Date{2026, 9, 1}, true});
   calendar.days_.push_back(TradingDay{Date{2026, 9, 3}, true});
   calendar.unreadable_days_ = 1;
-  // 2026-09-02 lies inside the span and has no row, because its row was unreadable. Serving the cache
-  // for it would answer "not covered" at every poll without asking again, so a repaired response
-  // could never restore the day: the cache must not claim it.
+  // 2026-09-02 lies inside the span and has no row, as when its row was unreadable.
   CHECK_FALSE(kis::KisClientTestAccess::calendar_covers(calendar, Date{2026, 9, 2}));
   CHECK(kis::KisClientTestAccess::calendar_covers(calendar, Date{2026, 9, 1}));
   CHECK(kis::KisClientTestAccess::calendar_covers(calendar, Date{2026, 9, 3}));
   CHECK_FALSE(kis::KisClientTestAccess::calendar_covers(calendar, Date{2026, 9, 4}));
 }
 
-// Through the client's own request path: the loopback server answers the token request and then each
-// calendar page in turn, so the wiring around the two helpers above is exercised, not only the helpers.
 namespace {
 
 constexpr const char* KIS_CALENDAR = "/uapi/domestic-stock/v1/quotations/chk-holiday";
@@ -5369,7 +5178,6 @@ TEST_CASE("a KIS calendar request reads on past a page of only unreadable rows",
 
   const auto calendar = kis_calendar_from(ioc, *client, Date{2026, 9, 1});
   REQUIRE(calendar);
-  // The first page kept no day; the second was still asked for, as a continuation.
   CHECK(server.scriptedCount(KIS_CALENDAR) == 2);
   CHECK(server.lastHeader(KIS_CALENDAR, "tr_cont") == "N");
   REQUIRE(calendar.value().days_.size() == 2);
@@ -5378,8 +5186,6 @@ TEST_CASE("a KIS calendar request reads on past a page of only unreadable rows",
   CHECK(calendar.value().is_trading_day(Date{2026, 9, 2}) == std::optional<bool>(false));
 }
 
-// A token handed from one Toss client to another, and a token Toss refuses (HTTP 401), through the
-// clients' own request path. The codes are the ones Toss's error table lists for 401.
 namespace {
 
 constexpr const char* TOSS_TOKEN = "/oauth2/token";
@@ -5495,8 +5301,6 @@ TEST_CASE("a Toss order refused for its token is reported as before and not sent
   }
 }
 
-// A token handed from one KIS client to another, and a token KIS refuses (`EGW00121` invalid,
-// `EGW00123` expired), through the clients' own request path.
 namespace {
 
 constexpr const char* KIS_TOKEN = "/oauth2/tokenP";
@@ -5528,8 +5332,11 @@ struct KisTokenRefusal {
   const char* body_;
 };
 
-// The 200 replies are the shape KIS's own sample code checks for an expired token; the 500 replies are
-// constructed, not observed, in both fields `kis_http_error` reads. The escaped codes decode to the same code.
+/**
+ * @brief KIS's two token refusal codes in both fields that carry one, plain and escaped.
+ *
+ * The 200 replies have the shape KIS's own sample code checks; the 500 replies are constructed, not observed.
+ */
 constexpr KisTokenRefusal KIS_TOKEN_REFUSALS[] = {
   {"EGW00121", 200, R"({"rt_cd":"1","msg_cd":"EGW00121","msg1":"token"})"},
   {"EGW00123", 200, R"({"rt_cd":"1","msg_cd":"EGW00123","msg1":"token"})"},
@@ -5688,7 +5495,6 @@ TEST_CASE("instrument reference data normalizes from both brokers") {
     REQUIRE(result);
     const auto& instrument = result.value();
 
-    // The venue the caller stated survives; it is not rebuilt from the symbol.
     REQUIRE(instrument.id_.venue_ == Venue::KRX);
     REQUIRE(instrument.name_ == "SK하이닉스");
     REQUIRE(instrument.isin_ == "KR7000660001");
@@ -5700,8 +5506,7 @@ TEST_CASE("instrument reference data normalizes from both brokers") {
     REQUIRE(instrument.delisted_on_.state() == StatedDate::State::NOT_STATED);
     REQUIRE(*instrument.shares_outstanding_ == Decimal64::parse("728002365"));
 
-    // The grid is the library's own (the adapter chooses it from the market, not from a reply), and
-    // this is a cash equity so the equity ladder applies.
+    // The grid is the library's own, chosen from the market and not read from a reply.
     REQUIRE(instrument.price_rule_.kind_ == PriceRule::Kind::STATED);
     REQUIRE(instrument.price_rule_.tick_at(Decimal64::parse("70000"))->str() == "100");
   }
@@ -5718,13 +5523,11 @@ TEST_CASE("instrument reference data normalizes from both brokers") {
     REQUIRE(result);
     REQUIRE(result.value().type_ == SecurityType::UNKNOWN);
 
-    // And the unfamiliar market segment is preserved rather than discarded.
     REQUIRE(result.value().segment_.other_.view() == "KR_ETC");
   }
 
   SECTION("KIS reports a padded product number, so the symbol is not parsed from it") {
-    // KIS answers with pdno 00000A000660 for 000660. Parsing a symbol back out would
-    // be inventing a rule KIS has not stated, so the caller's identity is kept.
+    // KIS answers with `pdno` `00000A000660` for `000660`.
     auto result = kis::KisClientTestAccess::parse_instrument(
       hynix,
       json_response(
@@ -5780,8 +5583,7 @@ TEST_CASE("instrument reference data normalizes from both brokers") {
   }
 
   SECTION("a KIS security group with no counterpart stays unknown") {
-    // An ELW is a warrant, but not the 신주인수권 Toss's STOCK_WARRANTS means, so it is
-    // not forced into a nearby value.
+    // An ELW is a warrant, but not the 신주인수권 that Toss's `STOCK_WARRANTS` means.
     auto result = kis::KisClientTestAccess::parse_instrument(
       InstrumentId{Country::KR, Venue::COMBINED, "555555"},
       json_response(
@@ -5795,8 +5597,7 @@ TEST_CASE("instrument reference data normalizes from both brokers") {
 }
 
 TEST_CASE("a KRX ETF or ETN gets the fund ladder rather than the equity one", "[broker][reference]") {
-  // KRX prices ETFs and ETNs on their own ladder, and no broker publishes it, so the adapter attaches the library's table.
-  // A foreign ETF class has no confirmed ladder and gets none.
+  // No broker publishes the ETF and ETN ladder; the library holds it.
   auto result = tossinvest::TossClientTestAccess::parse_instrument(
     InstrumentId{Country::KR, Venue::COMBINED, "069500"},
     json_response(
@@ -5810,7 +5611,6 @@ TEST_CASE("a KRX ETF or ETN gets the fund ladder rather than the equity one", "[
   REQUIRE(result.value().price_rule_.kind_ == PriceRule::Kind::STATED);
   REQUIRE(result.value().price_rule_.round_to_tick(Decimal64::parse("34567"), OrderSide::BUY)->str() == "34565");
 
-  // The same instrument's cash-equity neighbour does get the ladder.
   auto equity = kis::KisClientTestAccess::parse_instrument(
     InstrumentId{Country::KR, Venue::COMBINED, "005930"},
     json_response(
@@ -5870,23 +5670,15 @@ TEST_CASE("a KRX ETF or ETN gets the fund ladder rather than the equity one", "[
   REQUIRE(toss_us.value().price_rule_.kind_ == PriceRule::Kind::UNCONSTRAINED);
 }
 
-// ---------------------------------------------------------------------------
-// Decimal multiplication, division, and flooring onto a multiple
-// ---------------------------------------------------------------------------
-
 TEST_CASE("flooring onto a multiple goes toward negative infinity on both sides of zero") {
   const auto lot = Decimal64::parse("10");
   REQUIRE(*decimal_floor_to_multiple(Decimal64::parse("47"), lot) == Decimal64::parse("40"));
   REQUIRE(*decimal_floor_to_multiple(Decimal64::parse("40"), lot) == Decimal64::parse("40"));
   REQUIRE(*decimal_floor_to_multiple(Decimal64::parse("7"), lot) == Decimal64::parse("0"));
-  // Toward negative infinity, not toward zero: the result is always at most the input, which is
-  // what makes a rounded quantity a shortfall rather than an excess on either side.
   REQUIRE(*decimal_floor_to_multiple(Decimal64::parse("-47"), lot) == Decimal64::parse("-50"));
 
-  // A fractional step works the same way.
   REQUIRE(*decimal_floor_to_multiple(Decimal64::parse("1.07"), Decimal64::parse("0.25")) == Decimal64::parse("1"));
 
-  // A step with no multiples to choose between is refused.
   REQUIRE_FALSE(decimal_floor_to_multiple(Decimal64::parse("47"), Decimal64::parse("0")));
   REQUIRE_FALSE(decimal_floor_to_multiple(Decimal64::parse("47"), Decimal64::parse("-10")));
 }
@@ -5908,8 +5700,7 @@ TEST_CASE("Toss holds a stated commission bound apart from an absent one", "[cor
     CHECK_FALSE(rate.from_unreadable_);
     CHECK_FALSE(rate.until_unreadable_);
     CHECK(schedule.value().unreadable_bounds_ == 0);
-    // Reading `null` as damage would refuse every open-ended rate Toss publishes, which is most of
-    // them.
+    // Toss publishes most rates with a null bound.
     CHECK(rate.applies_on(Date{2026, 9, 23}) == RateApplicability::YES);
   }
 
@@ -5920,14 +5711,11 @@ TEST_CASE("Toss holds a stated commission bound apart from an absent one", "[cor
     CHECK_FALSE(rate.until_);
     CHECK(rate.until_unreadable_);
     CHECK(schedule.value().unreadable_bounds_ == 1);
-    // The row survives -- its rate is intact and one bad bound must not lose a schedule's other rows
-    // -- and it no longer answers as though the broker had said "no scheduled change".
     CHECK(rate.applies_on(Date{2026, 9, 23}) == RateApplicability::UNREADABLE);
   }
 
   SECTION("a numeric prefix is unreadable rather than a different year") {
-    // `std::stoi` took the prefix, so this was the year 20: a valid, plausible date that is not the
-    // one the broker sent, arriving downstream looking like an ordinary answer.
+    // `std::stoi` would read this as the year 20.
     const auto schedule = parse(R"("20x6-01-01")", "null");
     REQUIRE(schedule);
     const auto& rate = schedule.value().rates_[0];
@@ -5937,8 +5725,7 @@ TEST_CASE("Toss holds a stated commission bound apart from an absent one", "[cor
   }
 
   SECTION("a field with no convertible number at all is unreadable, not a failed response") {
-    // This threw out of `std::stoi` and failed the whole schedule. One unreadable bound is now the
-    // same answer as any other unreadable bound.
+    // `std::stoi` would throw on this.
     const auto schedule = parse(R"("x026-01-01")", "null");
     REQUIRE(schedule);
     CHECK(schedule.value().rates_[0].from_unreadable_);
@@ -5956,8 +5743,6 @@ TEST_CASE("Toss holds a stated commission bound apart from an absent one", "[cor
     REQUIRE(schedule);
     CHECK(schedule.value().rates_[0].from_unreadable_);
     CHECK(schedule.value().rates_[0].until_unreadable_);
-    // The count is per row because the caller's response -- refetch, or state the rates by hand --
-    // is one decision whichever end of the window was lost.
     CHECK(schedule.value().unreadable_bounds_ == 1);
   }
 }
@@ -5999,9 +5784,7 @@ struct exposes_date_member<T, std::void_t<decltype(std::declval<const T&>().date
 } // namespace stated_date_break
 
 TEST_CASE("an instrument date cannot be read the way an optional was", "[core][reference]") {
-  // Every one of these is a spelling of the old reading, under which an unreadable delisting date
-  // read as "still listed". Pinned so a convenience operator added later is a failing test, not a
-  // quiet return of the defect.
+  // Each is a way to read the date without naming its state.
   using stated_date_break::comparable_with_date;
   using stated_date_break::dereferenceable;
   using stated_date_break::exposes_date_member;
@@ -6016,8 +5799,7 @@ TEST_CASE("an instrument date cannot be read the way an optional was", "[core][r
   STATIC_REQUIRE_FALSE(std::is_convertible_v<std::optional<Date>, StatedDate>);
   STATIC_REQUIRE_FALSE(std::is_convertible_v<Date, StatedDate>);
   STATIC_REQUIRE_FALSE(std::is_convertible_v<StatedDate, std::optional<Date>>);
-  // And the payload is not reachable without naming the state: an unread `Date` is 0000-00-00,
-  // which orders before every real date.
+  // An unread `Date` is 0000-00-00, which orders before every real date.
   STATIC_REQUIRE_FALSE(exposes_date_member<StatedDate>::value);
   CHECK_THROWS_AS(StatedDate{}.date(), std::logic_error);
   CHECK_THROWS_AS(StatedDate::unreadable().date(), std::logic_error);
@@ -6039,24 +5821,20 @@ TEST_CASE("an instrument's dates rule a day out only from a date that was read",
   const auto unreadable = StatedDate::unreadable();
   const StatedDate absent;
 
-  // The boundaries, which a test of days well either side would not pin: the listing day itself is
-  // not ruled out, and the delisting day is.
+  // The boundaries: the listing day is not ruled out, the delisting day is.
   CHECK(with(stated(listed), absent).dates_exclude(listed) == DateExclusion::NOT_EXCLUDED);
   CHECK(with(stated(listed), absent).dates_exclude(Date{2010, 5, 2}) == DateExclusion::EXCLUDED);
   CHECK(with(absent, stated(delisted)).dates_exclude(delisted) == DateExclusion::EXCLUDED);
   CHECK(with(absent, stated(delisted)).dates_exclude(Date{2020, 6, 30}) == DateExclusion::NOT_EXCLUDED);
   CHECK(with(stated(listed), stated(delisted)).dates_exclude(Date{2015, 1, 1}) == DateExclusion::NOT_EXCLUDED);
 
-  // A date that was read and rules the day out decides it, whatever the other date says.
   CHECK(with(stated(listed), unreadable).dates_exclude(Date{2009, 1, 1}) == DateExclusion::EXCLUDED);
   CHECK(with(unreadable, stated(delisted)).dates_exclude(Date{2021, 1, 1}) == DateExclusion::EXCLUDED);
 
-  // Otherwise an unreadable date might rule it out, and the answer says so.
   CHECK(with(stated(listed), unreadable).dates_exclude(Date{2015, 1, 1}) == DateExclusion::UNREADABLE);
   CHECK(with(unreadable, stated(delisted)).dates_exclude(Date{2015, 1, 1}) == DateExclusion::UNREADABLE);
   CHECK(with(unreadable, absent).dates_exclude(Date{2015, 1, 1}) == DateExclusion::UNREADABLE);
 
-  // No dates rule nothing out -- which is not a statement that the instrument is listed.
   CHECK(with(absent, absent).dates_exclude(Date{2015, 1, 1}) == DateExclusion::NOT_EXCLUDED);
 }
 
@@ -6084,19 +5862,15 @@ TEST_CASE("KIS reads an instrument date as stated, not stated, or unreadable", "
     CHECK(result.value().listed_on_.state() == State::NOT_STATED);
   }
 
-  // The prefix case first, with its premise: `std::stoi` reads "2x" as 2, so the old reader
-  // produced 1996-12-02 here -- a different, valid date.
+  // `std::stoi` would read this as 1996-12-02.
   REQUIRE(std::stoi("2x") == 2);
-  // And the reason every character is checked as a digit before any arithmetic: ':' is the
-  // character after '9', so digit arithmetic without that check reads "0:" as 10 and "1996120:" as
-  // 1996-12-10.
+  // ':' follows '9', so digit arithmetic without a check reads `0:` as 10.
   REQUIRE(':' - '0' == 10);
   for (
     const auto* damaged :
     {R"("1996122x")", R"("1996120:")", R"("1996-12-26")", R"("19961332")", R"("2024023")", R"("1996 226")", "19961226"}
   ) {
     const auto result = parse(damaged);
-    // The row survives: a damaged date costs nothing else in it.
     REQUIRE(result);
     CHECK(result.value().listed_on_.state() == State::UNREADABLE);
     CHECK(result.value().currency_ == Currency::krw());
@@ -6119,9 +5893,6 @@ TEST_CASE("Toss records an instrument date it cannot read, and keeps the row", "
   };
   const Date today{2026, 9, 29};
 
-  // This read was once refused, because an empty `delisted_on_` read as "not delisted". That field
-  // can no longer be read that way, so the row survives -- currency and price grid included -- and
-  // the damage is recorded where the date would have been.
   const auto damaged_delisting = parse(R"("1996-12-26")", R"("2026-13-01")", "ACTIVE");
   REQUIRE(damaged_delisting);
   CHECK(damaged_delisting.value().delisted_on_.state() == StatedDate::State::UNREADABLE);
@@ -6130,27 +5901,24 @@ TEST_CASE("Toss records an instrument date it cannot read, and keeps the row", "
   CHECK(damaged_delisting.value().price_rule_.kind_ != PriceRule::Kind::UNKNOWN);
   CHECK(damaged_delisting.value().dates_exclude(today) == DateExclusion::UNREADABLE);
 
-  // The numeric-prefix case read as the year 20 before the parser required digits.
+  // A number only as a prefix.
   const auto damaged_listing = parse(R"("19x6-12-26")", "null", "ACTIVE");
   REQUIRE(damaged_listing);
   CHECK(damaged_listing.value().listed_on_.state() == StatedDate::State::UNREADABLE);
   CHECK(damaged_listing.value().delisted_on_.state() == StatedDate::State::NOT_STATED);
 
-  // A value that is not a string at all is a date stated in a form nothing here reads.
+  // A number, not a string.
   const auto numeric = parse("19961226", "null", "ACTIVE");
   REQUIRE(numeric);
   CHECK(numeric.value().listed_on_.state() == StatedDate::State::UNREADABLE);
 
-  // A stated date and an absent one are both ordinary answers, and null still means no delisting.
   const auto sound = parse(R"("1996-12-26")", "null", "ACTIVE");
   REQUIRE(sound);
   CHECK(sound.value().listed_on_ == StatedDate::stated(Date{1996, 12, 26}));
   CHECK(sound.value().delisted_on_.state() == StatedDate::State::NOT_STATED);
   CHECK(sound.value().dates_exclude(today) == DateExclusion::NOT_EXCLUDED);
 
-  // Toss documents `null` as information not provided, so a scheduled listing with no dates makes
-  // no claim about being listed: the dates rule nothing out, and the status is what says it is not
-  // trading yet.
+  // Toss documents `null` as information not provided.
   const auto scheduled = parse("null", "null", "SCHEDULED");
   REQUIRE(scheduled);
   CHECK(scheduled.value().listed_on_.state() == StatedDate::State::NOT_STATED);
@@ -6167,7 +5935,7 @@ TEST_CASE("Toss buying power normalizes to money carrying the broker's own curre
   REQUIRE(won.value().cash_.amount_ == Decimal64::parse("5000000"));
   REQUIRE(won.value().cash_.currency_ == Currency::krw());
 
-  // And its USD example, which is fractional -- a figure a whole-won assumption would truncate.
+  // The spec's USD example, which is fractional.
   const auto dollars = tossinvest::TossClientTestAccess::parse_buying_power(
     json_response(R"({"result":{"currency":"USD","cashBuyingPower":"3500.5"}})")
   );
@@ -6175,7 +5943,6 @@ TEST_CASE("Toss buying power normalizes to money carrying the broker's own curre
   REQUIRE(dollars.value().cash_.amount_ == Decimal64::parse("3500.5"));
   REQUIRE(dollars.value().cash_.currency_ == Currency::usd());
 
-  // A broker error is the error, not an empty reading that would read as "no money".
   const auto refused = tossinvest::TossClientTestAccess::parse_buying_power(
     json_response(R"({"error":{"code":"invalid-request","message":"지원하지 않는 통화입니다."}})", 400)
   );
@@ -6194,15 +5961,13 @@ TEST_CASE("Toss sellable quantity keeps a fractional share", "[core][capacity][t
   REQUIRE(domestic);
   REQUIRE(domestic.value() == Decimal64::parse("100"));
 
-  // The spec's US example: fractional shares are real, and rounding one would overstate what may
-  // be sold.
+  // The spec's US example, a fractional share.
   const auto foreign = tossinvest::TossClientTestAccess::parse_sellable_quantity(
     json_response(R"({"result":{"sellableQuantity":"5.5"}})")
   );
   REQUIRE(foreign);
   REQUIRE(foreign.value() == Decimal64::parse("5.5"));
 
-  // Nothing sellable is a number, and must survive as one rather than becoming an absence.
   const auto none =
     tossinvest::TossClientTestAccess::parse_sellable_quantity(json_response(R"({"result":{"sellableQuantity":"0"}})"));
   REQUIRE(none);
@@ -6228,7 +5993,6 @@ TEST_CASE("Toss commission rows carry their windows, including open-ended ones",
   REQUIRE_FALSE(schedule.value().rates_[1].from_);
   REQUIRE(schedule.value().rates_[1].until_ == Date{2026, 6, 30});
 
-  // Answering per country and date is the whole point of keeping the windows.
   REQUIRE(schedule.value().rate_for(Country::KR, Date{2026, 9, 23}).rate_);
   REQUIRE_FALSE(schedule.value().rate_for(Country::US, Date{2026, 9, 23}).rate_);
 
@@ -6241,9 +6005,7 @@ TEST_CASE("Toss commission rows carry their windows, including open-ended ones",
   REQUIRE_FALSE(unlimited.value().rates_[0].until_);
   REQUIRE(unlimited.value().rate_for(Country::KR, Date{2099, 1, 1}).rate_);
 
-  // A market this library does not normalize is preserved, not dropped: Toss's own specification
-  // requires accepting unknown values of this enum, so a schedule that quietly omitted the row
-  // would be a successful, incomplete answer with no way for a caller to see what was missing.
+  // Toss's specification requires accepting unknown values of this enum.
   const auto mixed = tossinvest::TossClientTestAccess::parse_commissions(json_response(
     R"({"result":[{"marketCountry":"JP","commissionRate":"0.002","startDate":null,"endDate":null},)"
     R"({"marketCountry":"KR","commissionRate":"0.00015","startDate":null,"endDate":null}]})"
@@ -6256,13 +6018,10 @@ TEST_CASE("Toss commission rows carry their windows, including open-ended ones",
   REQUIRE(mixed.value().rates_[1].normalized());
   REQUIRE(mixed.value().rates_[1].country_ == Country::KR);
 
-  // The preserved row is visible but never answers a question asked in terms of `Country`: an
-  // unnormalized market is not a country, and reporting it as one would be worse than dropping it.
   REQUIRE(mixed.value().rate_for(Country::KR, Date{2026, 9, 23}).rate_);
   REQUIRE_FALSE(mixed.value().rate_for(Country::US, Date{2026, 9, 23}).rate_);
 
-  // A code too long for `Code<16>` cannot be preserved, and that row alone is skipped rather than
-  // reported under a market it does not belong to or failing the whole schedule.
+  // A code too long for `Code<16>`.
   const auto unstorable = tossinvest::TossClientTestAccess::parse_commissions(json_response(
     R"({"result":[{"marketCountry":"A_MARKET_NAME_FAR_TOO_LONG_TO_STORE",)"
     R"("commissionRate":"0.002","startDate":null,"endDate":null},)"
@@ -6271,13 +6030,9 @@ TEST_CASE("Toss commission rows carry their windows, including open-ended ones",
   REQUIRE(unstorable);
   REQUIRE(unstorable.value().rates_.size() == 1);
   REQUIRE(unstorable.value().rates_[0].country_ == Country::KR);
-  // And the loss is visible: a schedule that had quietly shortened itself would read as the whole
-  // answer to a caller comparing it against the broker's own statement.
   REQUIRE(unstorable.value().dropped_ == 1);
 
-  // A row naming no market at all is the dangerous one, because an empty code *stores*: an empty
-  // `other_` is how a row says it names a normalized market, so this would have become a Korean
-  // rate -- winning `rate_for(KR, ...)` against a rate Toss never published.
+  // An empty `other_` marks a normalized market, so storing this row would make it a Korean rate.
   const auto nameless = tossinvest::TossClientTestAccess::parse_commissions(json_response(
     R"({"result":[{"marketCountry":"","commissionRate":"0.9",)"
     R"("startDate":null,"endDate":null},)"
@@ -6290,11 +6045,9 @@ TEST_CASE("Toss commission rows carry their windows, including open-ended ones",
   REQUIRE(korean);
   REQUIRE(korean->rate_ == Decimal64::parse("0.00015"));
 
-  // A complete schedule says so, which is what makes the count worth reading.
   REQUIRE(schedule.value().dropped_ == 0);
   REQUIRE(schedule.value().unreadable_bounds_ == 0);
 
-  // An account with no stated rates is a real answer, and not the same as having no inquiry.
   const auto empty = tossinvest::TossClientTestAccess::parse_commissions(json_response(R"({"result":[]})"));
   REQUIRE(empty);
   REQUIRE(empty.value().rates_.empty());
@@ -6312,27 +6065,22 @@ TEST_CASE("KIS buying power asks for the amount alone, with the symbol and price
   REQUIRE(request.target_.rfind("/uapi/domestic-stock/v1/trading/inquire-psbl-order", 0) == 0);
   REQUIRE(header_of(request, "tr_id") == "TTTC8908R");
 
-  // The blanks are the whole request: they are how KIS is asked for the account-level amount
-  // rather than a per-instrument quantity, and both fields are required so they are sent empty
-  // rather than omitted.
+  // Sent empty, not omitted: KIS requires both fields, and empty ones ask for the amount alone.
   REQUIRE(request.target_.find("PDNO=&") != std::string::npos);
   REQUIRE(request.target_.find("ORD_UNPR=&") != std::string::npos);
   REQUIRE(request.target_.find("CANO=12345678") != std::string::npos);
   REQUIRE(request.target_.find("ACNT_PRDT_CD=01") != std::string::npos);
 
-  // Both inclusions are off deliberately: either would report won an order cannot spend.
+  // Either would count won an order cannot spend.
   REQUIRE(request.target_.find("CMA_EVLU_AMT_ICLD_YN=N") != std::string::npos);
   REQUIRE(request.target_.find("OVRS_ICLD_YN=N") != std::string::npos);
 
-  // The demo environment has its own transaction id, so a demo key is not silently sent a live one.
   const auto demo_request = kis::KisClientTestAccess::buying_power_request(demo, "token", account);
   REQUIRE(header_of(demo_request, "tr_id") == "VTTC8908R");
 }
 
 TEST_CASE("KIS buying power normalizes the credit-free amount, not the maximum", "[core][capacity][kis]") {
-  // The response shape from the published sheet. `max_buy_amt` is deliberately larger here: it
-  // includes 미수, which Toss never reports, and normalizing it would make one library type mean
-  // cash at one broker and cash-plus-credit at the other -- in the direction that permits more.
+  // `max_buy_amt` includes 미수.
   const auto reading = kis::KisClientTestAccess::parse_buying_power(json_response(
     R"({"rt_cd":"0","msg_cd":"APBK0013","msg1":"조회되었습니다","output":{)"
     R"("ord_psbl_cash":"741191178","ord_psbl_sbst":"0","ruse_psbl_amt":"0",)"
@@ -6345,7 +6093,6 @@ TEST_CASE("KIS buying power normalizes the credit-free amount, not the maximum",
   REQUIRE(reading.value().cash_.amount_ == Decimal64::parse("741191178"));
   REQUIRE(reading.value().cash_.currency_ == Currency::krw());
 
-  // A declared failure is an error, never an empty reading that would read as "no money".
   const auto refused = kis::KisClientTestAccess::parse_buying_power(
     json_response(R"({"rt_cd":"1","msg_cd":"APBK0919","msg1":"조회할 수 없습니다"})")
   );
@@ -6359,9 +6106,6 @@ TEST_CASE("KIS buying power normalizes the credit-free amount, not the maximum",
 }
 
 TEST_CASE("a venue key keeps three kinds apart") {
-  // The defect this type replaced: an unnormalized row defaulted to `Venue::UNSPECIFIED`, which was
-  // also how a row said "any venue" -- so a rate published for a market nobody normalized could be
-  // charged on every venue. The kinds are compared before the values for that reason.
   const auto neutral = VenueKey::any();
   const auto krx = VenueKey::normalized(Venue::KRX);
   const auto raw_krx = VenueKey::raw("KRX");
@@ -6372,17 +6116,14 @@ TEST_CASE("a venue key keeps three kinds apart") {
   CHECK(krx->matches(*krx));
   CHECK_FALSE(krx->matches(neutral));
   CHECK_FALSE(neutral.matches(*krx));
-  // Same text, different kind, and they must not be the same key: nothing has established that the
-  // broker's `KRX` means this library's `Venue::KRX`.
+  // The broker's `KRX` is not known to mean `Venue::KRX`.
   CHECK_FALSE(raw_krx->matches(*krx));
   CHECK_FALSE(krx->matches(*raw_krx));
   CHECK(raw_krx->matches(*VenueKey::raw("KRX")));
   CHECK_FALSE(raw_krx->matches(*VenueKey::raw("NXT")));
 
-  // `UNSPECIFIED` is the absence of a statement, which is `any()`, so it is refused here rather than
-  // quietly becoming a fourth spelling of neutral.
+  // `UNSPECIFIED` states no venue, which is `any()`.
   CHECK_FALSE(VenueKey::normalized(Venue::UNSPECIFIED));
-  // A code too long to preserve, and an empty one, are both refused rather than stored as blank.
   CHECK_FALSE(VenueKey::raw("VERYLONGVENUECODE"));
   CHECK_FALSE(VenueKey::raw(""));
 }
@@ -6509,8 +6250,7 @@ TEST_CASE("KIS places, amends and reads back a stop-limit order's trigger", "[br
     REQUIRE(canceled);
     CHECK(amend_body(canceled.value(), true).at("CNDT_PRIC").as_string() == "69500");
 
-    // A hand-built cancellation of a plain limit that states a trigger: withdrawn, never refused
-    // for it, and the inapplicable field is not sent.
+    // Built by hand: a cancellation of a plain limit that states a trigger.
     auto limit = working;
     limit.order_.type_ = OrderType::LIMIT;
     auto stray = Traits::to_cancellation(limit.ref_, cancel_all(limit));

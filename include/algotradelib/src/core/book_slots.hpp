@@ -255,9 +255,11 @@ public:
   }
 
 private:
-  // The calls that read the clock: `at` in place of the clock's (for tests), else the clock read under the lock, so
-  // that calls from different threads stamp the clock in the order they take the lock; only a clock stepped back can
-  // then read behind the mark.
+  /**
+   * @brief Stores a book and its state; `at` replaces the clock.
+   *
+   * The clock is read under the lock, so that threads stamp in lock order and none looks like a clock stepped back.
+   */
   void put_at(std::size_t lane, DepthSnapshot book, std::optional<std::chrono::system_clock::time_point> at) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = at ? *at : std::chrono::system_clock::now();
@@ -276,6 +278,7 @@ private:
     slot.book_ = std::move(book);
   }
 
+  /** @brief Records a loss on every lane, none of which is then eligible. */
   void lost_at(std::optional<std::chrono::system_clock::time_point> at) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = at ? *at : std::chrono::system_clock::now();
@@ -288,6 +291,7 @@ private:
     }
   }
 
+  /** @brief Records a dropped book on a lane. */
   void dropped_at(std::size_t lane, std::optional<std::chrono::system_clock::time_point> at) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = at ? *at : std::chrono::system_clock::now();
@@ -297,6 +301,7 @@ private:
     record(lanes_[lane], now, State{});
   }
 
+  /** @brief Records a dropped book on every lane. */
   void dropped_all_at(std::optional<std::chrono::system_clock::time_point> at) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = at ? *at : std::chrono::system_clock::now();
@@ -308,6 +313,7 @@ private:
     }
   }
 
+  /** @brief The top a bar ending at `end` takes, or none. */
   std::optional<TopOfBook> top_at_time(
     std::size_t lane, std::chrono::system_clock::time_point end, std::chrono::system_clock::time_point not_before,
     std::optional<std::chrono::system_clock::time_point> at
@@ -337,6 +343,7 @@ private:
     return state->top_;
   }
 
+  /** @brief `READY` when every lane has a top now, `GIVEN_UP` once the books are given up, else `WAITING`. */
   Readiness readiness_at(std::optional<std::chrono::system_clock::time_point> at) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto now = at ? *at : std::chrono::system_clock::now();
@@ -357,15 +364,16 @@ private:
   static constexpr std::int64_t none = std::numeric_limits<std::int64_t>::min();
   static constexpr auto ring = static_cast<std::int64_t>(ring_minutes);
 
-  // A lane's state after an event: the top a bar ending then takes (none after a loss, a drop, a book put while not
-  // eligible, an indicative book or one without a level), when its book was published, and its expiry.
+  /** @brief A lane's state after an event. */
   struct State {
+    /** @brief The top a bar ending then takes, or none. */
     std::optional<TopOfBook> top_;
+    /** @brief When its book was published. */
     std::chrono::system_clock::time_point published_{};
     std::optional<std::chrono::system_clock::time_point> valid_until_;
   };
 
-  // The state at the end of a minute.
+  /** @brief The state at the end of a minute. */
   struct Cell {
     std::int64_t minute_{none};
     State state_;
@@ -376,9 +384,9 @@ private:
     std::uint64_t count_{0};
     bool acknowledged_{false};
     bool eligible_{false};
-    // The state after the last event, and the minute of that event, the ring's newest; the ring holds the
-    // `ring_minutes` ending with it.
+    /** @brief The state after the last event. */
     State current_;
+    /** @brief The minute of the last event, the ring's newest; the ring holds the `ring_minutes` ending with it. */
     std::int64_t head_{none};
     std::array<Cell, ring_minutes> ring_{};
   };
@@ -402,7 +410,7 @@ private:
       (!state.valid_until_ || end < *state.valid_until_);
   }
 
-  // Moves a lane's ring to the event's minute, carrying its state into the minutes passed over, then sets the state.
+  /** @brief Moves a lane's ring to the event's minute, carrying its state forward, then sets the state. */
   static void record(Lane& lane, std::chrono::system_clock::time_point at, const State& state) {
     const auto minute = minute_of(at);
     if (lane.head_ == none || lane.head_ < minute) {
@@ -416,8 +424,7 @@ private:
     lane.current_ = state;
   }
 
-  // Reads the clock under the lock: a `now` behind the latest instant, or a book received after `now`, means the
-  // clock stepped back, which gives the books up; otherwise `now` becomes the latest instant.
+  /** @brief Advances the latest instant to `now`; a clock that stepped back gives the books up and returns `false`. */
   bool stamp(
     std::chrono::system_clock::time_point now,
     std::optional<std::chrono::system_clock::time_point> received = std::nullopt
@@ -430,7 +437,7 @@ private:
     return true;
   }
 
-  // Gives up, under the lock; the first reason is kept.
+  /** @brief Gives the books up; the first reason is kept. The caller holds the lock. */
   void stop(const char* reason) const {
     if (!given_up_) {
       given_up_ = true;
@@ -440,10 +447,10 @@ private:
 
   mutable std::mutex mutex_;
   std::vector<Lane> lanes_;
-  // Set by a read too: a `const` read that finds the clock stepped back gives the books up.
+  /** @brief Whether the books are given up; a read that finds the clock stepped back sets it too. */
   mutable bool given_up_{false};
   mutable const char* reason_{nullptr};
-  // The latest instant any call read.
+  /** @brief The latest instant any call read. */
   mutable std::chrono::system_clock::time_point mark_{};
 };
 

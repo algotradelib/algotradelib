@@ -92,10 +92,7 @@ public:
 
   runner::PollOutcome poll(runner::PollKind kind, LoopRunner& live_runner) {
     if (kind == runner::PollKind::PRICE_LIMITS) {
-      // Today's permitted band, which reconciliation clamps a limit price into. A real source calls
-      // `session.price_limits(instrument)` per instrument here; what matters is that it lands on the
-      // runner rather than being fed as an event, and that it arrives **on a cadence** -- the band
-      // is a per-trading-day value, so one read at startup describes the day the process started on.
+      // A real source calls `session.price_limits(instrument)` here, on a cadence: the band changes every trading day.
       PriceLimits band;
       band.currency_ = Currency{"KRW"};
       band.upper_ = Decimal64::parse("91000");
@@ -127,8 +124,7 @@ public:
 
   runner::PollOutcome read_order_list(LoopRunner&) {
     ++reads_;
-    // A real source calls working_orders() or order_history() here. Returning a failure until the
-    // second attempt shows the gate doing its job.
+    // A real source reads the order list here; failing once shows the gate doing its job.
     return reads_ < 2 ? runner::PollOutcome::FAILED : runner::PollOutcome::UPDATED;
   }
 
@@ -155,24 +151,13 @@ void describe(const runner::LoopReport& report) {
     << "final gate      : "
     << (report.final_gate_ ? strategy::halt_reason_name(*report.final_gate_) : std::string_view("none"))
     << '\n'
-    // The phase the loop derived for itself, and how many changes it announced. Reported
-    // because it decides most of what could be sent: `unknown` beside a default
-    // `permitted_phases_` means every placement that would open a position was refused, and
-    // an empty placement count on its own does not say that.
+    // `unknown` under the default `permitted_phases_` means every order opening a position was refused.
     << "market phase    : " << strategy::market_phase_name(report.final_phase_) << " (" << report.phase_transitions_
     << " transition(s))\n"
-    // And how many orders went out under a phase the limits do not permit. An order closing
-    // a held position is permitted in any phase -- which is what lets a flatten after the
-    // close reach the broker instead of being refused by the operator's own limit -- so this
-    // is the line that says it happened. Non-zero is not a fault; a nightly flatten is one.
+    // Orders sent in a phase the limits do not permit: only one that closes a held position may be.
     << "sent off-phase  : " << report.sends_outside_permitted_phase_
     << '\n'
-    // And what the price-band policy decided. A band is a per-trading-day value, so a run
-    // that outlives the day it read one has to decide what to do with it: this library does
-    // not apply a band whose age nobody has bounded, and says so here rather than repricing
-    // an order against yesterday's ceiling in silence. Both stay zero in this example
-    // because `CountBars` places nothing -- the first counts plans, the second counts sent
-    // orders a broker refused after a band was withheld.
+    // Plans whose band was withheld because of its age, and orders a broker refused after that.
     << "bands withheld  : " << report.price_bands_withheld_ << '\n'
     << "refused unclamped: " << report.unclamped_orders_rejected_ << '\n';
   for (const auto& note : report.notes_) {
@@ -202,14 +187,8 @@ int main() {
   LoopRunner live_runner;
   live_runner.context().set_instrument(samsung_reference());
 
-  // **The phase is the loop's, not this program's.** The loop derives it from its session window and
-  // the trading calendar, and overwrites anything set here; a fixed `set_phase(MarketPhase::OPEN)`
-  // would trade as though the market never closed, and `on_phase` would never fire.
-  //
-  // A real program gets that calendar from `PollKind::CALENDAR`, which is on by default. This example
-  // has no broker, so its source answers no calendar; the date is therefore uncovered, the phase is
-  // `UNKNOWN`, and the report says so in as many words. Seeding one here is what a run with a broker
-  // gets from its first calendar poll.
+  // The loop derives the phase from its session window and the calendar, and overwrites one set here.
+  // A real run gets the calendar from `PollKind::CALENDAR`; without one the phase stays `UNKNOWN`.
   algotradelib::TradingCalendar calendar;
   calendar.country_ = algotradelib::Country::KR;
   calendar.received_at_ = start_time();
@@ -221,33 +200,18 @@ int main() {
   runner::PollSchedule schedule;
   schedule.bars_ = std::chrono::minutes(1);
   schedule.tick_ = std::chrono::minutes(1);
-  // No broker here, so nothing could answer a calendar request; a real program leaves this at its
-  // six-hour default.
+  // No broker answers a calendar request here; a real program keeps the six-hour default.
   schedule.calendar_.reset();
-  // **The band, on a cadence rather than once.** A band registered once at startup would clamp every
-  // limit order for as long as the process ran. Ten minutes here is arbitrary; the real constraint is
-  // that it be shorter than the session, because the value changes with the previous close.
+  // The band changes with the previous close, so its cadence must be shorter than the session.
   schedule.price_limits_ = std::chrono::minutes(10);
 
   runner::PollingLoop<LoopRunner, ScriptedSource, runner::ManualClock> loop(
     live_runner, source, schedule, runner::ManualClock{start_time()}
   );
-  // **Two statements every placement-enabled run owes, and this source cannot satisfy either.**
-  //
-  // A run states how old a holdings snapshot may be before it stops sizing against it, and a run
-  // that has never read one holds rather than treating an empty account as a current one -- an
-  // empty portfolio is the *permissive* answer to every ceiling and to every target subtraction, so a
-  // run that never thought about holdings would trade as though it held nothing.
-  //
-  // This example has no broker, so it reads no holdings ever. Saying so explicitly is what an
-  // operator in the same position does; leaving them out would hold this loop for the whole run.
+  // No broker, so no holdings are ever read: without these two statements the loop would hold for the whole run.
   loop.allow_unbounded_portfolio_age();
   loop.allow_absent_portfolio();
-  // **The third statement, and the same shape as the first.** A run states how old a band may be, or
-  // that it accepts any age; with neither, no band is applied. Twenty
-  // minutes against a ten-minute cadence, so one failed poll is tolerated and a run of failures is
-  // not -- which is what the policy is actually bounding, since a failed poll deliberately leaves
-  // the last good band in place.
+  // A run states how old a band may be, or none is applied. Twenty minutes tolerates one failed ten-minute poll.
   loop.set_maximum_price_limits_age(std::chrono::minutes(20));
 
   runner::StopSource stop;
@@ -257,10 +221,7 @@ int main() {
 
   std::cout << "\nthe strategy saw " << live_runner.strategy().bars_ << " bar(s)\n";
 
-  // The gate refused the first iteration because the order list had not been read. That is the
-  // cheapest half of reconciliation and it needs no persistence: a process that has just started
-  // cannot know whether a predecessor died mid-POST, and an empty ledger does not mean nothing is
-  // owed -- it means nothing is remembered.
+  // The gate refused the first iteration: until the order list is read, an earlier run's order may still be owed.
   std::cout << "the order list was read " << source.reads() << " time(s) before the gate opened\n";
 
   std::cout

@@ -1,6 +1,4 @@
-// What a failed allocation leaves behind in the lookup tables a wide replay builds, and in the descriptors a file
-// journal or a kept mock market opens. This executable replaces the global allocator so a test can make its n-th allocation fail, and
-// walks n from the first allocation to the last one the operation makes.
+// This program replaces the global allocator, so that a test can make its n-th allocation fail.
 
 #include <algotradelib/backtest>
 #include <algotradelib/krx>
@@ -30,7 +28,7 @@
 
 namespace {
 
-// How many more allocations succeed before one fails; negative means none fails.
+/** @brief How many more allocations succeed before one fails; negative means none fails. */
 long allocations_left = -1;
 
 void* allocate(std::size_t size) {
@@ -135,14 +133,14 @@ backtest::ReplayLedger holding(
   return ledger;
 }
 
-// Every lot the ledger lists is the one its lookups find.
+/** @brief Requires every lot the ledger lists to be the one its lookups find. */
 void require_lookups_match_positions(const backtest::ReplayLedger& ledger) {
   for (const auto& lot : ledger.positions()) {
     REQUIRE(ledger.quantity_of(lot.instrument_) == std::optional<Decimal64>(lot.quantity_));
   }
 }
 
-// Equity as a scan of every lot computes it: the flat ones skipped, the rest multiplied and added in order.
+/** @brief Equity as a scan of every lot computes it: flat lots skipped, the rest added in order. */
 std::optional<Decimal64> equity_by_scan(const backtest::ReplayLedger& ledger) {
   auto total = ledger.cash_in(krw()).value_or(Decimal64::parse("0"));
   for (const auto& lot : ledger.positions()) {
@@ -171,7 +169,7 @@ void require_equity_as_scanned(const backtest::ReplayLedger& ledger) {
   }
 }
 
-// A failed `apply` leaves the ledger as it was: the same lots in the same places, cash and executions.
+/** @brief Requires `ledger` to hold the same lots in the same places, the same cash and the same executions. */
 void require_unchanged(const backtest::ReplayLedger& ledger, const backtest::ReplayLedger& before) {
   REQUIRE(ledger.positions().size() == before.positions().size());
   for (std::size_t at = 0; at < ledger.positions().size(); ++at) {
@@ -207,7 +205,7 @@ strategy::BarEvent bar_of(const std::string& symbol, BarInterval interval) {
   return strategy::make_bar_event(named(symbol), interval, BarStamp::CLOSE, bar);
 }
 
-// Buys ten of the bar's instrument at market on every bar.
+/** @brief Buys ten of the bar's instrument at market on every bar. */
 struct BuysTen {
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
@@ -243,10 +241,7 @@ static_assert(
 
 TEST_CASE("a ledger opening a lot finds every lot it lists after a failed allocation") {
   skip_where_moves_allocate();
-  // At 0, 1 and 8 lots before the fill, narrow ledgers whose list of held lots must grow first (a copy's list has
-  // no room to spare, and 8 fills the first growth); at 16, 17, 20 and 32: the last scan, the index being built,
-  // the index extended, and the index growing its storage.
-  // Both with the execution history and without it (a replay's ledger), which reserves nothing for it.
+  // 0, 1 and 8 lots: the list of held lots must grow. 16, 17, 20, 32: the last scan, the index built, extended, grown.
   for (const auto history : {backtest::ExecutionHistory::KEEP, backtest::ExecutionHistory::NONE}) {
     for (const int lots : {0, 1, 8, 16, 17, 20, 32}) {
       INFO(lots << " lots before the fill; history kept: " << (history == backtest::ExecutionHistory::KEEP));
@@ -279,8 +274,7 @@ TEST_CASE("a ledger opening a lot finds every lot it lists after a failed alloca
 
 TEST_CASE("a reopened lot that cannot be recorded leaves equity as a scan of the lots says") {
   skip_where_moves_allocate();
-  // A copy holds its list of held lots without room to spare: 100 lots opened, 99 closed, copied (by
-  // construction and by assignment), then one of the closed lots reopened in the copy.
+  // A copy holds its list of held lots without room to spare.
   auto book = holding("S", 100);
   for (int k = 1; k < 100; ++k) {
     auto sold = bought(named("S" + std::to_string(k)), "1");
@@ -303,8 +297,6 @@ TEST_CASE("a reopened lot that cannot be recorded leaves equity as a scan of the
       },
       [&] {
         require_lookups_match_positions(ledger);
-        // Every allocation is made before the lot changes, so a failure leaves it, and the running equity, as
-        // they were.
         require_equity_as_scanned(ledger);
         require_unchanged(ledger, before);
         ledger = before;
@@ -319,9 +311,7 @@ TEST_CASE("a reopened lot that cannot be recorded leaves equity as a scan of the
 
 TEST_CASE("a reservation that cannot be recorded leaves the rows and the buying power together") {
   skip_where_moves_allocate();
-  // `Runner::persist_reservation` writes in place: the row is appended whole or not at all, and the buying
-  // power is lowered only after it is in. A failure later in the pass (after the order was sent) can leave the
-  // reservation in; it never leaves half of one.
+  // The row is appended whole or not at all, and the buying power is lowered only after it is in.
   strategy::RiskLimits limits;
   limits.enforce_buying_power_ = true;
   limits.enforce_sellable_quantity_ = false;
@@ -375,8 +365,6 @@ TEST_CASE("a reservation that cannot be recorded leaves the rows and the buying 
 
 TEST_CASE("a replay queue copy that fails leaves the destination as it was") {
   skip_where_moves_allocate();
-  // The queue keeps its orders and an index of them by instrument; a copy assigned whole or not at all leaves
-  // the two agreeing, so every order the destination lists is found, walked and withdrawn.
   const auto order_in = [](const std::string& symbol) {
     strategy::PlannedOrder order;
     order.instrument_ = named(symbol);
@@ -432,8 +420,7 @@ TEST_CASE("a replay queue copy that fails leaves the destination as it was") {
 
 TEST_CASE("a risk guard copy that fails leaves the destination counting as it was") {
   skip_where_moves_allocate();
-  // A guard counts recent sends by binary search while they are in time order. A copy assigned in part could leave
-  // the source's out-of-order sends in a destination still marked in order, and miscount.
+  // A copy assigned in part could hold out-of-order sends still marked in order, and miscount.
   strategy::RiskLimits limits;
   limits.max_orders_per_window_ = 1;
   limits.rate_window_ = std::chrono::seconds(60);
@@ -517,8 +504,7 @@ TEST_CASE("a ledger copy that fails leaves the destination as it was") {
 
 TEST_CASE("a period bucket adding a bar keeps its slice and its ids together after a failed allocation") {
   skip_where_moves_allocate();
-  // At 16, 17, 20 and 32 bars before the add: the last scan, the table being filled, the table extended, and
-  // the table growing its storage.
+  // 16, 17, 20, 32: the last scan, the table filled, extended, grown.
   for (const int bars : {16, 17, 20, 32}) {
     INFO(bars << " bars before the add");
     strategy::slice_detail::Bucket before;
@@ -532,7 +518,6 @@ TEST_CASE("a period bucket adding a bar keeps its slice and its ids together aft
         bucket.add(added);
       },
       [&] {
-        // The bar was not added, so it is not held.
         CHECK_FALSE(bucket.holds(added));
         for (int k = 0; k < bars; ++k) {
           REQUIRE(bucket.holds(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY})));
@@ -573,8 +558,7 @@ TEST_CASE("a period bucket copy that fails leaves the destination as it was") {
 }
 
 TEST_CASE("a wide slice taken first leaves a narrow one answering by its own bars") {
-  // A wide daily slice and a narrow hourly one end at one instant; taking the daily one must not take the
-  // hourly one's answers with it, and the hourly one turning wide later gets ids of its own.
+  // A wide daily slice and a narrow hourly one, ending at one instant.
   strategy::slice_detail::Bucket bucket;
   for (int k = 0; k < 20; ++k) {
     bucket.add(bar_of("S" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
@@ -600,8 +584,7 @@ TEST_CASE("a wide slice taken first leaves a narrow one answering by its own bar
   CHECK_FALSE(bucket.holds(bar_of("S20", BarInterval{1, BarUnit::HOUR})));
   CHECK_FALSE(bucket.holds(bar_of("S0", BarInterval{1, BarUnit::DAY})));
 
-  // A new daily slice turning wide answers by its own ids, not the ones taken out with the first; it is smaller
-  // than the first, so a position left over from that one would point past its end.
+  // Smaller than the first slice, so a position left over from that one would point past its end.
   for (int k = 0; k < 17; ++k) {
     bucket.add(bar_of("D" + std::to_string(k), BarInterval{1, BarUnit::DAY}));
   }
@@ -680,7 +663,7 @@ TEST_CASE("a wide bucket moved away leaves its source empty and usable") {
 #if !defined(_WIN32)
 namespace {
 
-// Counts the process's open descriptors.
+/** @brief Counts the process's open descriptors. */
 long open_descriptors() {
   const long limit = ::sysconf(_SC_OPEN_MAX);
   const long last = limit > 0 ? std::min(limit, 65536L) : 1024L;
@@ -806,7 +789,7 @@ TEST_CASE("a journal's replay interrupted by a failed allocation reads as a whol
 
 namespace {
 
-// Three daily bars of one instrument, stamped at their close.
+/** @brief Three daily bars of one instrument, stamped at their close. */
 std::vector<BarSeries> market_bars() {
   BarSeries series;
   series.instrument_ = named("KEPT");
@@ -819,7 +802,7 @@ std::vector<BarSeries> market_bars() {
   return {series};
 }
 
-// A million won, from the first bar's close.
+/** @brief Settings with a million won, starting at the first bar's close. */
 mock::MarketSettings market_settings() {
   mock::MarketSettings settings;
   settings.cash_ = Money{Decimal64::parse("1000000"), krw()};

@@ -13,7 +13,6 @@ namespace analytics {
  * @file
  * @brief Re-exports `math::Scalar`, `math::missing` and `math::observed` into `analytics`.
  */
-// Kept apart from conversion.hpp so the metrics do not include the trading types.
 
 /** @brief The floating-point type analytics computes in; see `math::Scalar`. */
 using math::Scalar;
@@ -33,16 +32,16 @@ using math::observed;
 
 namespace constant_detail {
 
-// Whether a deviation computed about `mean` over `count` observations is small enough to be
-// rounding alone. Equal observations that are not exact binary fractions have a computed mean an
-// ulp or so away from them (the mean of {0.1, 0.1, 0.1} is not 0.1), so their deviation comes out a
-// few ulps of the mean rather than zero. The bound is a generous relative one, `8 * count * epsilon`
-// of the mean's magnitude, against a summation error of about `count * epsilon / 2`.
+/**
+ * @brief Whether a deviation about `mean` over `count` observations is small enough to be rounding alone.
+ *
+ * The computed mean of equal values can be off by an ulp or so: that of `{0.1, 0.1, 0.1}` is not `0.1`.
+ */
 inline bool within_rounding(Scalar deviation, Scalar mean, std::size_t count) {
   return deviation <= std::abs(mean) * static_cast<Scalar>(count) * Scalar{8} * std::numeric_limits<Scalar>::epsilon();
 }
 
-// Whether every observed row of `values` holds the same value.
+/** @brief Whether every observed row of `values` holds the same value. */
 inline bool all_equal(math::SeriesView values) {
   bool seen = false;
   Scalar reference{0};
@@ -60,9 +59,11 @@ inline bool all_equal(math::SeriesView values) {
   return true;
 }
 
-// Whether a series whose deviation about `mean` came out rounding-small holds equal observations,
-// checked value by value. Each caller keeps its own exact-zero test beside it: this one never
-// reads a zero as equality by itself, since a positive dispersion can underflow to a zero deviation.
+/**
+ * @brief Whether a series whose deviation is rounding-small holds equal observations, checked value by value.
+ *
+ * A zero deviation alone does not prove it: a positive dispersion can underflow to zero.
+ */
 inline bool rounded_constant(Scalar deviation, Scalar mean, std::size_t count, math::SeriesView values) {
   return within_rounding(deviation, mean, count) && all_equal(values);
 }

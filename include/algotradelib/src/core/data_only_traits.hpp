@@ -163,7 +163,6 @@ struct DataOnlyTraits {
   }
 
   /// \cond ATL_DATA_ONLY_CAPABILITIES
-  // Every capability is false until the vendor's own specialization says otherwise.
   static constexpr bool has_account_discovery = false;
   static constexpr bool has_client_order_id = false;
   static constexpr bool has_trigger_price = false;

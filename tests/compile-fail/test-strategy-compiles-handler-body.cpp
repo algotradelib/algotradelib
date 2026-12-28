@@ -1,9 +1,6 @@
 // expect: no member named 'no_such_member'
 // variants: 1 2 3 4 5 6 7 8 9
-// Deliberately does not compile. `strategy-compiles-handler-body-<n>` builds this file with
-// ATL_PROBE_VARIANT = n (1 to 9) and passes only when the diagnostic is the error in that one handler's
-// body. The handler's signature is valid and nothing feeds it an event: only the assertion's compiling of
-// every handler call reaches the body, so dropping that handler's call from the assertion lets this build.
+// Nothing feeds an event: only the assertion's check of every handler call reaches the body.
 #include <algotradelib/strategy>
 
 using namespace algotradelib;

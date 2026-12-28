@@ -53,8 +53,7 @@ inline bool observed(Scalar value) {
  *   Arithmetic on it, such as `undefined() + 1.0`, yields a `NaN` that may no longer be recognized.
  */
 inline Scalar undefined() {
-  // A quiet NaN with a distinguishing payload: exponent all ones, quiet bit set, and a
-  // payload no library produces by accident.
+  // A quiet NaN with a payload no library produces by accident.
   static_assert(sizeof(Scalar) == sizeof(std::uint64_t), "undefined() assumes a 64-bit Scalar");
   const std::uint64_t bits = 0x7FF80000000F1A7EULL;
   Scalar value;
@@ -76,8 +75,7 @@ inline bool is_undefined(Scalar value) {
   }
   std::uint64_t bits{0};
   std::memcpy(&bits, &value, sizeof(bits));
-  // Compares the payload only, masking off the sign, the exponent, and the quiet bit, so a
-  // negated or re-quieted copy still reads as the same marker.
+  // The payload only: a negated or re-quieted copy is still the same marker.
   return (bits & 0x0007FFFFFFFFFFFFULL) == 0x000F1A7EULL;
 }
 

@@ -24,9 +24,7 @@
 
 namespace algotradelib::broker_detail {
 
-// Reads a whole-number header, or nothing when it is absent or malformed. Which headers carry meaning
-// is a broker's own contract, so each adapter reads the ones its documentation promises; only the
-// parsing lives here.
+/** @brief Reads a header as a whole number of zero or more; nothing when it is absent or malformed. */
 inline std::optional<std::int64_t> integer_header(const network::HttpResponse& response, std::string_view name) {
   const auto value = response.base().find(name);
   if (value == response.base().end()) {
@@ -41,15 +39,10 @@ inline std::optional<std::int64_t> integer_header(const network::HttpResponse& r
   return number;
 }
 
-// The most of a reply body an error message carries. The error envelopes seen so far (a code, a
-// message, a request id) fit; whatever else arrives is not copied whole into logs and journals. It is
-// an excerpt, not redaction.
+/** @brief The most bytes of a reply body an error message carries. */
 inline constexpr std::size_t reply_excerpt_limit = 512;
 
-// Returns `body` whole if it fits in `limit` bytes; otherwise its first `limit` bytes, cut back so no
-// UTF-8 character is split (KIS and Kiwoom write Korean), then how many bytes were left out. A UTF-8
-// character is at most four bytes, so the cut moves back at most three: a body that is not UTF-8
-// keeps its prefix rather than losing it to a run of continuation bytes.
+/** @brief Returns `body`, cut to about `limit` bytes without splitting a UTF-8 character, and the count left out. */
 inline std::string reply_excerpt(std::string_view body, std::size_t limit = reply_excerpt_limit) {
   if (body.size() <= limit) {
     return std::string(body);
@@ -70,8 +63,7 @@ inline BrokerError http_error(const network::HttpResponse& response) {
   return error;
 }
 
-// Reads a response's body as a JSON object. A body that is not one is `PROTOCOL` `invalid_json`, with the
-// response's HTTP status kept and the parser's message, never the body.
+/** @brief Reads a reply's body as a JSON object, or sets `error` to `PROTOCOL` `invalid_json`, without the body. */
 inline std::optional<json::object> parse_object(const network::HttpResponse& response, BrokerError& error) {
   boost::system::error_code ec;
   auto value = json::parse(response.body(), ec);
@@ -153,10 +145,7 @@ inline bool decimal_digits(std::string_view value, std::size_t length) {
   return true;
 }
 
-// Reads `YYYYMMDD` as a calendar date, or nothing when it is not one. Every character is checked as
-// a digit before any arithmetic, and the result must be a real date: `std::stoi` per component would
-// read `"2026092x"` as 2026-09-02, and unchecked digit arithmetic would read `"2026090:"` as
-// 2026-09-10, since `':'` follows `'9'`.
+/** @brief Reads `YYYYMMDD` as a calendar date; nothing unless it is eight digits and a real date. */
 inline std::optional<Date> compact_date(std::string_view text) {
   if (!decimal_digits(text, 8)) {
     return std::nullopt;
@@ -276,7 +265,7 @@ Result<T> run_with_store(
   return result;
 }
 
-// Refuses an order sized by an amount of money, for an adapter that sends quantities only.
+/** Refuses an order sized by an amount of money. */
 inline std::optional<BrokerError> unsupported_order_amount(const OrderRequest& order) {
   if (!order.order_amount_) {
     return std::nullopt;

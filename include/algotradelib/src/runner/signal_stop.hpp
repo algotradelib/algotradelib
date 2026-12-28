@@ -68,11 +68,7 @@ public:
   }
 
 private:
-  // The handler, which does exactly one thing.
-  //
-  // Everything async-signal-unsafe is absent by construction: no allocation, no locking, no I/O, no
-  // `errno` use. It loads a pointer from a lock-free atomic and calls `StopSource::request`, which
-  // is itself nothing but a compare-exchange on a lock-free atomic.
+  /** @brief Handles a signal by requesting a stop, with async-signal-safe operations only. */
   static void handle(int signal) noexcept {
     if (StopSource* source = slot().load(std::memory_order_acquire)) {
       source->request(StopIntent::QUIESCE);
@@ -80,11 +76,7 @@ private:
     }
   }
 
-  // Where the handler finds its destination.
-  //
-  // Atomic because a handler can run on any thread at any time relative to `install`, and a
-  // plain pointer read would be a data race. Function-local static inside an inline accessor keeps
-  // this header-only with exactly one instance across translation units.
+  /** @brief Returns where the handler finds its `StopSource`. */
   static std::atomic<StopSource*>& slot() noexcept {
     static std::atomic<StopSource*> value{nullptr};
     return value;

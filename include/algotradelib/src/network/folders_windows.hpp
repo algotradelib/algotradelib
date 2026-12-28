@@ -10,7 +10,7 @@ namespace network {
 
 namespace folders_detail {
 
-// The variable that names the user's folder, and the path below it.
+/** @brief The variable that names the user's folder, and the path below it. */
 inline std::pair<const char*, std::filesystem::path> user_place(const std::filesystem::path&) {
   return {"LOCALAPPDATA", {}};
 }

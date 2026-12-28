@@ -20,7 +20,7 @@
 
 using namespace algotradelib;
 
-// A strategy handler cannot take the runner's context by value: what it submitted would go to the copy.
+// A handler cannot take the runner's context by value: what it submitted would go to the copy.
 static_assert(!std::is_copy_constructible_v<runner::Context<strategy::ProbeBroker, strategy::NoCaps>>);
 static_assert(!std::is_copy_assignable_v<runner::Context<strategy::ProbeBroker, strategy::NoCaps>>);
 static_assert(std::is_move_constructible_v<runner::Context<strategy::ProbeBroker, strategy::NoCaps>>);
@@ -221,10 +221,6 @@ TEST_CASE("the same reference cancelled twice by the strategy is one request") {
 }
 
 TEST_CASE("a second sell in one pass is sized against the first and not the same snapshot") {
-  // The portfolio on the context is what the *broker* last reported, and nothing puts a locally
-  // accepted order into it. So every order in a pass used to be checked from the same starting
-  // point: a hundred sellable, two sells of sixty, both permitted, twenty shares sold that were
-  // never there. The pass now checks each order against a view carrying what it has already sent.
   strategy::RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
   runner::DryRunner<SellTwice> dry(SellTwice{}, limits);
@@ -236,8 +232,7 @@ TEST_CASE("a second sell in one pass is sized against the first and not the same
   held.quantity_ = Decimal64::parse("100");
   held.sellable_quantity_ = Decimal64::parse("100");
   portfolio.positions_.push_back(held);
-  // Standing for a broker that published the figure and stated what it covers. An unstated basis
-  // refuses, which is its own test rather than a surprise here.
+  // An unstated basis would refuse the sell.
   portfolio.sellable_basis_ = SellableBasis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -251,15 +246,12 @@ TEST_CASE("a second sell in one pass is sized against the first and not the same
   REQUIRE(report.would_place_[0].quantity_ == Decimal64::parse("60"));
   REQUIRE(report.refused_.size() == 1);
   REQUIRE(report.refused_[0].reason_ == strategy::GuardReason::QUANTITY_NOT_SELLABLE);
-  // Sixty already sent plus sixty more against a hundred sellable, so the numbers name the breach.
   REQUIRE(report.refused_[0].limit_ == Decimal64::parse("100"));
   REQUIRE(report.refused_[0].attempted_ == Decimal64::parse("120"));
 }
 
 TEST_CASE("a pass is checked against the portfolio as it stood before a sellable inquiry") {
-  // An executor may publish a new portfolio while it answers. Here it lists no working order before holdings
-  // account for the sixty already sent; the pass must still count that reservation, whether the inquiry
-  // returns a figure or not.
+  // The executor publishes a portfolio that lists no working order, before holdings account for the sixty sent.
   const bool answers = GENERATE(true, false);
   runner::Runner<SellSixty, ListsWorkingOrders, runner::DryTag, InquiringExecutor> live;
   arrange(live);
@@ -298,10 +290,7 @@ TEST_CASE("a pass is checked against the portfolio as it stood before a sellable
 }
 
 TEST_CASE("an unresolved position refuses the exposure ceiling rather than being left out") {
-  // **The reachable shape of an incomplete basis.** Reconciliation rejects an order whose *own*
-  // instrument has no reference data before a PlannedOrder exists, so the candidate is always
-  // resolvable here; what can be unresolved is something else the account holds. Left out of the
-  // sum it would under-report, so it refuses.
+  // The candidate's own instrument is always resolvable here; another holding may not be.
   strategy::RiskLimits limits;
   limits.max_gross_exposure_ = Decimal64::parse("10000000");
   runner::DryRunner<BuyEachBar> dry(BuyEachBar{}, limits);
@@ -310,7 +299,7 @@ TEST_CASE("an unresolved position refuses the exposure ceiling rather than being
 
   strategy::Portfolio<Tag> portfolio;
   HoldingPosition unknown;
-  // Registered nowhere, and carrying no mark of its own either, so neither source resolves it.
+  // Registered nowhere, and carrying no mark of its own.
   unknown.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "000660"};
   unknown.quantity_ = Decimal64::parse("10");
   portfolio.positions_.push_back(unknown);
@@ -328,7 +317,6 @@ TEST_CASE("a strategy defining one handler is driven without the others existing
 
   REQUIRE(dry.start().quiet());
   REQUIRE(dry.strategy().started_);
-  // Feeding a bar to a strategy with no on_bar compiles and does nothing.
   REQUIRE(dry.feed(bar_at(10, "70000")).quiet());
   REQUIRE(dry.stop().quiet());
 }
@@ -359,17 +347,12 @@ TEST_CASE("a runner starts its strategy once") {
   const auto first = dry.start();
   CHECK(dry.started());
   CHECK(first.would_place_.size() == 1);
-  // A second call calls nothing and settles nothing.
   CHECK(dry.start().quiet());
   CHECK(dry.strategy().starts_ == 1);
 }
 
 TEST_CASE("the probe does not learn the broker's convention from this runner's own reservation") {
-  // Without this the probe would be worse than useless: with the sellable check
-  // on, an accepted sell is kept as a row of ours so the next order cannot re-sell the same shares.
-  // If the probe counted that row, the resting quantity would rise with no change in the broker's
-  // sellable figure -- and it would record GROSS_OF_RESTING on evidence it manufactured itself,
-  // every time, for any broker, confidently.
+  // The accepted sell is kept as a row of the runner's own, which moves the resting quantity.
   strategy::RiskLimits limits;
   limits.enforce_sellable_quantity_ = true;
   runner::DryRunner<SellSixty> dry(SellSixty{}, limits);
@@ -382,8 +365,7 @@ TEST_CASE("the probe does not learn the broker's convention from this runner's o
   held.quantity_ = Decimal64::parse("100");
   held.sellable_quantity_ = Decimal64::parse("100");
   portfolio.positions_.push_back(held);
-  // Standing for a broker that published the figure and stated what it covers. An unstated basis
-  // refuses, which is its own test rather than a surprise here.
+  // An unstated basis would refuse the sell.
   portfolio.sellable_basis_ = SellableBasis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -394,16 +376,13 @@ TEST_CASE("the probe does not learn the broker's convention from this runner's o
   dry.feed(bar_at(10, "70000")); // sells sixty, and reserves it
   dry.feed(bar_at(11, "70000")); // observes a portfolio carrying that reservation
 
-  // Nothing was learned, because nothing the broker said changed.
   REQUIRE(dry.sellable_convention().overall().total() == 0);
   REQUIRE(dry.sellable_convention().verdict() == strategy::SellableConvention::UNDETERMINED);
 
-  // And the broker's own answer still teaches it: sixty rests, and the broker's figure drops by
-  // sixty, which is the real observation the probe exists for.
+  // The broker's own report: sixty rests, and its sellable figure drops by sixty.
   strategy::Portfolio<runner::DryRunner<SellSixty>::Tag> polled;
   polled.positions_.push_back(held);
-  // The probe needs a stated coverage on every reading it compares, not only the first: two readings
-  // whose basis differs are not comparable, and one with no basis teaches nothing.
+  // The probe compares only readings with the same stated basis.
   polled.sellable_basis_ = SellableBasis{
     SellableBasis::Coverage::WHOLE_HOLDING,
     SellableBasis::RestingTreatment::DEDUCT,
@@ -429,9 +408,6 @@ TEST_CASE("the probe does not learn the broker's convention from this runner's o
 }
 
 TEST_CASE("two identities sharing a symbol keep their own bands") {
-  // `InstrumentId` equality is country, venue and symbol, and the band map used to be keyed on the
-  // symbol alone -- so the second registration below silently replaced the first, and an NXT order
-  // was clamped to KRX's band.
   runner::DryRunner<LimitAt80k> dry;
   arrange(dry);
   dry.allow_unbounded_price_limits_age();
@@ -452,10 +428,7 @@ TEST_CASE("two identities sharing a symbol keep their own bands") {
 }
 
 TEST_CASE("an order a guard refused while carrying an unclamped price is counted too") {
-  // The half of withholding's cost that no exchange ever sees, and the reason one counter was not
-  // enough. RiskGuard values an order at quantity times price, so a withheld ceiling hands every
-  // notional limit a larger number: this order is refused at 80,000 and would have passed at the
-  // band's 71,000. Nothing is sent, so `unclamped_orders_rejected` stays at zero through it.
+  // The withheld ceiling leaves 80,000, over the notional limit; the band's 71,000 would pass.
   strategy::RiskLimits limits;
   limits.max_order_notional_ = Decimal64::parse("75000");
   runner::DryRunner<LimitAt80k> dry(LimitAt80k{}, limits);
@@ -473,9 +446,7 @@ TEST_CASE("an order a guard refused while carrying an unclamped price is counted
 }
 
 TEST_CASE("a band dated after the instant it is aged at is not applied") {
-  // A clock that goes backwards. The age would be negative and pass every positive maximum, so a
-  // band from the caller's own future would clamp -- which is the one direction this policy exists
-  // to close. A duration the runner cannot compute is not an age.
+  // The clock goes backwards, so the age is negative and would pass every maximum.
   runner::DryRunner<LimitAt80k> dry;
   arrange(dry);
   dry.set_maximum_price_limits_age(std::chrono::hours(12));
@@ -530,11 +501,7 @@ struct SilentRejector {
 };
 
 TEST_CASE("a refusal that says nothing does not inherit the last one's account") {
-  // **The record's contract is "the last refusal, or nothing", never "the last refusal that came
-  // with words".** `SessionExecutor` always states something on this path, so this is about a
-  // binding somebody else writes: it answers `REJECTED` and says nothing, the counter still moves,
-  // and a record kept from an earlier refusal would be handed on as though it described this one --
-  // the wrong instrument under the wrong tag.
+  // A binding may answer `REJECTED` and state nothing.
   using Refusing = runner::Runner<HoldTen, strategy::NoCaps, runner::DryTag, SilentRejector>;
   SilentRejector executor;
   BrokerError first;
@@ -544,7 +511,7 @@ TEST_CASE("a refusal that says nothing does not inherit the last one's account")
 
   Refusing runner_instance(HoldTen{}, {}, 512, executor);
   arrange(runner_instance);
-  // This executor reaches a broker, so the runner requires an account it has read before it places.
+  // This executor reaches a broker, so the runner requires an account it has read.
   strategy::Portfolio<runner::DryTag> known;
   known.as_of_ = utc(2026, 3, 10, 6, 30);
   runner_instance.context().set_portfolio(known);
@@ -553,7 +520,6 @@ TEST_CASE("a refusal that says nothing does not inherit the last one's account")
   REQUIRE(runner_instance.last_broker_refusal().has_value());
   CHECK(runner_instance.last_broker_refusal()->code_ == "SPOKE");
 
-  // The same executor, refusing again and saying nothing this time.
   runner_instance.executor().last_error_.reset();
   runner_instance.feed(bar_at(11, "70000"));
 
@@ -562,19 +528,10 @@ TEST_CASE("a refusal that says nothing does not inherit the last one's account")
 }
 
 TEST_CASE("the refusal record is detected by shape, not by a method's name") {
-  // **A name is not a contract.** An earlier version of `states_last_error` asked only whether
-  // `last_error()` was a valid expression, so any executor with a method of that name selected the
-  // branch that reads `broker_code_` -- and a caller whose `last_error()` returned something else
-  // stopped compiling for having chosen a name. The detection is on the documented return type.
   STATIC_REQUIRE(runner::runner_detail::states_last_error<UnrelatedLastError>::value == false);
 }
 
 TEST_CASE("each way an instruction fails is counted apart from the others") {
-  // **A live run used to say nothing about any of this.** `Runner::feed` returns a report describing
-  // what became of every instruction and `live::SessionSource` discards it on every poll, so a run in
-  // which everything was refused looked exactly like one in which everything was accepted. These are
-  // the figures a driving loop differences to say otherwise -- and they are counted by *origin*,
-  // because an operator's next move differs for each.
   SECTION("reconciliation could not build it") {
     // No reference data, so neither the tick grid nor the lot size is known.
     runner::DryRunner<HoldTen> dry;
@@ -584,7 +541,6 @@ TEST_CASE("each way an instruction fails is counted apart from the others") {
     const auto report = dry.feed(bar_at(10, "70000"));
     REQUIRE(report.rejected_.size() == 1);
     CHECK(dry.orders_unbuildable() == 1);
-    // And why, which a live source's discarded report would otherwise take with it.
     REQUIRE(dry.last_unbuildable().has_value());
     CHECK(dry.last_unbuildable()->reason_ == report.rejected_.front().reason_);
     CHECK(dry.orders_guard_refused() == 0);
@@ -608,9 +564,6 @@ TEST_CASE("each way an instruction fails is counted apart from the others") {
   }
 
   SECTION("a plan held back for want of an account is counted apart") {
-    // Nothing is wrong with the instructions: the runner cannot vouch for the account they would be
-    // sized against, so the whole plan goes back untouched. Counted apart from the six origins for
-    // that reason -- and because the loop's own gate does not always describe it.
     runner::DryRunner<HoldTen> dry;
     arrange(dry);
     dry.require_known_portfolio(true);
@@ -623,8 +576,6 @@ TEST_CASE("each way an instruction fails is counted apart from the others") {
   }
 
   SECTION("a clean run counts nothing at all") {
-    // Absence versus zero, from the other side: every figure stays at zero when nothing failed, so a
-    // reader seeing zeros is being told the run was clean rather than that nothing was measured.
     runner::DryRunner<HoldTen> dry;
     arrange(dry);
 
@@ -665,18 +616,12 @@ TEST_CASE("the runner caches bars as a contiguous series an indicator can read")
   const auto* series = dry.context().bars(samsung(), BarInterval{1, BarUnit::DAY});
   REQUIRE(series != nullptr);
   REQUIRE(series->size() == 6);
-  // The same call an indicator makes, over the runner's own memory.
   const auto closes = series->column(analytics::BarField::CLOSE);
   REQUIRE(closes.size() == 6);
   REQUIRE(closes[5] == 70000.0);
 
-  // An instrument never seen has no series, rather than an empty one that looks like a gap.
   REQUIRE(dry.context().bars(InstrumentId{Country::KR, Venue::COMBINED, "000660"}) == nullptr);
 }
-
-// ---------------------------------------------------------------------------
-// Transport indeterminacy: the most important behaviour here
-// ---------------------------------------------------------------------------
 
 namespace {
 
@@ -753,8 +698,6 @@ strategy::Portfolio<runner::DryTag> holding_a_hundred() {
 } // namespace
 
 TEST_CASE("a close that never left the process is not counted") {
-  // `REFUSED_LOCALLY` means the binding declined it and no request went out, so there is nothing to
-  // witness. The same division `note_sent` makes, and for the same reason.
   FlattenRunner runner_instance;
   arrange(runner_instance);
   runner_instance.context().set_phase(strategy::MarketPhase::CLOSED);
@@ -767,8 +710,6 @@ TEST_CASE("a close that never left the process is not counted") {
 }
 
 TEST_CASE("a broker refusal needs no reconciliation, because it is an answer") {
-  // The distinction that makes a send's outcome more than a boolean: a rejection says the order
-  // does not exist, so nothing is in doubt.
   ScriptedRunner dry;
   arrange(dry);
   dry.executor().place_outcome_ = SendOutcome::REJECTED;
@@ -778,14 +719,11 @@ TEST_CASE("a broker refusal needs no reconciliation, because it is an answer") {
   REQUIRE_FALSE(report.rejected_.empty());
   REQUIRE(dry.ledger().empty());
 
-  // So the next bar is free to try again.
   dry.executor().place_outcome_ = SendOutcome::ACCEPTED;
   REQUIRE(dry.feed(bar_at(11, "70000")).would_place_.size() == 1);
 }
 
 TEST_CASE("a withheld order is never handed to the executor at all") {
-  // Belt and braces on the promise: the executor is the only thing that can reach a broker, so
-  // asserting it was not called is asserting nothing was sent.
   ScriptedRunner dry;
   arrange(dry);
   dry.ledger().mark(samsung(), "earlier failure");
@@ -810,32 +748,23 @@ TEST_CASE("every error category is classified by whether the order might exist")
     return runner::outcome_of(error);
   };
 
-  // The connection failed; whether the bytes arrived is exactly what is unknown.
+  // Whether the bytes arrived is unknown.
   REQUIRE(classify(ErrorCategory::TRANSPORT) == SendOutcome::INDETERMINATE);
-  // A local abandonment -- a deadline, a closing session -- says nothing about whether the request
-  // had already gone out. Treating it as failure is how an unwatched order ends up resting.
+  // A local deadline or a closing session: the request may already have gone out.
   REQUIRE(classify(ErrorCategory::CANCELLED) == SendOutcome::INDETERMINATE);
-  // The broker answered and the answer could not be parsed. It may well have been an
-  // acknowledgement, which is the trap: it reads like a client-side problem.
+  // The reply could not be parsed, and may have been an acknowledgement.
   REQUIRE(classify(ErrorCategory::PROTOCOL) == SendOutcome::INDETERMINATE);
-  // The broker's own infrastructure failing, possibly after the instruction reached the engine.
   REQUIRE(classify(ErrorCategory::HTTP, 500) == SendOutcome::INDETERMINATE);
   REQUIRE(classify(ErrorCategory::HTTP, 503) == SendOutcome::INDETERMINATE);
 
-  // A 4xx is the broker declining to act, which is an answer.
   REQUIRE(classify(ErrorCategory::HTTP, 400) == SendOutcome::REJECTED);
   REQUIRE(classify(ErrorCategory::HTTP, 404) == SendOutcome::REJECTED);
-  // Authentication and rate limiting are both refused before processing.
   REQUIRE(classify(ErrorCategory::AUTHENTICATION) == SendOutcome::REJECTED);
   REQUIRE(classify(ErrorCategory::RATE_LIMIT) == SendOutcome::REJECTED);
-  // An invalid argument is rejected locally or declined by the broker; either way it does not exist.
   REQUIRE(classify(ErrorCategory::INVALID_ARGUMENT) == SendOutcome::REJECTED);
 }
 
 TEST_CASE("a cancellation naming an order the snapshot does not hold is reported, not sent blind") {
-  // The snapshot is stale and the order may already be gone. Building a cancellation needs the
-  // order's own quantity on a broker that requires one, so an order the runner cannot describe is
-  // one it must not invent an instruction for.
   using Tag = runner::DryTag;
   using Tag = runner::DryTag;
   runner::Runner<CancelGhost, strategy::NoCaps, Tag, ScriptedExecutor<Tag>> dry;
@@ -881,8 +810,6 @@ struct FlatTargetStrategy {
 } // namespace
 
 TEST_CASE("a plan derived from an account never read is withheld whole, and says so") {
-  // The runner half of the gate, with no loop and therefore no holds at all: the epoch trigger is
-  // intrinsic, so a consumer driving a runner directly is protected by the same rule.
   runner::DryRunner<FlatTargetStrategy> dry;
   arrange(dry);
   dry.context().set_portfolio(resting_sell(/*stamped=*/false));
@@ -896,20 +823,14 @@ TEST_CASE("a plan derived from an account never read is withheld whole, and says
   CHECK(withheld.tag_ == "exit");
   REQUIRE(withheld.not_canceled_.size() == 1);
   CHECK(withheld.not_canceled_.front() == OrderRef<runner::DryTag>{"0001", ""});
-  // A target of zero against an apparently-flat account plans no placement at all, which is exactly
-  // why `WithheldOrder` could not carry this result.
+  // A target of zero against an apparently flat account plans no placement at all.
   CHECK(withheld.not_placed_ == 0);
-  // Nothing was sent, in either direction.
   CHECK(report.would_cancel_.empty());
   CHECK(report.would_place_.empty());
-  // And the run did not decide to do nothing: a `quiet()` that said so would hide the whole result.
   CHECK_FALSE(report.quiet());
 }
 
 TEST_CASE("a plan is withheld when a hold would refuse the replacement it depends on") {
-  // The third trigger, and the one that has nothing to do with the portfolio. The snapshot is fresh
-  // and the account is known; what makes the plan unsafe is that its cancellations would go out
-  // while its placement half is refused, leaving a bare withdrawal the strategy never stated.
   runner::DryRunner<FlatTargetStrategy> dry;
   arrange(dry);
   dry.context().set_portfolio(resting_sell(/*stamped=*/true));
@@ -919,14 +840,11 @@ TEST_CASE("a plan is withheld when a hold would refuse the replacement it depend
 
   REQUIRE(report.withheld_plans_.size() == 1);
   CHECK(report.withheld_plans_.front().reason_ == runner::WithheldPlanReason::PLACEMENT_HELD);
-  // The hold is named, so an operator is not left to guess which of eight it was.
   CHECK(report.withheld_plans_.front().detail_ == "buying_power_unread");
   CHECK(report.would_cancel_.empty());
 }
 
 TEST_CASE("a plan derived from a snapshot past the stated age is withheld") {
-  // The second trigger. The policy is evaluated here, against the snapshot in hand, rather than
-  // being handed in as a verdict computed about some earlier portfolio.
   runner::DryRunner<FlatTargetStrategy> dry;
   arrange(dry);
   auto portfolio = resting_sell(/*stamped=*/true);
@@ -957,9 +875,6 @@ struct WithdrawsOne {
 } // namespace
 
 TEST_CASE("a named withdrawal survives a hold that only means the runner is uninformed") {
-  // The half of this rule that *permits* rather than refuses, and the reason the two halves cannot
-  // be separated: an order that cannot be withdrawn keeps resting and can fill, which is worse
-  // than the exposure a holdings-shaped hold was guarding.
   runner::DryRunner<WithdrawsOne> dry;
   arrange(dry);
   dry.context().set_portfolio(resting_sell(/*stamped=*/false));
@@ -992,8 +907,7 @@ TEST_CASE("every halt reason has a name, and the count matches the enumerators")
   };
   for (std::size_t index = 0; index < all.size(); ++index) {
     CAPTURE(index);
-    // Declaration order is gravity order and `blocking_reason` depends on it, so the position each
-    // reason occupies is part of the contract rather than an implementation detail.
+    // `blocking_reason` depends on the declaration order.
     CHECK(static_cast<std::size_t>(all[index]) == index);
     CHECK(strategy::halt_reason_name(all[index]) != "unknown");
   }
@@ -1031,8 +945,6 @@ TEST_CASE("a context finds an instrument's reference data and last price by its 
   CHECK(*ctx.last_price(combined) == Decimal64::parse("70000"));
   CHECK(*ctx.last_price(abroad) == Decimal64::parse("12.5"));
 
-  // Many later registrations leave the first ones as they were; a second registration of the same
-  // instrument, and a later price, replace.
   for (int at = 0; at < 2000; ++at) {
     auto more = reference;
     more.id_ = InstrumentId{Country::KR, Venue::COMBINED, "S" + std::to_string(at)};
@@ -1051,10 +963,10 @@ TEST_CASE("a context finds an instrument's reference data and last price by its 
 
 namespace {
 
-// How a cancellation changes the portfolio its runner shows, as an executor holding the runner's context may.
+/** @brief How a cancellation changes the portfolio its runner shows. */
 enum class OnCancel { SWAP_ROWS, DROP_FIRST_ROW };
 
-// Records what it places; its cancellation rewrites the context's position rows.
+/** @brief Records what it places; its cancellation rewrites the context's position rows. */
 struct RewritesOnCancel {
   static constexpr bool reaches_a_broker = false;
   runner::Context<runner::DryTag, strategy::NoCaps>* context_{nullptr};
@@ -1081,8 +993,7 @@ InstrumentId named(const char* symbol) {
   return InstrumentId{Country::KR, Venue::COMBINED, symbol};
 }
 
-// Cancels its working order in A, then holds 110 of A, then states 100 of B fifteen times: seventeen
-// instructions, so the pass indexes the portfolio's rows.
+/** @brief Cancels its order in A, then states 110 of A once and 100 of B fifteen times: enough to index the rows. */
 struct CancelsThenTargets {
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent&) {
@@ -1104,9 +1015,7 @@ struct CancelsThenTargets {
 } // namespace
 
 TEST_CASE("a pass plans from the portfolio as an executor's cancellation left it") {
-  // The pass indexes the portfolio's rows before planning; an executor's cancellation then replaces the
-  // portfolio (rows swapped, or one dropped). Every later target must be planned against the portfolio as it
-  // now is, as a scan reads it, not against the index of the one before.
+  // The executor's cancellation replaces the portfolio the pass has already indexed.
   for (const auto how : {OnCancel::SWAP_ROWS, OnCancel::DROP_FIRST_ROW}) {
     INFO((how == OnCancel::SWAP_ROWS ? "rows swapped" : "first row dropped"));
     strategy::RiskLimits limits;
@@ -1144,8 +1053,7 @@ TEST_CASE("a pass plans from the portfolio as an executor's cancellation left it
 
     run.feed(bar_at(10, "70000"));
     const auto& placed = run.executor().placed_;
-    // The cancelled buy of 1 is still listed, so it counts as working. Swapped, A still holds 10 and B 100:
-    // buy 99 of A, nothing of B. Dropped, A holds nothing: buy 109 of A, and B still holds 100.
+    // The cancelled buy of 1 is still listed. Swapped, A holds 10: buy 99. Dropped, A holds nothing: buy 109.
     REQUIRE(placed.size() == 1);
     CHECK(placed[0].instrument_ == named("A"));
     CHECK(placed[0].side_ == OrderSide::BUY);
@@ -1154,8 +1062,6 @@ TEST_CASE("a pass plans from the portfolio as an executor's cancellation left it
 }
 
 TEST_CASE("a cached series stays where it is as more instruments and intervals are cached") {
-  // `ctx.bars` hands out a pointer to the cache; the series behind it must not move when other instruments, or
-  // another interval of the same one, are cached after it.
   runner::Context<runner::DryTag, strategy::NoCaps> context(8);
   const auto bar_for = [](const InstrumentId& id, BarInterval interval, int minute, const char* close) {
     Bar bar;
@@ -1185,12 +1091,9 @@ TEST_CASE("a cached series stays where it is as more instruments and intervals a
 }
 
 TEST_CASE("a context moves without throwing") {
-  // Moving a context into a runner's place (from a handler, or between runners) must not fail halfway; the bar
-  // history's conversion between keeping and not keeping bars is done in place for that reason.
   using Ctx = runner::DryRunner<BuyEachBar>::Context;
   STATIC_REQUIRE(std::is_nothrow_move_assignable_v<Ctx>);
-  // Move construction is as nothrow as the standard library's maps make it: MSVC's allocate a node when
-  // move-constructed, so there a context never moved into a new one without the chance of a throw.
+  // MSVC's maps allocate a node when move-constructed, so there it may throw.
   constexpr bool maps_move_without_throwing = std::is_nothrow_move_constructible_v<std::map<int, int>> &&
     std::is_nothrow_move_constructible_v<std::unordered_map<int, int>>;
   STATIC_REQUIRE((!maps_move_without_throwing || std::is_nothrow_move_constructible_v<Ctx>));
@@ -1259,8 +1162,7 @@ TEST_CASE("reads_bar_history is read only from a public static bool and defaults
   STATIC_REQUIRE_FALSE(runner::DryRunner<KeepsNoHistory>::records_bar_history);
   STATIC_REQUIRE_FALSE(runner::DryRunner<BreaksTheDeclaration>::records_bar_history);
   STATIC_REQUIRE(runner::DryRunner<ReadsAfterAll>::records_bar_history);
-  // Declared but of another kind: found, and refused by bar_history_policy's static_assert rather than read as
-  // absent, which would silently keep (or drop) the history.
+  // Declared but of another kind: found, then refused by `bar_history_policy`'s static_assert.
   STATIC_REQUIRE(detail::declares_reads_bar_history<DeclaresANonStatic>);
   STATIC_REQUIRE(detail::declares_reads_bar_history<DeclaresAnInt>);
   STATIC_REQUIRE(detail::declares_reads_bar_history<DeclaresAPrivate>);
@@ -1274,21 +1176,18 @@ TEST_CASE("reads_bar_history is read only from a public static bool and defaults
 
 TEST_CASE("ctx.bars throws when the runner keeps no bar history") {
   runner::DryRunner<KeepsNoHistory> dry;
-  // Before any bar too: a missing history is not the same as one not filled yet.
+  // Before any bar too: a missing history is not one not filled yet.
   CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   dry.feed(minute_bar(1));
   CHECK(dry.strategy().bars_ == 1);
   CHECK(dry.context().last_price(samsung()) == Decimal64::parse("70000"));
   CHECK(dry.context().now() == utc(2026, 3, 10, 1, 1));
   CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
-  // Nor can it be filled by hand.
   CHECK_THROWS_AS(dry.context().record_bar(minute_bar(2)), std::logic_error);
 
-  // A read from any handler is refused, not answered with nullptr as if the series were empty.
   runner::DryRunner<BreaksTheDeclaration> breaks;
   CHECK_THROWS_AS(breaks.feed(strategy::MarketPhase::OPEN), std::logic_error);
 
-  // An unseen series of a runner keeping history is still nullptr.
   runner::DryRunner<ReadsAfterAll> reads;
   CHECK(reads.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}) == nullptr);
   reads.feed(minute_bar(1));
@@ -1344,7 +1243,7 @@ TEST_CASE("a runner keeping no bar history keeps refusing reads after its contex
   using Ctx = Runner::Context;
   Runner dry;
   dry.feed(minute_bar(1));
-  // A context moved into the runner's place keeps the runner's setting, not the one it was made with.
+  // A context moved into the runner's place keeps the runner's setting.
   Ctx fresh;
   dry.context() = std::move(fresh);
   CHECK_THROWS_AS(dry.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
@@ -1352,16 +1251,10 @@ TEST_CASE("a runner keeping no bar history keeps refusing reads after its contex
   CHECK_THROWS_AS(moved.context().bars(samsung(), BarInterval{1, BarUnit::MINUTE}), std::logic_error);
   moved.feed(minute_bar(2));
   CHECK(moved.strategy().bars_ == 2);
-  // A context of one's own keeps its history whatever is moved into it.
   Ctx own;
   own = std::move(moved.context());
   CHECK(own.bars(samsung(), BarInterval{1, BarUnit::MINUTE}) == nullptr);
 }
-
-// --- Phase strategies: weights and flattens -------------------------------------------------------------
-//
-// What the runner does with a target weight stated on a phase change, and with a flatten stated when the
-// session ends: drift, working orders, resting stops, an absent portfolio value, rows of one holding.
 
 namespace {
 
@@ -1433,8 +1326,7 @@ strategy::Portfolio<runner::DryTag> stop_listing(
   std::optional<OrderStatus> stop_status, int holdings_at = 0, const char* held = "10"
 ) {
   strategy::Portfolio<runner::DryTag> portfolio;
-  // A listing that was read: a plan that withdraws something is withheld against an account nobody
-  // has read, which is the runner's own rule and not what these tests are about.
+  // A listing that was read, or the runner would withhold the plan.
   portfolio.as_of_ = at_hour(holdings_at);
   HoldingPosition position;
   position.instrument_ = samsung();
@@ -1485,8 +1377,7 @@ void exits_behind_the_stop(runner::DryRunner<Strategy>& dry) {
   REQUIRE(dry.deferred_targets().size() == 1);
   CHECK(dry.targets_deferred() == 1);
 
-  // The listing reports the withdrawal pending: nothing asks for history, nothing is sent, nothing is
-  // re-reported, and the target is still kept -- even with a record that would otherwise release it.
+  // The listing reports the withdrawal pending, even with a record that would otherwise release the target.
   dry.context().set_portfolio(stop_listing(OrderStatus::PENDING_CANCEL));
   CHECK_FALSE(dry.deferred_awaiting_evidence());
   const auto pending = dry.retry_deferred({stop_record(OrderStatus::CANCELED, "0")});
@@ -1495,8 +1386,7 @@ void exits_behind_the_stop(runner::DryRunner<Strategy>& dry) {
   CHECK(pending.rejected_.empty());
   CHECK(dry.deferred_targets().size() == 1);
 
-  // The listing no longer reports the stop, but the broker's record of it is not terminal yet, or not
-  // there at all: a stale answer waits.
+  // The listing no longer reports the stop, and the broker's record of it is not terminal yet, or not there.
   dry.context().set_portfolio(stop_listing(std::nullopt));
   CHECK(dry.deferred_awaiting_evidence());
   CHECK(dry.retry_deferred({stop_record(OrderStatus::PENDING, "0")}).would_place_.empty());
@@ -1508,7 +1398,6 @@ void exits_behind_the_stop(runner::DryRunner<Strategy>& dry) {
 template <typename Strategy>
 void flattens_after_the_stop_is_gone(runner::DryRunner<Strategy>& dry) {
   exits_behind_the_stop(dry);
-  // No bar, no phase change, no holdings read, no strategy callback.
   const auto flat = dry.retry_deferred({stop_record(OrderStatus::CANCELED, "0")});
   REQUIRE(flat.would_place_.size() == 1);
   CHECK(flat.would_place_[0].side_ == OrderSide::SELL);
@@ -1520,14 +1409,7 @@ void flattens_after_the_stop_is_gone(runner::DryRunner<Strategy>& dry) {
 } // namespace
 
 TEST_CASE("timed liquidation flattens a holding the broker reports as two lots") {
-  // **This was a real over-sell.** A broker reporting one instrument as
-  // two lots is ordinary. The library's shipped flatten once submitted one zero target per *row*, and
-  // `reconcile(TargetPosition)` sized each against `Portfolio::quantity_of`, which returns the
-  // *first* row -- so rows of 60 and 40 produced two sells of 60, and wherever the phase permitted
-  // them both went out: 120 sold against a holding of 100, leaving a short, from the one strategy
-  // whose entire purpose is to end the day flat. One target per instrument and a net-of-all-rows
-  // reconciliation are both needed; either alone still gets it wrong. The fixture states one target; this
-  // case holds the runner to netting the rows and to the off-phase closing exception.
+  // Rows of 60 and 40: one sell of 100, not one of 60 per row.
   runner::DryRunner<fixture::FlattensOnPhase> dry(fixture::FlattensOnPhase{});
   arrange_universe(dry);
 
@@ -1543,7 +1425,6 @@ TEST_CASE("timed liquidation flattens a holding the broker reports as two lots")
 
   const auto after = dry.feed(strategy::MarketPhase::POST_CLOSE);
 
-  // Exactly one order, for the whole net holding.
   REQUIRE(after.refused_.empty());
   REQUIRE(after.would_place_.size() == 1);
   REQUIRE(after.would_place_[0].side_ == OrderSide::SELL);
@@ -1551,8 +1432,7 @@ TEST_CASE("timed liquidation flattens a holding the broker reports as two lots")
 }
 
 TEST_CASE("a weight is held, not bought again at every rebalance", "[weights]") {
-  // Half of a hundred million at 70,000 is 714 shares. `SizeKind::TARGET_WEIGHT` says the runner
-  // diffs against the position; it used to order 714 again on every rebalance.
+  // Half of a hundred million at 70,000 is 714 shares.
   const auto weighted = equal_halves();
 
   const auto placed_against = [&](const char* held) {
@@ -1575,8 +1455,6 @@ TEST_CASE("a weight is held, not bought again at every rebalance", "[weights]") 
 }
 
 TEST_CASE("a weight with its buy already working places nothing more", "[weights]") {
-  // The double-sizing case a target exists to prevent: half of a hundred million at 70,000 is 714
-  // shares wanted, and 714 are already working.
   const auto weighted = equal_halves();
   runner::DryRunner<fixture::HoldsEqualWeights> dry(weighted);
   arrange_universe(dry, {samsung(), hynix()});
@@ -1600,8 +1478,7 @@ TEST_CASE("a weight with its buy already working places nothing more", "[weights
 }
 
 TEST_CASE("a weight on an instrument with a resting stop is refused, and the stop stays", "[weights]") {
-  // Target reconciliation withdraws a resting stop when a trade is needed; a weight intent cannot
-  // wait for that stop's history the way a target does, so it is refused and nothing is withdrawn.
+  // A weight intent cannot wait for the stop's history as a target does.
   const auto weighted = equal_halves();
   runner::DryRunner<fixture::HoldsEqualWeights> dry(weighted);
   arrange_universe(dry, {samsung(), hynix()});
@@ -1627,7 +1504,6 @@ TEST_CASE("a weight on an instrument with a resting stop is refused, and the sto
       (rejection.instrument_ == samsung() && rejection.reason_ == strategy::RejectReason::STOP_ORDER_RESTING);
   }
   CHECK(refused);
-  // The other name is unaffected.
   REQUIRE(report.would_place_.size() == 1);
   CHECK(report.would_place_[0].instrument_ == hynix());
 }
@@ -1673,9 +1549,7 @@ TEST_CASE("a stop on a holding already at its weight is left alone, quietly", "[
 }
 
 TEST_CASE("timed liquidation completes after a resting stop is withdrawn, with no bar after", "[trigger]") {
-  // The cancellation is confirmed after the session's last bar; nothing
-  // out of phase arrives again, so a flatten the strategy has to restate is never restated. The runner
-  // keeps it instead.
+  // The cancellation is confirmed after the session's last bar, so nothing restates the flatten.
   runner::DryRunner<fixture::FlattensOnPhase> dry(fixture::FlattensOnPhase{});
   flattens_after_the_stop_is_gone(dry);
 }

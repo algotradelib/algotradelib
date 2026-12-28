@@ -113,26 +113,20 @@ TEST_CASE("capabilities record each broker's real differences") {
   static_assert(!BrokerCaps<kis::KisClient>::has_history_cursor);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_history_cursor);
 
-  // A blocking facade answers the same capability questions as its async client.
   static_assert(
     BrokerCaps<kis::KisClient>::has_partial_cancel == BrokerCaps<kis::KisBlockingClient>::has_partial_cancel
   );
   static_assert(
     BrokerCaps<tossinvest::TossClient>::has_order_by_id == BrokerCaps<tossinvest::TossBlockingClient>::has_order_by_id
   );
-  // Both answer what may be spent; neither client returns an affordable quantity.
   static_assert(BrokerCaps<kis::KisClient>::has_buying_power);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_buying_power);
   static_assert(!BrokerCaps<kis::KisClient>::has_buying_power_quantity);
   static_assert(!BrokerCaps<tossinvest::TossClient>::has_buying_power_quantity);
 
-  // Only one publishes a commission schedule, and the absent one is absent rather than empty.
   static_assert(BrokerCaps<tossinvest::TossClient>::has_commission_schedule);
   static_assert(!BrokerCaps<kis::KisClient>::has_commission_schedule);
 
-  // Where the sellable figure comes from, which is what a runner branches on: free at KIS, one
-  // request per sold instrument at Toss. This deliberately says nothing about which endpoints the
-  // brokers publish -- KIS publishes a dedicated inquiry this library does not use.
   static_assert(BrokerCaps<kis::KisClient>::sellable_source == SellableSource::HOLDINGS);
   static_assert(BrokerCaps<tossinvest::TossClient>::sellable_source == SellableSource::INQUIRY);
 
@@ -145,8 +139,6 @@ TEST_CASE("capabilities record each broker's real differences") {
 }
 
 TEST_CASE("a broker's two clients share one order-reference type") {
-  // A reference read through the blocking facade must be usable with the
-  // asynchronous client of the same broker, and with no other broker.
   static_assert(std::is_same_v<BrokerSession<kis::KisClient>::Ref, BlockingSession<kis::KisBlockingClient>::Ref>);
   static_assert(
     std::is_same_v<BrokerSession<tossinvest::TossClient>::Ref, BlockingSession<tossinvest::TossBlockingClient>::Ref>
@@ -159,8 +151,6 @@ TEST_CASE("a reference from another broker cannot be compiled into a cancellatio
   static_assert(can_cancel<BrokerSession<kis::KisClient>, OrderRef<kis::Broker>>::value);
   static_assert(can_cancel<BrokerSession<tossinvest::TossClient>, OrderRef<tossinvest::Broker>>::value);
 
-  // The broker lives in the reference's type, so mixing brokers is ill-formed
-  // rather than a run-time rejection, and costs nothing to enforce.
   static_assert(!can_cancel<BrokerSession<kis::KisClient>, OrderRef<tossinvest::Broker>>::value);
   static_assert(!can_cancel<BrokerSession<tossinvest::TossClient>, OrderRef<kis::Broker>>::value);
   static_assert(!can_cancel<BrokerSession<kis::KisClient>, OrderRef<vendor::Broker>>::value);
@@ -177,7 +167,6 @@ TEST_CASE("an order reference is opaque, comparable, and hashable") {
   REQUIRE(reference == same);
   REQUIRE(reference != other_number);
 
-  // The broker name is available without being stored in the value.
   static_assert(KisRef::broker() == std::string_view("kis"));
   static_assert(OrderRef<tossinvest::Broker>::broker() == std::string_view("tossinvest"));
   REQUIRE(reference.str() == "kis:0000117057:00950");
@@ -192,29 +181,19 @@ TEST_CASE("an order reference is opaque, comparable, and hashable") {
 }
 
 TEST_CASE("each broker says where an order actually goes", "[broker][route]") {
-  // **The real policies, not a double.** The journal test drives this through a
-  // local executor with its own hardcoded rule, so it pins the wiring and says
-  // nothing about what either broker answers -- verified, because replacing
-  // KIS's policy with the identity failed nothing. A test had exercised a
-  // reimplementation rather than the thing reimplemented.
+  // The brokers' own policies, not a double.
   using KisTraits = BrokerTraits<kis::KisClient>;
   using TossTraits = BrokerTraits<tossinvest::TossClient>;
 
-  // KIS documents an omitted EXCG_ID_DVSN_CD as proceeding at KRX, so an order
-  // that named no venue is not one that reaches nowhere. Recording UNSPECIFIED
-  // for it would let recovery confirm a row from any venue against it.
+  // KIS documents an omitted EXCG_ID_DVSN_CD as proceeding at KRX.
   REQUIRE(KisTraits::effective_route(Venue::UNSPECIFIED) == Venue::KRX);
-  // A stated route is itself, not re-resolved.
   REQUIRE(KisTraits::effective_route(Venue::KRX) == Venue::KRX);
   REQUIRE(KisTraits::effective_route(Venue::NXT) == Venue::NXT);
   REQUIRE(KisTraits::effective_route(Venue::COMBINED) == Venue::COMBINED);
 
-  // Both KIS clients share the policy, so a blocking caller records the same
-  // thing an asynchronous one does.
   REQUIRE(BrokerTraits<kis::KisBlockingClient>::effective_route(Venue::UNSPECIFIED) == Venue::KRX);
 
-  // Toss routes nowhere and its listings carry no venue, so UNSPECIFIED is the
-  // truth about a Toss order rather than an unrecorded fact.
+  // Toss routes nowhere, and its listings carry no venue.
   REQUIRE(TossTraits::effective_route(Venue::UNSPECIFIED) == Venue::UNSPECIFIED);
   REQUIRE(TossTraits::effective_route(Venue::KRX) == Venue::UNSPECIFIED);
 }
@@ -235,22 +214,12 @@ TEST_CASE("an amendment changes what it states and leaves the rest alone") {
   };
 
   SECTION("the plain form states a price and nothing else, so it is safe") {
-    // `OrderShape`'s condition and session are optional, so this states a new
-    // price and says nothing about either. That is what a caller writing this
-    // form means, and it is now what the type records.
-    //
-    // It has been wrong twice in opposite directions. Taking the shape as
-    // written with `DAY`/`REGULAR` *defaults* made this silently request a move
-    // out of the closing auction, which Toss cannot make and cannot refuse.
-    // Copying the condition and session from the resting order instead silently
-    // discarded a caller's deliberate change. An unset optional is neither.
     const auto instruction =
       replace_with(resting_closing_auction(), OrderShape{OrderType::LIMIT, Decimal64::parse("186.0")});
     REQUIRE_FALSE(instruction.shape_.time_in_force_.has_value());
     REQUIRE_FALSE(instruction.shape_.session_.has_value());
     REQUIRE(instruction.resting_);
     REQUIRE(instruction.resting_->session_ == OrderSession::CLOSING_AUCTION);
-    // No change requested, so Toss takes it.
     REQUIRE(TossTraits::to_replacement(toss_ref, instruction).has_value());
   }
 
@@ -262,8 +231,7 @@ TEST_CASE("an amendment changes what it states and leaves the rest alone") {
 
   SECTION("a stated session that differs is a change, and Toss refuses it") {
     auto instruction = replace_with(resting_closing_auction(), OrderShape{OrderType::LIMIT, Decimal64::parse("186.0")});
-    // Stated, not defaulted. Toss's modify request has no validity field, so
-    // sending this would report a move that did not happen.
+    // Toss's modify request has no validity field.
     instruction.shape_.session_ = OrderSession::REGULAR;
     const auto refused = TossTraits::to_replacement(toss_ref, instruction);
     REQUIRE_FALSE(refused);
@@ -278,10 +246,6 @@ TEST_CASE("an amendment changes what it states and leaves the rest alone") {
   }
 
   SECTION("an instruction that cannot say what the order is is refused, not assumed") {
-    // The hole a presence bit closes. `resting_` was a plain `OrderShape` whose
-    // defaults are DAY/REGULAR, so a hand-built instruction naming DAY/REGULAR
-    // compared equal to a defaulted original and was sent -- and if the order
-    // was really CLS it stayed CLS while the caller was told otherwise.
     AmendInstruction hand_built;
     hand_built.shape_.type_ = OrderType::LIMIT;
     hand_built.shape_.price_ = Decimal64::parse("186.0");
@@ -295,7 +259,6 @@ TEST_CASE("an amendment changes what it states and leaves the rest alone") {
     REQUIRE(refused.error().broker_code_ == "unknown_resting_shape");
     REQUIRE_FALSE(refused.error().reached_broker_);
 
-    // Saying what the order is makes the same instruction answerable.
     hand_built.resting_ = hand_built.shape_;
     REQUIRE(TossTraits::to_replacement(toss_ref, hand_built).has_value());
   }
@@ -321,16 +284,14 @@ TEST_CASE("an amendment changes what it states and leaves the rest alone") {
     REQUIRE(kept.value().time_in_force_ == TimeInForce::IMMEDIATE_OR_CANCEL);
     REQUIRE(kept.value().venue_ == Venue::KRX);
 
-    // Stated: KIS re-sends ORD_DVSN on an amendment and *can* change it, unlike
-    // Toss, so a deliberate change is honoured rather than discarded.
+    // KIS re-sends ORD_DVSN on an amendment, so it can change the condition.
     auto to_day = replace_with(resting, OrderShape{OrderType::LIMIT, Decimal64::parse("71000")});
     to_day.shape_.time_in_force_ = TimeInForce::DAY;
     const auto changed = Traits::to_replacement(ref, to_day);
     REQUIRE(changed.has_value());
     REQUIRE(changed.value().time_in_force_ == TimeInForce::DAY);
 
-    // Unstated with nothing to resolve from: refused rather than defaulted,
-    // because defaulting it here is how 00 was sent for an IOC order.
+    // Unstated, with no resting shape to resolve it from.
     AmendInstruction blind;
     blind.shape_.type_ = OrderType::LIMIT;
     blind.shape_.price_ = Decimal64::parse("71000");
@@ -351,7 +312,6 @@ TEST_CASE("KIS normalizes an acknowledgement into a reference that can amend it"
   REQUIRE(placed.value().ref_.primary_ == "0000117057");
   REQUIRE(placed.value().ref_.secondary_ == "00950");
 
-  // Both KIS parts survive the round trip through the opaque reference.
   auto amendment = Traits::to_replacement(
     placed.value().ref_,
     AmendInstruction{
@@ -360,9 +320,7 @@ TEST_CASE("KIS normalizes an acknowledgement into a reference that can amend it"
       Decimal64::parse("1"),
       false,
       false,
-      // The shape the order already has. Stating it is what lets an adapter tell
-      // a change from a value it merely supports, and KIS cannot compose an
-      // order code without the condition and session, so it is stated in full.
+      // KIS cannot compose an order code without the condition and session.
       OrderShape{OrderType::LIMIT, Decimal64::parse("70000"), TimeInForce::DAY, OrderSession::REGULAR},
     }
   );
@@ -394,11 +352,7 @@ TEST_CASE("Toss normalizes an acknowledgement into a single-part reference") {
 TEST_CASE("a KIS amendment addresses the live order, never the superseded one") {
   using Traits = BrokerTraits<kis::KisClient>;
 
-  // KIS documents the inquiry's `odno` as the order number assigned when the
-  // order was placed, and `orgn_odno` as "정정/취소주문 인경우 원주문번호" — present
-  // only when the row is itself a correction, naming the order that correction
-  // replaced. These values are the inquiry's own documented response example: the
-  // live amendable order is 0001569139 and 0001569136 is already superseded.
+  // The inquiry's documented example: 0001569139 is live, and replaced 0001569136 (`orgn_odno`).
   kis::KisOpenOrderPage page;
   page.received_at_ = std::chrono::system_clock::now();
   page.orders_.push_back(kis_open_order("0001569139", "0001569136"));
@@ -414,7 +368,6 @@ TEST_CASE("a KIS amendment addresses the live order, never the superseded one") 
   REQUIRE(corrected.amendable_quantity_.has_value());
   REQUIRE(*corrected.amendable_quantity_ == Decimal64::parse("7"));
 
-  // The amendment KIS receives must carry the live order number in ORGN_ODNO.
   auto amendment = Traits::to_cancellation(corrected.ref_, cancel_all(corrected));
   REQUIRE(amendment.has_value());
   REQUIRE(amendment.value().order_.order_number_ == "0001569139");
@@ -533,7 +486,6 @@ TEST_CASE("Toss maps a history query onto its closed listing") {
   REQUIRE(converted.value().limit_ == 50);
   REQUIRE(converted.value().from_ == Date{2026, 9, 1});
 
-  // Working orders are the open listing, not a date-filtered history.
   REQUIRE(Traits::open_query(77).scope_ == tossinvest::TossOrderScope::OPEN);
   REQUIRE(Traits::open_query(77).account_sequence_ == 77);
 }
@@ -1007,8 +959,6 @@ TEST_CASE("a basic broker on a demo reads market data with a real login that can
 }
 
 TEST_CASE("bar intervals are a per-interval capability, not one flag") {
-  // Both brokers publish minute and daily bars; only KIS publishes the longer
-  // periods, so a strategy wanting weekly bars knowingly binds itself to KIS.
   static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::MINUTE}));
   static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::DAY}));
   static_assert(BrokerCaps<kis::KisClient>::supports_interval(BarInterval{1, BarUnit::WEEK}));
@@ -1019,7 +969,6 @@ TEST_CASE("bar intervals are a per-interval capability, not one flag") {
   static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::WEEK}));
   static_assert(!BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::MONTH}));
 
-  // A blocking facade answers as its asynchronous client does.
   static_assert(
     BrokerCaps<tossinvest::TossBlockingClient>::supports_interval(BarInterval{1, BarUnit::WEEK}) ==
     BrokerCaps<tossinvest::TossClient>::supports_interval(BarInterval{1, BarUnit::WEEK})
@@ -1053,8 +1002,6 @@ TEST_CASE("an interval a broker does not publish is refused before any request")
   ioc.run();
   REQUIRE(completed);
 
-  // Refused before the wire: resampling a shorter interval would have answered a
-  // different question from the one asked.
   REQUIRE(client->bar_calls_ == 0);
 }
 
@@ -1064,32 +1011,22 @@ TEST_CASE("an order book verb exists only on a broker that publishes one") {
   static_assert(BrokerCaps<kis::KisBlockingClient>::has_depth);
   static_assert(!BrokerCaps<vendor::MockClient>::has_depth);
 
-  // Unlike a reference from the wrong broker, this one cannot be probed with the
-  // detection idiom. A foreign reference fails overload resolution, which is
-  // SFINAE-friendly; an unsupported verb exists as a member and fails a
-  // `static_assert` inside its body, which is a hard error by design — the message
-  // naming the verb and the capability is worth more to whoever hits it than
-  // detectability is to this test. The diagnostic itself is verified by hand and
-  // recorded in the pull-request report.
+  // A gated verb fails a `static_assert` in its body, which the detection idiom cannot probe.
   SUCCEED("order book support is a compile-time capability");
 }
 
 TEST_CASE("market-data capabilities record what each broker actually offers") {
-  // Both publish a book, price bounds, and recent executions.
   static_assert(BrokerCaps<kis::KisClient>::has_price_limits);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_price_limits);
   static_assert(BrokerCaps<kis::KisClient>::has_trade_prints);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_trade_prints);
 
-  // Only Toss quotes a list in one request. Looping single quotes instead would
-  // wear the same signature with several times the request cost, so the absence is
-  // a compile error rather than an emulation.
   static_assert(!BrokerCaps<kis::KisClient>::has_batch_prices);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_batch_prices);
   static_assert(!BrokerCaps<kis::KisBlockingClient>::has_batch_prices);
   static_assert(BrokerCaps<tossinvest::TossBlockingClient>::has_batch_prices);
 
-  // The in-memory broker offers only bars, which is what keeps the gates honest.
+  // The in-memory broker offers only bars.
   static_assert(!BrokerCaps<vendor::MockClient>::has_price_limits);
   static_assert(!BrokerCaps<vendor::MockClient>::has_trade_prints);
   static_assert(!BrokerCaps<vendor::MockClient>::has_batch_prices);
@@ -1100,14 +1037,11 @@ TEST_CASE("calendar capabilities record how much one request answers") {
   static_assert(BrokerCaps<kis::KisClient>::has_calendar);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_calendar);
 
-  // KIS answers from a base date onwards; Toss answers with the requested day and
-  // the business day either side. A caller needing a month in one call can have it
-  // from one broker and not the other.
+  // KIS answers from a base date onwards, Toss with the day asked for and the business day either side.
   static_assert(BrokerCaps<kis::KisClient>::has_calendar_range);
   static_assert(!BrokerCaps<tossinvest::TossClient>::has_calendar_range);
 
-  // The capability means an adapter that fills each day's session hours, which none in the library
-  // does yet: Toss publishes them and its adapter drops them.
+  // Toss publishes session hours; its adapter drops them.
   static_assert(!BrokerCaps<kis::KisClient>::has_calendar_sessions);
   static_assert(!BrokerCaps<tossinvest::TossClient>::has_calendar_sessions);
 
@@ -1116,8 +1050,7 @@ TEST_CASE("calendar capabilities record how much one request answers") {
 }
 
 TEST_CASE("KIS refuses a calendar for a market it does not publish") {
-  // Its holiday inquiry is the domestic market's, so another country is refused
-  // rather than answered with Korea's dates.
+  // KIS's holiday inquiry is the domestic market's.
   const auto refused = BrokerTraits<kis::KisClient>::validate_calendar(Country::US, std::nullopt);
   REQUIRE(refused.has_value());
   REQUIRE(refused->category_ == ErrorCategory::INVALID_ARGUMENT);
@@ -1125,10 +1058,8 @@ TEST_CASE("KIS refuses a calendar for a market it does not publish") {
 
   REQUIRE_FALSE(BrokerTraits<kis::KisClient>::validate_calendar(Country::KR, std::nullopt).has_value());
 
-  // Toss publishes both markets it serves.
   REQUIRE_FALSE(BrokerTraits<tossinvest::TossClient>::validate_calendar(Country::US, std::nullopt).has_value());
 
-  // An impossible date is refused by both, before any request.
   REQUIRE(BrokerTraits<kis::KisClient>::validate_calendar(Country::KR, Date{2026, 2, 30}).has_value());
   REQUIRE(BrokerTraits<tossinvest::TossClient>::validate_calendar(Country::KR, Date{2026, 2, 30}).has_value());
 }
@@ -1138,9 +1069,7 @@ TEST_CASE("reference data is answered one instrument at a time by both brokers")
   static_assert(BrokerCaps<tossinvest::TossClient>::has_reference_data);
   static_assert(!BrokerCaps<vendor::MockClient>::has_reference_data);
 
-  // Toss answers for up to two hundred symbols and KIS for one, so the port asks for
-  // one — which both can do — and a caller building a universe goes through
-  // `session.client()` rather than having the verb loop on its behalf.
+  // Toss answers for up to two hundred symbols, KIS for one.
   static_assert(!BrokerCaps<kis::KisClient>::has_batch_reference_data);
   static_assert(BrokerCaps<tossinvest::TossClient>::has_batch_reference_data);
   SUCCEED("reference-data reach is a compile-time capability");
@@ -1161,19 +1090,15 @@ struct SellableWithHoldings {
 } // namespace
 
 TEST_CASE("the terminal-state answer is read only where working orders are listed") {
-  // **Both answers are instantiated here on purpose.** Every shipped adapter answers `false`, so
-  // without the mock's `true` that branch of the public member would never be compiled, and a
-  // capability constant that nothing instantiates is not checked.
+  // The one `true`: every shipped adapter answers `false`.
   static_assert(BrokerCaps<vendor::MockClient>::working_orders_state_terminal);
-  // None of the shipped working-order inquiries states a terminal status.
   static_assert(!BrokerCaps<kis::KisClient>::working_orders_state_terminal);
   static_assert(!BrokerCaps<tossinvest::TossClient>::working_orders_state_terminal);
 
-  // A broker with no listing is not asked, so it need not answer, and reads `false`.
+  // A broker with no listing need not answer.
   static_assert(!caps_detail::terminal_working_state<ListsNoWorkingOrders>());
-  // And an inquiry basis is asked only of a broker that makes the inquiry.
+  // An inquiry basis is asked only of a broker that makes the inquiry.
   static_assert(!caps_detail::inquiry_basis<SellableWithHoldings>().is_enforceable());
-  // Where it is asked, the stated basis is what the session reads: Toss's, all three fields.
   constexpr SellableBasis toss = BrokerCaps<tossinvest::TossClient>::sellable_inquiry_basis;
   static_assert(toss.coverage_ == SellableBasis::Coverage::WHOLE_HOLDING);
   static_assert(toss.resting_ == SellableBasis::RestingTreatment::DEDUCT);
@@ -1186,17 +1111,12 @@ TEST_CASE("the terminal-state answer is read only where working orders are liste
 }
 
 TEST_CASE("every adapter states whether it transmits a trigger", "[port][trigger]") {
-  // Required on every traits specialization: an adapter that never reads a trigger says `false`, and
-  // the session refuses a trigger to it before the adapter runs.
   static_assert(!BrokerCaps<vendor::MockClient>::has_trigger_price);
   static_assert(BrokerCaps<kis::KisClient>::has_trigger_price);
   static_assert(BrokerCaps<kis::KisBlockingClient>::has_trigger_price);
   static_assert(!BrokerCaps<tossinvest::TossClient>::has_trigger_price);
   static_assert(!BrokerCaps<tossinvest::TossBlockingClient>::has_trigger_price);
 }
-
-// The trigger rules on place, replace and cancel are held for both sessions at once, through one scripted
-// broker, in tests/test-session-parity.cpp. This file keeps the real Toss facade's case below.
 
 TEST_CASE("a blocking session refuses a trigger to a broker without the capability", "[port][trigger]") {
   ssl::context tls(ssl::context::tls_client);
@@ -1218,9 +1138,7 @@ TEST_CASE("a blocking session refuses a trigger to a broker without the capabili
 }
 
 TEST_CASE("a live KIS session bound to no_account refuses every account path before I/O", "[port][kis][account]") {
-  // The market-data session `example-live-program` builds from the real account's keys. Live, not
-  // demo, because the demo client also refuses the working-order inquiry for its own reason, and a
-  // test on a demo config would pass that path without the account check.
+  // Live: on a demo config the client also refuses the working-order inquiry for its own reason.
   ssl::context tls(ssl::context::tls_client);
   kis::KisConfig config;
   config.is_demo_ = false;
@@ -1342,7 +1260,7 @@ struct UnusedCalendars : network::CalendarCache {
 TEST_CASE("make_client hands each client the stores its constructor takes", "[port][make_client]") {
   using Tokens = std::shared_ptr<network::TokenStore>;
   using Calendars = std::shared_ptr<network::CalendarCache>;
-  // The facts make_client relies on: only the KIS client takes a calendar cache.
+  // Only the KIS client takes a calendar cache.
   static_assert(std::is_constructible_v<
     kis::KisBlockingClient, ssl::context&, kis::KisConfig, network::HttpClientOptions, Tokens, Calendars
   >);

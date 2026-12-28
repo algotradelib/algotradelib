@@ -336,7 +336,6 @@ struct RunFees {
    *   negative, or the arithmetic does not fit.
    */
   std::optional<Decimal64> estimate_commission(const Decimal64& value) const {
-    // A decimal's sign is its coefficient's.
     if (
       value.coefficient() < 0 || commission_rate_.coefficient() < 0 || commission_minimum_.coefficient() < 0 ||
       (institution_rate_ && institution_rate_->coefficient() < 0)
@@ -378,7 +377,7 @@ struct RunFees {
   }
 
 private:
-  // `value x rate`, rounded up to a whole unit; both are not negative.
+  /** @brief `value` times `rate`, rounded up to a whole unit; both are not negative. */
   static std::optional<Decimal64> charged_on(const Decimal64& value, const Decimal64& rate) {
     if (rate.coefficient() == 0) {
       return Decimal64(0, 0);
@@ -387,8 +386,7 @@ private:
     if (!exact) {
       return std::nullopt;
     }
-    // Rounded up on the coefficient: `coefficient / 10^scale`, plus one for any remainder. A scale of 19 or more
-    // has no `int64` power of ten, and gives no estimate.
+    // A scale of 19 or more has no `int64` power of ten, and gives no estimate.
     const auto scale = exact->scale();
     if (scale > 18) {
       return std::nullopt;
@@ -635,8 +633,7 @@ std::optional<Decimal64> projected_gross_exposure(
 ) {
   const auto zero = Decimal64::parse("0");
 
-  // Every instrument the answer depends on: held, working, or about to be ordered. Collected first
-  // so each one is valued exactly once however many rows mention it.
+  // Collected first, so that each instrument is valued once however many rows mention it.
   std::vector<InstrumentId> instruments;
   const auto note = [&instruments](const InstrumentId& id) {
     for (const auto& seen : instruments) {
@@ -647,8 +644,7 @@ std::optional<Decimal64> projected_gross_exposure(
     instruments.push_back(id);
   };
   for (const auto& position : portfolio.positions_) {
-    // A flat row (a closed position a broker or the replay ledger still lists) is not exposure and
-    // needs no basis; if it also has a working order, the loop below collects it.
+    // A closed position still listed needs no basis; a working order on it is collected below.
     if (position.quantity_.coefficient() == 0) {
       continue;
     }
@@ -671,8 +667,7 @@ std::optional<Decimal64> projected_gross_exposure(
         continue;
       }
       if (resolved != nullptr) {
-        // Two answers for one instrument. Picking either would be picking one of two currencies or
-        // two marks, and the caller resolved it twice for a reason this cannot see.
+        // Two answers for one instrument.
         return std::nullopt;
       }
       resolved = &entry;
@@ -683,8 +678,7 @@ std::optional<Decimal64> projected_gross_exposure(
     if (!(resolved->currency_ == currency)) {
       continue;
     }
-    // A mark must be positive: zero would omit the position, and a negative one (from bad market
-    // data) would offset real holdings.
+    // A zero mark would omit the position, and a negative one would offset real holdings.
     if (!decimal_less(zero, resolved->price_)) {
       return std::nullopt;
     }
@@ -712,8 +706,7 @@ std::optional<Decimal64> projected_gross_exposure(
       if (!remaining) {
         return std::nullopt;
       }
-      // A row filled beyond its quantity refuses (`working_quantity` skips it): a limit cannot infer
-      // from an inconsistent snapshot that nothing is outstanding.
+      // Filled beyond its quantity: an inconsistent row does not show that nothing is outstanding.
       if (decimal_less(*remaining, zero)) {
         return std::nullopt;
       }
@@ -732,12 +725,10 @@ std::optional<Decimal64> projected_gross_exposure(
     }
 
     if (candidate != nullptr && candidate->instrument_ == id) {
-      // The candidate's price applies under both contributions, its quantity only under one, so the
-      // two projections differ only by the quantity.
+      // The price counts under both contributions, the quantity under one, so they differ only by the quantity.
       const auto stated = candidate->price_ ? candidate->price_ : candidate_price;
       if (stated) {
-        // Validated, not just offered to `max`: a negative price would vanish into the mark here and
-        // pass `max_order_notional_` as a negative value. Nothing upstream rules it out.
+        // A negative price would vanish into the mark here and pass `max_order_notional_` as a negative value.
         if (!decimal_less(zero, *stated)) {
           return std::nullopt;
         }
@@ -815,7 +806,6 @@ std::optional<bool> closes_toward_flat(const Portfolio<Broker>& portfolio, const
     return std::nullopt;
   }
   const auto held = *net;
-  // No row and a row of zero both mean nothing to close.
   if (held.coefficient() == 0) {
     return false;
   }
@@ -839,7 +829,6 @@ std::optional<bool> closes_toward_flat(const Portfolio<Broker>& portfolio, const
       continue;
     }
     const auto remaining = decimal_subtract(working.order_.quantity_, working.order_.execution_.filled_quantity_);
-    // A row filled beyond its quantity is a contradiction; refuse rather than count zero.
     if (!remaining || decimal_less(*remaining, zero)) {
       return std::nullopt;
     }
@@ -1083,8 +1072,7 @@ public:
    * @param when When the order was sent.
    */
   void note_sent(std::chrono::system_clock::time_point when) {
-    // While every send arrives in time order, `recent_orders` can binary-search; a clock that
-    // stepped back makes it scan, as it always did.
+    // A clock that stepped back makes `recent_orders` scan instead of binary-search.
     if (!sent_.empty() && when < sent_.back()) {
       in_time_order_ = false;
     }
@@ -1194,9 +1182,7 @@ public:
       rejection.attempted_ = std::move(attempted);
       return GuardDecision{std::optional<GuardRejection>(rejection), false};
     };
-    // Set by the phase check and reported only if the order survives every later limit, since
-    // `refuse` and `refuse_with` both build a decision with it false. An order the exception
-    // admitted and a ceiling then refused was not admitted.
+    // Reported only if the order also passes every later limit.
     bool admitted_outside_phase = false;
 
     if (const auto holding = blocking_reason()) {
@@ -1227,11 +1213,8 @@ public:
         }
       }
       if (!permitted) {
-        // The phase restricts what an order opens, not what it closes: an exit must stay expressible
-        // after the session. `closes_toward_flat` is narrower than the exposure rule, which would
-        // admit a sell that opens a short against a resting buy.
+        // An exit stays possible after the session. The exposure rule would also admit a sell that opens a short.
         const auto closing = closes_toward_flat(portfolio, order);
-        // Unknown refuses: this branch only relaxes a restriction.
         if (!closing || !*closing) {
           return refuse(GuardReason::PHASE_NOT_PERMITTED);
         }
@@ -1246,9 +1229,7 @@ public:
       );
     }
 
-    // A market order carries no price, so its value has to come from the runner's last quote.
-    // Without one, a notional or exposure limit cannot be evaluated, and a limit that cannot be
-    // evaluated must refuse rather than wave the order through.
+    // A market order is valued at the runner's last price; without one, a limit on value refuses.
     const auto price = order.price_ ? order.price_ : inputs.reference_price_;
     const bool needs_value = limits_.max_order_notional_.has_value() || limits_.max_gross_exposure_.has_value() ||
       (limits_.enforce_buying_power_ && order.side_ == OrderSide::BUY);
@@ -1274,21 +1255,17 @@ public:
           return *refused;
         }
       } else {
-        // One read, so the figure and its basis come from the same row.
         const auto reading = portfolio.sellable_reading_for(order.instrument_);
         const auto& sellable = reading.quantity_;
         if (!sellable) {
           // Absent is unknown, and unknown refuses; the held quantity is not substituted.
           return refuse(GuardReason::QUANTITY_NOT_SELLABLE);
         }
-        // A figure whose basis is not established refuses even though present; this fails closed for
-        // an adapter the library has never seen.
+        // A figure without an established basis refuses too, so an unseen adapter fails closed.
         if (!reading.basis_.is_enforceable()) {
           return refuse(GuardReason::SELLABLE_BASIS_UNESTABLISHED);
         }
-        // Every open sell (the broker's rows and this library's reservations) counts against the
-        // figure. That over-refuses where the broker already deducted them and never under-refuses;
-        // see `SellableBasis::DEDUCT`.
+        // Every open sell counts, even one the broker already deducted (`SellableBasis::DEDUCT`): it only over-refuses.
         const auto resting = portfolio.working_quantity(order.instrument_, OrderSide::SELL);
         const auto committed = decimal_add(resting, order.quantity_);
         if (!committed) {
@@ -1307,7 +1284,6 @@ public:
         }
       } else {
         if (!value) {
-          // A price is present (`needs_value`), so the multiplication itself failed.
           return refuse(GuardReason::VALUE_NOT_KNOWN);
         }
         if (!inputs.order_currency_) {
@@ -1326,15 +1302,13 @@ public:
 
     if (limits_.max_position_quantity_) {
       const auto zero = Decimal64::parse("0");
-      // Net across every position row, as reconciliation sizes: a split holding read from its first
-      // row would refuse an exit to flat and pass a buy that both lots together put over the ceiling.
+      // Net across every position row: a holding can be split across lots.
       const auto net = portfolio.net_quantity_of(order.instrument_);
       if (!net) {
         return refuse(GuardReason::POSITION_LIMIT_EXCEEDED);
       }
       const auto held = *net;
-      // Orders already working on this side count, so two buys that each fit cannot together exceed
-      // the ceiling. A resting opposite-side order is not counted as relief.
+      // Orders working on this side count; a resting one on the other side is not relief.
       const auto pending = portfolio.working_quantity(order.instrument_, order.side_);
       const auto committed = decimal_add(pending, order.quantity_);
       if (!committed) {
@@ -1349,7 +1323,6 @@ public:
       if (!resulting) {
         return refuse(GuardReason::POSITION_LIMIT_EXCEEDED);
       }
-      // The ceiling is on magnitude, so a short of the same size is limited as a long is.
       const auto magnitude =
         decimal_less(*resulting, zero) ? decimal_subtract(zero, *resulting) : std::optional<Decimal64>(*resulting);
       if (!magnitude) {
@@ -1361,7 +1334,6 @@ public:
     }
 
     if (limits_.max_gross_exposure_) {
-      // Per currency: an unresolved order currency refuses.
       if (!inputs.order_currency_) {
         return refuse(GuardReason::VALUE_NOT_KNOWN);
       }
@@ -1370,13 +1342,11 @@ public:
         CandidateContribution::QUANTITY_AND_PRICE
       );
       if (!resulting) {
-        // The basis does not describe the portfolio, or the arithmetic did not fit.
         return refuse(GuardReason::VALUE_NOT_KNOWN);
       }
       if (decimal_less(*limits_.max_gross_exposure_, *resulting)) {
-        // Over the ceiling, refuse only an order that raises the projection, so an account already
-        // over it can still sell out. Compare against `PRICE_ONLY` (same prices, no quantity), not
-        // `nullptr`, so the difference is the order's quantity and not its limit price.
+        // Only an order that raises the projection refuses, so an account over the ceiling can still sell out.
+        // `PRICE_ONLY`, not `nullptr`, so that the difference is the quantity and not the limit price.
         const auto without = projected_gross_exposure(
           portfolio, inputs.exposure_basis_, *inputs.order_currency_, &order, price, CandidateContribution::PRICE_ONLY
         );
@@ -1393,7 +1363,7 @@ public:
   }
 
 private:
-  // A decision refusing `order` for `reason`, with the figures where the reason has them.
+  /** @brief A decision refusing `order` for `reason`, with the figures where the reason has them. */
   static GuardDecision refusal(
     const PlannedOrder& order, GuardReason reason, std::optional<Decimal64> limit = std::nullopt,
     std::optional<Decimal64> attempted = std::nullopt
@@ -1407,8 +1377,11 @@ private:
     return GuardDecision{std::optional<GuardRejection>(std::move(rejection)), false};
   }
 
-  // The selling check with a run budget: the smaller of the broker's sellable room (where enforced) and the run's
-  // own shares less its open sells, the broker's named on a tie.
+  /**
+   * @brief The selling check with a run budget: the broker's sellable room (where enforced) and the run's shares.
+   *
+   * The refusal names the smaller, the broker's on a tie.
+   */
   template <typename Broker>
   std::optional<GuardDecision> refuse_run_sell(
     const PlannedOrder& order, const Portfolio<Broker>& portfolio, const GuardInputs& inputs
@@ -1417,7 +1390,6 @@ private:
     if (!decimal_less(zero, order.quantity_)) {
       return refusal(order, GuardReason::VALUE_NOT_KNOWN);
     }
-    // The broker's figures as main's block reads them.
     std::optional<Decimal64> sellable;
     std::optional<Decimal64> resting;
     std::optional<Decimal64> committed;
@@ -1458,8 +1430,12 @@ private:
     return refusal(order, GuardReason::QUANTITY_NOT_SELLABLE, *sellable, *committed);
   }
 
-  // The spending check with a run budget: the smaller of the broker's buying power (where enforced) and the run's
-  // room, its cash less this buy's estimated fee, the broker's named on a tie. `value` is quantity x limit price.
+  /**
+   * @brief The spending check with a run budget: the broker's buying power (where enforced) and the run's cash.
+   *
+   * `value` is quantity times limit price; the run's cash is taken less the buy's estimated fee.
+   * The refusal names the smaller, the broker's on a tie.
+   */
   template <typename Broker>
   std::optional<GuardDecision> refuse_run_buy(
     const PlannedOrder& order, const Portfolio<Broker>& portfolio, const GuardInputs& inputs,
@@ -1516,22 +1492,23 @@ private:
     return std::nullopt;
   }
 
-  // `reason`'s slot in the hold arrays.
+  /** @brief `reason`'s slot in the hold arrays. */
   static constexpr std::size_t index_of(HaltReason reason) noexcept {
     return static_cast<std::size_t>(reason);
   }
 
   RiskLimits limits_;
-  // Which holds are in force, indexed by `HaltReason`; declaration order is priority order.
+  /** @brief Which holds are in force, indexed by `HaltReason`; declaration order is priority order. */
   std::array<bool, halt_reason_count> held_{};
-  // Each hold's detail, empty where none or not held.
+  /** @brief Each hold's detail, empty where there is none. */
   std::array<std::string, halt_reason_count> details_;
-  // Timestamps of orders sent, oldest first; a sliding window, not a counter reset on a boundary.
+  /** @brief When orders were sent, oldest first; a sliding window. */
   std::deque<std::chrono::system_clock::time_point> sent_;
-  // Whether `sent_` has never had a send earlier than the one before it.
+  /** @brief Whether no send in `sent_` was earlier than the one before it. */
   bool in_time_order_{true};
-  // Whether `evaluate` enters the sellable and the buying-power blocks; fixed with `limits_`.
+  /** @brief Whether `evaluate` checks the sellable quantity. */
   bool checks_selling_{true};
+  /** @brief Whether `evaluate` checks the buying power. */
   bool checks_spending_{false};
   std::size_t total_sent_{0};
 };

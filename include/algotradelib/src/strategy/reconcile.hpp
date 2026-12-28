@@ -292,8 +292,9 @@ struct ReconcileInputs {
 
 namespace reconcile_detail {
 
-// One instrument's working rows in a portfolio, in their order: from the pass's index when there is one, else
-// by a scan that skips every other instrument's rows. Iterated like the rows themselves.
+/**
+ * @brief One instrument's working rows in a portfolio, in their order: from the pass's index if any, else by a scan.
+ */
 template <typename Broker>
 class WorkingRowsOf {
 public:
@@ -324,7 +325,7 @@ public:
     iterator(const WorkingRowsOf* owner, std::size_t step) : owner_(owner), step_(step) {
       settle();
     }
-    // Points `at_` at the row for `step_`: the step-th indexed place, or the next row of the instrument.
+    /** @brief Points `at_` at the row for `step_`. */
     void settle() {
       if (owner_->places_ != nullptr) {
         if (step_ < owner_->places_->size()) {
@@ -351,7 +352,7 @@ public:
     return iterator(this, places_ != nullptr ? places_->size() : working_->size());
   }
 
-  // What the rows still have to fill on `side`, as `Portfolio::working_quantity` sums it.
+  /** @brief What the rows still have to fill on `side`, as `Portfolio::working_quantity` sums it. */
   Decimal64 working_quantity(OrderSide side) const {
     auto total = Decimal64(0, 0);
     for (const auto& order : *this) {
@@ -367,7 +368,7 @@ private:
   static inline const std::vector<std::size_t> none_{};
 };
 
-// An instrument's net quantity, as `Portfolio::net_quantity_of` sums it, from the pass's index when there is one.
+/** @brief An instrument's net quantity, as `Portfolio::net_quantity_of` sums it, from the pass's index if any. */
 template <typename Broker>
 std::optional<Decimal64> net_quantity(
   const Portfolio<Broker>& portfolio, const PortfolioRows* rows, const InstrumentId& instrument
@@ -522,10 +523,8 @@ inline bool below_tolerance(const Decimal64& drift, const Decimal64& already_wor
     }
   }
 
-  // Only meaningful against something resting: with nothing working there is no queue position to
-  // give up, so a drift is simply a new order and this floor has nothing to say about it.
+  // Only against something resting: otherwise there is no queue position to give up.
   if (tolerance.minimum_fraction_of_working_ && already_working.coefficient() > 0) {
-    // Six places, which resolves a fraction far finer than any threshold an operator would state.
     const auto fraction = decimal_divide(drift, already_working, 6);
     if (fraction && decimal_less(*fraction, *tolerance.minimum_fraction_of_working_)) {
       return true;
@@ -591,13 +590,11 @@ Plan<Broker> reconcile(
   }
 
   const auto zero = Decimal64(0, 0);
-  // Net across every position row, as the guards read it: a holding can be split across lots.
+  // Net across every position row: a holding can be split across lots.
   const auto net = reconcile_detail::net_quantity(portfolio, inputs.rows_, target.instrument_);
-  // This instrument's working rows, in order; the loops below read only these.
   const reconcile_detail::WorkingRowsOf<Broker> rows(portfolio, inputs.rows_, target.instrument_);
   if (!net) {
-    // A snapshot whose own rows will not add up cannot say what reaching a target would take, and
-    // `value_or(zero)` here would read a broken listing as flat and order the whole target.
+    // Not `value_or(zero)`: a broken listing would read as flat and order the whole target.
     return reject(RejectReason::NOT_REPRESENTABLE);
   }
   const auto held = *net;
@@ -608,16 +605,13 @@ Plan<Broker> reconcile(
 
   const bool buying = decimal_less(zero, *needed);
   const bool selling = decimal_less(*needed, zero);
-  // A sale whose coefficient is INT64_MIN has no positive size: read as zero, it would return an empty plan, as if
-  // the target were met. Checked before the stops, so a target that cannot be sized withdraws nothing.
+  // A sale of INT64_MIN has no positive size. Checked before the stops, so that it withdraws nothing.
   const auto magnitude = buying ? std::optional<Decimal64>(*needed) : decimal_subtract(zero, *needed);
   if (!magnitude) {
     return reject(RejectReason::NOT_REPRESENTABLE);
   }
 
-  // **Stops first; see `RejectReason::STOP_ORDER_RESTING`.** A row is a stop when its basis says so
-  // or it carries a trigger -- an adapter records a positive trigger even on a row whose basis reads
-  // otherwise, and that row may be a released stop.
+  // An adapter records a trigger even on a row whose basis reads otherwise: it may be a released stop.
   const auto is_stop = [](const OrderSnapshot& order) {
     return is_stop_order(order);
   };
@@ -637,13 +631,11 @@ Plan<Broker> reconcile(
         continue;
       }
       if (is_stop(working.order_)) {
-        // Withdrawn only when a trade is needed, and not again once its withdrawal is pending: a
-        // second request for an order already on its way out can only fail.
+        // A second request for an order already on its way out can only fail.
         if (!met && !order_status_cancel_pending(working.order_.status_)) {
           plan.cancel_.push_back(working.ref_);
         }
       } else if (met) {
-        // The holding meets the target, so every *other* working order is unwanted, as before.
         plan.cancel_.push_back(working.ref_);
       }
     }
@@ -653,11 +645,7 @@ Plan<Broker> reconcile(
     return plan;
   }
 
-  // Step 2: withdraw what works against the target. With nothing needed, that is everything.
-  //
-  // Only orders that can still trade are withdrawn. A snapshot may carry an order that has since
-  // filled or been cancelled, and asking a broker to cancel one of those is a request that can
-  // only fail -- noise on a path where a real cancellation failure has to be noticed.
+  // Only orders that can still trade: cancelling a finished one can only fail.
   for (const auto& working : rows) {
     if (!(working.order_.instrument_ == target.instrument_) || !order_is_open(working.order_.status_)) {
       continue;
@@ -675,24 +663,13 @@ Plan<Broker> reconcile(
   const OrderSide side = buying ? OrderSide::BUY : OrderSide::SELL;
   const auto already = rows.working_quantity(side);
 
-  // Step 3: only the part not already in the market.
   auto remaining = decimal_subtract(*magnitude, already);
   if (!remaining) {
     return reject(RejectReason::NOT_REPRESENTABLE);
   }
 
-  // Step 3a: a drift smaller than the tolerance is not worth an instruction.
-  //
-  // Measured on the *drift* -- how far the in-flight position is from the target -- and not on what
-  // would be sent. Those differ exactly in the case the tolerance exists for: 100 working against a
-  // target of 99 would withdraw the side and re-place 99, so the quantity sent is 99 while the drift
-  // is one share.
-  //
-  // Suppressed only when nothing has already been queued for cancellation. An order working the
-  // *wrong way* still has to be withdrawn however small the drift, because leaving it resting works
-  // against the target rather than merely failing to reach it. And returning an empty plan rather
-  // than the accumulated one matters for the same reason: withdrawing a working order and then
-  // declining to replace it would leave the position further from the target than doing nothing.
+  // The tolerance measures the drift, not the quantity sent: 100 working against a target of 99 drifts by one.
+  // Not once a withdrawal is planned: withdrawing without replacing would leave the position further off.
   if (inputs.tolerance_.stated() && plan.cancel_.empty()) {
     const auto drift =
       decimal_less(*remaining, zero) ? decimal_subtract(zero, *remaining) : std::optional<Decimal64>(*remaining);
@@ -701,11 +678,8 @@ Plan<Broker> reconcile(
     }
   }
 
-  // Step 4: more working than wanted, so withdraw the side and send the whole remainder -- net of what
-  // this runner reserved for its own orders not yet shown by holdings, when those may have filled
-  // (`ReconcileInputs::reserved_rows_are_unconfirmed_`): their withdrawal is refused if they did, and a
-  // whole remainder beside them traded twice. One genuinely resting is withdrawn all the same;
-  // its history settles what it filled, and a later pass places the rest.
+  // More working than wanted: withdraw the side and send the remainder, less the runner's unconfirmed rows.
+  // Those may have filled, and a whole remainder beside them would trade twice.
   if (decimal_less(*remaining, zero)) {
     Decimal64 reserved = zero;
     for (const auto& working : rows) {
@@ -754,8 +728,7 @@ Plan<Broker> reconcile(
     return reject(RejectReason::NOT_REPRESENTABLE);
   }
   if (sized->coefficient() == 0) {
-    // Rounded away entirely. A rejection rather than an empty plan, because the strategy asked
-    // for something and is getting nothing; silence here would look like a met target.
+    // A rejection, not an empty plan, which would look like a met target.
     return reject(RejectReason::QUANTITY_ROUNDS_TO_ZERO);
   }
   order.quantity_ = *sized;
@@ -810,7 +783,6 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
     return reject(RejectReason::NO_REFERENCE_DATA);
   }
 
-  // A price to size against: the limit if there is one, otherwise whatever the runner supplied.
   const auto sizing_price =
     intent.limit() ? std::optional<Decimal64>(intent.limit()->value()) : inputs.reference_price_;
 
@@ -824,8 +796,6 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
       wanted = intent.size().as_quantity();
       break;
     case SizeKind::TARGET_WEIGHT: {
-      // The guards `weight_target` applies: a weight states a holding, which cannot be negative, and is
-      // a fraction of a value and sized by a price that must both be positive.
       if (intent.size().as_target_weight().coefficient() < 0) {
         return reject(RejectReason::UNSUPPORTED_WEIGHT);
       }
@@ -882,8 +852,7 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
   }
 
   if (intent.trigger()) {
-    // Checked, never moved; see `RejectReason::TRIGGER_OFF_GRID`. An unknown grid answers neither
-    // way and is refused as it is for a limit.
+    // Checked, never moved (`RejectReason::TRIGGER_OFF_GRID`); an unknown grid is refused too.
     const auto aligned = inputs.instrument_->price_rule_.on_tick(intent.trigger()->value());
     if (!aligned) {
       return reject(RejectReason::UNKNOWN_PRICE_GRID);
@@ -980,9 +949,7 @@ inline WeightTarget weight_target(const OrderIntent& intent, const ReconcileInpu
   if (inputs.instrument_ == nullptr) {
     return refuse(RejectReason::NO_REFERENCE_DATA);
   }
-  // A value of zero or less is not one a holding can be a fraction of: sized against it, a weight
-  // would become a liquidation (zero) or a short (negative) -- an account whose read failed and came
-  // back empty, or a replay that borrowed below zero equity, must not sell on that.
+  // Against a value of zero or less, a weight would become a liquidation or a short.
   if (
     !inputs.portfolio_value_ || inputs.portfolio_value_->coefficient() <= 0 ||
     (inputs.portfolio_value_currency_ && !(*inputs.portfolio_value_currency_ == inputs.instrument_->currency_))

@@ -5,12 +5,11 @@
 // (`RiskLimits::enforce_sellable_quantity_`, on by default). A replay can still simulate a short by
 // turning that check off where the replay is configured; that models no borrow, and nothing live.
 //
-// What a cash account can do is **buy a fund that moves against an index**. This example does exactly
-// that and nothing cleverer: the strategy reads one instrument for its signal and states a target for
-// another, the fund, by the fund's own identity. Nothing is translated, aliased or substituted behind
-// the strategy's back: the order, the fill, the holding and the exit are the fund's.
+// What a cash account can do is **buy a fund that moves against an index**. The strategy reads one
+// instrument for its signal and states a target for another, the fund: the order, the fill, the holding
+// and the exit are the fund's.
 //
-// What this is not, so the output is not read as more than it is:
+// What this is not:
 //
 //  - It is not a short of the index, and it cannot stand in for a short of one stock. The fund targets
 //    the opposite of its benchmark's **daily** return and resets every day, so over weeks its value
@@ -18,16 +17,13 @@
 //  - It spends cash to buy fund shares. A short credits cash and owes shares, with a borrow fee, a
 //    recall risk and margin. None of that is here.
 //  - It carries the fund's own costs and tracking difference, and its benchmark is a futures index.
-//  - Whether an account may buy a given fund (some need an agreement or a deposit) is the broker's to
-//    say. This replay proves nothing about that.
+//  - Whether an account may buy a given fund (some need an agreement or a deposit) is the broker's to say.
 //
 // No credentials and no network. The two series below are a sample: the daily closes of 069500 and the
 // daily opens and closes of 114800 on the same forty trading days, 2026-08-11 to 2026-10-12, as a
-// public chart service reported them, unadjusted. They are here to make the example run, not as data
-// to rely on, and the replay stamps them one calendar day apart from an arbitrary start, not with
-// their real dates: replace them with your own history. A replay of this strategy must use the
-// fund's real bars: negating the index's returns to invent the fund's would hide exactly the
-// difference this file is warning about.
+// public chart service reported them, unadjusted. The replay stamps them one calendar day apart from an
+// arbitrary start. Replace them with your own history, and use the fund's real bars: the index's returns
+// negated are not the fund's.
 //
 // Run it as:
 //
@@ -92,8 +88,7 @@ struct InverseFundOnDowntrend {
 
   template <class Ctx>
   void on_bar(Ctx& ctx, const strategy::BarEvent& bar) {
-    // The fund's own bars are fed too, because its fills and its marks come from them. They carry
-    // no signal.
+    // The fund's own bars are fed for its fills and marks; they carry no signal.
     if (!(bar.instrument_ == signal_)) {
       return;
     }
@@ -129,8 +124,7 @@ Instrument reference(const InstrumentId& id, const char* name) {
   instrument.type_ = SecurityType::ETF;
   instrument.currency_ = Currency{"KRW"};
   instrument.lot_size_ = Decimal64::parse("1");
-  // This example sends market orders and states no price. A fund has its own tick grid, which is
-  // not the equity ladder: take it from reference data before pricing an order for one.
+  // A fund has its own tick grid, not the equity ladder: take it from reference data before pricing an order.
   instrument.price_rule_ = PriceRule::unknown("an exchange-traded fund's tick grid is not stated here");
   return instrument;
 }
@@ -216,10 +210,9 @@ int main() {
     reference(inverse_fund(), "an inverse fund (traded)"),
   };
   config.series_capacity_ = 64;
-  // Any phase, so the point stays the strategy: daily bars end outside the session.
+  // Any phase: daily bars end outside the session.
   config.limits_.permitted_phases_ = std::nullopt;
-  // The sellable check is left on, as it is by default. Every sell below is an exit of fund shares
-  // the replay holds, so nothing here needs it off; a strategy that wanted a true short would.
+  // The sellable check stays on, as by default: every sell below is an exit of shares the replay holds.
 
   InverseFundOnDowntrend strategy_instance;
   strategy_instance.signal_ = index_fund();
@@ -230,8 +223,7 @@ int main() {
   for (std::size_t at = 0; at < sample().size(); ++at) {
     const auto when = start + std::chrono::hours(24 * static_cast<int>(at));
     const auto& day = sample()[at];
-    // The fund's bar first: an order decided on yesterday's signal fills at this open. Then the
-    // signal's bar, on whose close the next decision is made.
+    // The fund's bar first: yesterday's decision fills at this open. Then the signal's bar, which decides the next.
     engine.feed(
       strategy::make_bar_event(
         inverse_fund(), BarInterval{1, BarUnit::DAY}, BarStamp::CLOSE, daily(when, day.fund_open_, day.fund_close_)

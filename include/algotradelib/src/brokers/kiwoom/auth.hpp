@@ -70,10 +70,7 @@ private:
         "Kiwoom authentication failed: the reply is not a JSON object (" + std::to_string(resp.size()) + " bytes)"
       );
     }
-    // Kiwoom states a business failure in the body of an HTTP 200, so a successful status is not
-    // a successful token. The classification lives in `kiwoom_declared_error` and is shared with
-    // every other endpoint rather than restated here: `8020` (no appkey or secretkey), `8011` and
-    // `8012` (a missing or wrong grant_type) all arrive this way.
+    // Kiwoom refuses a token request in the body of an HTTP 200.
     const auto& doc = jv.as_object();
     if (const auto declared = kiwoom_declared_error(doc)) {
       throw std::runtime_error("Kiwoom authentication failed [" + declared->broker_code_ + "]: " + declared->message_);

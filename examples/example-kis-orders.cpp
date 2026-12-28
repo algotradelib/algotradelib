@@ -112,8 +112,7 @@ int main(int argc, char* argv[]) {
 
     atl::kis::KisBlockingClient client(*tls, std::move(config), kis_credentials::paced_options());
 
-    // On demo KIS has no modifiable-order inquiry, and the client answers this read from today's
-    // order history instead.
+    // KIS demo has no modifiable-order inquiry: the client answers this from today's order history.
     {
       auto open_result = client.open_orders(account);
       if (!open_result) {

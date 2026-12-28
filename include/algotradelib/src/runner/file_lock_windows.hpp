@@ -32,7 +32,7 @@ struct LockIdentity {
 
 namespace file_lock_detail {
 
-// One try at the lock: the file is open to nobody else while it is held.
+/** @brief Tries the lock once; nobody else can open the file while it is held. */
 template <typename Calls>
 std::optional<LockOutcome> try_lock(const std::string& path, int& fd, LockIdentity& identity) {
   const int flags = _O_RDWR | _O_CREAT | _O_NOINHERIT;

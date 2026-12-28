@@ -165,7 +165,6 @@ public:
     if (fields_ != bar_field_count) {
       throw std::invalid_argument("pushing a bar needs a buffer over every bar field");
     }
-    // On the stack: a replay pushes one row for every bar it feeds.
     std::array<math::Scalar, bar_field_count> row;
     row.fill(math::missing());
     if (bar.open_) {
@@ -256,9 +255,11 @@ public:
   }
 
 private:
-  // Moves the held observations to the front of each column (the columns are `values_.rows()`
-  // apart). Source and destination never overlap: this runs only when the held run reaches the
-  // end of storage, so begin_ = 2 * capacity - count_ >= count_.
+  /**
+   * @brief Moves the held observations to the front of each column.
+   *
+   * Only for a run that reaches the end of storage, where source and destination cannot overlap.
+   */
   void compact() {
     const auto stride = static_cast<std::size_t>(values_.rows());
     Scalar* column = values_.data();
