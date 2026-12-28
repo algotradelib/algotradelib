@@ -528,7 +528,7 @@ struct JournalEntry {
    *   answering line for a `PLACE`.
    */
   std::string order_id_;
-  /** @brief Why an answering line says what it says, for the operator. */
+  /** @brief Why an answering line says what it says, for the operator; the amount on an amount order's `PENDING` line. */
   std::string detail_;
   /**
    * @brief Whether only an operator may resolve this instruction.
@@ -831,6 +831,13 @@ private:
   std::string scope_;
 };
 
+namespace journal_detail {
+
+/** How the detail of an amount order's `PENDING` line starts; a restart knows the order by it. */
+inline constexpr const char* sent_by_amount = "sent by amount: ";
+
+} // namespace journal_detail
+
 /**
  * @brief An executor wrapper that records each instruction in a journal before sending it.
  *
@@ -960,7 +967,8 @@ public:
    * @tparam Amount Nothing, or `strategy::AmountIntent`.
    * @param order The order.
    * @param baseline The instrument's net holding, written on every line for the order.
-   * @param amount For an order by amount, its intent, passed on to a wrapped executor that takes one.
+   * @param amount For an order by amount, its intent, passed on to a wrapped executor that takes one; the
+   *   `PENDING` line's `detail_` states it.
    * @return The wrapped executor's outcome, or `UNAVAILABLE` if the `PENDING` line could not be written.
    */
   template <typename... Amount>
@@ -984,6 +992,9 @@ public:
     entry.trigger_price_ = order.trigger_price_;
     entry.baseline_ = std::move(baseline);
     entry.run_ = run_;
+    if constexpr (sizeof...(Amount) > 0) {
+      ((entry.detail_ = std::string(journal_detail::sent_by_amount) + amount.amount_.str()), ...);
+    }
     if (!journal_->append(entry)) {
       return refuse_unjournaled();
     }

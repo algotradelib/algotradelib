@@ -1349,8 +1349,8 @@ public:
    *   `release_obligations` ends one that is never found. Holdings that move past what an order can explain, or a history row of
    *   its own reporting more filled than it was for, hold it for an operator (`JournalOutcome::HELD`);
    *   see `release_obligations`. A buy sent by amount (`strategy::AmountIntent`) is accounted for only from its own
-   *   ended row, which says what it filled, and one whose reply was lost is held for an operator at once; a restored
-   *   market buy on an instrument that takes an amount is treated the same. A holdings read older than the one an
+   *   ended row, which says what it filled, and one whose reply was lost is held for an operator at once,
+   *   across a restart too. A holdings read older than the one an
    *   order was decided against says nothing about it. A timeout is counted (`orders_unconfirmed_timed_out`) but
    *   releases nothing, and the order still withholds its instrument until it is accounted for; only one never named marks the ledger;
    * - `runner::recover_runner` restores every order a previous process left unaccounted for, so a
@@ -4037,15 +4037,13 @@ private:
         fold.why_ = "its journal line records no baseline (an overlapping or older runner wrote it)";
       }
       if constexpr (settles_amounts) {
-        // The journal does not say whether a market buy was sent by amount, so each is taken as one; a sweep
-        // that named it matched an estimate.
-        entry.by_amount_.sent_ = entry.side_ == OrderSide::BUY && fold.line_.type_ == OrderType::MARKET &&
-          caps_detail::takes_amount<CapsType>(entry.instrument_);
+        // A sweep that named one matched an estimate.
+        entry.by_amount_.sent_ = fold.line_.detail_.rfind(journal_detail::sent_by_amount, 0) == 0;
         if (entry.by_amount_.sent_ && !fold.accepted_) {
           entry.ref_.primary_.clear();
           if (!entry.operator_only_) {
             entry.operator_only_ = true;
-            fold.why_ = "a market buy with an unknown outcome, which may have been sent by amount";
+            fold.why_ = "an order sent by amount has an unknown outcome";
           }
         }
       }

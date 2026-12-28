@@ -7933,13 +7933,18 @@ TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[
   CHECK(rig.runner_instance.obligations().front().order_id_.empty());
 
   // Its hold unwritten, a restart still holds it, though a sweep named it.
-  auto lines = rig.lines(runner::JournalOutcome::INDETERMINATE);
+  auto lines = rig.lines(runner::JournalOutcome::PENDING);
   lines.push_back(lines.front());
   lines.back().outcome_ = runner::JournalOutcome::RESOLVED;
   lines.back().order_id_ = "B";
   AmountRig resumed(lines);
   CHECK(resumed.owed() == runner::ObligationState::OPERATOR);
   CHECK(resumed.runner_instance.obligations().front().order_id_.empty());
+
+  // A market buy by quantity is restored as at any other broker: the sweep's name holds.
+  lines.front().detail_.clear();
+  AmountRig quantity(lines);
+  CHECK(quantity.owed() != runner::ObligationState::OPERATOR);
 }
 
 TEST_CASE("a failed read of a buy's fee is no failed poll before the timeout", "[serialized][base-fee]") {
