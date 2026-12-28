@@ -528,7 +528,7 @@ struct JournalEntry {
    *   answering line for a `PLACE`.
    */
   std::string order_id_;
-  /** @brief Why an answering line says what it says, for the operator; the amount on an amount order's `PENDING` line. */
+  /** @brief Why an answering line says what it says, for the operator; an amount order's lines start with the amount. */
   std::string detail_;
   /**
    * @brief Whether only an operator may resolve this instruction.
@@ -833,7 +833,7 @@ private:
 
 namespace journal_detail {
 
-/** How the detail of an amount order's `PENDING` line starts; a restart knows the order by it. */
+/** How the detail of an amount order's lines starts; a restart knows the order by it. */
 inline constexpr const char* sent_by_amount = "sent by amount: ";
 
 } // namespace journal_detail
@@ -967,8 +967,8 @@ public:
    * @tparam Amount Nothing, or `strategy::AmountIntent`.
    * @param order The order.
    * @param baseline The instrument's net holding, written on every line for the order.
-   * @param amount For an order by amount, its intent, passed on to a wrapped executor that takes one; the
-   *   `PENDING` line's `detail_` states it.
+   * @param amount For an order by amount, its intent, passed on to a wrapped executor that takes one; both
+   *   lines' `detail_` starts with it.
    * @return The wrapped executor's outcome, or `UNAVAILABLE` if the `PENDING` line could not be written.
    */
   template <typename... Amount>
@@ -1004,7 +1004,13 @@ public:
     entry.outcome_ = journal_outcome_of(outcome);
     entry.recorded_at_ = clock_.now();
     entry.order_id_ = accepted_order_id(outcome);
-    entry.detail_ = failure_detail(outcome);
+    if constexpr (sizeof...(Amount) > 0) {
+      if (const auto why = failure_detail(outcome); !why.empty()) {
+        entry.detail_ += "; " + why;
+      }
+    } else {
+      entry.detail_ = failure_detail(outcome);
+    }
     last_entry_ = entry;
     if (!journal_->append(entry)) {
       // The send happened; only its answer is lost, so recovery will see it unresolved. Recorded so

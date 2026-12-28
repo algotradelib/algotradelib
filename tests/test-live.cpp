@@ -7933,7 +7933,7 @@ TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[
   CHECK(rig.runner_instance.obligations().front().order_id_.empty());
 
   // Its hold unwritten, a restart still holds it, though a sweep named it.
-  auto lines = rig.lines(runner::JournalOutcome::PENDING);
+  auto lines = rig.lines(runner::JournalOutcome::INDETERMINATE);
   lines.push_back(lines.front());
   lines.back().outcome_ = runner::JournalOutcome::RESOLVED;
   lines.back().order_id_ = "B";
@@ -7943,6 +7943,7 @@ TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[
 
   // A market buy by quantity is restored as at any other broker: the sweep's name holds.
   lines.front().detail_.clear();
+  lines.back().detail_.clear();
   AmountRig quantity(lines);
   CHECK(quantity.owed() != runner::ObligationState::OPERATOR);
 }
