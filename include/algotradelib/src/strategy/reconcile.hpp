@@ -397,6 +397,11 @@ inline std::optional<Decimal64> lot_of(const Instrument& instrument) {
   return instrument.lot_size_;
 }
 
+/** Returns the decimals a quantity is divided to before it is rounded onto `lot`: the lot's own, none without one. */
+inline std::uint8_t lot_decimals(const std::optional<Decimal64>& lot) {
+  return lot ? decimal_normalized(*lot).scale() : std::uint8_t{0};
+}
+
 /**
  * Rounds `quantity` **down** onto `lot`.
  *
@@ -810,6 +815,7 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
   const auto sizing_price =
     intent.limit() ? std::optional<Decimal64>(intent.limit()->value()) : inputs.reference_price_;
 
+  const auto lot = reconcile_detail::lot_of(*inputs.instrument_);
   Decimal64 wanted;
   switch (intent.size().kind()) {
     case SizeKind::QUANTITY:
@@ -849,7 +855,7 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
       if (!allocation) {
         return reject(RejectReason::NOT_REPRESENTABLE);
       }
-      const auto shares = decimal_divide(*allocation, *sizing_price, 0);
+      const auto shares = decimal_divide(*allocation, *sizing_price, reconcile_detail::lot_decimals(lot));
       if (!shares) {
         return reject(RejectReason::NOT_REPRESENTABLE);
       }
@@ -865,7 +871,6 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
   order.tag_ = intent.tag();
   order.client_order_id_ = intent.client_order_id();
 
-  const auto lot = reconcile_detail::lot_of(*inputs.instrument_);
   const auto sized = reconcile_detail::round_to_lot(wanted, lot, order.quantity_rounded_);
   if (!sized) {
     return reject(RejectReason::NOT_REPRESENTABLE);
@@ -963,11 +968,11 @@ inline WeightTarget weight_target(const OrderIntent& intent, const ReconcileInpu
     return refuse(RejectReason::NO_PRICE_AVAILABLE);
   }
   const auto allocation = decimal_multiply(*inputs.portfolio_value_, weight);
-  const auto shares = allocation ? decimal_divide(*allocation, *price, 0) : std::nullopt;
+  const auto lot = reconcile_detail::lot_of(*inputs.instrument_);
+  const auto shares =
+    allocation ? decimal_divide(*allocation, *price, reconcile_detail::lot_decimals(lot)) : std::nullopt;
   bool adjusted = false;
-  const auto wanted = shares ?
-    reconcile_detail::round_to_lot(*shares, reconcile_detail::lot_of(*inputs.instrument_), adjusted) :
-    std::nullopt;
+  const auto wanted = shares ? reconcile_detail::round_to_lot(*shares, lot, adjusted) : std::nullopt;
   if (!wanted) {
     return refuse(RejectReason::NOT_REPRESENTABLE);
   }

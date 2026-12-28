@@ -1343,6 +1343,15 @@ TEST_CASE("a weight states a holding, and what a holding cannot state is refused
   REQUIRE(held.target_.has_value());
   CHECK(held.target_->target_quantity_ == Decimal64::parse("35"));
 
+  // A lot in fractions is sized in them: 10,000,000 * 0.25 / 70,000 is 35.714..., on a step of 0.05.
+  auto divisible = reference;
+  divisible.lot_size_ = Decimal64::parse("0.050");
+  auto finer = inputs;
+  finer.instrument_ = &divisible;
+  const auto fraction = OrderIntent::market(samsung(), OrderSide::BUY, quarter);
+  CHECK(strategy::weight_target(fraction, finer).target_->target_quantity_ == Decimal64::parse("35.7"));
+  CHECK(strategy::reconcile(fraction, ProbePortfolio{}, finer).place_[0].quantity_ == Decimal64::parse("35.7"));
+
   const auto refused = [&](const OrderIntent& intent) {
     const auto out = strategy::weight_target(intent, inputs);
     return !out.target_ && out.refused_ == RejectReason::UNSUPPORTED_WEIGHT;
