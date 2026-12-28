@@ -349,6 +349,19 @@ withheld for the account it is dropped rather than kept for later as a `TargetPo
 refused for the market phase (or because the broker could not be reached, or turned it away for its
 rate limit) it is kept as an intent is, with the check an intent gets at release.
 
+### Spend an amount
+
+`ctx.submit(AmountIntent{instrument, amount, tag})` is a market buy of what an amount of money pays for.
+
+- **Where the broker takes an amount on the instrument** (`BrokerCaps::has_amount_order` and `takes_amount`: US stocks at Toss), the amount is what is sent.
+  How many shares it bought is known only from the order's own history row, so until that row is read the instrument takes no other order.
+  A live runner sends one only when it is serialized (`live::bind_journaled`); any other refuses it as `binding_refused`.
+- **Anywhere else**, it becomes a market buy of `amount / last price`, rounded down onto the lot (whole shares where no lot is stated).
+
+`max_order_notional_` and buying power check the amount itself.
+`max_position_quantity_` and `max_gross_exposure_` check the quantity estimated from the last price, so a fill can pass them by the price's move.
+A buy by amount whose reply was lost is held for the operator (`Runner::release_obligations`): nothing tells which listed order is its own.
+
 ## What the context gives you
 
 Every read is from a cache the runner has already filled, so a handler never blocks and never issues

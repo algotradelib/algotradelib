@@ -438,12 +438,15 @@ order.type_ = algotradelib::OrderType::MARKET;
 order.order_amount_ = algotradelib::Decimal64::parse("100.5");
 ```
 
-Until it fills, a listing shows its amount (`OrderSnapshot::order_amount_`), and its quantity may be zero or Toss's estimate, so a strategy trading the same stock may miscount it: keep the two apart.
+Until it fills, a listing shows its amount (`OrderSnapshot::order_amount_`), and its quantity may be zero or Toss's estimate, so a strategy trading the same stock may miscount an order placed outside it: keep the two apart.
+
+A strategy states such a buy as an `AmountIntent` ([Spend an amount](writing-a-strategy.md)).
+A Korean stock takes no amount, so there it buys a quantity.
+Toss refuses either order outside its hours (`422`), so run the strategy in a session window that keeps them, US summer time included.
 
 ### Not supported yet
 
-A strategy's or a run's buy by amount at Toss: only a program that places the order itself can state
-one (see [Fractions at Toss](#fractions-at-toss)). Toss conditional
+A budgeted run's buy by amount at Toss (`RiskLimits::run_budget_` refuses every market buy). Toss conditional
 orders. KIS credit, reserved and overseas orders. KIS's 시간외 단일가 (`07`):
 the inquiry publishes it, the order sheet does not. KIS history older than
 three months, and real-time execution notifications.

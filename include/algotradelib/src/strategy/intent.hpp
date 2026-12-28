@@ -12,8 +12,8 @@ namespace strategy {
 
 /**
  * @file
- * @brief What a strategy asks the runner for: orders (`OrderIntent`), target positions
- *   (`TargetPosition`) and cancellations (`CancelIntent`).
+ * @brief What a strategy asks the runner for: orders (`OrderIntent`), buys by amount (`AmountIntent`), target
+ *   positions (`TargetPosition`) and cancellations (`CancelIntent`).
  *
  * These are plain values that name no broker; the runner turns them into broker orders. A limit
  * price is a `Price`, which can only be made on the instrument's tick grid, and only a limit or
@@ -108,8 +108,6 @@ private:
 enum class SizeKind {
   /** @brief A number of shares or contracts. */
   QUANTITY,
-  /** @brief An amount of money; the runner divides it by a price. */
-  AMOUNT,
   /** @brief A fraction of portfolio value to hold; the runner trades the difference. */
   TARGET_WEIGHT,
 };
@@ -117,23 +115,22 @@ enum class SizeKind {
 /**
  * @brief Tests whether a size states a holding to reach (a target), rather than an amount to trade.
  * @param kind The kind.
- * @return `true` for `TARGET_WEIGHT`; `false` for `QUANTITY` and `AMOUNT`.
+ * @return `true` for `TARGET_WEIGHT`; `false` for `QUANTITY`.
  */
 inline constexpr bool size_kind_is_target(SizeKind kind) noexcept {
   switch (kind) {
     case SizeKind::TARGET_WEIGHT:
       return true;
     case SizeKind::QUANTITY:
-    case SizeKind::AMOUNT:
       return false;
   }
   return false;
 }
 
 /**
- * @brief How much an `OrderIntent` trades: a quantity, an amount of money, or a target weight.
+ * @brief How much an `OrderIntent` trades: a quantity or a target weight.
  *
- * The runner converts an amount or a weight into a quantity, using a price and the portfolio.
+ * The runner converts a weight into a quantity, using a price and the portfolio.
  * Read the value with the accessor that matches `kind()`; the others throw.
  */
 class SizeSpec {
@@ -150,18 +147,6 @@ public:
     SizeSpec size;
     size.kind_ = SizeKind::QUANTITY;
     size.quantity_ = std::move(amount);
-    return size;
-  }
-
-  /**
-   * @brief Makes a size as an amount of money.
-   * @param money The amount; the runner divides it by a price to get a quantity.
-   * @return The size.
-   */
-  static SizeSpec amount(Money money) {
-    SizeSpec size;
-    size.kind_ = SizeKind::AMOUNT;
-    size.amount_ = std::move(money);
     return size;
   }
 
@@ -212,16 +197,6 @@ public:
   }
 
   /**
-   * @brief Returns the amount of money.
-   * @return The amount of money.
-   * @throws std::logic_error unless `kind()` is `AMOUNT`.
-   */
-  const Money& as_amount() const {
-    require(SizeKind::AMOUNT, "amount");
-    return amount_;
-  }
-
-  /**
    * @brief Returns the target weight.
    * @return The fraction of portfolio value.
    * @throws std::logic_error unless `kind()` is `TARGET_WEIGHT`.
@@ -240,7 +215,6 @@ private:
 
   SizeKind kind_{SizeKind::QUANTITY};
   Decimal64 quantity_;
-  Money amount_;
   Decimal64 weight_;
 };
 
@@ -438,6 +412,23 @@ private:
   std::optional<Price> trigger_;
   std::string tag_;
   std::optional<std::string> client_order_id_;
+};
+
+/**
+ * @brief A market buy, good for the day, of as much as an amount of money pays for.
+ *
+ * Submit it with `ctx.submit(intent)`. Where the broker takes an order by amount on the instrument
+ * (`BrokerCaps::takes_amount`) the amount itself is sent, and only its fill says how many shares it bought.
+ * Elsewhere it becomes a market buy of `amount / last price`, rounded down onto the lot (whole shares where no
+ * lot is stated), when it is submitted.
+ */
+struct AmountIntent {
+  /** @brief The instrument to buy. */
+  InstrumentId instrument_;
+  /** @brief The amount to spend, positive, in the instrument's currency. */
+  Decimal64 amount_;
+  /** @brief A label carried to the order and its fills. */
+  std::string tag_;
 };
 
 /**

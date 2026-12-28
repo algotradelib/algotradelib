@@ -179,6 +179,19 @@ struct records_settlement<
   ))>
 > : std::true_type {};
 
+// Whether `Executor` sends a market buy by amount, stating the baseline as for any order (`JournalingExecutor`).
+template <typename Executor, typename = void>
+struct places_amounts : std::false_type {};
+
+template <typename Executor>
+struct places_amounts<
+  Executor,
+  std::void_t<decltype(std::declval<Executor&>().place(
+    std::declval<const strategy::PlannedOrder&>(), std::optional<Decimal64>{},
+    std::declval<const strategy::AmountIntent&>()
+  ))>
+> : std::true_type {};
+
 // What an owed order keeps where a buy's fee can come out of what it bought (`BrokerCaps::has_base_fee`); empty
 // elsewhere, so an order is laid out as without it.
 template <bool BaseFee>
@@ -222,6 +235,53 @@ struct BaseFeeState {
 
 template <>
 struct BaseFeeState<false> {};
+
+// `State`, and where a buy can be sent by amount (`BrokerCaps::has_amount_order`), whether the order was.
+template <bool Amounts, typename State>
+struct AmountState : State {
+  // Its quantity is an estimate then: only its own ended row says what it filled.
+  bool by_amount_{false};
+};
+
+template <typename State>
+struct AmountState<false, State> : State {};
+
+// Whether an owed order was sent by amount.
+template <typename State>
+constexpr bool sent_by_amount(const AmountState<true, State>& entry) noexcept {
+  return entry.by_amount_;
+}
+template <typename State>
+constexpr bool sent_by_amount(const AmountState<false, State>&) noexcept {
+  return false;
+}
+
+// Whether what an owed order filled is known only once its own ended row is read.
+template <typename Entry>
+constexpr bool awaits_own_row(const Entry& entry) noexcept {
+  return sent_by_amount(entry) && !entry.settled_;
+}
+
+// The instrument of an intent kept for later, which is one of two where an amount can be sent.
+using OrderOrAmount = std::variant<strategy::OrderIntent, strategy::AmountIntent>;
+inline const InstrumentId& instrument_of(const strategy::OrderIntent& intent) {
+  return intent.instrument();
+}
+inline const InstrumentId& instrument_of(const strategy::AmountIntent& intent) {
+  return intent.instrument_;
+}
+inline const InstrumentId& instrument_of(const OrderOrAmount& kept) {
+  const auto* order = std::get_if<strategy::OrderIntent>(&kept);
+  return order != nullptr ? order->instrument() : std::get<strategy::AmountIntent>(kept).instrument_;
+}
+
+// The order intent kept, or null for an amount.
+inline const strategy::OrderIntent* order_of(const strategy::OrderIntent& intent) {
+  return &intent;
+}
+inline const strategy::OrderIntent* order_of(const OrderOrAmount& kept) {
+  return std::get_if<strategy::OrderIntent>(&kept);
+}
 
 // What holdings must show of an order: what it is expected to fill, less a fee taken from it.
 template <typename Entry>
@@ -386,6 +446,8 @@ public:
   using Context = runner::Context<BrokerTag, CapsType>;
   /** @brief What one `feed` returns. */
   using Report = DryRunReport<BrokerTag>;
+  /** @brief One request the strategy queued. */
+  using Queued = typename Context::Queued;
 
   ATL_ASSERT_STRATEGY(Strategy, Context);
 
@@ -449,6 +511,15 @@ public:
    *   its history row states; an overlapping one leaves it owed.
    */
   static constexpr bool has_base_fee = runner_detail::takes_base_fee<CapsType>::value;
+
+  /**
+   * @brief `true` when a strategy's `AmountIntent` can be sent as an amount (`BrokerCaps::has_amount_order`; `false`
+   *   for a capability set without it).
+   *
+   * Only a serialized runner sends one to a broker; any other that reaches a broker refuses it
+   * (`RejectReason::BINDING_REFUSED`), and one that reaches none places its estimated quantity.
+   */
+  static constexpr bool has_amount_order = caps_detail::takes_amounts<CapsType>::value;
 
   /**
    * @brief Constructs a runner.
@@ -1285,9 +1356,11 @@ public:
    *   `live::SessionSource` looks for its row again at every order-list read; only
    *   `release_obligations` ends one that is never found. Holdings that move past what an order can explain, or a history row of
    *   its own reporting more filled than it was for, hold it for an operator (`JournalOutcome::HELD`);
-   *   see `release_obligations`. A holdings read older than the one an order was decided against says
-   *   nothing about it. A timeout is counted (`orders_unconfirmed_timed_out`) but releases nothing, and the
-   *   order still withholds its instrument until it is accounted for; only one never named marks the ledger;
+   *   see `release_obligations`. A buy sent by amount (`strategy::AmountIntent`) is accounted for only from its own
+   *   ended row, which says what it filled, and one whose reply was lost is held for an operator at once; a restored
+   *   market buy on an instrument that takes an amount is treated the same. A holdings read older than the one an
+   *   order was decided against says nothing about it. A timeout is counted (`orders_unconfirmed_timed_out`) but
+   *   releases nothing, and the order still withholds its instrument until it is accounted for; only one never named marks the ledger;
    * - `runner::recover_runner` restores every order a previous process left unaccounted for, so a
    *   restart cannot send it again, and nothing is placed before it has run. Orders from an overlapping
    *   or older journal, or two on one instrument, are restored for an operator to release.
@@ -1784,21 +1857,29 @@ public:
           kept_intents_.push_back(std::move(entry));
           continue;
         }
-        const auto held = context_.portfolio().net_quantity_of(entry.intent_.instrument());
+        const auto* intent = runner_detail::order_of(entry.intent_);
+        const auto held = context_.portfolio().net_quantity_of(runner_detail::instrument_of(entry.intent_));
         const auto gap = held ? decimal_subtract(*held, entry.held_) : std::nullopt;
         // A weight is planned again as the position it states, against the holding at release, so
         // the book it was decided against does not bind it.
-        const bool weight = strategy::size_kind_is_target(entry.intent_.size().kind());
+        const bool weight = intent != nullptr && strategy::size_kind_is_target(intent->size().kind());
         const bool same_book = weight || (gap && gap->coefficient() == 0);
-        const bool stop_now_rests = entry.intent_.trigger() && stop_listed(entry.intent_.instrument());
+        const bool stop_now_rests = intent != nullptr && intent->trigger() && stop_listed(intent->instrument());
         if (!same_book || stop_now_rests) {
           ++kept_intents_dropped_;
           continue;
         }
         // Under the intraday policy the intent is also kept, to go back as it was if the plan is withheld.
         if (intraday_live_) {
-          context_.submit(entry.intent_);
-          released_intents.push_back(std::move(entry));
+          released_intents.push_back(entry);
+        }
+        if constexpr (has_amount_order) {
+          std::visit(
+            [this](auto& stated) {
+              context_.submit(std::move(stated));
+            },
+            entry.intent_
+          );
         } else {
           context_.submit(std::move(entry.intent_));
         }
@@ -2526,10 +2607,10 @@ private:
     // The instruction each pending order came from, aligned with `pending`, so a phase refusal can
     // keep the target that produced it (`retain_for_phase`). Points into `instructions`, which lives
     // for the whole pass.
-    std::vector<const Instruction<Tag>*> origin;
+    std::vector<const Queued*> origin;
     // Whether a later instruction of this pass speaks about `source`'s instrument (`source` is one of
     // `instructions`): the latest statement wins.
-    const auto restated_later = [&instructions](const Instruction<Tag>& source) {
+    const auto restated_later = [&instructions](const Queued& source) {
       const auto instrument = instruction_instrument(source);
       const auto* const end = instructions.data() + instructions.size();
       for (const auto* later = &source + 1; later < end; ++later) {
@@ -2764,15 +2845,31 @@ private:
       return reserved_view ? *reserved_view : context_.portfolio();
     };
     const auto reserve_for_later =
-      [&](std::size_t at, const strategy::PlannedOrder& order, const std::optional<OrderRef<Tag>>& ref) {
+      [&](
+        std::size_t at, const strategy::PlannedOrder& order, const std::optional<OrderRef<Tag>>& ref,
+        const auto&... amount
+      ) {
         if (!reserved_view || at + 1 == pending.size()) {
           return;
         }
         reserve(
           *reserved_view, order, inputs.reference_price_, inputs.order_currency_, ref,
-          guard_.limits().enforce_buying_power_
+          guard_.limits().enforce_buying_power_, amount...
         );
       };
+    // Reserves and tracks a buy sent by amount with the amount; whether `pending[at]` is one.
+    const auto placed_by_amount = [&](std::size_t at, bool indeterminate, const std::optional<Decimal64>& baseline) {
+      if constexpr (has_amount_order) {
+        if (const auto* amount = std::get_if<strategy::AmountIntent>(origin[at])) {
+          const auto ref = indeterminate ? std::nullopt : last_ref();
+          reserve_for_later(at, pending[at], ref, *amount);
+          persist_reservation(pending[at], inputs.reference_price_, inputs.order_currency_, ref, *amount);
+          track_unconfirmed(pending[at], ref, indeterminate, baseline, *amount);
+          return true;
+        }
+      }
+      return false;
+    };
     // Resolved once for the pass. The currencies and marks do not move as orders are accepted --
     // only quantities do, and the guard reads those from the view -- and resolving per order would
     // repeat a map lookup per instrument for every instrument. Built only when the ceiling is on, so
@@ -2860,7 +2957,9 @@ private:
       // order, the portfolio and the report all look the same either way -- and it is the one thing
       // an operator needs to see, because it is this library sending into a session the operator's
       // own limits said not to trade in.
-      auto decision = guard_.evaluate(order, view(), inputs);
+      auto decision = with_amount(source_instruction, [&](const auto&... amount) {
+        return guard_.evaluate(order, view(), inputs, amount...);
+      });
       if (decision.rejection_) {
         // **Counted here and not at the send site, because there is no send.** A buy left above a
         // withheld ceiling is the larger notional, so every limit that multiplies quantity by price
@@ -2892,7 +2991,9 @@ private:
       if (batch_crossed()) {
         break;
       }
-      const auto outcome = place_order(order, baseline);
+      const auto outcome = with_amount(source_instruction, [&](const auto&... amount) {
+        return place_order(order, baseline, amount...);
+      });
       // **Counted where the outcome is known, not where the exception was granted.** An admitted
       // order can still be refused by the sellable check, a buying-power limit or either ceiling and
       // never leave the process, so counting at the guard would report a proxy for the harm rather
@@ -2933,9 +3034,11 @@ private:
           // And it is working now, as far as anything later in this pass is concerned, and its
           // money is spent. An `INDETERMINATE` send is counted the same way below, with no reference.
           spend_run_cash(order, inputs);
-          reserve_for_later(at, order, last_ref());
-          persist_reservation(order, inputs.reference_price_, inputs.order_currency_, last_ref());
-          track_unconfirmed(order, last_ref(), /*indeterminate=*/false, baseline);
+          if (!placed_by_amount(at, /*indeterminate=*/false, baseline)) {
+            reserve_for_later(at, order, last_ref());
+            persist_reservation(order, inputs.reference_price_, inputs.order_currency_, last_ref());
+            track_unconfirmed(order, last_ref(), /*indeterminate=*/false, baseline);
+          }
           if (lists_sends_) {
             report.would_place_.push_back(std::move(order));
           }
@@ -2986,9 +3089,11 @@ private:
           // accounted for.
           if constexpr (keeps_sent_orders_until_listed) {
             if (serialized() || runner_detail::reports_last_ref<Executor>::value) {
-              reserve_for_later(at, order, std::nullopt);
-              persist_reservation(order, inputs.reference_price_, inputs.order_currency_, std::nullopt);
-              track_unconfirmed(order, std::nullopt, /*indeterminate=*/true, baseline);
+              if (!placed_by_amount(at, /*indeterminate=*/true, baseline)) {
+                reserve_for_later(at, order, std::nullopt);
+                persist_reservation(order, inputs.reference_price_, inputs.order_currency_, std::nullopt);
+                track_unconfirmed(order, std::nullopt, /*indeterminate=*/true, baseline);
+              }
             }
           }
           report.indeterminate_.push_back(std::move(order));
@@ -3099,16 +3204,30 @@ private:
     }
   }
 
-  // Sends one order, stating the baseline to the journal in serialized mode.
+  // Sends one order, stating the baseline to the journal in serialized mode; a buy by amount as its estimated
+  // quantity where nothing reaches a broker (`plan_for` refuses it elsewhere).
+  template <typename... Amount>
   SendOutcome place_order(
-    const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline
+    const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline,
+    [[maybe_unused]] const Amount&... amount
   ) {
-    if constexpr (can_serialize) {
+    if constexpr (can_serialize && (sizeof...(Amount) == 0 || runner_detail::places_amounts<Executor>::value)) {
       if (serialized()) {
-        return executor_.place(order, baseline);
+        return executor_.place(order, baseline, amount...);
       }
     }
     return executor_.place(order);
+  }
+
+  // Calls `call` with the amount `instruction` spends, or with nothing for any other instruction.
+  template <typename Call>
+  static auto with_amount([[maybe_unused]] const Queued& instruction, Call&& call) {
+    if constexpr (has_amount_order) {
+      if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
+        return call(*amount);
+      }
+    }
+    return call();
   }
 
   // Returns the venue the executor sends an order asking for `asked` to; `asked` where it does not route.
@@ -3153,9 +3272,13 @@ private:
   static constexpr bool settles_base_fee =
     has_base_fee && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
 
+  // The same for a buy sent by amount.
+  static constexpr bool settles_amounts =
+    has_amount_order && keeps_sent_orders_until_listed && runner_detail::serializes<Executor>::value;
+
   // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
   // shown in full; see `unconfirmed_orders`.
-  struct Unconfirmed : runner_detail::BaseFeeState<settles_base_fee> {
+  struct Unconfirmed : runner_detail::AmountState<settles_amounts, runner_detail::BaseFeeState<settles_base_fee>> {
     // Empty while the order's outcome is unknown; see `resolve_indeterminate_placement`.
     OrderRef<Tag> ref_;
     InstrumentId instrument_;
@@ -3296,7 +3419,7 @@ private:
       // be forgotten. (Holding is the safe direction, so an undated row may prove it.)
       if (
         listed_filled && !entry.operator_only_ &&
-        (decimal_less(entry.row_.order_.quantity_, *listed_filled) ||
+        ((!runner_detail::sent_by_amount(entry) && decimal_less(entry.row_.order_.quantity_, *listed_filled)) ||
           (entry.settled_ && decimal_less(entry.expected_, *listed_filled)))
       ) {
         hold_for_operator(
@@ -3318,7 +3441,10 @@ private:
         }
       }
       const bool is_named = !entry.ref_.primary_.empty();
-      if (!entry.operator_only_ && is_named && entry.identified_ && !entry.listed_now_) {
+      if (
+        !entry.operator_only_ && is_named && entry.identified_ && !entry.listed_now_ &&
+        !runner_detail::awaits_own_row(entry)
+      ) {
         // A run's order is accounted for only with what it cost, prepared here once: until a history row
         // books it, it stays owed.
         const bool ending =
@@ -3362,8 +3488,8 @@ private:
       }
       auto residual = decimal_subtract(fillable, covered).value_or(runner_detail::expected_in_holdings(entry));
       const bool explained = !decimal_less(zero, residual);
-      // Waiting for its booking, it is not explained: its clock runs and its timeout is counted below.
-      if (explained && !entry.awaiting_booking_) {
+      // Waiting for its booking or its own row, it is not explained: its clock runs and its timeout is counted below.
+      if (explained && !entry.awaiting_booking_ && !runner_detail::awaits_own_row(entry)) {
         mark_explained(entry);
         ++at;
         continue;
@@ -3376,6 +3502,13 @@ private:
       if constexpr (settles_base_fee) {
         // The gap may be the fee of what it filled so far, which the history states once it ends.
         if (entry.side_ == OrderSide::BUY && entry.listed_now_) {
+          entry.unexplained_since_.reset();
+          entry.history_missed_ = false;
+        }
+      }
+      if constexpr (settles_amounts) {
+        // Its row is read once it leaves the open listing, with a full timeout from there.
+        if (runner_detail::awaits_own_row(entry) && entry.listed_now_) {
           entry.unexplained_since_.reset();
           entry.history_missed_ = false;
         }
@@ -3543,7 +3676,8 @@ private:
       }
       if (
         !row.ordered_at_ || !ends_the_order(row.status_) ||
-        decimal_less(entry.row_.order_.quantity_, row.execution_.filled_quantity_) ||
+        (!runner_detail::sent_by_amount(entry) &&
+          decimal_less(entry.row_.order_.quantity_, row.execution_.filled_quantity_)) ||
         (found != nullptr &&
           (decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
             decimal_less(row.execution_.filled_quantity_, found->execution_.filled_quantity_)))
@@ -3590,7 +3724,7 @@ private:
         }
         entry.identified_ = true;
         const auto& filled = row.execution_.filled_quantity_;
-        if (decimal_less(entry.row_.order_.quantity_, filled)) {
+        if (!runner_detail::sent_by_amount(entry) && decimal_less(entry.row_.order_.quantity_, filled)) {
           contradiction = "its history row reports " + filled.str() + " filled, more than the " +
             entry.row_.order_.quantity_.str() + " it was for";
         } else if (
@@ -3666,6 +3800,11 @@ private:
     // A name a sweep gave needs a row of the order's own day, however much of it holdings already show.
     if (!entry.identified_) {
       return true;
+    }
+    if constexpr (settles_amounts) {
+      if (runner_detail::awaits_own_row(entry)) {
+        return !entry.listed_now_ && !entry.history_missed_;
+      }
     }
     // Its booking comes only from its own history row, until the history has had no answer past the timeout.
     if (entry.awaiting_booking_) {
@@ -3799,10 +3938,12 @@ private:
   }
 
   // The unnamed order a serialized sweep answered: the one whose journal line is `journal_id`, or none. A
-  // guess could name another order, and a late answer to one already accounted for finds nothing.
+  // guess could name another order, and a late answer to one already accounted for finds nothing. Never one sent by
+  // amount: a sweep matches the quantity, which is an estimate.
   typename std::vector<Unconfirmed>::iterator unnamed_by_journal_id(const std::string& journal_id) {
     return std::find_if(unconfirmed_.begin(), unconfirmed_.end(), [&](const Unconfirmed& entry) {
-      return !journal_id.empty() && entry.journal_ && entry.journal_->id_ == journal_id && entry.ref_.primary_.empty();
+      return !journal_id.empty() && entry.journal_ && entry.journal_->id_ == journal_id &&
+        entry.ref_.primary_.empty() && !runner_detail::sent_by_amount(entry);
     });
   }
 
@@ -3910,6 +4051,19 @@ private:
       if (!fold.line_.baseline_ && fold.why_.empty()) {
         fold.why_ = "its journal line records no baseline (an overlapping or older runner wrote it)";
       }
+      if constexpr (settles_amounts) {
+        // The journal does not say whether a market buy was sent by amount, so each is taken as one; a sweep
+        // that named it matched an estimate.
+        entry.by_amount_ = entry.side_ == OrderSide::BUY && fold.line_.type_ == OrderType::MARKET &&
+          caps_detail::takes_amount<CapsType>(entry.instrument_);
+        if (entry.by_amount_ && !fold.accepted_) {
+          entry.ref_.primary_.clear();
+          if (!entry.operator_only_) {
+            entry.operator_only_ = true;
+            fold.why_ = "a market buy with an unknown outcome, which may have been sent by amount";
+          }
+        }
+      }
       // The reserved row, rebuilt from the journal's record of the order.
       strategy::PlannedOrder order;
       order.instrument_ = fold.line_.instrument_;
@@ -3952,16 +4106,25 @@ private:
   // reservation; see `unconfirmed_orders`. Called right after `persist_reservation` wrote its row.
   //
   // `indeterminate`: an order whose request failed in transit, tracked with no reference until a sweep
-  // names it (`resolve_indeterminate_placement`).
+  // names it (`resolve_indeterminate_placement`); one sent by amount is held for an operator at once, since a
+  // sweep matches the quantity.
+  template <typename... Amount>
   void track_unconfirmed(
     [[maybe_unused]] const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<OrderRef<Tag>>& ref,
     [[maybe_unused]] bool indeterminate = false,
-    [[maybe_unused]] const std::optional<Decimal64>& baseline = std::nullopt
+    [[maybe_unused]] const std::optional<Decimal64>& baseline = std::nullopt, const Amount&...
   ) {
     if constexpr (keeps_sent_orders_until_listed) {
       if constexpr (can_serialize) {
         if (serialized() && baseline && !context_.portfolio().working_.empty()) {
           track_serialized(order, ref, indeterminate, *baseline);
+          if constexpr (sizeof...(Amount) > 0) {
+            auto& entry = unconfirmed_.back();
+            entry.by_amount_ = true;
+            if (indeterminate) {
+              hold_for_operator(entry, "an order sent by amount has an unknown outcome");
+            }
+          }
           return;
         }
       }
@@ -4405,9 +4568,10 @@ private:
   // order -- a market order that filled at once is in no listing, and holdings lagging the fill did not
   // show it either. For a runner that keeps sent orders until listed, the row is now rebuilt
   // before every pass from what nothing explains yet (`track_unconfirmed`, `unconfirmed_orders`).
+  template <typename... Amount>
   void persist_reservation(
     const strategy::PlannedOrder& order, const std::optional<Decimal64>& reference_price,
-    const std::optional<Currency>& currency, const std::optional<OrderRef<Tag>>& ref
+    const std::optional<Currency>& currency, const std::optional<OrderRef<Tag>>& ref, const Amount&... amount
   ) {
     const bool sells = guard_.limits().enforce_sellable_quantity_ && order.side_ == OrderSide::SELL;
     const bool buys = guard_.limits().enforce_buying_power_ && order.side_ == OrderSide::BUY;
@@ -4438,7 +4602,7 @@ private:
     // Copying the whole portfolio to add one row cost a copy of every position per order placed.
     reserve(
       context_detail::PortfolioAccess::for_runner_edit(context_), order, reference_price, currency, ref,
-      guard_.limits().enforce_buying_power_
+      guard_.limits().enforce_buying_power_, amount...
     );
   }
 
@@ -5189,10 +5353,14 @@ private:
   // entangled: a caller who had enabled only the position ceiling watched
   // `portfolio().buying_power_in()` fall after a buy, which is a public figure a strategy is free
   // to size its next order from -- a behaviour change well past enforcing a ceiling.
+  //
+  // An order sent by `amount` spends the amount. A reading that cannot be lowered by it goes, so a later buy is
+  // refused rather than checked against cash already spent.
+  template <typename... Amount>
   static void reserve(
     strategy::Portfolio<Tag>& view, const strategy::PlannedOrder& order,
     const std::optional<Decimal64>& reference_price, const std::optional<Currency>& currency,
-    const std::optional<OrderRef<Tag>>& ref, bool spends
+    const std::optional<OrderRef<Tag>>& ref, bool spends, const Amount&... amount
   ) {
     WorkingOrder<Tag> working;
     working.order_.instrument_ = order.instrument_;
@@ -5238,7 +5406,7 @@ private:
     if (!price) {
       return;
     }
-    const auto spent = decimal_multiply(order.quantity_, *price);
+    const auto spent = strategy::risk_detail::order_value(order.quantity_, *price, amount...);
     if (!spent) {
       return;
     }
@@ -5248,6 +5416,8 @@ private:
       }
       if (const auto left = decimal_subtract(reading.cash_.amount_, *spent)) {
         reading.cash_.amount_ = *left;
+      } else if constexpr (sizeof...(Amount) > 0) {
+        view.buying_power_.erase(view.buying_power_.begin() + (&reading - view.buying_power_.data()));
       }
       return;
     }
@@ -5267,7 +5437,7 @@ private:
   // Every pass, so a target or order the strategy states for an instrument -- in answer to an order
   // update, a bar, anything -- replaces the fallback before `retry_deferred` could release it. See
   // `deferred_targets` for the whole contract.
-  void drop_superseded_deferred(const std::vector<Instruction<Tag>>& instructions) {
+  void drop_superseded_deferred(const std::vector<Queued>& instructions) {
     if (deferred_targets_.empty()) {
       return;
     }
@@ -5284,6 +5454,10 @@ private:
         drop(target->instrument_);
       } else if (const auto* intent = std::get_if<strategy::OrderIntent>(&instruction)) {
         drop(intent->instrument());
+      } else if constexpr (has_amount_order) {
+        if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
+          drop(amount->instrument_);
+        }
       }
     }
   }
@@ -5380,7 +5554,7 @@ private:
       std::remove_if(
         kept_intents_.begin(), kept_intents_.end(),
         [&](const KeptIntent& kept) {
-          return kept.intent_.instrument() == instrument;
+          return runner_detail::instrument_of(kept.intent_) == instrument;
         }
       ),
       kept_intents_.end()
@@ -5403,7 +5577,7 @@ private:
   // `until_accounted` keeps it past later holdings reads too, until the instrument owes no order; see
   // `withdraws_owed`.
   bool retain_withheld(
-    const Instruction<Tag>& instruction, bool for_phase = false,
+    const Queued& instruction, bool for_phase = false,
     std::optional<std::chrono::system_clock::time_point> after = std::nullopt, bool until_accounted = false
   ) {
     const auto* target = std::get_if<strategy::TargetPosition>(&instruction);
@@ -5439,7 +5613,7 @@ private:
   //
   // Compared by the order's id, instrument and side, as `is_reserved_row_of` and `broker_row_for` do: a
   // restored order carries the id alone, while the row the broker lists carries its whole reference.
-  bool withdraws_owed(const Instruction<Tag>& instruction, const std::vector<OrderRef<Tag>>& cancel) const {
+  bool withdraws_owed(const Queued& instruction, const std::vector<OrderRef<Tag>>& cancel) const {
     const auto* target = std::get_if<strategy::TargetPosition>(&instruction);
     if (target == nullptr || cancel.empty() || unconfirmed_.empty()) {
       return false;
@@ -5477,7 +5651,7 @@ private:
   // phase and the broker (or the binding) refused it -- which is what a broker not taking orders at
   // midnight does. See `retry_retained_targets`.
   void retain_for_phase(
-    const Instruction<Tag>& instruction, bool broker_answered = false,
+    const Queued& instruction, bool broker_answered = false,
     std::optional<std::chrono::system_clock::time_point> after = std::nullopt
   ) {
     if constexpr (runner_detail::sends_to_a_broker<Executor>::value) {
@@ -5518,12 +5692,16 @@ private:
   // any intent carrying a trigger, a stop buy as much as a stop sell, is also dropped there when a stop
   // rests on the instrument. **Not** while a stop, an operator's halt or a local failure holds; **not** an intent carrying an
   // idempotency key that a broker answered, because a second order would reuse the key.
+  template <typename Intent = strategy::OrderIntent>
   void keep_intent_for_phase(
-    const Instruction<Tag>& instruction, bool broker_answered,
+    const Queued& instruction, bool broker_answered,
     std::optional<std::chrono::system_clock::time_point> after = std::nullopt
   ) {
-    const auto* intent = std::get_if<strategy::OrderIntent>(&instruction);
+    const auto* intent = std::get_if<Intent>(&instruction);
     if (intent == nullptr) {
+      if constexpr (has_amount_order && std::is_same_v<Intent, strategy::OrderIntent>) {
+        keep_intent_for_phase<strategy::AmountIntent>(instruction, broker_answered, after);
+      }
       return;
     }
     if (
@@ -5532,15 +5710,17 @@ private:
     ) {
       return;
     }
-    if (broker_answered && intent->client_order_id()) {
-      return;
+    if constexpr (std::is_same_v<Intent, strategy::OrderIntent>) {
+      if (broker_answered && intent->client_order_id()) {
+        return;
+      }
     }
     for (const auto* seen : kept_this_pass_) {
       if (seen == &instruction) {
         return;
       }
     }
-    const auto held = context_.portfolio().net_quantity_of(intent->instrument());
+    const auto held = context_.portfolio().net_quantity_of(runner_detail::instrument_of(*intent));
     if (!held) {
       return;
     }
@@ -5551,11 +5731,17 @@ private:
   // Keeps an intent whose plan is withheld for the account: a released one as it was kept, a fresh one only when
   // time alone made the account stale; whether it did.
   struct KeptIntent;
+  template <typename Intent = strategy::OrderIntent>
   bool keep_withheld_intent(
-    const Instruction<Tag>& instruction, const std::vector<Instruction<Tag>>& instructions, WithheldPlanReason reason,
+    const Queued& instruction, const std::vector<Queued>& instructions, WithheldPlanReason reason,
     std::vector<KeptIntent>& into
   ) const {
-    const auto* intent = std::get_if<strategy::OrderIntent>(&instruction);
+    const auto* intent = std::get_if<Intent>(&instruction);
+    if constexpr (has_amount_order && std::is_same_v<Intent, strategy::OrderIntent>) {
+      if (intent == nullptr) {
+        return keep_withheld_intent<strategy::AmountIntent>(instruction, instructions, reason, into);
+      }
+    }
     if (
       !intraday_live_ || intent == nullptr || guard_.halted(strategy::HaltReason::STOPPING) ||
       guard_.halted(strategy::HaltReason::OPERATOR) || guard_.halted(strategy::HaltReason::LOCAL_FAILURE)
@@ -5573,7 +5759,7 @@ private:
     if (reason != WithheldPlanReason::PORTFOLIO_STALE || account_too_old_at(freshness_instant())) {
       return false;
     }
-    const auto held = context_.portfolio().net_quantity_of(intent->instrument());
+    const auto held = context_.portfolio().net_quantity_of(runner_detail::instrument_of(*intent));
     if (!held) {
       return false;
     }
@@ -5595,7 +5781,7 @@ private:
   }
 
   // Keeps a target whose plan is waiting on a stop's withdrawal; see `deferred_targets`.
-  void defer_if_waiting_on_stop(const Instruction<Tag>& instruction, const strategy::Plan<Tag>& planned) {
+  void defer_if_waiting_on_stop(const Queued& instruction, const strategy::Plan<Tag>& planned) {
     const auto* target = std::get_if<strategy::TargetPosition>(&instruction);
     if (target == nullptr) {
       return;
@@ -5810,23 +5996,33 @@ private:
   }
 
   // Returns the instrument an instruction is about, for reporting a plan that was not acted on.
-  static InstrumentId instruction_instrument(const Instruction<Tag>& instruction) {
+  static InstrumentId instruction_instrument(const Queued& instruction) {
     if (const auto* target = std::get_if<strategy::TargetPosition>(&instruction)) {
       return target->instrument_;
     }
     if (const auto* order = std::get_if<strategy::OrderIntent>(&instruction)) {
       return order->instrument();
     }
+    if constexpr (has_amount_order) {
+      if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
+        return amount->instrument_;
+      }
+    }
     return InstrumentId{};
   }
 
   // Returns the tag an instruction carries, so a withheld plan can be attributed to it.
-  static std::string instruction_tag(const Instruction<Tag>& instruction) {
+  static std::string instruction_tag(const Queued& instruction) {
     if (const auto* target = std::get_if<strategy::TargetPosition>(&instruction)) {
       return target->tag_;
     }
     if (const auto* order = std::get_if<strategy::OrderIntent>(&instruction)) {
       return order->tag();
+    }
+    if constexpr (has_amount_order) {
+      if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
+        return amount->tag_;
+      }
     }
     return {};
   }
@@ -5997,8 +6193,8 @@ private:
   // call, as `ReconcileInputs` borrows it in turn, rather than copied: an `Instrument` carries a tick
   // table, and copying one per instruction per bar would pay repeatedly for a value that does not
   // change. Nothing a plan does changes the context's reference data.
-  strategy::Plan<Tag> plan_for(const Instruction<Tag>& instruction) {
-    const auto id = instrument_of(instruction);
+  strategy::Plan<Tag> plan_for(const Queued& instruction) {
+    const auto id = instruction_instrument(instruction);
     const auto* reference = context_.find_instrument(id);
     const auto band = band_for(id);
 
@@ -6034,6 +6230,21 @@ private:
           return plan_weight(*intent, inputs);
         }
         return strategy::reconcile(*intent, context_.portfolio(), inputs);
+      }
+      if constexpr (has_amount_order) {
+        if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
+          if (
+            runner_detail::sends_to_a_broker<Executor>::value &&
+            !(runner_detail::places_amounts<Executor>::value && serialized())
+          ) {
+            strategy::Plan<Tag> refused;
+            refused.rejected_.push_back(
+              strategy::Rejection{strategy::RejectReason::BINDING_REFUSED, amount->instrument_, amount->tag_}
+            );
+            return refused;
+          }
+          return strategy::reconcile(*amount, context_.portfolio(), inputs);
+        }
       }
       return strategy::Plan<Tag>{};
     }();
@@ -6076,17 +6287,6 @@ private:
     } else {
       static_cast<void>(order);
     }
-  }
-
-  // Returns which instrument a queued instruction concerns.
-  static InstrumentId instrument_of(const Instruction<Tag>& instruction) {
-    if (const auto* target = std::get_if<strategy::TargetPosition>(&instruction)) {
-      return target->instrument_;
-    }
-    if (const auto* intent = std::get_if<strategy::OrderIntent>(&instruction)) {
-      return intent->instrument();
-    }
-    return InstrumentId{};
   }
 
   // A band and what its age is measured from; see `set_price_limits`.
@@ -6374,7 +6574,7 @@ private:
   std::vector<RetainedTarget> retained_targets_;
   // An order intent kept for the phase, and the instrument's net holding when it was kept.
   struct KeptIntent {
-    strategy::OrderIntent intent_;
+    std::conditional_t<has_amount_order, runner_detail::OrderOrAmount, strategy::OrderIntent> intent_;
     Decimal64 held_;
     // As for `RetainedTarget::after_`.
     std::optional<std::chrono::system_clock::time_point> after_;
@@ -6384,7 +6584,7 @@ private:
   std::vector<KeptIntent> releasing_intents_;
   std::size_t kept_intents_dropped_{0};
   // The instructions kept for the phase in the current pass, so each is kept once.
-  std::vector<const Instruction<Tag>*> kept_this_pass_;
+  std::vector<const Queued*> kept_this_pass_;
   // The index of the portfolio's rows for the planning loop of the pass in progress, or null (`settle`), and the
   // context's counts of portfolio replacements and edits when it was built.
   const strategy::PortfolioRows* pass_rows_{nullptr};

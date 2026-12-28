@@ -1,8 +1,10 @@
 #pragma once
 
+#include "../core/broker_caps.hpp"
 #include "../strategy/event.hpp"
 #include "../strategy/intent.hpp"
 #include "../strategy/portfolio.hpp"
+#include "../strategy/reconcile.hpp"
 
 #include <algotradelib/analytics>
 #include <algotradelib/core>
@@ -15,6 +17,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -24,6 +27,7 @@ namespace algotradelib {
 namespace runner {
 
 // The strategy types a runner speaks in, imported from `strategy`.
+using strategy::AmountIntent;
 using strategy::BarEvent;
 using strategy::CancelIntent;
 using strategy::DataEvent;
@@ -43,9 +47,14 @@ using strategy::TargetPosition;
  * a target is handled in that order.
  *
  * @tparam Broker The broker tag of the cancellation's order reference.
+ * @tparam TakesAmounts Whether the broker takes orders by amount (`BrokerCaps::has_amount_order`), so one can be
+ *   an `AmountIntent` too.
  */
-template <typename Broker>
-using Instruction = std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>>;
+template <typename Broker, bool TakesAmounts = false>
+using Instruction = std::conditional_t<
+  TakesAmounts, std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>, AmountIntent>,
+  std::variant<OrderIntent, TargetPosition, CancelIntent<Broker>>
+>;
 
 template <typename Strategy, typename CapsType, typename BrokerTag, typename Executor>
 class Runner;
@@ -258,6 +267,8 @@ public:
   using Broker = BrokerTag;
   /** @brief The broker capabilities, for `if constexpr (Ctx::caps::has_depth)` and the like. */
   using caps = CapsType;
+  /** @brief One queued request. */
+  using Queued = Instruction<BrokerTag, caps_detail::takes_amounts<CapsType>::value>;
 
   /** @brief Deleted: a context cannot be copied, so a handler cannot take it by value. */
   Context(const Context&) = delete;
@@ -466,6 +477,28 @@ public:
   }
 
   /**
+   * @brief Queues a market buy of an amount of money, or of the quantity it pays for now where the broker does
+   *   not take an amount on the instrument (see `strategy::AmountIntent`).
+   *
+   * A quantity that cannot be priced is zero, which the runner refuses and reports.
+   *
+   * @param intent The buy.
+   */
+  void submit(AmountIntent intent) {
+    if constexpr (caps_detail::takes_amounts<CapsType>::value) {
+      if (caps_detail::takes_amount<CapsType>(intent.instrument_)) {
+        queued_.emplace_back(std::move(intent));
+        return;
+      }
+    }
+    auto size = strategy::SizeSpec::quantity(quantity_for(intent));
+    submit(
+      OrderIntent::market(std::move(intent.instrument_), OrderSide::BUY, std::move(size))
+        .with_tag(std::move(intent.tag_))
+    );
+  }
+
+  /**
    * @brief Queues a target position; the runner trades the difference from the portfolio.
    * @param target The target.
    */
@@ -488,7 +521,7 @@ public:
    * @brief Returns the queued requests without removing them (for runners).
    * @return The requests, in order.
    */
-  const std::vector<Instruction<BrokerTag>>& queued() const noexcept {
+  const std::vector<Queued>& queued() const noexcept {
     return queued_;
   }
 
@@ -496,8 +529,8 @@ public:
    * @brief Removes and returns the queued requests (for runners).
    * @return The requests, in order.
    */
-  std::vector<Instruction<BrokerTag>> drain() {
-    std::vector<Instruction<BrokerTag>> taken;
+  std::vector<Queued> drain() {
+    std::vector<Queued> taken;
     taken.swap(queued_);
     return taken;
   }
@@ -559,7 +592,7 @@ public:
   }
 
   /**
-   * @brief Records an instrument's latest price, used to value market orders and size amounts.
+   * @brief Records an instrument's latest price, used to value market orders and to size amounts and weights.
    * @param id The instrument.
    * @param price The price.
    */
@@ -590,6 +623,20 @@ public:
 
 private:
   friend class context_detail::PortfolioAccess;
+
+  // How much `intent` pays for at the last price, in whole lots, or whole shares where no lot is stated; zero where
+  // it cannot be priced.
+  Decimal64 quantity_for(const AmountIntent& intent) const {
+    const auto price = last_price(intent.instrument_);
+    const auto* reference = find_instrument(intent.instrument_);
+    const auto lot = reference ? strategy::reconcile_detail::lot_of(*reference) : std::nullopt;
+    const auto bought = price && price->coefficient() > 0 ?
+      decimal_divide(intent.amount_, *price, strategy::reconcile_detail::lot_decimals(lot)) :
+      std::nullopt;
+    bool rounded = false;
+    const auto sized = bought ? strategy::reconcile_detail::round_to_lot(*bought, lot, rounded) : std::nullopt;
+    return sized.value_or(Decimal64(0, 0));
+  }
 
   // The two per-instrument tables below are looked up by id and never iterated, so their order is
   // nobody's to observe.
@@ -650,7 +697,7 @@ private:
   bool depth_hidden_{false};
   // Each instrument's cached series by interval, or with no history kept, their newest bar times.
   context_detail::BarHistory history_;
-  std::vector<Instruction<BrokerTag>> queued_;
+  std::vector<Queued> queued_;
   Log log_;
 };
 

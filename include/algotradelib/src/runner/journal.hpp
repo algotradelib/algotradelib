@@ -957,11 +957,15 @@ public:
   /**
    * @brief Records and places one order, stating the holding it was decided against (a serialized
    *   `Runner` calls this).
+   * @tparam Amount Nothing, or `strategy::AmountIntent`.
    * @param order The order.
    * @param baseline The instrument's net holding, written on every line for the order.
+   * @param amount For an order by amount, its intent, passed on to a wrapped executor that takes one.
    * @return The wrapped executor's outcome, or `UNAVAILABLE` if the `PENDING` line could not be written.
    */
-  SendOutcome place(const strategy::PlannedOrder& order, std::optional<Decimal64> baseline) {
+  template <typename... Amount>
+  auto place(const strategy::PlannedOrder& order, std::optional<Decimal64> baseline, const Amount&... amount)
+    -> decltype(std::declval<Inner&>().place(order, amount...)) {
     JournalEntry entry;
     entry.id_ = next_id();
     entry.action_ = JournalAction::PLACE;
@@ -984,7 +988,7 @@ public:
       return refuse_unjournaled();
     }
 
-    const auto outcome = inner_.place(order);
+    const auto outcome = inner_.place(order, amount...);
 
     entry.outcome_ = journal_outcome_of(outcome);
     entry.recorded_at_ = clock_.now();

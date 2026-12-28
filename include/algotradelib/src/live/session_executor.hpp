@@ -150,6 +150,32 @@ public:
   }
 
   /**
+   * @brief Places one market buy by amount.
+   * @param order The order; its quantity, an estimate, is not sent.
+   * @param intent The amount to spend.
+   * @return As for `place(order)`.
+   */
+  runner::SendOutcome place(const strategy::PlannedOrder& order, const strategy::AmountIntent& intent) {
+    OrderRequest request;
+    request.instrument_ = order.instrument_;
+    request.side_ = order.side_;
+    request.type_ = order.type_;
+    request.time_in_force_ = order.time_in_force_;
+    request.session_ = order.session_;
+    request.venue_ = requested_route(order.venue_);
+    request.quantity_ = Decimal64(0, 0);
+    request.order_amount_ = intent.amount_;
+    auto result = session_->place(std::move(request));
+    if (result) {
+      last_ref_ = result.value().ref_;
+      last_error_.reset();
+      return runner::SendOutcome::ACCEPTED;
+    }
+    last_error_ = result.error();
+    return runner::outcome_of(*last_error_);
+  }
+
+  /**
    * @brief Cancels the whole remaining quantity of a working order.
    *
    * An order with no broker reference is refused (`REFUSED_LOCALLY`) without a request.

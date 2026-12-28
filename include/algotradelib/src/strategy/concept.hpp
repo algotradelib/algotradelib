@@ -823,6 +823,14 @@ public:
   }
 
   /**
+   * @brief Records a buy by amount, as stated.
+   * @param intent The intent, appended to `amounts()`.
+   */
+  void submit(AmountIntent intent) {
+    amounts_.push_back(std::move(intent));
+  }
+
+  /**
    * @brief Records a target position.
    * @param target The target, appended to `targets()`.
    */
@@ -852,6 +860,13 @@ public:
    */
   const std::vector<OrderIntent>& submitted() const noexcept {
     return submitted_;
+  }
+  /**
+   * @brief Returns the buys by amount submitted.
+   * @return The intents, in order.
+   */
+  const std::vector<AmountIntent>& amounts() const noexcept {
+    return amounts_;
   }
   /**
    * @brief Returns the target positions submitted.
@@ -885,6 +900,7 @@ public:
 
 private:
   std::vector<OrderIntent> submitted_;
+  std::vector<AmountIntent> amounts_;
   std::vector<TargetPosition> targets_;
   std::vector<CancelIntent<ProbeBroker>> canceled_;
   Log log_;

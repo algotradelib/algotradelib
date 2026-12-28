@@ -357,6 +357,14 @@ struct Capabilities {
   static constexpr bool has_trigger_price = false;
   /** @brief `true`: a US market buy can state the dollars to spend, which is how Toss buys a fraction. */
   static constexpr bool has_amount_order = true;
+  /**
+   * @brief Tests whether Toss takes an order by amount on an instrument.
+   * @param instrument The instrument.
+   * @return `true` for a US stock.
+   */
+  static bool takes_amount(const InstrumentId& instrument) {
+    return instrument.country_ == Country::US;
+  }
 
   /** @brief `false`: a broker that takes orders; see `BrokerCaps::data_only`. */
   static constexpr bool data_only = false;

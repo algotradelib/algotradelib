@@ -56,6 +56,31 @@ template <typename T>
 struct takes_fractions<T, std::void_t<decltype(T::has_fractional_quantity)>>
 : std::bool_constant<T::has_fractional_quantity> {};
 
+/** Whether traits or capability set `T` declare `has_amount_order` as `true`. */
+template <typename T, typename = void>
+struct takes_amounts : std::false_type {};
+
+template <typename T>
+struct takes_amounts<T, std::void_t<decltype(T::has_amount_order)>> : std::bool_constant<T::has_amount_order> {};
+
+/** Whether `T` declares `takes_amount(instrument)`; see `BrokerCaps::takes_amount`. */
+template <typename T, typename = void>
+struct names_amount_instruments : std::false_type {};
+
+template <typename T>
+struct names_amount_instruments<T, std::void_t<decltype(T::takes_amount(std::declval<const InstrumentId&>()))>>
+: std::true_type {};
+
+/** Returns `T::takes_amount(instrument)`, `true` where `T` does not declare it. */
+template <typename T>
+bool takes_amount([[maybe_unused]] const InstrumentId& instrument) {
+  if constexpr (names_amount_instruments<T>::value) {
+    return T::takes_amount(instrument);
+  } else {
+    return true;
+  }
+}
+
 } // namespace caps_detail
 
 /**
@@ -112,6 +137,15 @@ struct BrokerCaps {
 
   /** @brief Whether the adapter sends a market buy sized by `OrderRequest::order_amount_`; when `false`, `BrokerSession` refuses one. */
   static constexpr bool has_amount_order = Traits::has_amount_order;
+
+  /**
+   * @brief Tests whether the broker takes an order by amount on an instrument; requires `has_amount_order`.
+   * @param instrument The instrument.
+   * @return `true` for every instrument where the traits do not declare it.
+   */
+  static bool takes_amount(const InstrumentId& instrument) {
+    return caps_detail::takes_amount<Traits>(instrument);
+  }
 
   /**
    * @brief Whether the client is a market-data source that takes no orders (built on

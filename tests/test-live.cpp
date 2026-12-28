@@ -6915,7 +6915,7 @@ TEST_CASE("a deferred stop's evidence that runs past the page limit releases not
 
 namespace {
 
-using Instruction = std::variant<strategy::TargetPosition, strategy::OrderIntent>;
+using Instruction = std::variant<strategy::TargetPosition, strategy::OrderIntent, strategy::AmountIntent>;
 
 /** States every instruction of one batch per bar, then nothing. */
 struct Batched {
@@ -7858,6 +7858,87 @@ TEST_CASE("a buy whose fee is not stated waits, and one that cannot be right is 
     rig.runner_instance.confirm_from_history({dated_row("B", rig.runner_instance.context().now(), "0")});
     CHECK(rig.owed() == runner::ObligationState::NONE);
   }
+}
+
+namespace {
+
+/** A broker that takes an order by amount on one instrument alone. */
+struct WithAmountOrders : WithWorkingOrders {
+  static constexpr bool has_amount_order = true;
+  static bool takes_amount(const InstrumentId& instrument) {
+    return instrument == samsung();
+  }
+};
+using AmountRig = SerialRigOf<WithAmountOrders>;
+
+strategy::AmountIntent spend(const char* amount) {
+  return strategy::AmountIntent{samsung(), Decimal64::parse(amount), {}};
+}
+
+} // namespace
+
+TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[serialized][amount]") {
+  AmountRig rig;
+  rig.session.order_ids_ = {"B"};
+  rig.bar(1, {spend("105000")});
+  REQUIRE(rig.session.placed().size() == 1);
+  CHECK(rig.session.placed().front().order_amount_ == Decimal64::parse("105000"));
+  CHECK(rig.session.placed().front().quantity_.coefficient() == 0);
+  // Holdings that show the estimate exactly prove nothing.
+  rig.show(polled(2, "1.5", {}));
+  rig.runner_instance.refresh_unconfirmed();
+  CHECK(rig.owed() == runner::ObligationState::NAMED);
+
+  AmountRig resumed(rig.journal.records());
+  resumed.show(polled(2, "1.5", {}));
+  resumed.runner_instance.refresh_unconfirmed();
+  CHECK(resumed.owed() == runner::ObligationState::NAMED);
+  REQUIRE(resumed.runner_instance.unconfirmed_awaiting_evidence().has_value());
+  resumed.show(polled(3, "1.6", {}));
+  resumed.runner_instance.confirm_from_history({dated_row("B", at_hour(1), "1.6", OrderStatus::FILLED)});
+  CHECK(resumed.owed() == runner::ObligationState::NONE);
+  CHECK(resumed.lines(runner::JournalOutcome::CONFIRMED).size() == 1);
+  CHECK(resumed.lines(runner::JournalOutcome::HELD).empty());
+
+  // An amount the broker does not take is a quantity: on its other instruments, and at any other broker.
+  auto other = spend("105000");
+  other.instrument_.symbol_ = "000660";
+  resumed.runner_instance.context().submit(other);
+  CHECK(std::holds_alternative<strategy::OrderIntent>(resumed.runner_instance.context().queued().back()));
+  SerialRig whole;
+  whole.bar(1, {spend("150000")});
+  REQUIRE(whole.session.placed().size() == 1);
+  CHECK(whole.session.placed().front().quantity_ == Decimal64::parse("2"));
+
+  // Overlapping, nothing could account for it.
+  AmountRig overlapping({}, /*recover=*/false);
+  overlapping.runner_instance.allow_overlapping_orders();
+  const auto report = overlapping.bar(1, {spend("105000")});
+  CHECK(overlapping.session.placed().empty());
+  REQUIRE(report.rejected_.size() == 1);
+  CHECK(report.rejected_.front().reason_ == strategy::RejectReason::BINDING_REFUSED);
+}
+
+TEST_CASE("a buy sent by amount whose reply was lost stays for the operator", "[serialized][amount]") {
+  AmountRig rig;
+  rig.session.fail_place_with(reply_lost());
+  rig.bar(1, {spend("105000")});
+  REQUIRE(rig.lines(runner::JournalOutcome::INDETERMINATE).size() == 1);
+  const auto id = rig.lines(runner::JournalOutcome::INDETERMINATE).front().id_;
+  rig.runner_instance.resolve_indeterminate_placement(samsung(), OrderSide::BUY, "B", id);
+  rig.show(polled(2, "1.5", {}));
+  rig.runner_instance.confirm_from_history({dated_row("B", at_hour(1), "1.5", OrderStatus::FILLED)});
+  CHECK(rig.owed() == runner::ObligationState::OPERATOR);
+  CHECK(rig.runner_instance.obligations().front().order_id_.empty());
+
+  // Its hold unwritten, a restart still holds it, though a sweep named it.
+  auto lines = rig.lines(runner::JournalOutcome::INDETERMINATE);
+  lines.push_back(lines.front());
+  lines.back().outcome_ = runner::JournalOutcome::RESOLVED;
+  lines.back().order_id_ = "B";
+  AmountRig resumed(lines);
+  CHECK(resumed.owed() == runner::ObligationState::OPERATOR);
+  CHECK(resumed.runner_instance.obligations().front().order_id_.empty());
 }
 
 TEST_CASE("a failed read of a buy's fee is no failed poll before the timeout", "[serialized][base-fee]") {

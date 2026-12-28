@@ -417,7 +417,8 @@ struct RiskLimits {
    * @brief The largest absolute position, in shares, any instrument may reach.
    *
    * Checked against the net held quantity (all rows) plus everything working on the order's side
-   * plus the order, as if all of it filled.
+   * plus the order, as if all of it filled. A buy sent by amount (`AmountIntent`) counts as its estimated
+   * quantity, `amount / last price`, so its fill can pass the limit by the price's move.
    */
   std::optional<Decimal64> max_position_quantity_;
   /**
@@ -425,7 +426,8 @@ struct RiskLimits {
    *
    * Checked against the exposure if this order and every outstanding order filled, each valued at
    * the highest price that could apply (see `projected_gross_exposure`). The ceiling applies to each
-   * currency separately; there is no account-wide converted cap.
+   * currency separately; there is no account-wide converted cap. A buy sent by amount counts as for
+   * `max_position_quantity_`.
    *
    * An order that does not raise this projection is permitted at any size, so an exit (a sell up
    * to flat against a long) is allowed even when the account is over the ceiling. A sell that goes
@@ -576,6 +578,14 @@ inline std::optional<Decimal64> run_buy_cost(const RunFees& fees, const Decimal6
   const auto value = decimal_multiply(quantity, price);
   const auto commission = value ? fees.estimate_commission(*value) : std::nullopt;
   return commission ? decimal_add(*value, *commission) : std::nullopt;
+}
+
+/** What an order commits: `quantity x price`, or the amount it is sent for. */
+inline std::optional<Decimal64> order_value(const Decimal64& quantity, const Decimal64& price) {
+  return decimal_multiply(quantity, price);
+}
+inline std::optional<Decimal64> order_value(const Decimal64&, const Decimal64&, const AmountIntent& intent) {
+  return intent.amount_;
 }
 
 } // namespace risk_detail
@@ -1155,14 +1165,16 @@ public:
    * check refuses first.
    *
    * @tparam Broker The portfolio's broker tag.
+   * @tparam Amount Nothing, or `AmountIntent`.
    * @param order The order to check.
    * @param portfolio The current positions and working orders.
    * @param inputs The instant, phase, prices and currencies the checks need.
+   * @param amount For an order sent by amount, its intent: the amount is then the order's value.
    * @return The decision.
    */
-  template <typename Broker>
+  template <typename Broker, typename... Amount>
   GuardDecision evaluate(
-    const PlannedOrder& order, const Portfolio<Broker>& portfolio, const GuardInputs& inputs
+    const PlannedOrder& order, const Portfolio<Broker>& portfolio, const GuardInputs& inputs, const Amount&... amount
   ) const {
     const auto refuse = [&order](GuardReason reason) {
       GuardRejection rejection;
@@ -1244,7 +1256,7 @@ public:
 
     std::optional<Decimal64> value;
     if (price) {
-      value = decimal_multiply(order.quantity_, *price);
+      value = risk_detail::order_value(order.quantity_, *price, amount...);
       if (needs_value && !value) {
         return refuse(GuardReason::VALUE_NOT_KNOWN);
       }

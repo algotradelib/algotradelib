@@ -84,7 +84,7 @@ enum class RejectReason {
    */
   UNSUPPORTED_WEIGHT,
   /**
-   * @brief An intent's size is negative: a quantity or an amount of money below zero.
+   * @brief An intent's size is negative: a quantity, or an `AmountIntent`'s amount, below zero.
    *
    * An intent carries its direction in its side, so a negative size is a sign error, and an order of -5
    * shares is not a sell of 5. With the inputs it needs available, a zero quantity or amount is
@@ -258,7 +258,7 @@ struct TradeTolerance {
 struct ReconcileInputs {
   /** @brief The instrument's reference data (tick grid, lot size, currency); required. */
   const Instrument* instrument_{nullptr};
-  /** @brief A price to size an amount or weight against, such as the last trade. */
+  /** @brief A price to size a weight, or estimate an amount's quantity, against, such as the last trade. */
   std::optional<Decimal64> reference_price_;
   /** @brief The day's price band, if the broker publishes one. */
   std::optional<PriceLimits> limits_;
@@ -784,9 +784,8 @@ Plan<Broker> reconcile(
 /**
  * @brief Plans the order for one intent, without comparing against the portfolio.
  *
- * An intent says "trade this much", so the portfolio is not consulted. An amount is divided
- * by the limit price (or the reference price); the quantity is rounded down onto the lot; a limit
- * more aggressive than the band is clamped to it, and rounded onto the grid; a trigger must already be on the grid.
+ * An intent says "trade this much", so the portfolio is not consulted. The quantity is rounded down
+ * onto the lot; a limit more aggressive than the band is clamped to it, and rounded onto the grid; a trigger must already be on the grid.
  *
  * @note The runner plans a weight-sized intent with `weight_target` instead; called directly, this
  *   sizes the whole allocation as a trade.
@@ -824,21 +823,6 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
       }
       wanted = intent.size().as_quantity();
       break;
-    case SizeKind::AMOUNT: {
-      if (intent.size().as_amount().amount_.coefficient() < 0) {
-        return reject(RejectReason::NEGATIVE_SIZE);
-      }
-      // Not positive is no price to size by: divided by a negative one, a buy became a negative quantity.
-      if (!sizing_price || sizing_price->coefficient() <= 0) {
-        return reject(RejectReason::NO_PRICE_AVAILABLE);
-      }
-      const auto shares = decimal_divide(intent.size().as_amount().amount_, *sizing_price, 0);
-      if (!shares) {
-        return reject(RejectReason::NOT_REPRESENTABLE);
-      }
-      wanted = *shares;
-      break;
-    }
     case SizeKind::TARGET_WEIGHT: {
       // The guards `weight_target` applies: a weight states a holding, which cannot be negative, and is
       // a fraction of a value and sized by a price that must both be positive.
@@ -911,6 +895,48 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
     order.trigger_price_ = intent.trigger()->value();
   }
 
+  plan.place_.push_back(std::move(order));
+  return plan;
+}
+
+/**
+ * @brief Plans the market buy of one amount, for a broker that takes the amount itself.
+ *
+ * `PlannedOrder::quantity_` is an estimate, `amount / reference price` at nine decimals, rounded down; it may be
+ * zero.
+ *
+ * @tparam Broker The broker tag.
+ * @param intent The buy.
+ * @param inputs Reference data and the reference price.
+ * @return A plan with one placement, or one `Rejection`.
+ */
+template <typename Broker>
+Plan<Broker> reconcile(const AmountIntent& intent, const Portfolio<Broker>&, const ReconcileInputs& inputs) {
+  Plan<Broker> plan;
+  const auto reject = [&](RejectReason reason) {
+    plan.rejected_.push_back(Rejection{reason, intent.instrument_, intent.tag_});
+    return plan;
+  };
+  if (inputs.instrument_ == nullptr) {
+    return reject(RejectReason::NO_REFERENCE_DATA);
+  }
+  if (intent.amount_.coefficient() <= 0) {
+    return reject(
+      intent.amount_.coefficient() < 0 ? RejectReason::NEGATIVE_SIZE : RejectReason::QUANTITY_ROUNDS_TO_ZERO
+    );
+  }
+  if (!inputs.reference_price_ || inputs.reference_price_->coefficient() <= 0) {
+    return reject(RejectReason::NO_PRICE_AVAILABLE);
+  }
+  const auto estimate = decimal_divide(intent.amount_, *inputs.reference_price_, 9);
+  if (!estimate) {
+    return reject(RejectReason::NOT_REPRESENTABLE);
+  }
+  PlannedOrder order;
+  order.instrument_ = intent.instrument_;
+  order.type_ = OrderType::MARKET;
+  order.quantity_ = *estimate;
+  order.tag_ = intent.tag_;
   plan.place_.push_back(std::move(order));
   return plan;
 }
