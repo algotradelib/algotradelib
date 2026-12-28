@@ -240,13 +240,13 @@ inline bool valid_client_id(std::string_view id) {
  *
  * Sent: a limit that is good till cancelled or immediate or cancel, and a market buy or sell by base quantity. Binance
  * has no day order, so a `DAY` limit is sent good till cancelled. Prices and quantities are left to Binance's filters.
- * Everything else is refused, a notional order first.
+ * Everything else is refused, an order by amount first.
  *
  * @param order The order.
  * @return The refusal, or none.
  */
 inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
-  if (auto refused = broker_detail::unsupported_notional(order)) {
+  if (auto refused = broker_detail::unsupported_order_amount(order)) {
     return refused;
   }
   if (auto refused = unsupported_instrument(order.instrument_)) {

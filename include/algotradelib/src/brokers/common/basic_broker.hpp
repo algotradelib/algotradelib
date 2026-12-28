@@ -429,7 +429,7 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
   static constexpr bool has_amendable_quantity = false;
   static constexpr bool working_orders_state_terminal = false;
   static constexpr bool has_trigger_price = false;
-  static constexpr bool has_notional_order = false;
+  static constexpr bool has_amount_order = false;
   static constexpr bool has_order_by_id = false;
   static constexpr bool has_partial_cancel = false;
   static constexpr bool history_requires_range = true;

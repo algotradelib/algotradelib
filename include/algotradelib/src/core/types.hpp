@@ -2276,7 +2276,7 @@ struct OrderRequest {
    * A live runner sets it from `live::SessionExecutor::default_route`.
    */
   Venue venue_{Venue::UNSPECIFIED};
-  /** @brief The quantity, in the instrument's units (shares); zero when `notional_` is set. */
+  /** @brief The quantity, in the instrument's units (shares); zero when `order_amount_` is set. */
   Decimal64 quantity_;
   /** @brief The price; required when `carries_caller_price(type_)`, refused otherwise. */
   std::optional<Decimal64> price_;
@@ -2297,7 +2297,7 @@ struct OrderRequest {
   /** @brief Confirms a high-value order, where the broker asks for that confirmation. */
   bool confirm_high_value_{false};
   /** @brief The amount to spend, in the instrument's currency, on a market buy; set instead of `quantity_`. */
-  std::optional<Decimal64> notional_;
+  std::optional<Decimal64> order_amount_;
 };
 
 /**

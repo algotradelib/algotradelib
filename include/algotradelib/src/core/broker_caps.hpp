@@ -110,8 +110,8 @@ struct BrokerCaps {
    */
   static constexpr bool has_trigger_price = Traits::has_trigger_price;
 
-  /** @brief Whether the adapter sends a market buy sized by `OrderRequest::notional_`; when `false`, `BrokerSession` refuses one. */
-  static constexpr bool has_notional_order = Traits::has_notional_order;
+  /** @brief Whether the adapter sends a market buy sized by `OrderRequest::order_amount_`; when `false`, `BrokerSession` refuses one. */
+  static constexpr bool has_amount_order = Traits::has_amount_order;
 
   /**
    * @brief Whether the client is a market-data source that takes no orders (built on
@@ -277,7 +277,7 @@ constexpr bool reads_every_capability() {
     Caps::has_amendable_quantity,
     Caps::working_orders_state_terminal,
     Caps::has_trigger_price,
-    Caps::has_notional_order,
+    Caps::has_amount_order,
     Caps::data_only,
     Caps::has_order_by_id,
     Caps::has_partial_cancel,

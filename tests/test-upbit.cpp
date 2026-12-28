@@ -101,7 +101,7 @@ TEST_CASE("an Upbit client paces under every stated limit and signs each request
   CHECK(budget.burst_ == 6);
   CHECK(budget.per_second_ == 6);
   CHECK(budget.trading_reserve_ == 2);
-  static_assert(!BrokerCaps<UpbitBlockingClient>::has_notional_order);
+  static_assert(!BrokerCaps<UpbitBlockingClient>::has_amount_order);
 
   // Vectors computed outside the library (Python's hmac and hashlib): repeated keys hashed as written, and no hash
   // claims when there are no parameters.
@@ -143,10 +143,10 @@ TEST_CASE("an Upbit order the adapter does not send is refused alike by the sess
   };
 
   auto order = limit_buy();
-  order.notional_ = Decimal64::parse("10000");
+  order.order_amount_ = Decimal64::parse("10000");
   const auto direct = loop.client->place_order({}, order);
   REQUIRE_FALSE(direct);
-  CHECK(direct.error().broker_code_ == "unsupported_notional");
+  CHECK(direct.error().broker_code_ == "unsupported_order_amount");
   CHECK_FALSE(session.place(order));
 
   order = limit_buy("5000001");

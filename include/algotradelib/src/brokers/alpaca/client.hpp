@@ -456,7 +456,7 @@ inline std::optional<BrokerError> validate_order(const OrderRequest& order, bool
   if (auto refused = unsupported_instrument(order.instrument_)) {
     return refused;
   }
-  if (auto refused = broker_detail::unsupported_notional(order)) {
+  if (auto refused = broker_detail::unsupported_order_amount(order)) {
     return refused;
   }
   if (order.venue_ != Venue::UNSPECIFIED) {

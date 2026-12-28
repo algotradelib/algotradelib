@@ -235,13 +235,13 @@ inline PriceRule price_rule() {
  *
  * Sent: a limit that is good till cancelled, immediate or cancel, or fill or kill, with a price on the grid and a
  * total from 5,000 to 1,000,000,000 won; a `DAY` market sell. Upbit has no day order, so a `DAY` limit is sent as its
- * resting limit, which stays until filled or cancelled. Everything else is refused, a notional order first.
+ * resting limit, which stays until filled or cancelled. Everything else is refused, an order by amount first.
  *
  * @param order The order.
  * @return The refusal, or none.
  */
 inline std::optional<BrokerError> validate_order(const OrderRequest& order) {
-  if (auto refused = broker_detail::unsupported_notional(order)) {
+  if (auto refused = broker_detail::unsupported_order_amount(order)) {
     return refused;
   }
   if (auto refused = unsupported_instrument(order.instrument_)) {

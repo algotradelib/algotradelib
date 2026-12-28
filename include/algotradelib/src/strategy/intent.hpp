@@ -109,7 +109,7 @@ enum class SizeKind {
   /** @brief A number of shares or contracts. */
   QUANTITY,
   /** @brief An amount of money; the runner divides it by a price. */
-  NOTIONAL,
+  AMOUNT,
   /** @brief A fraction of portfolio value to hold; the runner trades the difference. */
   TARGET_WEIGHT,
 };
@@ -117,23 +117,23 @@ enum class SizeKind {
 /**
  * @brief Tests whether a size states a holding to reach (a target), rather than an amount to trade.
  * @param kind The kind.
- * @return `true` for `TARGET_WEIGHT`; `false` for `QUANTITY` and `NOTIONAL`.
+ * @return `true` for `TARGET_WEIGHT`; `false` for `QUANTITY` and `AMOUNT`.
  */
 inline constexpr bool size_kind_is_target(SizeKind kind) noexcept {
   switch (kind) {
     case SizeKind::TARGET_WEIGHT:
       return true;
     case SizeKind::QUANTITY:
-    case SizeKind::NOTIONAL:
+    case SizeKind::AMOUNT:
       return false;
   }
   return false;
 }
 
 /**
- * @brief How much an `OrderIntent` trades: a quantity, a notional amount, or a target weight.
+ * @brief How much an `OrderIntent` trades: a quantity, an amount of money, or a target weight.
  *
- * The runner converts a notional or a weight into a quantity, using a price and the portfolio.
+ * The runner converts an amount or a weight into a quantity, using a price and the portfolio.
  * Read the value with the accessor that matches `kind()`; the others throw.
  */
 class SizeSpec {
@@ -155,13 +155,13 @@ public:
 
   /**
    * @brief Makes a size as an amount of money.
-   * @param amount The amount; the runner divides it by a price to get a quantity.
+   * @param money The amount; the runner divides it by a price to get a quantity.
    * @return The size.
    */
-  static SizeSpec notional(Money amount) {
+  static SizeSpec amount(Money money) {
     SizeSpec size;
-    size.kind_ = SizeKind::NOTIONAL;
-    size.notional_ = std::move(amount);
+    size.kind_ = SizeKind::AMOUNT;
+    size.amount_ = std::move(money);
     return size;
   }
 
@@ -212,13 +212,13 @@ public:
   }
 
   /**
-   * @brief Returns the notional amount.
+   * @brief Returns the amount of money.
    * @return The amount of money.
-   * @throws std::logic_error unless `kind()` is `NOTIONAL`.
+   * @throws std::logic_error unless `kind()` is `AMOUNT`.
    */
-  const Money& as_notional() const {
-    require(SizeKind::NOTIONAL, "notional");
-    return notional_;
+  const Money& as_amount() const {
+    require(SizeKind::AMOUNT, "amount");
+    return amount_;
   }
 
   /**
@@ -240,7 +240,7 @@ private:
 
   SizeKind kind_{SizeKind::QUANTITY};
   Decimal64 quantity_;
-  Money notional_;
+  Money amount_;
   Decimal64 weight_;
 };
 

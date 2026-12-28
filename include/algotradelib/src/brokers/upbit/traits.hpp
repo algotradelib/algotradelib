@@ -80,7 +80,7 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   /** @brief `false`: this adapter sends no stop orders. */
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
-  static constexpr bool has_notional_order = false;
+  static constexpr bool has_amount_order = false;
   /** @brief `true`: to eight decimals of a coin. */
   static constexpr bool has_fractional_quantity = true;
   /** @brief `true`: `/v1/order?uuid=`. */

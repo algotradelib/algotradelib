@@ -92,12 +92,12 @@ TEST_CASE("an offset limit is priced on the grid on the order's side, or refused
 
 TEST_CASE("reading a size as the wrong measurement throws instead of answering zero") {
   // An order for the wrong amount is not a failure to paper over with a default.
-  const auto cash = SizeSpec::notional(Money{Decimal64::parse("1000000"), Currency{"KRW"}});
+  const auto cash = SizeSpec::amount(Money{Decimal64::parse("1000000"), Currency{"KRW"}});
   REQUIRE_THROWS_AS(cash.as_quantity(), std::logic_error);
   REQUIRE_THROWS_AS(cash.as_target_weight(), std::logic_error);
 
   const auto shares = SizeSpec::quantity(Decimal64::parse("10"));
-  REQUIRE_THROWS_AS(shares.as_notional(), std::logic_error);
+  REQUIRE_THROWS_AS(shares.as_amount(), std::logic_error);
 }
 
 // ---------------------------------------------------------------------------
@@ -1270,7 +1270,7 @@ TEST_CASE("a weighted intent needs the portfolio's value and says so when it lac
 }
 
 TEST_CASE("an intent sized against a price that is not positive is refused, not sized negative") {
-  // A notional of a million at -10 would be -100,000 shares: a buy with a negative quantity. A price is
+  // An amount of a million at -10 would be -100,000 shares: a buy with a negative quantity. A price is
   // negative only from a damaged response or a market where prices can be; neither sizes an order.
   ProbePortfolio portfolio;
   const auto reference = samsung_reference();
@@ -1279,14 +1279,14 @@ TEST_CASE("an intent sized against a price that is not positive is refused, not 
   inputs.reference_price_ = Decimal64::parse("-10");
   inputs.portfolio_value_ = Decimal64::parse("10000000");
 
-  const auto notional = strategy::reconcile(
+  const auto amount = strategy::reconcile(
     OrderIntent::market(
-      samsung(), OrderSide::BUY, SizeSpec::notional(Money{Decimal64::parse("1000000"), Currency{"KRW"}})
+      samsung(), OrderSide::BUY, SizeSpec::amount(Money{Decimal64::parse("1000000"), Currency{"KRW"}})
     ),
     portfolio, inputs
   );
-  REQUIRE(notional.place_.empty());
-  REQUIRE(notional.rejected_[0].reason_ == RejectReason::NO_PRICE_AVAILABLE);
+  REQUIRE(amount.place_.empty());
+  REQUIRE(amount.rejected_[0].reason_ == RejectReason::NO_PRICE_AVAILABLE);
 
   // Called directly, a weight is sized as a trade too.
   const auto weight = strategy::reconcile(
@@ -1312,14 +1312,14 @@ TEST_CASE("an intent whose size is negative places nothing") {
   REQUIRE(quantity.place_.empty());
   REQUIRE(quantity.rejected_[0].reason_ == RejectReason::NEGATIVE_SIZE);
 
-  const auto notional = strategy::reconcile(
+  const auto amount = strategy::reconcile(
     OrderIntent::market(
-      samsung(), OrderSide::SELL, SizeSpec::notional(Money{Decimal64::parse("-1000000"), Currency{"KRW"}})
+      samsung(), OrderSide::SELL, SizeSpec::amount(Money{Decimal64::parse("-1000000"), Currency{"KRW"}})
     ),
     portfolio, inputs
   );
-  REQUIRE(notional.place_.empty());
-  REQUIRE(notional.rejected_[0].reason_ == RejectReason::NEGATIVE_SIZE);
+  REQUIRE(amount.place_.empty());
+  REQUIRE(amount.rejected_[0].reason_ == RejectReason::NEGATIVE_SIZE);
 
   // A weight states a holding, and a negative holding is what `weight_target` already refuses.
   const auto weight = strategy::reconcile(
@@ -2248,9 +2248,9 @@ TEST_CASE("a stop intent reconciles into a stop-limit order with its trigger unt
   ReconcileInputs inputs;
   inputs.instrument_ = &reference;
 
-  SECTION("the limit sizes a notional and the trigger is carried exactly") {
+  SECTION("the limit sizes an amount and the trigger is carried exactly") {
     const auto intent = OrderIntent::stop_limit(
-      samsung(), OrderSide::SELL, SizeSpec::notional(Money{Decimal64::parse("1380000"), Currency{"KRW"}}),
+      samsung(), OrderSide::SELL, SizeSpec::amount(Money{Decimal64::parse("1380000"), Currency{"KRW"}}),
       *Price::checked(Decimal64::parse("69500"), krx_grid()), *Price::checked(Decimal64::parse("69000"), krx_grid())
     );
     const auto plan = strategy::reconcile(intent, portfolio, inputs);

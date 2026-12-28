@@ -559,7 +559,7 @@ public:
   }
 
   /**
-   * @brief Records an instrument's latest price, used to value market orders and size notionals.
+   * @brief Records an instrument's latest price, used to value market orders and size amounts.
    * @param id The instrument.
    * @param price The price.
    */

@@ -78,7 +78,7 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   /** @brief `false`: this adapter sends no stop orders. */
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
-  static constexpr bool has_notional_order = false;
+  static constexpr bool has_amount_order = false;
   /** @brief `true`: to the market's step. */
   static constexpr bool has_fractional_quantity = true;
   /** @brief `true`: `/api/v3/order` by `SYMBOL:orderId`. */

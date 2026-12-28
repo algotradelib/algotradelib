@@ -2843,7 +2843,7 @@ private:
     if (auto error = unsupported_client_order_id(order)) {
       return error;
     }
-    if (auto error = broker_detail::unsupported_notional(order)) {
+    if (auto error = broker_detail::unsupported_order_amount(order)) {
       return error;
     }
     if (auto error = validate_instrument(order.instrument_)) {

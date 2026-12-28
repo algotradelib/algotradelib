@@ -149,24 +149,24 @@ TEMPLATE_TEST_CASE("both sessions send a valid modification once", "[port][parit
 }
 
 TEMPLATE_TEST_CASE(
-  "both sessions refuse a notional order before the adapter", "[port][parity]", AsyncDriver, BlockingDriver
+  "both sessions refuse an order by amount before the adapter", "[port][parity]", AsyncDriver, BlockingDriver
 ) {
   TestType driver;
   accept_orders(driver);
   OrderRequest order;
   order.instrument_ = samsung();
   order.type_ = OrderType::MARKET;
-  order.notional_ = Decimal64::parse("100000");
+  order.order_amount_ = Decimal64::parse("100000");
 
   const auto unsupported = driver.place(order);
   REQUIRE_FALSE(unsupported);
-  CHECK(unsupported.error().broker_code_ == "unsupported_notional");
+  CHECK(unsupported.error().broker_code_ == "unsupported_order_amount");
   CHECK_FALSE(unsupported.error().reached_broker_);
 
   order.quantity_ = Decimal64::parse("1");
   const auto invalid = driver.place(order);
   REQUIRE_FALSE(invalid);
-  CHECK(invalid.error().broker_code_ == "invalid_notional");
+  CHECK(invalid.error().broker_code_ == "invalid_order_amount");
   CHECK(driver.mock().place_calls_ == 0);
   CHECK(mock_port::Normalizers::validate_place_calls_ == 0);
 }

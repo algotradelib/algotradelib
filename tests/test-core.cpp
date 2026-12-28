@@ -1868,7 +1868,7 @@ OrderRequest us_market_amount_buy() {
   auto order = us_market_fractional_sell();
   order.side_ = OrderSide::BUY;
   order.quantity_ = Decimal64::parse("0");
-  order.notional_ = Decimal64::parse("100.5");
+  order.order_amount_ = Decimal64::parse("100.5");
   return order;
 }
 
@@ -2454,13 +2454,13 @@ TEST_CASE("a KIS demo account trades on KRX and is told so before I/O", "[broker
     REQUIRE_FALSE(kis::KisClientTestAccess::validate_order(order, division, live));
   }
 
-  SECTION("a notional amount is refused on a live account") {
+  SECTION("an amount of money is refused on a live account") {
     auto order = korean_limit_buy();
     std::string division;
-    order.notional_ = Decimal64::parse("700000");
+    order.order_amount_ = Decimal64::parse("700000");
     const auto sized = kis::KisClientTestAccess::validate_order(order, division, live);
     REQUIRE(sized);
-    CHECK(sized->broker_code_ == "unsupported_notional");
+    CHECK(sized->broker_code_ == "unsupported_order_amount");
     CHECK_FALSE(sized->reached_broker_);
   }
 
@@ -3512,24 +3512,24 @@ TEST_CASE("Toss rejects unusable order instructions before any network I/O", "[b
   SECTION("an amount is refused everywhere but on a US market buy with no quantity") {
     auto sized = us_market_amount_buy();
     sized.quantity_ = Decimal64::parse("5");
-    expect_rejection(std::move(sized), "invalid_notional");
+    expect_rejection(std::move(sized), "invalid_order_amount");
 
     auto sell = us_market_amount_buy();
     sell.side_ = OrderSide::SELL;
-    expect_rejection(std::move(sell), "invalid_notional");
+    expect_rejection(std::move(sell), "invalid_order_amount");
 
     auto limit = us_market_amount_buy();
     limit.type_ = OrderType::LIMIT;
     limit.price_ = Decimal64::parse("400");
-    expect_rejection(std::move(limit), "invalid_notional");
+    expect_rejection(std::move(limit), "invalid_order_amount");
 
     auto korean = us_market_amount_buy();
     korean.instrument_ = korean_limit_buy().instrument_;
-    expect_rejection(std::move(korean), "invalid_notional");
+    expect_rejection(std::move(korean), "invalid_order_amount");
 
     auto nothing = us_market_amount_buy();
-    nothing.notional_ = Decimal64::parse("0");
-    expect_rejection(std::move(nothing), "invalid_notional");
+    nothing.order_amount_ = Decimal64::parse("0");
+    expect_rejection(std::move(nothing), "invalid_order_amount");
   }
 
   SECTION("an amendment quantity stays whole even for a US market order") {

@@ -84,10 +84,10 @@ enum class RejectReason {
    */
   UNSUPPORTED_WEIGHT,
   /**
-   * @brief An intent's size is negative: a quantity or a notional amount below zero.
+   * @brief An intent's size is negative: a quantity or an amount of money below zero.
    *
    * An intent carries its direction in its side, so a negative size is a sign error, and an order of -5
-   * shares is not a sell of 5. With the inputs it needs available, a zero quantity or notional is
+   * shares is not a sell of 5. With the inputs it needs available, a zero quantity or amount is
    * `QUANTITY_ROUNDS_TO_ZERO`; a negative weight is `UNSUPPORTED_WEIGHT`.
    */
   NEGATIVE_SIZE,
@@ -258,7 +258,7 @@ struct TradeTolerance {
 struct ReconcileInputs {
   /** @brief The instrument's reference data (tick grid, lot size, currency); required. */
   const Instrument* instrument_{nullptr};
-  /** @brief A price to size a notional or weight against, such as the last trade. */
+  /** @brief A price to size an amount or weight against, such as the last trade. */
   std::optional<Decimal64> reference_price_;
   /** @brief The day's price band, if the broker publishes one. */
   std::optional<PriceLimits> limits_;
@@ -779,7 +779,7 @@ Plan<Broker> reconcile(
 /**
  * @brief Plans the order for one intent, without comparing against the portfolio.
  *
- * An intent says "trade this much", so the portfolio is not consulted. A notional size is divided
+ * An intent says "trade this much", so the portfolio is not consulted. An amount is divided
  * by the limit price (or the reference price); the quantity is rounded down onto the lot; a limit
  * more aggressive than the band is clamped to it, and rounded onto the grid; a trigger must already be on the grid.
  *
@@ -818,15 +818,15 @@ Plan<Broker> reconcile(const OrderIntent& intent, const Portfolio<Broker>& portf
       }
       wanted = intent.size().as_quantity();
       break;
-    case SizeKind::NOTIONAL: {
-      if (intent.size().as_notional().amount_.coefficient() < 0) {
+    case SizeKind::AMOUNT: {
+      if (intent.size().as_amount().amount_.coefficient() < 0) {
         return reject(RejectReason::NEGATIVE_SIZE);
       }
       // Not positive is no price to size by: divided by a negative one, a buy became a negative quantity.
       if (!sizing_price || sizing_price->coefficient() <= 0) {
         return reject(RejectReason::NO_PRICE_AVAILABLE);
       }
-      const auto shares = decimal_divide(intent.size().as_notional().amount_, *sizing_price, 0);
+      const auto shares = decimal_divide(intent.size().as_amount().amount_, *sizing_price, 0);
       if (!shares) {
         return reject(RejectReason::NOT_REPRESENTABLE);
       }

@@ -65,7 +65,7 @@ struct BrokerTraits<mock::MockClient> {
   /** @brief No stop-limit orders. */
   static constexpr bool has_trigger_price = false;
   /** @brief `false`: orders are sized by quantity only. */
-  static constexpr bool has_notional_order = false;
+  static constexpr bool has_amount_order = false;
   /** @brief No single-order inquiry. */
   static constexpr bool has_order_by_id = false;
   /** @brief Cancels the whole remainder only. */

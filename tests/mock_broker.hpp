@@ -308,7 +308,7 @@ struct Capabilities {
 
   /** Reads no trigger price, so the session refuses one. */
   static constexpr bool has_trigger_price = false;
-  static constexpr bool has_notional_order = false;
+  static constexpr bool has_amount_order = false;
 
   /** No single-order inquiry. */
   static constexpr bool has_order_by_id = false;

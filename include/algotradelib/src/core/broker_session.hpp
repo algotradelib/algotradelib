@@ -90,10 +90,10 @@ std::optional<BrokerError> trigger_refusal(const std::optional<Decimal64>& trigg
   }
 }
 
-/** Refuses a notional order that is not a market buy of a positive amount alone, or bound for a broker without it. */
+/** Refuses an order by amount that is not a market buy of a positive amount alone, or bound for a broker without it. */
 template <typename Client>
-std::optional<BrokerError> notional_refusal(const OrderRequest& order) {
-  if (!order.notional_) {
+std::optional<BrokerError> order_amount_refusal(const OrderRequest& order) {
+  if (!order.order_amount_) {
     return std::nullopt;
   }
   BrokerError error;
@@ -101,23 +101,23 @@ std::optional<BrokerError> notional_refusal(const OrderRequest& order) {
   error.reached_broker_ = false;
   if (
     order.type_ != OrderType::MARKET || order.side_ != OrderSide::BUY || order.quantity_.coefficient() != 0 ||
-    order.notional_->coefficient() <= 0
+    order.order_amount_->coefficient() <= 0
   ) {
-    error.broker_code_ = "invalid_notional";
-    error.message_ = "a notional order is a market buy of a positive amount, with no quantity";
+    error.broker_code_ = "invalid_order_amount";
+    error.message_ = "an order by amount is a market buy of a positive amount, with no quantity";
     return error;
   }
-  if constexpr (BrokerCaps<Client>::has_notional_order) {
+  if constexpr (BrokerCaps<Client>::has_amount_order) {
     return std::nullopt;
   } else {
-    error.broker_code_ = "unsupported_notional";
-    error.message_ = "this broker's BrokerCaps::has_notional_order is false, so a notional order is not sent";
+    error.broker_code_ = "unsupported_order_amount";
+    error.message_ = "this broker's BrokerCaps::has_amount_order is false, so an order by amount is not sent";
     return error;
   }
 }
 
 /**
- * A placement's pre-flight, shared by both sessions: the trigger and notional rules, then the adapter's own
+ * A placement's pre-flight, shared by both sessions: the trigger and amount rules, then the adapter's own
  * validation, so an adapter never sees a trigger or an amount it cannot send.
  */
 template <typename Client>
@@ -125,7 +125,7 @@ std::optional<BrokerError> prepare_place(const OrderRequest& order) {
   if (auto refused = trigger_refusal<Client>(order.trigger_price_)) {
     return refused;
   }
-  if (auto refused = notional_refusal<Client>(order)) {
+  if (auto refused = order_amount_refusal<Client>(order)) {
     return refused;
   }
   return BrokerTraits<Client>::validate_place(order);

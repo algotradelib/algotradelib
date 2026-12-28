@@ -545,8 +545,8 @@ struct NoCaps {
   static constexpr bool has_client_order_id = false;
   /** @copydoc BrokerCaps::has_trigger_price */
   static constexpr bool has_trigger_price = false;
-  /** @copydoc BrokerCaps::has_notional_order */
-  static constexpr bool has_notional_order = false;
+  /** @copydoc BrokerCaps::has_amount_order */
+  static constexpr bool has_amount_order = false;
   /** @copydoc BrokerCaps::data_only */
   static constexpr bool data_only = false;
   /** @copydoc BrokerCaps::has_working_orders */
@@ -614,8 +614,8 @@ struct AllCaps {
   static constexpr bool has_client_order_id = true;
   /** @copydoc BrokerCaps::has_trigger_price */
   static constexpr bool has_trigger_price = true;
-  /** @copydoc BrokerCaps::has_notional_order */
-  static constexpr bool has_notional_order = true;
+  /** @copydoc BrokerCaps::has_amount_order */
+  static constexpr bool has_amount_order = true;
   /** @brief `false`: this broker takes orders. */
   static constexpr bool data_only = false;
   /** @copydoc BrokerCaps::has_working_orders */

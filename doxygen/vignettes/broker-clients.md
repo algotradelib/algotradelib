@@ -428,14 +428,14 @@ one on the way out.
 Toss trades a fraction of a US stock at the market only, from the regular open until an hour before the close.
 
 - **A sale** states its quantity, to six decimal places.
-- **A buy** states the dollars to spend, `OrderRequest::notional_`, with no quantity: how many shares it bought is known when it fills.
+- **A buy** states the dollars to spend, `OrderRequest::order_amount_`, with no quantity: how many shares it bought is known when it fills.
 
 ```cpp
 algotradelib::OrderRequest order;
 order.instrument_ = {algotradelib::Country::US, algotradelib::Venue::UNSPECIFIED, "AAPL"};
 order.side_ = algotradelib::OrderSide::BUY;
 order.type_ = algotradelib::OrderType::MARKET;
-order.notional_ = algotradelib::Decimal64::parse("100.5");
+order.order_amount_ = algotradelib::Decimal64::parse("100.5");
 ```
 
 Until it fills, a listing shows such an order with its amount (`OrderSnapshot::order_amount_`) and no quantity, so a strategy trading the same stock does not count it: keep the two apart.
@@ -490,7 +490,7 @@ Upbit has no demo environment: every order is real.
 
 - **Keys, a token per request.** `UpbitConfig` reads `{"access_key", "secret_key"}`; each request carries a fresh HS512 token whose `query_hash` covers its parameters. The token store `make_client` passes is ignored.
 - **Pacing.** With `HttpClientOptions::rate_limit_` empty, the one connection is paced at `RateLimitBudget{6, 6, 2}`, under every limit Upbit states. A 429 holds every request to the next second, or for its `Retry-After` if longer; a 418 for the longer of its `Retry-After` and a wait its message states, or 60 seconds when neither states one, at most a day.
-- **Refusals before sending.** `upbit::detail::validate_order`, which the session's `validate_place` returns and the client's own `place_order` calls first, sends a limit that is `DAY` (sent as Upbit's resting limit), good till cancelled, immediate or cancel, or fill or kill, on Upbit's KRW grid with a total from 5,000 to 1,000,000,000 won, and a `DAY` market sell; everything else is refused, a notional order first.
+- **Refusals before sending.** `upbit::detail::validate_order`, which the session's `validate_place` returns and the client's own `place_order` calls first, sends a limit that is `DAY` (sent as Upbit's resting limit), good till cancelled, immediate or cancel, or fill or kill, on Upbit's KRW grid with a total from 5,000 to 1,000,000,000 won, and a `DAY` market sell; everything else is refused, an order by amount first.
 - **Every order carries `smp_type=cancel_taker`**, and the client cancels one order by its UUID; it has no bulk cancellation.
 - **Outcomes.** A refusal Upbit documents for the call (such as 400 `insufficient_funds_bid`, 403 `market_offline`, or 404 `order_not_found` on a cancellation) is `INVALID_ARGUMENT`; any other failure of an order call, and a success reply that does not describe the order sent, leave its outcome unknown, to be read back. Orders are sent once.
 - **Replacements are refused** (`replace_unsupported`), as on Alpaca.

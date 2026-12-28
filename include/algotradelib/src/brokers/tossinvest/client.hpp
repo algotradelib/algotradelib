@@ -589,7 +589,7 @@ public:
    * Refused before sending, among others: an instrument whose venue is not Toss's own (`COMBINED`
    * for Korea, `UNSPECIFIED` for the US); an `OrderRequest::venue_`; a trigger price; a type other
    * than limit or market; a condition other than `DAY`; an unsupported session; a fractional
-   * quantity (except a US market sell, up to six decimals); an `OrderRequest::notional_` other than on a
+   * quantity (except a US market sell, up to six decimals); an `OrderRequest::order_amount_` other than on a
    * US market buy with no quantity; a Korean price that is not whole won; a
    * client order id that is not 1-36 characters of `[A-Za-z0-9_-]`.
    *
@@ -2600,12 +2600,12 @@ private:
   // Returns an error when the order cannot be represented as a Toss order.
   static std::optional<BrokerError> validate_order(const OrderRequest& order) {
     if (
-      order.notional_ &&
+      order.order_amount_ &&
       (order.instrument_.country_ != Country::US || order.type_ != OrderType::MARKET || order.side_ != OrderSide::BUY ||
-        order.quantity_.coefficient() != 0 || order.notional_->coefficient() <= 0)
+        order.quantity_.coefficient() != 0 || order.order_amount_->coefficient() <= 0)
     ) {
       return adapter::local_refusal(
-        "invalid_notional", "Toss takes an amount only for a US market buy, positive and with no quantity"
+        "invalid_order_amount", "Toss takes an amount only for a US market buy, positive and with no quantity"
       );
     }
     if (!trades_country(order.instrument_.country_)) {
@@ -2662,7 +2662,7 @@ private:
     // an amount, the regular session until an hour before the close, are left to Toss's own `422`.
     const bool fraction_allowed =
       order.instrument_.country_ == Country::US && order.type_ == OrderType::MARKET && order.side_ == OrderSide::SELL;
-    if (auto error = order.notional_ ? std::nullopt : validate_quantity(order.quantity_, fraction_allowed)) {
+    if (auto error = order.order_amount_ ? std::nullopt : validate_quantity(order.quantity_, fraction_allowed)) {
       return error;
     }
     if (auto error = validate_price(order.type_, order.price_)) {
@@ -2768,11 +2768,11 @@ private:
       {"timeInForce", session_code(order.session_)},
       {"quantity", order.quantity_.str()},
     };
-    if (order.notional_) {
+    if (order.order_amount_) {
       // Toss's amount order has neither field.
       body.erase("timeInForce");
       body.erase("quantity");
-      body.emplace("orderAmount", order.notional_->str());
+      body.emplace("orderAmount", order.order_amount_->str());
     }
     if (order.client_order_id_) {
       body.emplace("clientOrderId", *order.client_order_id_);

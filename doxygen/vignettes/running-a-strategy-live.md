@@ -597,7 +597,7 @@ strategy's next statement decides. The rules around it:
   holding check, because it is planned again as the position it states. Kept intents are not
   journalled: a restart before the open loses those the newest bar does not state again (a stop the
   strategy restates on every bar comes back from the history the new process reads). **A restart during
-  the session sends any quantity- or notional-sized `OrderIntent` the newest bar states again**: the new
+  the session sends any quantity- or amount-sized `OrderIntent` the newest bar states again**: the new
   process feeds that bar live, in `OPEN`, and such an intent is planned without reading the book, so
   nothing sees the copy an earlier process sent this session -- the morning's release, or a process
   started after the open. Each restart sends it once more; a supervisor restarting a crashing process
