@@ -114,8 +114,8 @@ program). Nothing a strategy asks for is sent while it waits.
 **Signals**, which already reach a detached process every way you would want:
 
 ```sh
-kill -TERM <pid>                              # anywhere
-tmux send-keys -t trading:0.0 C-c             # into a tmux pane, from outside it
+kill -TERM <pid> # anywhere
+tmux send-keys -t trading:0.0 C-c # into a tmux pane, from outside it
 ```
 
 Both quiesce. Note the tmux form: a `Ctrl+C` typed in some *other* terminal does not reach the pane,

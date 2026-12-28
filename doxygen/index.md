@@ -397,7 +397,7 @@ The same pages, with the API reference, build into HTML with Doxygen, in a build
 as in "Build options":
 
 ```sh
-cmake --build build --target docs      # doxygen/docs/html/index.html, stamped with the version
+cmake --build build --target docs # doxygen/docs/html/index.html, stamped with the version
 ```
 
 The target exists when CMake finds Doxygen and this library is the top-level project; a project that
