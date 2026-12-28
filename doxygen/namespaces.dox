@@ -76,7 +76,7 @@
 
 /**
  * @namespace algotradelib::binance
- * @brief The Binance Spot REST API client: USDT markets on the Spot testnet.
+ * @brief The Binance Spot REST API client: USDT markets, on the Spot testnet unless a real account is stated.
  */
 
 /**
