@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../core/adapter_errors.hpp"
+#include "../../core/broker_caps.hpp"
 #include "../../core/broker_traits.hpp"
 #include "../../core/calendar.hpp"
 #include "../../core/market_data.hpp"
@@ -430,6 +431,7 @@ struct BrokerTraits<adapter::BasicBroker<Operations>> {
   static constexpr bool working_orders_state_terminal = false;
   static constexpr bool has_trigger_price = false;
   static constexpr bool has_amount_order = false;
+  static constexpr bool has_fractional_quantity = caps_detail::takes_fractions<Operations>::value;
   static constexpr bool has_order_by_id = false;
   static constexpr bool has_partial_cancel = false;
   static constexpr bool history_requires_range = true;

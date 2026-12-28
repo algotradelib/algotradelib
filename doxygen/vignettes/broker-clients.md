@@ -438,7 +438,7 @@ order.type_ = algotradelib::OrderType::MARKET;
 order.order_amount_ = algotradelib::Decimal64::parse("100.5");
 ```
 
-Until it fills, a listing shows such an order with its amount (`OrderSnapshot::order_amount_`) and no quantity, so a strategy trading the same stock does not count it: keep the two apart.
+Until it fills, a listing shows its amount (`OrderSnapshot::order_amount_`), and its quantity may be zero or Toss's estimate, so a strategy trading the same stock may miscount it: keep the two apart.
 
 ### Not supported yet
 

@@ -727,6 +727,7 @@ struct Operations {
 /** Without buying power, checking the hold where it sends. */
 struct CheckedOperations {
   static constexpr std::string_view name = "checked";
+  static constexpr bool has_fractional_quantity = true;
   static constexpr bool has_buying_power = false;
   static constexpr bool unique_order_references = true;
 
@@ -829,6 +830,10 @@ static_assert(
   !BrokerSetup<BrokerTraits<BasicClient>>::has_demo
 );
 static_assert(!BrokerCaps<BasicClient>::has_calendar);
+static_assert(
+  BrokerCaps<adapter::BasicBroker<basic_fakes::CheckedOperations>>::has_fractional_quantity &&
+  !BrokerCaps<BasicClient>::has_fractional_quantity
+);
 static_assert(!BrokerCaps<adapter::BasicBroker<basic_fakes::CheckedOperations>>::has_calendar);
 static_assert(BrokerCaps<CalendarClient>::has_calendar && BrokerCaps<CalendarClient>::has_calendar_range);
 static_assert(
