@@ -7888,6 +7888,7 @@ TEST_CASE("a buy sent by amount is accounted for only by its own ended row", "[s
   rig.show(polled(2, "1.5", {}));
   rig.runner_instance.refresh_unconfirmed();
   CHECK(rig.owed() == runner::ObligationState::NAMED);
+  CHECK(rig.runner_instance.obligations_unexplained() == 1);
 
   AmountRig resumed(rig.journal.records());
   resumed.show(polled(2, "1.5", {}));

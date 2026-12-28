@@ -236,30 +236,22 @@ struct BaseFeeState {
 template <>
 struct BaseFeeState<false> {};
 
-// `State`, and where a buy can be sent by amount (`BrokerCaps::has_amount_order`), whether the order was.
-template <bool Amounts, typename State>
-struct AmountState : State {
-  // Its quantity is an estimate then: only its own ended row says what it filled.
-  bool by_amount_{false};
+// Where a buy can be sent by amount (`BrokerCaps::has_amount_order`), whether an owed order was: its quantity is an
+// estimate then, and only its own ended row says what it filled.
+template <bool Amounts>
+struct AmountState {
+  bool sent_{false};
 };
 
-template <typename State>
-struct AmountState<false, State> : State {};
-
-// Whether an owed order was sent by amount.
-template <typename State>
-constexpr bool sent_by_amount(const AmountState<true, State>& entry) noexcept {
-  return entry.by_amount_;
-}
-template <typename State>
-constexpr bool sent_by_amount(const AmountState<false, State>&) noexcept {
-  return false;
-}
+template <>
+struct AmountState<false> {
+  static constexpr bool sent_{false};
+};
 
 // Whether what an owed order filled is known only once its own ended row is read.
 template <typename Entry>
 constexpr bool awaits_own_row(const Entry& entry) noexcept {
-  return sent_by_amount(entry) && !entry.settled_;
+  return entry.by_amount_.sent_ && !entry.settled_;
 }
 
 // The instrument of an intent kept for later, which is one of two where an amount can be sent.
@@ -1571,7 +1563,8 @@ public:
     }
     return static_cast<std::size_t>(
       std::count_if(unconfirmed_.begin(), unconfirmed_.end(), [](const Unconfirmed& entry) {
-        return entry.operator_only_ || entry.residual_.coefficient() != 0 || entry.awaiting_booking_;
+        return entry.operator_only_ || entry.residual_.coefficient() != 0 || entry.awaiting_booking_ ||
+          (runner_detail::awaits_own_row(entry) && !entry.listed_now_);
       })
     );
   }
@@ -2847,7 +2840,7 @@ private:
     const auto reserve_for_later =
       [&](
         std::size_t at, const strategy::PlannedOrder& order, const std::optional<OrderRef<Tag>>& ref,
-        const auto&... amount
+        const auto*... amount
       ) {
         if (!reserved_view || at + 1 == pending.size()) {
           return;
@@ -2857,19 +2850,6 @@ private:
           guard_.limits().enforce_buying_power_, amount...
         );
       };
-    // Reserves and tracks a buy sent by amount with the amount; whether `pending[at]` is one.
-    const auto placed_by_amount = [&](std::size_t at, bool indeterminate, const std::optional<Decimal64>& baseline) {
-      if constexpr (has_amount_order) {
-        if (const auto* amount = std::get_if<strategy::AmountIntent>(origin[at])) {
-          const auto ref = indeterminate ? std::nullopt : last_ref();
-          reserve_for_later(at, pending[at], ref, *amount);
-          persist_reservation(pending[at], inputs.reference_price_, inputs.order_currency_, ref, *amount);
-          track_unconfirmed(pending[at], ref, indeterminate, baseline, *amount);
-          return true;
-        }
-      }
-      return false;
-    };
     // Resolved once for the pass. The currencies and marks do not move as orders are accepted --
     // only quantities do, and the guard reads those from the view -- and resolving per order would
     // repeat a map lookup per instrument for every instrument. Built only when the ceiling is on, so
@@ -2957,7 +2937,7 @@ private:
       // order, the portfolio and the report all look the same either way -- and it is the one thing
       // an operator needs to see, because it is this library sending into a session the operator's
       // own limits said not to trade in.
-      auto decision = with_amount(source_instruction, [&](const auto&... amount) {
+      auto decision = with_amount(source_instruction, [&](const auto*... amount) {
         return guard_.evaluate(order, view(), inputs, amount...);
       });
       if (decision.rejection_) {
@@ -2991,7 +2971,7 @@ private:
       if (batch_crossed()) {
         break;
       }
-      const auto outcome = with_amount(source_instruction, [&](const auto&... amount) {
+      const auto outcome = with_amount(source_instruction, [&](const auto*... amount) {
         return place_order(order, baseline, amount...);
       });
       // **Counted where the outcome is known, not where the exception was granted.** An admitted
@@ -3034,11 +3014,11 @@ private:
           // And it is working now, as far as anything later in this pass is concerned, and its
           // money is spent. An `INDETERMINATE` send is counted the same way below, with no reference.
           spend_run_cash(order, inputs);
-          if (!placed_by_amount(at, /*indeterminate=*/false, baseline)) {
-            reserve_for_later(at, order, last_ref());
-            persist_reservation(order, inputs.reference_price_, inputs.order_currency_, last_ref());
-            track_unconfirmed(order, last_ref(), /*indeterminate=*/false, baseline);
-          }
+          with_amount(source_instruction, [&](const auto*... amount) {
+            reserve_for_later(at, order, last_ref(), amount...);
+            persist_reservation(order, inputs.reference_price_, inputs.order_currency_, last_ref(), amount...);
+            track_unconfirmed(order, last_ref(), /*indeterminate=*/false, baseline, amount...);
+          });
           if (lists_sends_) {
             report.would_place_.push_back(std::move(order));
           }
@@ -3089,11 +3069,11 @@ private:
           // accounted for.
           if constexpr (keeps_sent_orders_until_listed) {
             if (serialized() || runner_detail::reports_last_ref<Executor>::value) {
-              if (!placed_by_amount(at, /*indeterminate=*/true, baseline)) {
-                reserve_for_later(at, order, std::nullopt);
-                persist_reservation(order, inputs.reference_price_, inputs.order_currency_, std::nullopt);
-                track_unconfirmed(order, std::nullopt, /*indeterminate=*/true, baseline);
-              }
+              with_amount(source_instruction, [&](const auto*... amount) {
+                reserve_for_later(at, order, std::nullopt, amount...);
+                persist_reservation(order, inputs.reference_price_, inputs.order_currency_, std::nullopt, amount...);
+                track_unconfirmed(order, std::nullopt, /*indeterminate=*/true, baseline, amount...);
+              });
             }
           }
           report.indeterminate_.push_back(std::move(order));
@@ -3209,25 +3189,29 @@ private:
   template <typename... Amount>
   SendOutcome place_order(
     const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<Decimal64>& baseline,
-    [[maybe_unused]] const Amount&... amount
+    [[maybe_unused]] const Amount*... amount
   ) {
-    if constexpr (can_serialize && (sizeof...(Amount) == 0 || runner_detail::places_amounts<Executor>::value)) {
+    if constexpr (can_serialize) {
       if (serialized()) {
-        return executor_.place(order, baseline, amount...);
+        if constexpr (sizeof...(Amount) > 0 && runner_detail::places_amounts<Executor>::value) {
+          if ((amount && ...)) {
+            return executor_.place(order, baseline, *amount...);
+          }
+        }
+        return executor_.place(order, baseline);
       }
     }
     return executor_.place(order);
   }
 
-  // Calls `call` with the amount `instruction` spends, or with nothing for any other instruction.
+  // Calls `call` with the amount `instruction` spends, null for another; with nothing where no amount can be sent.
   template <typename Call>
   static auto with_amount([[maybe_unused]] const Queued& instruction, Call&& call) {
     if constexpr (has_amount_order) {
-      if (const auto* amount = std::get_if<strategy::AmountIntent>(&instruction)) {
-        return call(*amount);
-      }
+      return call(std::get_if<strategy::AmountIntent>(&instruction));
+    } else {
+      return call();
     }
-    return call();
   }
 
   // Returns the venue the executor sends an order asking for `asked` to; `asked` where it does not route.
@@ -3278,7 +3262,7 @@ private:
 
   // An order the broker accepted, or one whose request failed in transit, that holdings have not yet
   // shown in full; see `unconfirmed_orders`.
-  struct Unconfirmed : runner_detail::AmountState<settles_amounts, runner_detail::BaseFeeState<settles_base_fee>> {
+  struct Unconfirmed : runner_detail::BaseFeeState<settles_base_fee> {
     // Empty while the order's outcome is unknown; see `resolve_indeterminate_placement`.
     OrderRef<Tag> ref_;
     InstrumentId instrument_;
@@ -3321,6 +3305,8 @@ private:
     // Whether its name is the broker's own: given at acceptance, or confirmed by a dated history row of
     // its send. A name a sweep gave from a listing may belong to another day's order.
     bool identified_{false};
+    // Here it takes no room, with or without amounts.
+    runner_detail::AmountState<settles_amounts> by_amount_;
     // The holdings read it was decided against; an older one says nothing about it.
     std::chrono::system_clock::time_point baseline_at_{};
     // Why it is held for an operator, while that hold's `HELD` line is not yet written.
@@ -3419,7 +3405,7 @@ private:
       // be forgotten. (Holding is the safe direction, so an undated row may prove it.)
       if (
         listed_filled && !entry.operator_only_ &&
-        ((!runner_detail::sent_by_amount(entry) && decimal_less(entry.row_.order_.quantity_, *listed_filled)) ||
+        ((!entry.by_amount_.sent_ && decimal_less(entry.row_.order_.quantity_, *listed_filled)) ||
           (entry.settled_ && decimal_less(entry.expected_, *listed_filled)))
       ) {
         hold_for_operator(
@@ -3676,8 +3662,7 @@ private:
       }
       if (
         !row.ordered_at_ || !ends_the_order(row.status_) ||
-        (!runner_detail::sent_by_amount(entry) &&
-          decimal_less(entry.row_.order_.quantity_, row.execution_.filled_quantity_)) ||
+        (!entry.by_amount_.sent_ && decimal_less(entry.row_.order_.quantity_, row.execution_.filled_quantity_)) ||
         (found != nullptr &&
           (decimal_less(found->execution_.filled_quantity_, row.execution_.filled_quantity_) ||
             decimal_less(row.execution_.filled_quantity_, found->execution_.filled_quantity_)))
@@ -3724,7 +3709,7 @@ private:
         }
         entry.identified_ = true;
         const auto& filled = row.execution_.filled_quantity_;
-        if (!runner_detail::sent_by_amount(entry) && decimal_less(entry.row_.order_.quantity_, filled)) {
+        if (!entry.by_amount_.sent_ && decimal_less(entry.row_.order_.quantity_, filled)) {
           contradiction = "its history row reports " + filled.str() + " filled, more than the " +
             entry.row_.order_.quantity_.str() + " it was for";
         } else if (
@@ -3943,7 +3928,7 @@ private:
   typename std::vector<Unconfirmed>::iterator unnamed_by_journal_id(const std::string& journal_id) {
     return std::find_if(unconfirmed_.begin(), unconfirmed_.end(), [&](const Unconfirmed& entry) {
       return !journal_id.empty() && entry.journal_ && entry.journal_->id_ == journal_id &&
-        entry.ref_.primary_.empty() && !runner_detail::sent_by_amount(entry);
+        entry.ref_.primary_.empty() && !entry.by_amount_.sent_;
     });
   }
 
@@ -4054,9 +4039,9 @@ private:
       if constexpr (settles_amounts) {
         // The journal does not say whether a market buy was sent by amount, so each is taken as one; a sweep
         // that named it matched an estimate.
-        entry.by_amount_ = entry.side_ == OrderSide::BUY && fold.line_.type_ == OrderType::MARKET &&
+        entry.by_amount_.sent_ = entry.side_ == OrderSide::BUY && fold.line_.type_ == OrderType::MARKET &&
           caps_detail::takes_amount<CapsType>(entry.instrument_);
-        if (entry.by_amount_ && !fold.accepted_) {
+        if (entry.by_amount_.sent_ && !fold.accepted_) {
           entry.ref_.primary_.clear();
           if (!entry.operator_only_) {
             entry.operator_only_ = true;
@@ -4112,17 +4097,19 @@ private:
   void track_unconfirmed(
     [[maybe_unused]] const strategy::PlannedOrder& order, [[maybe_unused]] const std::optional<OrderRef<Tag>>& ref,
     [[maybe_unused]] bool indeterminate = false,
-    [[maybe_unused]] const std::optional<Decimal64>& baseline = std::nullopt, const Amount&...
+    [[maybe_unused]] const std::optional<Decimal64>& baseline = std::nullopt, [[maybe_unused]] const Amount*... amount
   ) {
     if constexpr (keeps_sent_orders_until_listed) {
       if constexpr (can_serialize) {
         if (serialized() && baseline && !context_.portfolio().working_.empty()) {
           track_serialized(order, ref, indeterminate, *baseline);
           if constexpr (sizeof...(Amount) > 0) {
-            auto& entry = unconfirmed_.back();
-            entry.by_amount_ = true;
-            if (indeterminate) {
-              hold_for_operator(entry, "an order sent by amount has an unknown outcome");
+            if ((amount && ...)) {
+              auto& entry = unconfirmed_.back();
+              entry.by_amount_.sent_ = true;
+              if (indeterminate) {
+                hold_for_operator(entry, "an order sent by amount has an unknown outcome");
+              }
             }
           }
           return;
@@ -4571,7 +4558,7 @@ private:
   template <typename... Amount>
   void persist_reservation(
     const strategy::PlannedOrder& order, const std::optional<Decimal64>& reference_price,
-    const std::optional<Currency>& currency, const std::optional<OrderRef<Tag>>& ref, const Amount&... amount
+    const std::optional<Currency>& currency, const std::optional<OrderRef<Tag>>& ref, const Amount*... amount
   ) {
     const bool sells = guard_.limits().enforce_sellable_quantity_ && order.side_ == OrderSide::SELL;
     const bool buys = guard_.limits().enforce_buying_power_ && order.side_ == OrderSide::BUY;
@@ -5360,7 +5347,7 @@ private:
   static void reserve(
     strategy::Portfolio<Tag>& view, const strategy::PlannedOrder& order,
     const std::optional<Decimal64>& reference_price, const std::optional<Currency>& currency,
-    const std::optional<OrderRef<Tag>>& ref, bool spends, const Amount&... amount
+    const std::optional<OrderRef<Tag>>& ref, bool spends, const Amount*... amount
   ) {
     WorkingOrder<Tag> working;
     working.order_.instrument_ = order.instrument_;
@@ -5417,7 +5404,9 @@ private:
       if (const auto left = decimal_subtract(reading.cash_.amount_, *spent)) {
         reading.cash_.amount_ = *left;
       } else if constexpr (sizeof...(Amount) > 0) {
-        view.buying_power_.erase(view.buying_power_.begin() + (&reading - view.buying_power_.data()));
+        if ((amount && ...)) {
+          view.buying_power_.erase(view.buying_power_.begin() + (&reading - view.buying_power_.data()));
+        }
       }
       return;
     }

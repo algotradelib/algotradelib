@@ -467,7 +467,7 @@ struct Obligation {
   std::string order_id_;
   /** @brief The side. */
   OrderSide side_{OrderSide::BUY};
-  /** @brief The quantity holdings must still account for. */
+  /** @brief The quantity holdings must still account for; an estimate for a buy sent by amount. */
   Decimal64 quantity_;
   /** @brief When it was sent, on the journal's clock. */
   std::chrono::system_clock::time_point sent_at_{};

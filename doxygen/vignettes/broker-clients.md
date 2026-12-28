@@ -442,7 +442,8 @@ Until it fills, a listing shows its amount (`OrderSnapshot::order_amount_`), and
 
 A strategy states such a buy as an `AmountIntent` ([Spend an amount](writing-a-strategy.md)).
 A Korean stock takes no amount, so there it buys a quantity.
-Toss refuses either order outside its hours (`422`), so run the strategy in a session window that keeps them, US summer time included.
+Toss takes either order from the regular open to one hour before the close, and refuses it at any other time (`422`).
+The refusal is reported and the order is not sent again, so run the strategy in a session window that keeps those hours, US summer time included.
 
 ### Not supported yet
 

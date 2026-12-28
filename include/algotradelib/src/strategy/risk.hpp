@@ -580,12 +580,14 @@ inline std::optional<Decimal64> run_buy_cost(const RunFees& fees, const Decimal6
   return commission ? decimal_add(*value, *commission) : std::nullopt;
 }
 
-/** What an order commits: `quantity x price`, or the amount it is sent for. */
+/** What an order commits: `quantity x price`, or the amount it is sent for where `intent` names one. */
 inline std::optional<Decimal64> order_value(const Decimal64& quantity, const Decimal64& price) {
   return decimal_multiply(quantity, price);
 }
-inline std::optional<Decimal64> order_value(const Decimal64&, const Decimal64&, const AmountIntent& intent) {
-  return intent.amount_;
+inline std::optional<Decimal64> order_value(
+  const Decimal64& quantity, const Decimal64& price, const AmountIntent* intent
+) {
+  return intent != nullptr ? std::optional<Decimal64>(intent->amount_) : decimal_multiply(quantity, price);
 }
 
 } // namespace risk_detail
@@ -1165,11 +1167,11 @@ public:
    * check refuses first.
    *
    * @tparam Broker The portfolio's broker tag.
-   * @tparam Amount Nothing, or `AmountIntent`.
+   * @tparam Amount Nothing, or `const AmountIntent*`.
    * @param order The order to check.
    * @param portfolio The current positions and working orders.
    * @param inputs The instant, phase, prices and currencies the checks need.
-   * @param amount For an order sent by amount, its intent: the amount is then the order's value.
+   * @param amount The intent of an order sent by amount, whose amount is then the order's value; null for another.
    * @return The decision.
    */
   template <typename Broker, typename... Amount>
