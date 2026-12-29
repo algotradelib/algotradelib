@@ -1,4 +1,4 @@
-# Render doxygen into the pages repository: cpp/ from main, cpp/dev/ from develop
+# Render doxygen into the gh-pages branch: the root from main, dev/ from develop
 on:
   workflow_dispatch:
   push:
@@ -6,13 +6,19 @@ on:
 
 name: doxygen
 
+# One at a time: each deploy replaces the branch's only commit. A waiting run is kept, so main and develop both deploy.
+concurrency:
+  group: doxygen
+  queue: max
+  cancel-in-progress: false
+
 jobs:
   doxygen:
     runs-on: ubuntu-latest
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - uses: actions/checkout@v7
@@ -30,16 +36,16 @@ jobs:
         run: |
           cmake -B build -DATL_FETCH_DEPS=ON
           cmake --build build --target docs
+          touch doxygen/docs/html/.nojekyll
 
       - name: Deploy to GitHub pages 🚀
-        # A fork has no token for the pages repository; it renders the docs and stops here.
+        # A fork renders the docs and stops here.
         if: ${{ !github.event.repository.fork && contains(fromJSON('["main", "master", "develop"]'), github.ref_name) }}
         uses: JamesIves/github-pages-deploy-action@v4.6.1
         with:
-          token: ${{ secrets.ALGOTRADELIB_PAGE_PAT }}
-          repository-name: algotradelib/algotradelib.github.io
           folder: doxygen/docs/html
-          branch: main
-          target-folder: ${{ github.ref_name == 'develop' && 'cpp/dev' || 'cpp' }}
+          branch: gh-pages
+          target-folder: ${{ github.ref_name == 'develop' && 'dev' || '' }}
+          single-commit: true
           clean: true
           clean-exclude: dev
