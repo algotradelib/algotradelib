@@ -173,7 +173,7 @@ inline std::chrono::system_clock::time_point eastern_midnight(const Date& date) 
  * @return The text.
  */
 inline std::string iso_date(const Date& date) {
-  char buffer[16];
+  char buffer[34]; // GCC counts the longest numbers these fields can hold
   std::snprintf(buffer, sizeof(buffer), "%04d-%02u-%02u", date.year_, date.month_, date.day_);
   return buffer;
 }
