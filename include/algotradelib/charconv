@@ -1,0 +1,11 @@
+#pragma once
+
+/**
+ * @file
+ * @brief The function Boost.JSON's source takes from Boost.Charconv, for a program that compiles that source in.
+ *
+ * Include it before `<boost/json/src.hpp>` and any header of Boost.Charconv; a program that links Boost's JSON library
+ * does not need it.
+ */
+
+#include "src/core/charconv.hpp"

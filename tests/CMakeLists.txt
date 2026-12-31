@@ -161,7 +161,7 @@ list(FILTER ATL_ALL_HEADERS EXCLUDE REGEX "_(posix|windows)\\.hpp$")
 
 set(ATL_STANDALONE_SOURCES "")
 # The umbrellas with no other test that includes them.
-list(APPEND ATL_ALL_HEADERS algotradelib/adapter algotradelib/builtin_brokers)
+list(APPEND ATL_ALL_HEADERS algotradelib/adapter algotradelib/builtin_brokers algotradelib/charconv)
 foreach(header IN LISTS ATL_ALL_HEADERS)
     string(MAKE_C_IDENTIFIER "${header}" slug)
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/standalone/${slug}.cpp")
