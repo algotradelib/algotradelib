@@ -4,8 +4,23 @@
 #include "./series.hpp"
 #include "./views.hpp"
 
-#include <algotradelib/live>
-#include <algotradelib/mock>
+#include "../brokers/mock/client.hpp"
+#include "../brokers/mock/clock.hpp"
+#include "../brokers/mock/market.hpp"
+#include "../brokers/mock/traits.hpp"
+#include "../core/broker_session.hpp"
+#include "../core/instrument.hpp"
+#include "../core/market_data.hpp"
+#include "../core/path_text.hpp"
+#include "../core/types.hpp"
+#include "../live/start_read.hpp"
+#include "../live/trade.hpp"
+#include "../runner/file_journal.hpp"
+#include "../runner/loop.hpp"
+#include "../runner/stop.hpp"
+#include "../strategy/event.hpp"
+#include "../strategy/intent.hpp"
+#include "../strategy/offset_pricing.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -43,69 +58,69 @@ inline constexpr std::chrono::milliseconds INTERRUPT_EVERY{100};
  * @param wait The wait.
  */
 template <class Package>
-void note_start_wait(Package& package, const std::string& what, const atl::live::StartWait& wait) {
-  const auto why = wait.kind_ == atl::live::StartRead::TOKEN ? "the broker's one access token a minute" : "its rate";
+void note_start_wait(Package& package, const std::string& what, const live::StartWait& wait) {
+  const auto why = wait.kind_ == live::StartRead::TOKEN ? "the broker's one access token a minute" : "its rate";
   package.print(what + " was refused for " + why + "; reading again in " + std::to_string(wait.wait_.count()) + " s");
 }
 
 /** @brief Another's order resting on a run's symbol when it ended. */
 struct OpenOrder {
   /** @brief The symbol. */
-  std::string symbol;
+  std::string symbol_;
   /** @brief `buy` or `sell`. */
-  std::string side;
+  std::string side_;
   /** @brief The broker's id. */
-  std::string order_id;
+  std::string order_id_;
   /** @brief The quantity ordered. */
-  atl::Decimal64 quantity;
+  Decimal64 quantity_;
   /** @brief The limit; none: a market order. */
-  std::optional<atl::Decimal64> limit;
+  std::optional<Decimal64> limit_;
 };
 
 /** @brief What a run left, in plain types. */
 struct TradeResult {
   /** @brief How it ended, for a person. */
-  std::string ending;
+  std::string ending_;
   /** @brief Whether the orders, fills, cash and positions are the mock market's. */
-  bool market_read{false};
+  bool market_read_{false};
   /** @brief When each order was accepted, ns since the epoch (UTC). */
-  std::vector<std::int64_t> order_time;
+  std::vector<std::int64_t> order_time_;
   /** @brief When each fill happened, ns since the epoch (UTC). */
-  std::vector<std::int64_t> fill_time;
+  std::vector<std::int64_t> fill_time_;
   /** @brief Each order's symbol. */
-  std::vector<std::string> order_symbol;
+  std::vector<std::string> order_symbol_;
   /** @brief `buy` or `sell`. */
-  std::vector<std::string> order_side;
+  std::vector<std::string> order_side_;
   /** @brief Each order's id. */
-  std::vector<std::string> order_id;
+  std::vector<std::string> order_id_;
   /** @brief `filled`, `canceled` or `open`. */
-  std::vector<std::string> order_status;
+  std::vector<std::string> order_status_;
   /** @brief Each fill's symbol. */
-  std::vector<std::string> fill_symbol;
+  std::vector<std::string> fill_symbol_;
   /** @brief `buy` or `sell`. */
-  std::vector<std::string> fill_side;
+  std::vector<std::string> fill_side_;
   /** @brief The id of the order that filled. */
-  std::vector<std::string> fill_order_id;
+  std::vector<std::string> fill_order_id_;
   /** @brief Each order's quantity. */
-  std::vector<double> order_quantity;
+  std::vector<double> order_quantity_;
   /** @brief Each fill's quantity. */
-  std::vector<double> fill_quantity;
+  std::vector<double> fill_quantity_;
   /** @brief Each fill's price. */
-  std::vector<double> fill_price;
+  std::vector<double> fill_price_;
   /** @brief Each fill's commission. */
-  std::vector<double> fill_commission;
+  std::vector<double> fill_commission_;
   /** @brief Each fill's tax. */
-  std::vector<double> fill_tax;
+  std::vector<double> fill_tax_;
   /** @brief The orders refused by the run's checks or the broker, and the targets that could not be priced. */
-  std::size_t refused{0};
+  std::size_t refused_{0};
   /** @brief The cash at the end; a broker's only with a run budget. */
-  std::optional<double> cash;
+  std::optional<double> cash_;
   /** @brief The run's currency. */
-  std::string currency;
+  std::string currency_;
   /** @brief The quantity held of each symbol. */
-  std::vector<std::pair<std::string, double>> positions;
+  std::vector<std::pair<std::string, double>> positions_;
   /** @brief The others' orders left on the run's symbols. */
-  std::vector<OpenOrder> open_orders;
+  std::vector<OpenOrder> open_orders_;
 };
 
 /** @brief Prices each target as a limit `offset` from its symbol's last close, on the instrument's grid, as atls does. */
@@ -119,14 +134,14 @@ public:
     if (!offset_) {
       return;
     }
-    pricing_ = atl::strategy::OffsetPricing::of(atl::Decimal64::parse(*offset_));
+    pricing_ = strategy::OffsetPricing::of(Decimal64::parse(*offset_));
     if (!pricing_) {
       throw std::invalid_argument("limit_offset is at least 0 and below 0.3");
     }
   }
 
   /** @brief Keeps a completed bar's close as its symbol's basis. @param event The bar. */
-  void saw(const atl::strategy::BarEvent& event) {
+  void saw(const strategy::BarEvent& event) {
     if (pricing_) {
       closes_[event.instrument_.symbol_] = event.bar_.close_;
     }
@@ -139,19 +154,19 @@ public:
    * @return `false` after counting a refusal.
    */
   template <class Ctx>
-  bool price(Ctx& ctx, atl::strategy::TargetPosition& target) {
+  bool price(Ctx& ctx, strategy::TargetPosition& target) {
     if (!pricing_) {
       return true;
     }
     const auto net = ctx.portfolio().net_quantity_of(target.instrument_);
-    const auto side = net ? atl::strategy::OffsetPricing::side_of(*net, target.target_quantity_) : std::nullopt;
+    const auto side = net ? strategy::OffsetPricing::side_of(*net, target.target_quantity_) : std::nullopt;
     if (net && !side) {
       return true;
     }
     const auto close = closes_.find(target.instrument_.symbol_);
     if (side && close != closes_.end()) {
       const auto* instrument = ctx.find_instrument(target.instrument_);
-      atl::strategy::PricingRefusal refusal{};
+      strategy::PricingRefusal refusal{};
       target.limit_ = pricing_->limit(*side, close->second, instrument ? &instrument->price_rule_ : nullptr, refusal);
     }
     if (target.limit_ && target.limit_->value().coefficient() > 0) {
@@ -170,9 +185,9 @@ private:
   /** @brief The offset's text. */
   std::optional<std::string> offset_;
   /** @brief The offset, once read. */
-  std::optional<atl::strategy::OffsetPricing> pricing_;
+  std::optional<strategy::OffsetPricing> pricing_;
   /** @brief Each symbol's last close. */
-  std::unordered_map<std::string, atl::Decimal64> closes_;
+  std::unordered_map<std::string, Decimal64> closes_;
   /** @brief The targets that had no price. */
   std::size_t refused_{0};
 };
@@ -181,16 +196,16 @@ private:
 template <class Portfolio>
 struct LiveAccount {
   /** @brief The library's. */
-  const Portfolio& portfolio;
+  const Portfolio& portfolio_;
 
   /** @brief Returns the net quantity held. @param id The instrument. @return The quantity, or none on overflow. */
-  std::optional<atl::Decimal64> net_quantity_of(const atl::InstrumentId& id) const {
-    return portfolio.net_quantity_of(id);
+  std::optional<Decimal64> net_quantity_of(const InstrumentId& id) const {
+    return portfolio_.net_quantity_of(id);
   }
 
   /** @brief Returns the buying power. @param currency The currency. @return The amount, or none if not known. */
-  std::optional<atl::Decimal64> cash_in(const atl::Currency& currency) const {
-    return portfolio.buying_power_in(currency);
+  std::optional<Decimal64> cash_in(const Currency& currency) const {
+    return portfolio_.buying_power_in(currency);
   }
 };
 
@@ -198,40 +213,40 @@ struct LiveAccount {
 template <class Ctx>
 struct DeferredContext {
   /** @brief The library's. */
-  Ctx& ctx;
+  Ctx& ctx_;
   /** @brief What the handler stated, in call order. */
-  std::vector<std::variant<atl::strategy::TargetPosition, atl::strategy::OrderIntent>> stated;
+  std::vector<std::variant<strategy::TargetPosition, strategy::OrderIntent>> stated_;
 
   /** @brief Holds a target. @param target The target. */
-  void submit(atl::strategy::TargetPosition target) {
-    stated.emplace_back(std::move(target));
+  void submit(strategy::TargetPosition target) {
+    stated_.emplace_back(std::move(target));
   }
 
   /** @brief Holds an order. @param intent The order. */
-  void submit(atl::strategy::OrderIntent intent) {
-    stated.emplace_back(std::move(intent));
+  void submit(strategy::OrderIntent intent) {
+    stated_.emplace_back(std::move(intent));
   }
 
   /** @brief Returns the account. @return Its view. */
   auto portfolio() const {
-    return LiveAccount<std::decay_t<decltype(ctx.portfolio())>>{ctx.portfolio()};
+    return LiveAccount<std::decay_t<decltype(ctx_.portfolio())>>{ctx_.portfolio()};
   }
 
   /** @brief Returns the run's clock. @return The instant. */
   auto now() const {
-    return ctx.now();
+    return ctx_.now();
   }
 
   /** @brief Finds reference data. @param id The instrument. @return The data, or null. */
-  const atl::Instrument* find_instrument(const atl::InstrumentId& id) const {
-    return ctx.find_instrument(id);
+  const Instrument* find_instrument(const InstrumentId& id) const {
+    return ctx_.find_instrument(id);
   }
 };
 
 /** @brief A strategy that sends nothing before the run gives its first bar that may trade. */
 struct WarmsUp {
   /** @brief The period end of that bar. */
-  TimePoint first_trading_end;
+  TimePoint first_trading_end_;
 };
 
 /**
@@ -254,24 +269,24 @@ struct LiveLifecycle : WarmsUp {
   static constexpr bool reads_bar_history = false;
 
   /** @brief Calls the other language's handlers. */
-  Adapter adapter;
+  Adapter adapter_;
   /** @brief The package's object. */
-  Package* package;
+  Package* package_;
   /** @brief The run's. */
-  TargetPricing* pricing;
+  TargetPricing* pricing_;
 
   /** @brief Reads the limit offset and checks the strategy. @param end The first period end that may trade. */
   void begin(TimePoint end) {
-    first_trading_end = end;
-    pricing->read();
-    adapter.check();
+    first_trading_end_ = end;
+    pricing_->read();
+    adapter_.check();
   }
 
   /** @brief Calls the handler. @param ctx The library's context. */
   template <class Ctx>
   void on_start(Ctx& ctx) {
     call(ctx, [&](auto& deferred) {
-      return adapter.on_start(deferred);
+      return adapter_.on_start(deferred);
     });
   }
 
@@ -279,7 +294,7 @@ struct LiveLifecycle : WarmsUp {
   template <class Ctx>
   void on_stop(Ctx& ctx) {
     call(ctx, [&](auto& deferred) {
-      return adapter.on_stop(deferred);
+      return adapter_.on_stop(deferred);
     });
   }
 
@@ -293,15 +308,15 @@ protected:
   template <class Ctx, class Handler>
   void call(Ctx& ctx, Handler handler, bool sends = true) {
     DeferredContext<Ctx> deferred{ctx, {}};
-    const bool returned = package->call([&] {
+    const bool returned = package_->call([&] {
       return handler(deferred);
     });
     if (!returned || !sends) {
       return;
     }
-    for (auto& instruction : deferred.stated) {
-      auto* target = std::get_if<atl::strategy::TargetPosition>(&instruction);
-      if (target != nullptr && !pricing->price(ctx, *target)) {
+    for (auto& instruction : deferred.stated_) {
+      auto* target = std::get_if<strategy::TargetPosition>(&instruction);
+      if (target != nullptr && !pricing_->price(ctx, *target)) {
         continue;
       }
       std::visit(
@@ -319,12 +334,12 @@ template <class Adapter, class Package>
 struct LiveOnBar : LiveLifecycle<Adapter, Package> {
   /** @brief Calls the handler. @param ctx The library's context. @param event The bar. */
   template <class Ctx>
-  void on_bar(Ctx& ctx, const atl::strategy::BarEvent& event) {
-    this->pricing->saw(event);
+  void on_bar(Ctx& ctx, const strategy::BarEvent& event) {
+    this->pricing_->saw(event);
     const auto handler = [&](auto& deferred) {
-      return this->adapter.on_bar(deferred, event);
+      return this->adapter_.on_bar(deferred, event);
     };
-    this->call(ctx, handler, this->first_trading_end <= event.period_end_);
+    this->call(ctx, handler, this->first_trading_end_ <= event.period_end_);
   }
 };
 
@@ -333,14 +348,14 @@ template <class Adapter, class Package>
 struct LiveOnBars : LiveLifecycle<Adapter, Package> {
   /** @brief Calls the handler. @param ctx The library's context. @param slice The bars. */
   template <class Ctx>
-  void on_bars(Ctx& ctx, const atl::strategy::BarSlice& slice) {
+  void on_bars(Ctx& ctx, const strategy::BarSlice& slice) {
     for (const auto& bar : slice.bars_) {
-      this->pricing->saw(bar);
+      this->pricing_->saw(bar);
     }
     const auto handler = [&](auto& deferred) {
-      return this->adapter.on_bars(deferred, slice);
+      return this->adapter_.on_bars(deferred, slice);
     };
-    this->call(ctx, handler, this->first_trading_end <= slice.period_end_);
+    this->call(ctx, handler, this->first_trading_end_ <= slice.period_end_);
   }
 };
 
@@ -361,13 +376,13 @@ TradeResult hold_back(Handlers& handlers, Package& package, const std::optional<
   auto out = handlers.takes_bar() ?
     run(LiveOnBar<OnBar, Package>{{{}, OnBar{{&handlers}}, &package, &pricing}}) :
     run(LiveOnBars<OnBars, Package>{{{}, OnBars{{&handlers}}, &package, &pricing}});
-  out.refused += pricing.refused();
+  out.refused_ += pricing.refused();
   return out;
 }
 
 /** @brief The mock market's clock, which stops the run after its last bar and on Ctrl-C. */
 template <class Package>
-class TradeClock : public atl::mock::MarketClock {
+class TradeClock : public mock::MarketClock {
 public:
   /**
    * @brief Makes the clock.
@@ -375,7 +390,7 @@ public:
    * @param last_bar The period end of the last bar.
    * @param package The package's object.
    */
-  TradeClock(atl::mock::Market& market, TimePoint last_bar, Package& package)
+  TradeClock(mock::Market& market, TimePoint last_bar, Package& package)
   : MarketClock(market), last_bar_(last_bar), package_(&package) {}
 
   /**
@@ -390,7 +405,7 @@ public:
     }
     MarketClock::wait_for(std::min<std::chrono::nanoseconds>(duration, left));
     if (last_bar_ + MARKET_STEP <= now()) {
-      package_->stop().request(atl::runner::StopIntent::WITHDRAW);
+      package_->stop().request(runner::StopIntent::WITHDRAW);
     }
     check_interrupt();
   }
@@ -415,8 +430,8 @@ private:
 };
 
 /** @brief Says how a run ended, for a person. @param result The run's result. @return The text. */
-inline std::string ending_text(const atl::live::RunResult& result) {
-  using End = atl::live::RunEnd;
+inline std::string ending_text(const live::RunResult& result) {
+  using End = live::RunEnd;
   const auto name = [&]() -> std::string {
     switch (result.end_) {
       case End::CLEAN:
@@ -444,22 +459,22 @@ inline std::string ending_text(const atl::live::RunResult& result) {
 }
 
 /** @brief Counts the orders the run's checks or the broker refused. @param report The loop's report. @return The count. */
-inline std::size_t refused_in(const atl::runner::LoopReport& report) {
+inline std::size_t refused_in(const runner::LoopReport& report) {
   return report.orders_unbuildable_ + report.orders_guard_refused_ + report.orders_binding_refused_ +
     report.orders_broker_refused_ + report.stop_handler_refused_;
 }
 
 /** @brief Names a side. @param side The side. @return `buy` or `sell`. */
-inline const char* side_text(atl::OrderSide side) {
-  return side == atl::OrderSide::BUY ? "buy" : "sell";
+inline const char* side_text(OrderSide side) {
+  return side == OrderSide::BUY ? "buy" : "sell";
 }
 
 /** @brief Names a status. @param status The status. @return `filled`, `canceled` or `open`. */
-inline const char* order_status_text(atl::OrderStatus status) {
+inline const char* order_status_text(OrderStatus status) {
   switch (status) {
-    case atl::OrderStatus::FILLED:
+    case OrderStatus::FILLED:
       return "filled";
-    case atl::OrderStatus::CANCELED:
+    case OrderStatus::CANCELED:
       return "canceled";
     default:
       return "open";
@@ -474,60 +489,60 @@ inline const char* order_status_text(atl::OrderStatus status) {
  * @return The result.
  * @throws std::runtime_error if the positions cannot be read.
  */
-inline TradeResult trade_result_of(const atl::mock::Market& market, std::string ending, std::size_t refused) {
+inline TradeResult trade_result_of(const mock::Market& market, std::string ending, std::size_t refused) {
   TradeResult out;
-  out.ending = std::move(ending);
-  out.refused = refused;
-  out.market_read = true;
+  out.ending_ = std::move(ending);
+  out.refused_ = refused;
+  out.market_read_ = true;
   for (const auto& order : market.order_history({}).orders_) {
     const std::string side = side_text(order.side_);
-    out.order_time.push_back(to_ns(*order.ordered_at_));
-    out.order_symbol.push_back(order.instrument_.symbol_);
-    out.order_side.push_back(side);
-    out.order_id.push_back(order.order_id_);
-    out.order_quantity.push_back(to_double(order.quantity_));
-    out.order_status.emplace_back(order_status_text(order.status_));
-    if (order.status_ != atl::OrderStatus::FILLED) {
+    out.order_time_.push_back(to_ns(*order.ordered_at_));
+    out.order_symbol_.push_back(order.instrument_.symbol_);
+    out.order_side_.push_back(side);
+    out.order_id_.push_back(order.order_id_);
+    out.order_quantity_.push_back(to_double(order.quantity_));
+    out.order_status_.emplace_back(order_status_text(order.status_));
+    if (order.status_ != OrderStatus::FILLED) {
       continue;
     }
     const auto& fill = order.execution_;
-    out.fill_time.push_back(to_ns(*fill.filled_at_));
-    out.fill_symbol.push_back(order.instrument_.symbol_);
-    out.fill_side.push_back(side);
-    out.fill_order_id.push_back(order.order_id_);
-    out.fill_quantity.push_back(to_double(fill.filled_quantity_));
-    out.fill_price.push_back(to_double(*fill.average_filled_price_));
-    out.fill_commission.push_back(to_double(fill.commission_->amount_));
-    out.fill_tax.push_back(to_double(fill.tax_->amount_));
+    out.fill_time_.push_back(to_ns(*fill.filled_at_));
+    out.fill_symbol_.push_back(order.instrument_.symbol_);
+    out.fill_side_.push_back(side);
+    out.fill_order_id_.push_back(order.order_id_);
+    out.fill_quantity_.push_back(to_double(fill.filled_quantity_));
+    out.fill_price_.push_back(to_double(*fill.average_filled_price_));
+    out.fill_commission_.push_back(to_double(fill.commission_->amount_));
+    out.fill_tax_.push_back(to_double(fill.tax_->amount_));
   }
   const auto cash = market.cash();
-  out.cash = to_double(cash.amount_);
-  out.currency = cash.currency_.str();
+  out.cash_ = to_double(cash.amount_);
+  out.currency_ = cash.currency_.str();
   const auto holdings = market.holdings();
   if (!holdings) {
     throw std::runtime_error("the final positions could not be read: " + holdings.error().message_);
   }
   for (const auto& row : holdings.value().positions_) {
-    out.positions.emplace_back(row.instrument_.symbol_, to_double(row.quantity_));
+    out.positions_.emplace_back(row.instrument_.symbol_, to_double(row.quantity_));
   }
   return out;
 }
 
 /** @brief A run's hooks: reference reads tried again, the cancels refused as another's at the stop, and its cash. */
 template <class Package, class Others>
-struct RunHooks : atl::live::RunHooks {
+struct RunHooks : live::RunHooks {
   /** @brief The package's object. */
-  Package& package;
+  Package& package_;
   /** @brief The start waits already used; none: one read. */
-  atl::live::StartBudget* budget;
+  live::StartBudget* budget_;
   /** @brief Counts the cancels refused as another's. */
-  Others& refused_as_others;
+  Others& refused_as_others_;
   /** @brief The run's cash, as last booked. */
-  std::optional<double>& cash;
+  std::optional<double>& cash_;
   /** @brief The symbol whose reference read was stopped. */
-  std::string& interrupted_at;
+  std::string& interrupted_at_;
   /** @brief The orders owed at the end. */
-  std::string& owed;
+  std::string& owed_;
 
   /**
    * @brief Reads an instrument's reference data.
@@ -537,22 +552,22 @@ struct RunHooks : atl::live::RunHooks {
    * @return The market's answer.
    */
   template <class Market, class Clock>
-  auto reference(Market& market, const atl::InstrumentId& id, Clock& clock) {
+  auto reference(Market& market, const InstrumentId& id, Clock& clock) {
     const auto read = [&market, &id] {
       return market.instrument(id);
     };
-    if (budget == nullptr) {
+    if (budget_ == nullptr) {
       return read();
     }
-    const auto note = [this, &id](const atl::live::StartWait& wait) {
-      note_start_wait(package, "reference data for " + id.symbol_, wait);
+    const auto note = [this, &id](const live::StartWait& wait) {
+      note_start_wait(package_, "reference data for " + id.symbol_, wait);
     };
     const auto stopped = [this] {
-      return package.interrupted() || package.raised();
+      return package_.interrupted() || package_.raised();
     };
-    auto answer = atl::live::read_at_start(read, clock, note, *budget, atl::live::StartRetries{}, stopped);
-    if (answer.refused_ == atl::live::StartRead::INTERRUPTED) {
-      interrupted_at = id.symbol_;
+    auto answer = live::read_at_start(read, clock, note, *budget_, live::StartRetries{}, stopped);
+    if (answer.refused_ == live::StartRead::INTERRUPTED) {
+      interrupted_at_ = id.symbol_;
     }
     return std::move(answer.answer_);
   }
@@ -560,17 +575,17 @@ struct RunHooks : atl::live::RunHooks {
   /** @brief Counts the cancels refused as another's. @param runner The runner. @return The count. */
   template <class Runner>
   std::size_t others(Runner& runner) {
-    return refused_as_others(runner);
+    return refused_as_others_(runner);
   }
 
   /** @brief Keeps the run's cash and the orders it owes. @param runner The runner. */
   template <class Runner>
-  void ended(Runner& runner, const atl::live::RunResult&) {
+  void ended(Runner& runner, const live::RunResult&) {
     if (const auto booked = runner.run_cash()) {
-      cash = to_double(booked->amount_);
+      cash_ = to_double(booked->amount_);
     }
     for (const auto& one : runner.obligations()) {
-      owed += std::string(owed.empty() ? "" : ", ") + side_text(one.side_) + " " + one.quantity_.str() + " " +
+      owed_ += std::string(owed_.empty() ? "" : ", ") + side_text(one.side_) + " " + one.quantity_.str() + " " +
         one.instrument_.symbol_ +
         (one.order_id_.empty() ? " (journal id " + one.journal_id_ : " (order id " + one.order_id_) + ")";
     }
@@ -580,15 +595,15 @@ struct RunHooks : atl::live::RunHooks {
 /** @brief How `trade_live` ended. */
 struct LiveEnd {
   /** @brief For a person. */
-  std::string ending;
+  std::string ending_;
   /** @brief The orders refused. */
-  std::size_t refused{0};
+  std::size_t refused_{0};
   /** @brief A budgeted run's cash, as last booked. */
-  std::optional<double> cash;
+  std::optional<double> cash_;
 };
 
 /** @brief Finds the note on a final phase the loop could not establish. @param report Its report. @return It, or "". */
-inline std::string phase_note_in(const atl::runner::LoopReport& report) {
+inline std::string phase_note_in(const runner::LoopReport& report) {
   for (const auto& note : report.notes_) {
     if (note.rfind("the market phase ", 0) == 0) {
       return note;
@@ -619,9 +634,9 @@ template <
   class Strategy, class Package, class Session, class Market, class Clock, class Others, class Rests, class Left
 >
 LiveEnd trade_live(
-  Strategy strategy, Package& package, Session& session, Market& market, atl::runner::FileJournal& journal,
-  const atl::live::RunSettings& run, Clock clock, atl::live::StartBudget* market_budget, Others others,
-  Rests nothing_rests, const std::string& what, Left left, const std::function<bool()>& phase_note = {}
+  Strategy strategy, Package& package, Session& session, Market& market, runner::FileJournal& journal,
+  const live::RunSettings& run, Clock clock, live::StartBudget* market_budget, Others others, Rests nothing_rests,
+  const std::string& what, Left left, const std::function<bool()>& phase_note = {}
 ) {
   LiveEnd out;
   std::string unclean;
@@ -629,24 +644,23 @@ LiveEnd trade_live(
   std::string interrupted_at;
   std::string owed;
   package.released([&] {
-    RunHooks<Package, Others> hooks{{}, package, market_budget, others, out.cash, interrupted_at, owed};
+    RunHooks<Package, Others> hooks{{}, package, market_budget, others, out.cash_, interrupted_at, owed};
     try {
-      auto result = atl::live::trade(
-        session, market, journal, std::move(strategy), run, package.stop(), clock, nothing_rests, hooks
-      );
+      auto result =
+        live::trade(session, market, journal, std::move(strategy), run, package.stop(), clock, nothing_rests, hooks);
       // Stopped while a reference read waited: the normal stop, unless recovery left an order owed.
       if (!interrupted_at.empty() && package.interrupted()) {
-        result.end_ = owed.empty() ? atl::live::RunEnd::CLEAN : atl::live::RunEnd::OWED_AT_END;
+        result.end_ = owed.empty() ? live::RunEnd::CLEAN : live::RunEnd::OWED_AT_END;
         result.detail_ = std::string(Package::stopped_by) + " while reference data for " + interrupted_at +
           " waited to be read again" + (owed.empty() ? "" : "; owed: " + owed);
       }
-      out.ending = ending_text(result);
+      out.ending_ = ending_text(result);
       if (const auto& report = result.report_) {
-        out.refused = refused_in(*report);
+        out.refused_ = refused_in(*report);
         note = phase_note_in(*report);
       }
-      if (result.end_ != atl::live::RunEnd::CLEAN) {
-        unclean = out.ending;
+      if (result.end_ != live::RunEnd::CLEAN) {
+        unclean = out.ending_;
       }
     } catch (const std::exception& error) {
       unclean = error.what();
@@ -676,12 +690,10 @@ LiveEnd trade_live(
  * @return The ids.
  * @throws std::invalid_argument for an unknown market.
  */
-inline std::unordered_map<std::string, atl::InstrumentId> ids_of(
-  const Settings& settings, const std::vector<Series>& data
-) {
+inline std::unordered_map<std::string, InstrumentId> ids_of(const Settings& settings, const std::vector<Series>& data) {
   std::vector<std::string> symbols;
   for (const auto& series : data) {
-    symbols.push_back(series.symbol);
+    symbols.push_back(series.symbol_);
   }
   return ids_of(settings, symbols);
 }
@@ -704,21 +716,21 @@ TradeResult trade(
   const std::filesystem::path& journal_path
 ) {
   const auto currency = currency_of(settings);
-  std::vector<atl::BarSeries> bars;
-  std::vector<atl::Instrument> instruments;
+  std::vector<BarSeries> bars;
+  std::vector<Instrument> instruments;
   std::vector<TimePoint> ends;
-  atl::live::RunSettings run;
+  live::RunSettings run;
   for (const auto& series : data) {
-    instruments.push_back(instrument_of(settings, series.symbol));
+    instruments.push_back(instrument_of(settings, series.symbol_));
     const auto& id = instruments.back().id_;
     run.universe_.push_back(id);
-    ends.insert(ends.end(), series.ends.begin(), series.ends.end());
-    atl::BarSeries listed;
+    ends.insert(ends.end(), series.ends_.begin(), series.ends_.end());
+    BarSeries listed;
     listed.instrument_ = id;
-    listed.interval_ = series.interval;
-    listed.stamp_ = series.stamp;
+    listed.interval_ = series.interval_;
+    listed.stamp_ = series.stamp_;
     listed.currency_ = currency;
-    listed.bars_ = series.bars;
+    listed.bars_ = series.bars_;
     bars.push_back(std::move(listed));
   }
   std::sort(ends.begin(), ends.end());
@@ -732,15 +744,13 @@ TradeResult trade(
   const auto start = ends[static_cast<std::size_t>(warmup)];
   trade_from(strategy, start);
 
-  atl::mock::MarketSettings market_settings;
-  market_settings.cash_ = atl::Money{cash_of(settings), currency};
+  mock::MarketSettings market_settings;
+  market_settings.cash_ = Money{cash_of(settings), currency};
   market_settings.start_ = start;
   market_settings.fills_ = fill_model_of(settings);
   market_settings.session_ = session_of(settings);
-  atl::mock::Market mock(std::move(bars), market_settings, std::move(instruments));
-  atl::BlockingSession<atl::mock::MockClient> session(
-    std::make_shared<atl::mock::MockClient>(mock), atl::mock::MockAccount{}
-  );
+  mock::Market mock(std::move(bars), market_settings, std::move(instruments));
+  BlockingSession<mock::MockClient> session(std::make_shared<mock::MockClient>(mock), mock::MockAccount{});
 
   run.limits_.permitted_phases_ = std::nullopt;
   run.limits_.enforce_buying_power_ = true;
@@ -755,14 +765,14 @@ TradeResult trade(
   run.currency_ = currency;
 
   // Opened first, so the check is made under the journal's own lock.
-  atl::runner::FileJournal journal(journal_path, std::string("mock:") + Package::name);
+  runner::FileJournal journal(journal_path, std::string("mock:") + Package::name);
   if (!journal.open()) {
     throw std::invalid_argument(journal.rejection());
   }
   const auto& held = journal.replay();
   if (!held.entries_.empty() || !held.intact() || !journal.repaired().empty()) {
     throw std::invalid_argument(
-      "the journal at " + atl::path_text(journal_path) + " already holds a run; a mock run starts a new one"
+      "the journal at " + path_text(journal_path) + " already holds a run; a mock run starts a new one"
     );
   }
 
@@ -777,10 +787,10 @@ TradeResult trade(
     },
     "the mock run",
     [&journal_path] {
-      return " (journal: " + atl::path_text(journal_path) + ")";
+      return " (journal: " + path_text(journal_path) + ")";
     }
   );
-  return trade_result_of(mock, std::move(ended.ending), ended.refused);
+  return trade_result_of(mock, std::move(ended.ending_), ended.refused_);
 }
 
 } // namespace bindings

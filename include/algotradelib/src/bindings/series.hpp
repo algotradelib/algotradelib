@@ -1,10 +1,12 @@
 #pragma once
 
-#include <algotradelib/analytics>
-#include <algotradelib/core>
-#include <algotradelib/markets>
-#include <algotradelib/strategy>
-#include <algotradelib/us>
+#include "../analytics/conversion.hpp"
+#include "../brokers/common/markets.hpp"
+#include "../brokers/common/us.hpp"
+#include "../core/instrument.hpp"
+#include "../core/market_data.hpp"
+#include "../core/types.hpp"
+#include "../strategy/event.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,47 +23,45 @@
 namespace algotradelib {
 namespace bindings {
 
-namespace atl = algotradelib;
-
 /** @brief An instant, as the library's bars hold it. */
 using TimePoint = std::chrono::system_clock::time_point;
 
 /** @brief One instrument's bars in time order, converted to the library's types when built, with their period ends. */
 struct Series {
   /** @brief The symbol. */
-  std::string symbol;
+  std::string symbol_;
   /** @brief The bars' interval. */
-  atl::BarInterval interval{1, atl::BarUnit::DAY};
+  BarInterval interval_{1, BarUnit::DAY};
   /** @brief Whether a bar's time is its period's start or its end. */
-  atl::BarStamp stamp{atl::BarStamp::OPEN};
+  BarStamp stamp_{BarStamp::OPEN};
   /** @brief The bars. */
-  std::vector<atl::Bar> bars;
+  std::vector<algotradelib::Bar> bars_;
   /** @brief `bar_period_end` of each bar, increasing. */
-  std::vector<TimePoint> ends;
+  std::vector<TimePoint> ends_;
 };
 
 /** @brief The market, costs and starting cash of a run, with amounts and rates as decimal text (exact). */
 struct Settings {
   /** @brief The market of every symbol, a word of `<algotradelib/markets>`. */
-  std::string market{"us"};
+  std::string market_{"us"};
   /** @brief `us-equity` puts `us` on its regulated price grid; none: the market's own rule. */
-  std::optional<std::string> price_rule;
+  std::optional<std::string> price_rule_;
   /** @brief The starting cash; none: the market's default. */
-  std::optional<std::string> cash;
+  std::optional<std::string> cash_;
   /** @brief The commission rate on every fill. */
-  std::string commission{"0"};
+  std::string commission_{"0"};
   /** @brief The least commission of a fill. */
-  std::string min_commission{"0"};
+  std::string min_commission_{"0"};
   /** @brief The tax rate on sales. */
-  std::string sell_tax{"0"};
+  std::string sell_tax_{"0"};
   /** @brief Price ticks against the order on each fill; nothing where the price rule has no tick. */
-  int slippage_ticks{0};
+  int slippage_ticks_{0};
   /** @brief Whether a sale may sell shares not held. */
-  bool shorts{false};
+  bool shorts_{false};
   /** @brief The price of a market order, as `parse_fill` reads it. */
-  std::string fill{"next-open"};
+  std::string fill_{"next-open"};
   /** @brief The periods in a year; none: counted from the equity curve. */
-  std::optional<double> periods_per_year;
+  std::optional<double> periods_per_year_;
 };
 
 /**
@@ -70,11 +70,11 @@ struct Settings {
  * @return The market, with its defaults.
  * @throws std::invalid_argument for an unknown word.
  */
-inline const atl::markets::Market& market_of(const Settings& settings) {
-  if (const auto* found = atl::markets::find(settings.market)) {
+inline const markets::Market& market_of(const Settings& settings) {
+  if (const auto* found = markets::find(settings.market_)) {
     return *found;
   }
-  throw std::invalid_argument("unknown market '" + settings.market + "' (kr, us, crypto, crypto-usdt)");
+  throw std::invalid_argument("unknown market '" + settings.market_ + "' (kr, us, crypto, crypto-usdt)");
 }
 
 /**
@@ -83,8 +83,8 @@ inline const atl::markets::Market& market_of(const Settings& settings) {
  * @return The currency.
  * @throws std::invalid_argument for an unknown market.
  */
-inline atl::Currency currency_of(const Settings& settings) {
-  return atl::Currency{market_of(settings).market_.currency_};
+inline Currency currency_of(const Settings& settings) {
+  return Currency{market_of(settings).market_.currency_};
 }
 
 /**
@@ -93,8 +93,8 @@ inline atl::Currency currency_of(const Settings& settings) {
  * @return The cash, in the market's currency.
  * @throws std::invalid_argument for an unknown market or a cash that is no decimal.
  */
-inline atl::Decimal64 cash_of(const Settings& settings) {
-  return settings.cash ? atl::Decimal64::parse(*settings.cash) : atl::Decimal64(market_of(settings).cash_, 0);
+inline Decimal64 cash_of(const Settings& settings) {
+  return settings.cash_ ? Decimal64::parse(*settings.cash_) : Decimal64(market_of(settings).cash_, 0);
 }
 
 /**
@@ -103,9 +103,9 @@ inline atl::Decimal64 cash_of(const Settings& settings) {
  * @return The window.
  * @throws std::invalid_argument for an unknown market.
  */
-inline atl::strategy::SessionWindow session_of(const Settings& settings) {
+inline strategy::SessionWindow session_of(const Settings& settings) {
   const auto& market = market_of(settings).market_;
-  return {market.open_, market.close_, market.utc_offset_, "the regular session of market " + settings.market};
+  return {market.open_, market.close_, market.utc_offset_, "the regular session of market " + settings.market_};
 }
 
 /**
@@ -115,13 +115,13 @@ inline atl::strategy::SessionWindow session_of(const Settings& settings) {
  * @return The instrument.
  * @throws std::invalid_argument for an unknown market or price rule.
  */
-inline atl::Instrument instrument_of(const Settings& settings, const std::string& symbol) {
+inline Instrument instrument_of(const Settings& settings, const std::string& symbol) {
   auto instrument = market_of(settings).instrument(symbol);
-  if (settings.price_rule) {
-    if (*settings.price_rule != "us-equity" || settings.market != "us") {
+  if (settings.price_rule_) {
+    if (*settings.price_rule_ != "us-equity" || settings.market_ != "us") {
       throw std::invalid_argument("price_rule is 'us-equity', for market 'us'");
     }
-    instrument.price_rule_ = atl::us::equity_price_rule();
+    instrument.price_rule_ = us::equity_price_rule();
   }
   return instrument;
 }
@@ -132,12 +132,12 @@ inline atl::Instrument instrument_of(const Settings& settings, const std::string
  * @param symbols The symbols.
  * @return The ids.
  */
-inline std::unordered_map<std::string, atl::InstrumentId> ids_of(
-  const atl::BrokerMarket& market, const std::vector<std::string>& symbols
+inline std::unordered_map<std::string, InstrumentId> ids_of(
+  const BrokerMarket& market, const std::vector<std::string>& symbols
 ) {
-  std::unordered_map<std::string, atl::InstrumentId> ids;
+  std::unordered_map<std::string, InstrumentId> ids;
   for (const auto& symbol : symbols) {
-    ids.emplace(symbol, atl::InstrumentId{market.country_, market.venue_, symbol});
+    ids.emplace(symbol, InstrumentId{market.country_, market.venue_, symbol});
   }
   return ids;
 }
@@ -149,7 +149,7 @@ inline std::unordered_map<std::string, atl::InstrumentId> ids_of(
  * @return The ids.
  * @throws std::invalid_argument for an unknown market.
  */
-inline std::unordered_map<std::string, atl::InstrumentId> ids_of(
+inline std::unordered_map<std::string, InstrumentId> ids_of(
   const Settings& settings, const std::vector<std::string>& symbols
 ) {
   return ids_of(market_of(settings).market_, symbols);
@@ -161,8 +161,8 @@ inline std::unordered_map<std::string, atl::InstrumentId> ids_of(
  * @return The interval.
  * @throws std::invalid_argument for any other text.
  */
-inline atl::BarInterval parse_interval(const std::string& text) {
-  if (const auto interval = atl::bar_interval_named(text)) {
+inline BarInterval parse_interval(const std::string& text) {
+  if (const auto interval = bar_interval_named(text)) {
     return *interval;
   }
   throw std::invalid_argument("unknown interval '" + text + "': a count and a unit, such as 1m, 5m, 1h or 1d");
@@ -174,12 +174,12 @@ inline atl::BarInterval parse_interval(const std::string& text) {
  * @return The stamp.
  * @throws std::invalid_argument for any other text.
  */
-inline atl::BarStamp parse_stamp(const std::string& text) {
+inline BarStamp parse_stamp(const std::string& text) {
   if (text == "open") {
-    return atl::BarStamp::OPEN;
+    return BarStamp::OPEN;
   }
   if (text == "close") {
-    return atl::BarStamp::CLOSE;
+    return BarStamp::CLOSE;
   }
   throw std::invalid_argument("stamp is 'open' (the time is the period's start) or 'close' (its end)");
 }
@@ -198,8 +198,8 @@ inline TimePoint from_ns(std::int64_t ns) {
  * @return The decimal.
  * @throws std::invalid_argument for a value no decimal of that scale holds.
  */
-inline atl::Decimal64 exact(double value, std::uint8_t scale, const char* field, std::size_t row) {
-  const auto decimal = atl::analytics::to_decimal(value, scale);
+inline Decimal64 exact(double value, std::uint8_t scale, const char* field, std::size_t row) {
+  const auto decimal = analytics::to_decimal(value, scale);
   if (!decimal) {
     throw std::invalid_argument(
       std::string(field) + " at row " + std::to_string(row) + " is not a representable decimal"
@@ -234,11 +234,11 @@ inline std::uint8_t checked_scale(int scale) {
  * @return The bar.
  * @throws std::invalid_argument as `exact`.
  */
-inline atl::Bar bar_of(
+inline algotradelib::Bar bar_of(
   std::int64_t time, double open, double high, double low, double close, double volume, std::uint8_t scale,
   std::size_t row
 ) {
-  atl::Bar bar;
+  algotradelib::Bar bar;
   bar.timestamp_ = from_ns(time);
   if (!std::isnan(open)) {
     bar.open_ = exact(open, scale, "open", row);
@@ -257,28 +257,28 @@ inline atl::Bar bar_of(
  * @throws std::invalid_argument for two rows of the same period, naming both as they were given.
  */
 inline void order_series(Series& series, std::size_t first_row) {
-  const auto n = series.bars.size();
+  const auto n = series.bars_.size();
   std::vector<std::size_t> rows(n);
   std::iota(rows.begin(), rows.end(), std::size_t{0});
   const auto earlier = [&series](std::size_t a, std::size_t b) {
-    return series.bars[a].timestamp_ < series.bars[b].timestamp_;
+    return series.bars_[a].timestamp_ < series.bars_[b].timestamp_;
   };
   if (!std::is_sorted(rows.begin(), rows.end(), earlier)) {
     std::stable_sort(rows.begin(), rows.end(), earlier);
-    std::vector<atl::Bar> sorted;
+    std::vector<algotradelib::Bar> sorted;
     sorted.reserve(n);
     for (const auto row : rows) {
-      sorted.push_back(series.bars[row]);
+      sorted.push_back(series.bars_[row]);
     }
-    series.bars = std::move(sorted);
+    series.bars_ = std::move(sorted);
   }
-  series.ends.clear();
-  series.ends.reserve(n);
+  series.ends_.clear();
+  series.ends_.reserve(n);
   for (std::size_t i = 0; i < n; ++i) {
-    series.ends.push_back(atl::bar_period_end(series.bars[i], series.interval, series.stamp));
-    if (i > 0 && !(series.ends[i - 1] < series.ends[i])) {
+    series.ends_.push_back(bar_period_end(series.bars_[i], series.interval_, series.stamp_));
+    if (i > 0 && !(series.ends_[i - 1] < series.ends_[i])) {
       throw std::invalid_argument(
-        series.symbol + ": rows " + std::to_string(rows[i - 1] + first_row) + " and " +
+        series.symbol_ + ": rows " + std::to_string(rows[i - 1] + first_row) + " and " +
         std::to_string(rows[i] + first_row) + " are bars for the same period"
       );
     }

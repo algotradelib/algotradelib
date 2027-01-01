@@ -4,10 +4,18 @@
 #include "./series.hpp"
 #include "./steps.hpp"
 
-#include <algotradelib/adapter>
-#include <algotradelib/broker>
-#include <algotradelib/live>
-#include <algotradelib/network>
+#include "../brokers/common/basic_broker.hpp"
+#include "../core/broker_session.hpp"
+#include "../core/broker_traits.hpp"
+#include "../core/calendar.hpp"
+#include "../core/enum_values.hpp"
+#include "../core/market_data.hpp"
+#include "../core/path_text.hpp"
+#include "../core/types.hpp"
+#include "../live/start_read.hpp"
+#include "../live/traded_today.hpp"
+#include "../network/token_store.hpp"
+#include "../strategy/event.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,33 +44,33 @@ template <class Enum, std::size_t N>
 using Names = std::array<std::pair<std::string_view, Enum>, N>;
 
 /** @brief The countries. */
-inline constexpr Names<atl::Country, 2> countries{{{"KR", atl::Country::KR}, {"US", atl::Country::US}}};
+inline constexpr Names<Country, 2> countries{{{"KR", Country::KR}, {"US", Country::US}}};
 /** @brief The sides. */
-inline constexpr Names<atl::OrderSide, 2> sides{{{"buy", atl::OrderSide::BUY}, {"sell", atl::OrderSide::SELL}}};
+inline constexpr Names<OrderSide, 2> sides{{{"buy", OrderSide::BUY}, {"sell", OrderSide::SELL}}};
 /** @brief The order types. */
-inline constexpr Names<atl::OrderType, 3> types{
-  {{"limit", atl::OrderType::LIMIT}, {"market", atl::OrderType::MARKET}, {"unknown", atl::OrderType::UNKNOWN}}
+inline constexpr Names<OrderType, 3> types{
+  {{"limit", OrderType::LIMIT}, {"market", OrderType::MARKET}, {"unknown", OrderType::UNKNOWN}}
 };
 /** @brief The times in force. */
-inline constexpr Names<atl::TimeInForce, 5> times_in_force{{
-  {"day", atl::TimeInForce::DAY},
-  {"ioc", atl::TimeInForce::IMMEDIATE_OR_CANCEL},
-  {"fok", atl::TimeInForce::FILL_OR_KILL},
-  {"gtc", atl::TimeInForce::GOOD_TILL_CANCELLED},
-  {"unknown", atl::TimeInForce::UNKNOWN},
+inline constexpr Names<TimeInForce, 5> times_in_force{{
+  {"day", TimeInForce::DAY},
+  {"ioc", TimeInForce::IMMEDIATE_OR_CANCEL},
+  {"fok", TimeInForce::FILL_OR_KILL},
+  {"gtc", TimeInForce::GOOD_TILL_CANCELLED},
+  {"unknown", TimeInForce::UNKNOWN},
 }};
 /** @brief The order sessions. */
-inline constexpr Names<atl::OrderSession, 2> sessions{
-  {{"regular", atl::OrderSession::REGULAR}, {"unknown", atl::OrderSession::UNKNOWN}}
+inline constexpr Names<OrderSession, 2> sessions{
+  {{"regular", OrderSession::REGULAR}, {"unknown", OrderSession::UNKNOWN}}
 };
 /** @brief The order statuses. */
-inline constexpr Names<atl::OrderStatus, 6> statuses{{
-  {"open", atl::OrderStatus::PENDING},
-  {"partially_filled", atl::OrderStatus::PARTIAL_FILLED},
-  {"filled", atl::OrderStatus::FILLED},
-  {"canceled", atl::OrderStatus::CANCELED},
-  {"rejected", atl::OrderStatus::REJECTED},
-  {"unknown", atl::OrderStatus::UNKNOWN},
+inline constexpr Names<OrderStatus, 6> statuses{{
+  {"open", OrderStatus::PENDING},
+  {"partially_filled", OrderStatus::PARTIAL_FILLED},
+  {"filled", OrderStatus::FILLED},
+  {"canceled", OrderStatus::CANCELED},
+  {"rejected", OrderStatus::REJECTED},
+  {"unknown", OrderStatus::UNKNOWN},
 }};
 
 /** @brief Names a value. @param names The table. @param value The value. @return Its name, or "" if it has none. */
@@ -139,36 +147,36 @@ struct OwnBroker {
    */
   template <class Package, class Field, class EachInterval>
   OwnBroker(const Package& package, std::string stated_name, Field field, EachInterval each_interval, bool dated)
-  : name(std::move(stated_name)) {
+  : name_(std::move(stated_name)) {
     const auto plain = [](unsigned char letter) {
       return std::isalnum(letter) != 0 || letter == '-' || letter == '_';
     };
-    if (name.empty() || !std::all_of(name.begin(), name.end(), plain)) {
-      throw std::invalid_argument("the broker's name is letters, digits, '-' and '_', not '" + name + "'");
+    if (name_.empty() || !std::all_of(name_.begin(), name_.end(), plain)) {
+      throw std::invalid_argument("the broker's name is letters, digits, '-' and '_', not '" + name_ + "'");
     }
     const std::string venue_text = field("venue");
-    const auto venue = atl::value_named(atl::all_venues, atl::venue_name, venue_text);
+    const auto venue = value_named(all_venues, venue_name, venue_text);
     if (!venue) {
       throw std::invalid_argument(
         "market.venue is 'KRX', 'NXT', 'COMBINED' or 'unspecified', not '" + venue_text + "'"
       );
     }
-    currency = atl::Currency(field("currency")).str();
-    market = {
-      names::value_of(names::countries, field("country"), "market.country"), *venue, atl::Venue::UNSPECIFIED, currency
+    currency_ = Currency(field("currency")).str();
+    market_ = {
+      names::value_of(names::countries, field("country"), "market.country"), *venue, Venue::UNSPECIFIED, currency_
     };
-    market.open_ = names::minutes_of(field("open"), false, "market.open");
-    market.close_ = names::minutes_of(field("close"), false, "market.close");
-    market.utc_offset_ = names::minutes_of(field("utc_offset"), true, "market.utc_offset");
-    if (market.close_ <= market.open_) {
+    market_.open_ = names::minutes_of(field("open"), false, "market.open");
+    market_.close_ = names::minutes_of(field("close"), false, "market.close");
+    market_.utc_offset_ = names::minutes_of(field("utc_offset"), true, "market.utc_offset");
+    if (market_.close_ <= market_.open_) {
       throw std::invalid_argument("market.open is before market.close");
     }
     each_interval([this](const std::string& interval) {
-      intervals.push_back(parse_interval(interval));
+      intervals_.push_back(parse_interval(interval));
     });
-    if (!dated && !gives(atl::BarInterval{1, atl::BarUnit::DAY})) {
+    if (!dated && !gives(BarInterval{1, BarUnit::DAY})) {
       throw std::invalid_argument(
-        package.property(name, "intervals") + " has no '1d': the run proves the market day with the daily bar"
+        package.property(name_, "intervals") + " has no '1d': the run proves the market day with the daily bar"
       );
     }
   }
@@ -177,20 +185,20 @@ struct OwnBroker {
   OwnBroker& operator=(const OwnBroker&) = delete;
 
   /** @brief Tells whether it gives bars of an interval. @param interval The interval. @return `true` if so. */
-  bool gives(atl::BarInterval interval) const {
-    return std::find(intervals.begin(), intervals.end(), interval) != intervals.end();
+  bool gives(BarInterval interval) const {
+    return std::find(intervals_.begin(), intervals_.end(), interval) != intervals_.end();
   }
 
   /** @brief Its name. */
-  std::string name;
-  /** @brief The currency, which `market` is a view of. */
-  std::string currency;
+  std::string name_;
+  /** @brief The currency, which `market_` is a view of. */
+  std::string currency_;
   /** @brief The market it trades. */
-  atl::BrokerMarket market{};
+  BrokerMarket market_{};
   /** @brief The intervals of its bars. */
-  std::vector<atl::BarInterval> intervals;
+  std::vector<BarInterval> intervals_;
   /** @brief Whether an order's reference never names another order. */
-  bool unique_references{false};
+  bool unique_references_{false};
 };
 
 /**
@@ -200,8 +208,8 @@ struct OwnBroker {
  * @param message Its message.
  * @return The error.
  */
-inline atl::BrokerError own_error(atl::ErrorCategory category, bool reached, std::string message) {
-  atl::BrokerError error;
+inline BrokerError own_error(ErrorCategory category, bool reached, std::string message) {
+  BrokerError error;
   error.category_ = category;
   error.reached_broker_ = reached;
   error.message_ = std::move(message);
@@ -215,13 +223,13 @@ inline atl::BrokerError own_error(atl::ErrorCategory category, bool reached, std
  * @param retry_after The seconds to wait before the call is tried again; none: no rate limit.
  * @return The error.
  */
-inline atl::BrokerError own_refusal(std::string code, std::string message, std::optional<double> retry_after) {
-  atl::BrokerError error;
-  error.category_ = atl::ErrorCategory::INVALID_ARGUMENT;
+inline BrokerError own_refusal(std::string code, std::string message, std::optional<double> retry_after) {
+  BrokerError error;
+  error.category_ = ErrorCategory::INVALID_ARGUMENT;
   error.broker_code_ = std::move(code);
   error.message_ = std::move(message);
   if (retry_after) {
-    error.category_ = atl::ErrorCategory::RATE_LIMIT;
+    error.category_ = ErrorCategory::RATE_LIMIT;
     error.retry_after_ = std::chrono::seconds(static_cast<long long>(std::ceil(*retry_after)));
   }
   return error;
@@ -234,20 +242,20 @@ inline atl::BrokerError own_refusal(std::string code, std::string message, std::
  * @param currency The market's currency.
  * @return The bars, their numbers in the shortest form; the caller sets when they were received.
  */
-inline atl::BarSeries own_bars(const Series& series, const atl::BarQuery& query, const atl::Currency& currency) {
-  atl::BarSeries out;
+inline BarSeries own_bars(const Series& series, const BarQuery& query, const Currency& currency) {
+  BarSeries out;
   out.instrument_ = query.instrument_;
   out.interval_ = query.interval_;
-  out.stamp_ = atl::BarStamp::OPEN;
+  out.stamp_ = BarStamp::OPEN;
   out.currency_ = currency;
   const auto count = static_cast<std::size_t>(std::max(query.count_, 0));
-  out.bars_.assign(series.bars.end() - std::min(count, series.bars.size()), series.bars.end());
+  out.bars_.assign(series.bars_.end() - std::min(count, series.bars_.size()), series.bars_.end());
   for (auto& bar : out.bars_) {
     if (bar.open_) {
-      bar.open_ = atl::decimal_normalized(*bar.open_);
+      bar.open_ = decimal_normalized(*bar.open_);
     }
     for (auto* value : {&bar.high_, &bar.low_, &bar.close_, &bar.volume_}) {
-      *value = atl::decimal_normalized(*value);
+      *value = decimal_normalized(*value);
     }
   }
   return out;
@@ -260,9 +268,9 @@ inline atl::BarSeries own_bars(const Series& series, const atl::BarQuery& query,
  * @param window The market's hours.
  * @throws std::invalid_argument for hours out of order, or outside the date.
  */
-inline void check_day(atl::TradingDay& day, TimePoint midnight, const atl::strategy::SessionWindow& window) {
+inline void check_day(TradingDay& day, TimePoint midnight, const strategy::SessionWindow& window) {
   if (day.open_ && !day.regular_) {
-    day.regular_ = atl::SessionHours{window.opens_at(midnight), window.closes_at(midnight)};
+    day.regular_ = SessionHours{window.opens_at(midnight), window.closes_at(midnight)};
   }
   const auto& regular = day.regular_;
   const auto& extended = day.extended_;
@@ -287,7 +295,7 @@ inline void check_day(atl::TradingDay& day, TimePoint midnight, const atl::strat
  * @param day The row.
  * @throws std::invalid_argument unless its date is after the last one's.
  */
-inline void add_day(atl::TradingCalendar& calendar, atl::TradingDay day) {
+inline void add_day(TradingCalendar& calendar, TradingDay day) {
   if (!calendar.days_.empty() && !(calendar.days_.back().date_ < day.date_)) {
     throw std::invalid_argument("date is after the row before's");
   }
@@ -295,11 +303,11 @@ inline void add_day(atl::TradingCalendar& calendar, atl::TradingDay day) {
 }
 
 /** @brief Says why a calendar read failed. @param error The read's error. @return The text. */
-inline std::string calendar_failure(const atl::BrokerError& error) {
+inline std::string calendar_failure(const BrokerError& error) {
   std::string kind = "failed";
-  if (error.category_ == atl::ErrorCategory::RATE_LIMIT) {
+  if (error.category_ == ErrorCategory::RATE_LIMIT) {
     kind = "was rate-limited";
-  } else if (error.category_ == atl::ErrorCategory::INVALID_ARGUMENT) {
+  } else if (error.category_ == ErrorCategory::INVALID_ARGUMENT) {
     kind = "was refused";
   }
   return "a calendar read " + kind + ": " + (error.broker_code_.empty() ? "" : error.broker_code_ + ": ") +
@@ -321,38 +329,38 @@ inline std::string calendar_failure(const atl::BrokerError& error) {
  */
 template <class Operations, class Strategy, class Package>
 TradeResult trade_at_own(
-  Strategy strategy, Package& package, const std::shared_ptr<atl::adapter::BasicBroker<Operations>>& client,
+  Strategy strategy, Package& package, const std::shared_ptr<adapter::BasicBroker<Operations>>& client,
   const OwnBroker& broker, const BrokerRun& asked, const RunTime& time
 ) {
-  using Client = atl::adapter::BasicBroker<Operations>;
-  using Session = atl::BlockingSession<Client>;
-  constexpr bool dated = atl::BrokerTraits<Client>::has_calendar;
-  const auto env = asked.env.value_or("demo");
+  using Client = adapter::BasicBroker<Operations>;
+  using Session = BlockingSession<Client>;
+  constexpr bool dated = BrokerTraits<Client>::has_calendar;
+  const auto env = asked.env_.value_or("demo");
   if (env != "demo" && env != "real") {
     throw std::invalid_argument("env is 'demo' or 'real', not '" + env + "'");
   }
-  using MarketData = std::conditional_t<dated, Session, atl::live::TradedToday<Session>>;
+  using MarketData = std::conditional_t<dated, Session, live::TradedToday<Session>>;
   const auto run = broker_settings<MarketData>(
-    asked, broker.name, broker.market, Operations::has_buying_power, [&broker](atl::BarInterval interval) {
+    asked, broker.name_, broker.market_, Operations::has_buying_power, [&broker](BarInterval interval) {
       return broker.gives(interval);
     }
   );
 
   package.before_login();
-  const RunLock lock(lock_folder_of(asked, Package::lock_folder), broker.name + "-" + env, Package::lock_holders);
+  const RunLock lock(lock_folder_of(asked, Package::lock_folder), broker.name_ + "-" + env, Package::lock_holders);
   const auto account = client->operations().connect(env);
-  const auto scope = atl::network::token_identity(broker.name, env, account);
+  const auto scope = network::token_identity(broker.name_, env, account);
   if (scope.empty()) {
     throw std::runtime_error("OpenSSL could not compute the journal's digest");
   }
-  Session session(client, atl::adapter::BasicAccount{});
-  package.print("trading at " + broker.name + " (" + env + "), journal " + atl::path_text(asked.journal));
+  Session session(client, adapter::BasicAccount{});
+  package.print("trading at " + broker.name_ + " (" + env + "), journal " + path_text(asked.journal_));
   client->operations().keep_interrupts_in(package);
-  atl::live::StartBudget budget;
+  live::StartBudget budget;
   const auto steps = [&](auto& market_data, const std::function<bool()>& phase_note) {
     return run_steps(
-      std::move(strategy), package, session, market_data, asked.journal, scope, run, asked.warmup,
-      RunFacts{broker.unique_references, broker.market.utc_offset_}, broker_clock(package, time), budget, budget,
+      std::move(strategy), package, session, market_data, asked.journal_, scope, run, asked.warmup_,
+      RunFacts{broker.unique_references_, broker.market_.utc_offset_}, broker_clock(package, time), budget, budget,
       phase_note
     );
   };
@@ -361,7 +369,7 @@ TradeResult trade_at_own(
       return !client->operations().failed();
     });
   } else {
-    MarketData market_data(session, broker.market.country_, run.window_, run.universe_, time.now);
+    MarketData market_data(session, broker.market_.country_, run.window_, run.universe_, time.now_);
     return steps(market_data, [] {
       return true;
     });

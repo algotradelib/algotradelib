@@ -4,7 +4,14 @@
 #include "./series.hpp"
 #include "./views.hpp"
 
-#include <algotradelib/backtest>
+#include "../backtest/engine.hpp"
+#include "../backtest/fill.hpp"
+#include "../backtest/report.hpp"
+#include "../core/market_data.hpp"
+#include "../core/types.hpp"
+#include "../strategy/event.hpp"
+#include "../strategy/reconcile.hpp"
+#include "../strategy/risk.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,120 +34,120 @@ namespace bindings {
 /** @brief What a replay produced, in plain types: columns for its rows, and NaN for a figure it does not have. */
 struct Result {
   /** @brief Bars replayed. */
-  std::size_t bars{0};
+  std::size_t bars_{0};
   /** @brief The currency of every amount. */
-  std::string currency;
+  std::string currency_;
   /** @brief When each fill happened, ns since the epoch (UTC). */
-  std::vector<std::int64_t> fill_time;
+  std::vector<std::int64_t> fill_time_;
   /** @brief Each fill's symbol. */
-  std::vector<std::string> fill_symbol;
+  std::vector<std::string> fill_symbol_;
   /** @brief `buy` or `sell`. */
-  std::vector<std::string> fill_side;
+  std::vector<std::string> fill_side_;
   /** @brief The id of the order that filled. */
-  std::vector<std::string> fill_order_id;
+  std::vector<std::string> fill_order_id_;
   /** @brief That order's tag. */
-  std::vector<std::string> fill_tag;
+  std::vector<std::string> fill_tag_;
   /** @brief Each fill's quantity. */
-  std::vector<double> fill_quantity;
+  std::vector<double> fill_quantity_;
   /** @brief Each fill's price, slippage included. */
-  std::vector<double> fill_price;
+  std::vector<double> fill_price_;
   /** @brief Each fill's commission. */
-  std::vector<double> fill_commission;
+  std::vector<double> fill_commission_;
   /** @brief Each fill's tax. */
-  std::vector<double> fill_tax;
+  std::vector<double> fill_tax_;
   /** @brief The price per share each fill gave up. */
-  std::vector<double> fill_slippage;
+  std::vector<double> fill_slippage_;
   /** @brief The time of each point of the equity curve, ns since the epoch (UTC). */
-  std::vector<std::int64_t> equity_time;
+  std::vector<std::int64_t> equity_time_;
   /** @brief The equity at each point. */
-  std::vector<double> equity;
+  std::vector<double> equity_;
   /** @brief The return since the point before. */
-  std::vector<double> period_return;
+  std::vector<double> period_return_;
   /** @brief The first equity, as exact text; empty without a point. */
-  std::string opening_equity;
+  std::string opening_equity_;
   /** @brief The last equity, as exact text; empty without a point. */
-  std::string closing_equity;
+  std::string closing_equity_;
   /** @brief Why the replay stopped early; none: it did not. */
-  std::optional<std::string> halted;
+  std::optional<std::string> halted_;
   /** @brief The return over the run. */
-  double total_return{NAN};
+  double total_return_{NAN};
   /** @brief The Sharpe ratio per period. */
-  double sharpe{NAN};
-  /** @brief `sharpe` times the square root of `periods_per_year`. */
-  double annualized_sharpe{NAN};
+  double sharpe_{NAN};
+  /** @brief `sharpe_` times the square root of `periods_per_year_`. */
+  double annualized_sharpe_{NAN};
   /** @brief The largest fall from a peak, as a fraction. */
-  double max_drawdown{NAN};
+  double max_drawdown_{NAN};
   /** @brief The Sortino ratio per period. */
-  double sortino{NAN};
+  double sortino_{NAN};
   /** @brief Everything traded, over the opening equity. */
-  double turnover{NAN};
+  double turnover_{NAN};
   /** @brief The commissions' total. */
-  double commission_paid{NAN};
+  double commission_paid_{NAN};
   /** @brief The taxes' total. */
-  double tax_paid{NAN};
+  double tax_paid_{NAN};
   /** @brief The slippage's total. */
-  double slippage_paid{NAN};
+  double slippage_paid_{NAN};
   /** @brief The symbols of targets that gave no order. */
-  std::vector<std::string> rejected_symbol;
+  std::vector<std::string> rejected_symbol_;
   /** @brief Why each gave none. */
-  std::vector<std::string> rejected_reason;
+  std::vector<std::string> rejected_reason_;
   /** @brief The symbols of orders a limit refused. */
-  std::vector<std::string> refused_symbol;
+  std::vector<std::string> refused_symbol_;
   /** @brief Why each was refused. */
-  std::vector<std::string> refused_reason;
+  std::vector<std::string> refused_reason_;
   /** @brief The limit each met. */
-  std::vector<double> refused_limit;
+  std::vector<double> refused_limit_;
   /** @brief The value each attempted. */
-  std::vector<double> refused_attempted;
+  std::vector<double> refused_attempted_;
   /** @brief Orders still waiting at the end. */
-  std::size_t unfilled{0};
+  std::size_t unfilled_{0};
   /** @brief Bars that did not follow the bar before them. */
-  std::size_t gaps{0};
+  std::size_t gaps_{0};
   /** @brief Bars whose equity could not be computed exactly. */
-  std::size_t unvalued_bars{0};
+  std::size_t unvalued_bars_{0};
   /** @brief Orders a halt cleared. */
-  std::size_t aborted{0};
+  std::size_t aborted_{0};
   /** @brief Bars that ended with cash below zero. */
-  std::size_t overdrawn_bars{0};
+  std::size_t overdrawn_bars_{0};
   /** @brief Fill decisions that could not be checked against the time of their bar. */
-  std::size_t unchecked_fill_causality{0};
+  std::size_t unchecked_fill_causality_{0};
   /** @brief The lowest cash below zero. */
-  double lowest_cash{NAN};
+  double lowest_cash_{NAN};
   /** @brief The market-price rule if not the default. */
-  std::string market_price_rule;
+  std::string market_price_rule_;
   /** @brief The fills that rule priced. */
-  std::size_t market_fills_by_rule{0};
+  std::size_t market_fills_by_rule_{0};
   /** @brief Orders that expired with their session. */
-  std::size_t expired_day_orders{0};
+  std::size_t expired_day_orders_{0};
   /** @brief Whether more than one symbol traded. */
-  bool multiple_instruments{false};
+  bool multiple_instruments_{false};
   /** @brief Whether a cost could not be summed. */
-  bool cost_totals_incomplete{false};
+  bool cost_totals_incomplete_{false};
   /** @brief `ReportCaveats::volume_ignored`. */
-  bool volume_ignored{false};
+  bool volume_ignored_{false};
   /** @brief `ReportCaveats::bar_tape_unverified`. */
-  bool bar_tape_unverified{false};
+  bool bar_tape_unverified_{false};
   /** @brief `ReportCaveats::sellable_is_whole_holding`. */
-  bool sellable_is_whole_holding{false};
+  bool sellable_is_whole_holding_{false};
   /** @brief `ReportCaveats::buying_power_is_ledger_cash`. */
-  bool buying_power_is_ledger_cash{false};
+  bool buying_power_is_ledger_cash_{false};
   /** @brief The periods in a year, given or counted. */
-  double periods_per_year{NAN};
+  double periods_per_year_{NAN};
 };
 
 /** @brief Converts a decimal there may be. @param value The decimal. @return The nearest double, or NaN for none. */
-inline double to_double_or_nan(const std::optional<atl::Decimal64>& value) {
+inline double to_double_or_nan(const std::optional<Decimal64>& value) {
   return value ? to_double(*value) : NAN;
 }
 
 /** @brief Bars in the order they are to be fed. */
 struct Block {
   /** @brief Each bar's index into the replay's symbols. */
-  std::vector<std::size_t> symbol;
+  std::vector<std::size_t> symbol_;
   /** @brief The bars. */
-  std::vector<atl::Bar> bars;
+  std::vector<algotradelib::Bar> bars_;
   /** @brief `bar_period_end` of each bar. */
-  std::vector<TimePoint> ends;
+  std::vector<TimePoint> ends_;
 };
 
 /**
@@ -153,85 +160,87 @@ template <class Engine>
 Result result_of(const Engine& engine, std::optional<double> periods_per_year) {
   Result out;
   const auto& result = engine.result();
-  out.bars = result.bars_;
-  for (auto* column : {&out.fill_quantity, &out.fill_price, &out.fill_commission, &out.fill_tax, &out.fill_slippage}) {
+  out.bars_ = result.bars_;
+  for (
+    auto* column : {&out.fill_quantity_, &out.fill_price_, &out.fill_commission_, &out.fill_tax_, &out.fill_slippage_}
+  ) {
     column->reserve(result.executions_.size());
   }
-  out.fill_time.reserve(result.executions_.size());
-  out.fill_symbol.reserve(result.executions_.size());
-  out.fill_side.reserve(result.executions_.size());
-  out.fill_order_id.reserve(result.executions_.size());
-  out.fill_tag.reserve(result.executions_.size());
+  out.fill_time_.reserve(result.executions_.size());
+  out.fill_symbol_.reserve(result.executions_.size());
+  out.fill_side_.reserve(result.executions_.size());
+  out.fill_order_id_.reserve(result.executions_.size());
+  out.fill_tag_.reserve(result.executions_.size());
   for (const auto& execution : result.executions_) {
     const auto& fill = execution.fill_;
-    out.fill_time.push_back(to_ns(fill.at_));
-    out.fill_symbol.push_back(fill.instrument_.symbol_);
-    out.fill_side.push_back(fill.side_ == atl::OrderSide::BUY ? "buy" : "sell");
-    out.fill_order_id.push_back(fill.order_id_);
-    out.fill_tag.push_back(fill.tag_);
-    out.fill_quantity.push_back(to_double(fill.quantity_));
-    out.fill_price.push_back(to_double(fill.price_));
-    out.fill_commission.push_back(to_double(execution.commission_));
-    out.fill_tax.push_back(to_double(execution.tax_));
-    out.fill_slippage.push_back(to_double(execution.slippage_));
+    out.fill_time_.push_back(to_ns(fill.at_));
+    out.fill_symbol_.push_back(fill.instrument_.symbol_);
+    out.fill_side_.push_back(fill.side_ == OrderSide::BUY ? "buy" : "sell");
+    out.fill_order_id_.push_back(fill.order_id_);
+    out.fill_tag_.push_back(fill.tag_);
+    out.fill_quantity_.push_back(to_double(fill.quantity_));
+    out.fill_price_.push_back(to_double(fill.price_));
+    out.fill_commission_.push_back(to_double(execution.commission_));
+    out.fill_tax_.push_back(to_double(execution.tax_));
+    out.fill_slippage_.push_back(to_double(execution.slippage_));
   }
   for (const auto& rejection : result.rejected_) {
-    out.rejected_symbol.push_back(rejection.instrument_.symbol_);
-    out.rejected_reason.emplace_back(atl::strategy::reject_reason_name(rejection.reason_));
+    out.rejected_symbol_.push_back(rejection.instrument_.symbol_);
+    out.rejected_reason_.emplace_back(strategy::reject_reason_name(rejection.reason_));
   }
   for (const auto& refusal : result.refused_) {
-    out.refused_symbol.push_back(refusal.instrument_.symbol_);
-    out.refused_reason.emplace_back(atl::strategy::guard_reason_name(refusal.reason_));
-    out.refused_limit.push_back(to_double_or_nan(refusal.limit_));
-    out.refused_attempted.push_back(to_double_or_nan(refusal.attempted_));
+    out.refused_symbol_.push_back(refusal.instrument_.symbol_);
+    out.refused_reason_.emplace_back(strategy::guard_reason_name(refusal.reason_));
+    out.refused_limit_.push_back(to_double_or_nan(refusal.limit_));
+    out.refused_attempted_.push_back(to_double_or_nan(refusal.attempted_));
   }
-  out.unfilled = result.unfilled_;
-  out.gaps = result.gaps_;
-  out.unvalued_bars = result.unvalued_bars_;
-  out.aborted = result.aborted_;
-  out.overdrawn_bars = result.overdrawn_bars_;
-  out.unchecked_fill_causality = result.unchecked_fill_causality_;
-  out.market_price_rule = result.market_price_rule_;
-  out.market_fills_by_rule = result.market_fills_by_rule_;
+  out.unfilled_ = result.unfilled_;
+  out.gaps_ = result.gaps_;
+  out.unvalued_bars_ = result.unvalued_bars_;
+  out.aborted_ = result.aborted_;
+  out.overdrawn_bars_ = result.overdrawn_bars_;
+  out.unchecked_fill_causality_ = result.unchecked_fill_causality_;
+  out.market_price_rule_ = result.market_price_rule_;
+  out.market_fills_by_rule_ = result.market_fills_by_rule_;
   if (result.lowest_cash_) {
-    out.lowest_cash = to_double(result.lowest_cash_->amount_);
+    out.lowest_cash_ = to_double(result.lowest_cash_->amount_);
   }
-  out.equity_time.reserve(result.equity_.size());
-  out.equity.reserve(result.equity_.size());
-  out.period_return.reserve(result.equity_.size());
+  out.equity_time_.reserve(result.equity_.size());
+  out.equity_.reserve(result.equity_.size());
+  out.period_return_.reserve(result.equity_.size());
   for (const auto& point : result.equity_) {
-    out.equity_time.push_back(to_ns(point.at_));
-    out.equity.push_back(to_double(point.equity_));
-    out.period_return.push_back(point.period_return_); // missing() is a NaN already
+    out.equity_time_.push_back(to_ns(point.at_));
+    out.equity_.push_back(to_double(point.equity_));
+    out.period_return_.push_back(point.period_return_); // missing() is a NaN already
   }
   if (result.halted_) {
-    out.halted = result.halted_->message_;
+    out.halted_ = result.halted_->message_;
   }
   // Annualized by the caller's count, else by the periods the replay's own curve shows in a year.
-  const auto periods = periods_per_year ? periods_per_year : atl::backtest::counted_periods_per_year(result.equity_);
-  out.periods_per_year = periods ? *periods : NAN;
-  const auto report = atl::backtest::summarize(result, engine.fills(), periods);
-  out.commission_paid = to_double_or_nan(report.commission_paid_);
-  out.tax_paid = to_double_or_nan(report.tax_paid_);
-  out.slippage_paid = to_double_or_nan(report.slippage_paid_);
+  const auto periods = periods_per_year ? periods_per_year : backtest::counted_periods_per_year(result.equity_);
+  out.periods_per_year_ = periods ? *periods : NAN;
+  const auto report = backtest::summarize(result, engine.fills(), periods);
+  out.commission_paid_ = to_double_or_nan(report.commission_paid_);
+  out.tax_paid_ = to_double_or_nan(report.tax_paid_);
+  out.slippage_paid_ = to_double_or_nan(report.slippage_paid_);
   // The caveats these inputs can set, and the library's constant ones, which hold for every replay.
   const auto& caveats = report.caveats_;
-  out.expired_day_orders = caveats.expired_day_orders_;
-  out.multiple_instruments = caveats.multiple_instruments_;
-  out.cost_totals_incomplete = caveats.cost_totals_incomplete_;
-  out.volume_ignored = atl::backtest::ReportCaveats::volume_ignored;
-  out.bar_tape_unverified = atl::backtest::ReportCaveats::bar_tape_unverified;
-  out.sellable_is_whole_holding = atl::backtest::ReportCaveats::sellable_is_whole_holding;
-  out.buying_power_is_ledger_cash = atl::backtest::ReportCaveats::buying_power_is_ledger_cash;
+  out.expired_day_orders_ = caveats.expired_day_orders_;
+  out.multiple_instruments_ = caveats.multiple_instruments_;
+  out.cost_totals_incomplete_ = caveats.cost_totals_incomplete_;
+  out.volume_ignored_ = backtest::ReportCaveats::volume_ignored;
+  out.bar_tape_unverified_ = backtest::ReportCaveats::bar_tape_unverified;
+  out.sellable_is_whole_holding_ = backtest::ReportCaveats::sellable_is_whole_holding;
+  out.buying_power_is_ledger_cash_ = backtest::ReportCaveats::buying_power_is_ledger_cash;
   if (!result.equity_.empty()) {
-    out.opening_equity = report.opening_equity_.str();
-    out.closing_equity = report.closing_equity_.str();
-    out.total_return = report.total_return_;
-    out.sharpe = report.sharpe_;
-    out.annualized_sharpe = report.annualized_sharpe_;
-    out.max_drawdown = report.max_drawdown_;
-    out.sortino = report.sortino_;
-    out.turnover = report.total_turnover_;
+    out.opening_equity_ = report.opening_equity_.str();
+    out.closing_equity_ = report.closing_equity_.str();
+    out.total_return_ = report.total_return_;
+    out.sharpe_ = report.sharpe_;
+    out.annualized_sharpe_ = report.annualized_sharpe_;
+    out.max_drawdown_ = report.max_drawdown_;
+    out.sortino_ = report.sortino_;
+    out.turnover_ = report.total_turnover_;
   }
   return out;
 }
@@ -241,7 +250,7 @@ class EngineBase {
 public:
   virtual ~EngineBase() = default;
   /** @brief Feeds one bar. @param event The bar. */
-  virtual void feed(const atl::strategy::BarEvent& event) = 0;
+  virtual void feed(const strategy::BarEvent& event) = 0;
   /** @brief Ends the run and reads it. @param periods_per_year None: counted. @return The result. */
   virtual Result finish(std::optional<double> periods_per_year) = 0;
 };
@@ -256,11 +265,11 @@ public:
    * @param config The run's configuration.
    * @param fills How its orders fill.
    */
-  EngineOf(Strategy strategy, atl::backtest::ReplayConfig config, atl::backtest::NextBarFillModel fills)
+  EngineOf(Strategy strategy, backtest::ReplayConfig config, backtest::NextBarFillModel fills)
   : engine_(std::move(strategy), std::move(config), std::move(fills)) {}
 
   /** @brief Feeds one bar. @param event The bar. */
-  void feed(const atl::strategy::BarEvent& event) override {
+  void feed(const strategy::BarEvent& event) override {
     engine_.feed(event);
   }
 
@@ -272,7 +281,7 @@ public:
 
 private:
   /** @brief The engine. */
-  atl::backtest::Backtester<Strategy> engine_;
+  backtest::Backtester<Strategy> engine_;
 };
 
 /**
@@ -307,19 +316,19 @@ public:
   : interval_(parse_interval(interval)),
     stamp_(parse_stamp(stamp)),
     currency_(currency_of(settings)),
-    periods_per_year_(settings.periods_per_year),
+    periods_per_year_(settings.periods_per_year_),
     package_(std::move(package)) {
     if (periods_per_year_ && !(std::isfinite(*periods_per_year_) && *periods_per_year_ > 0)) {
       throw std::invalid_argument(
         std::string("periods_per_year is a finite number above 0, or ") + Package::none + " to count it"
       );
     }
-    atl::backtest::ReplayConfig config;
+    backtest::ReplayConfig config;
     config.cash_ = cash_of(settings);
     config.currency_ = currency_;
     config.session_ = session_of(settings);
     config.limits_.permitted_phases_ = std::nullopt;
-    config.limits_.enforce_sellable_quantity_ = !settings.shorts;
+    config.limits_.enforce_sellable_quantity_ = !settings.shorts_;
     for (const auto& symbol : symbols) {
       if (!index_.emplace(symbol, symbols_.size()).second) {
         throw std::invalid_argument("symbol given twice: " + symbol);
@@ -359,27 +368,27 @@ public:
     std::optional<TimePoint> first;
     for (std::size_t k = 0; k < all.size(); ++k) {
       const auto& series = all[k];
-      if (series.interval != interval_ || series.stamp != stamp_) {
-        throw std::invalid_argument(series.symbol + ": its interval or stamp differs from the replay's");
+      if (series.interval_ != interval_ || series.stamp_ != stamp_) {
+        throw std::invalid_argument(series.symbol_ + ": its interval or stamp differs from the replay's");
       }
-      const auto at = index_.find(series.symbol);
+      const auto at = index_.find(series.symbol_);
       if (at == index_.end()) {
-        throw std::invalid_argument("unknown symbol: " + series.symbol);
+        throw std::invalid_argument("unknown symbol: " + series.symbol_);
       }
       if (seen[at->second]) {
-        throw std::invalid_argument("symbol given twice: " + series.symbol);
+        throw std::invalid_argument("symbol given twice: " + series.symbol_);
       }
       seen[at->second] = true;
       symbol_of[k] = at->second;
-      if (series.bars.empty()) {
+      if (series.bars_.empty()) {
         continue;
       }
       // Within a series, order_series ordered the bars and refused a repeated period.
-      if (!later_than(last_[at->second], series.ends.front(), series.bars.front().timestamp_)) {
-        throw std::invalid_argument(series.symbol + ": its first bar is not later than the last bar fed for it");
+      if (!later_than(last_[at->second], series.ends_.front(), series.bars_.front().timestamp_)) {
+        throw std::invalid_argument(series.symbol_ + ": its first bar is not later than the last bar fed for it");
       }
-      if (!first || series.ends.front() < *first) {
-        first = series.ends.front();
+      if (!first || series.ends_.front() < *first) {
+        first = series.ends_.front();
       }
     }
     if (first && !not_before(last_fed_, *first)) {
@@ -401,8 +410,8 @@ public:
     require_open();
     check_order(block);
     run([&] {
-      for (std::size_t i = 0; i < block.bars.size(); ++i) {
-        feed_one(block.symbol[i], block.bars[i], block.ends[i]);
+      for (std::size_t i = 0; i < block.bars_.size(); ++i) {
+        feed_one(block.symbol_[i], block.bars_[i], block.ends_[i]);
       }
     });
   }
@@ -414,7 +423,7 @@ public:
     run([&] {
       result = engine_->finish(periods_per_year_);
     });
-    result.currency = currency_.str();
+    result.currency_ = currency_.str();
     state_ = State::FINISHED;
     release();
     return result;
@@ -426,12 +435,12 @@ public:
   }
 
   /** @brief Returns the bars' interval. @return The interval. */
-  atl::BarInterval interval() const noexcept {
+  BarInterval interval() const noexcept {
     return interval_;
   }
 
   /** @brief Returns what a bar's time is. @return The stamp. */
-  atl::BarStamp stamp() const noexcept {
+  BarStamp stamp() const noexcept {
     return stamp_;
   }
 
@@ -458,9 +467,9 @@ private:
   /** @brief A symbol's last bar. */
   struct Last {
     /** @brief Its period end. */
-    TimePoint end;
+    TimePoint end_;
     /** @brief Its time. */
-    TimePoint time;
+    TimePoint time_;
   };
 
   /** @brief Throws unless the replay may be fed or finished. */
@@ -483,7 +492,7 @@ private:
   void merge(const std::vector<Series>& all, const std::vector<std::size_t>& symbol_of) {
     std::vector<std::size_t> active;
     for (std::size_t k = 0; k < all.size(); ++k) {
-      if (!all[k].bars.empty()) {
+      if (!all[k].bars_.empty()) {
         active.push_back(k);
       }
     }
@@ -496,19 +505,19 @@ private:
       if (scanned > 4 * fed + 4096) {
         break;
       }
-      auto earliest = all[active.front()].ends[next[active.front()]];
+      auto earliest = all[active.front()].ends_[next[active.front()]];
       for (const auto k : active) {
-        earliest = std::min(earliest, all[k].ends[next[k]]);
+        earliest = std::min(earliest, all[k].ends_[next[k]]);
       }
       scanned += active.size();
       std::size_t kept = 0;
       for (const auto k : active) {
-        if (all[k].ends[next[k]] == earliest) {
-          feed_one(symbol_of[k], all[k].bars[next[k]], earliest);
+        if (all[k].ends_[next[k]] == earliest) {
+          feed_one(symbol_of[k], all[k].bars_[next[k]], earliest);
           ++next[k];
           ++fed;
         }
-        if (next[k] < all[k].bars.size()) {
+        if (next[k] < all[k].bars_.size()) {
           active[kept++] = k;
         }
       }
@@ -518,21 +527,21 @@ private:
     using Head = std::tuple<TimePoint, std::size_t, std::size_t>;
     std::priority_queue<Head, std::vector<Head>, std::greater<Head>> heads;
     for (const auto k : active) {
-      heads.emplace(all[k].ends[next[k]], symbol_of[k], k);
+      heads.emplace(all[k].ends_[next[k]], symbol_of[k], k);
     }
     while (!heads.empty()) {
       const auto [end, symbol, k] = heads.top();
       heads.pop();
-      feed_one(symbol, all[k].bars[next[k]], end);
-      if (++next[k] < all[k].bars.size()) {
-        heads.emplace(all[k].ends[next[k]], symbol, k);
+      feed_one(symbol, all[k].bars_[next[k]], end);
+      if (++next[k] < all[k].bars_.size()) {
+        heads.emplace(all[k].ends_[next[k]], symbol, k);
       }
     }
   }
 
   /** @brief Whether a bar is strictly later than its symbol's previous one, by period end and by time. */
   static bool later_than(const std::optional<Last>& last, TimePoint end, TimePoint time) {
-    return !last || (last->end < end && last->time < time);
+    return !last || (last->end_ < end && last->time_ < time);
   }
 
   /** @brief Whether a period end is not before the last one fed. */
@@ -544,13 +553,13 @@ private:
   void check_order(const Block& block) const {
     auto last = last_;
     auto previous = last_fed_;
-    for (std::size_t i = 0; i < block.bars.size(); ++i) {
-      const auto end = block.ends[i];
-      const auto time = block.bars[i].timestamp_;
-      auto& mine = last[block.symbol[i]];
+    for (std::size_t i = 0; i < block.bars_.size(); ++i) {
+      const auto end = block.ends_[i];
+      const auto time = block.bars_[i].timestamp_;
+      auto& mine = last[block.symbol_[i]];
       if (!later_than(mine, end, time)) {
         throw std::invalid_argument(
-          "row " + std::to_string(i + Package::first_row) + ": " + symbols_[block.symbol[i]] +
+          "row " + std::to_string(i + Package::first_row) + ": " + symbols_[block.symbol_[i]] +
           " is not later than its previous bar"
         );
       }
@@ -565,8 +574,8 @@ private:
   }
 
   /** @brief Feeds one bar that was checked. */
-  void feed_one(std::size_t symbol, const atl::Bar& bar, TimePoint end) {
-    engine_->feed(atl::strategy::make_bar_event(by_index_[symbol], interval_, stamp_, bar));
+  void feed_one(std::size_t symbol, const algotradelib::Bar& bar, TimePoint end) {
+    engine_->feed(strategy::make_bar_event(by_index_[symbol], interval_, stamp_, bar));
     last_[symbol] = Last{end, bar.timestamp_};
     last_fed_ = end;
   }
@@ -606,11 +615,11 @@ private:
   }
 
   /** @brief The bars' interval. */
-  atl::BarInterval interval_;
+  BarInterval interval_;
   /** @brief What a bar's time is. */
-  atl::BarStamp stamp_;
+  BarStamp stamp_;
   /** @brief The run's currency. */
-  atl::Currency currency_;
+  Currency currency_;
   /** @brief The periods in a year, if given. */
   std::optional<double> periods_per_year_;
   /** @brief The symbols, in the order that breaks ties. */
@@ -618,7 +627,7 @@ private:
   /** @brief Each symbol's index. */
   std::unordered_map<std::string, std::size_t> index_;
   /** @brief Each symbol's id. */
-  std::vector<atl::InstrumentId> by_index_;
+  std::vector<InstrumentId> by_index_;
   /** @brief Each symbol's last bar. */
   std::vector<std::optional<Last>> last_;
   /** @brief The period end of the last bar fed. */

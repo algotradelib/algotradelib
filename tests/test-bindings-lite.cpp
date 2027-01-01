@@ -44,9 +44,9 @@ bindings::Block days(int first, std::initializer_list<double> prices) {
   constexpr std::int64_t day = 86'400'000'000'000;
   bindings::Block block;
   for (const auto price : prices) {
-    block.symbol.push_back(0);
-    block.bars.push_back(bindings::bar_of(first * day, price, price, price, price, 1, 0, 1));
-    block.ends.push_back(bar_period_end(block.bars.back(), {1, BarUnit::DAY}, BarStamp::OPEN));
+    block.symbol_.push_back(0);
+    block.bars_.push_back(bindings::bar_of(first * day, price, price, price, price, 1, 0, 1));
+    block.ends_.push_back(bar_period_end(block.bars_.back(), {1, BarUnit::DAY}, BarStamp::OPEN));
     ++first;
   }
   return block;
@@ -61,13 +61,13 @@ TEST_CASE("a package's replay runs a plain C++ strategy", "[bindings]") {
   CHECK_THROWS_AS(replay.feed_block(days(20001, {120})), std::invalid_argument);
   replay.feed_block(days(20002, {120}));
   const auto result = replay.finish();
-  CHECK(result.bars == 3);
-  CHECK(result.fill_price == std::vector<double>{110});
-  CHECK(result.closing_equity == "100100");
-  CHECK(result.currency == "USD");
+  CHECK(result.bars_ == 3);
+  CHECK(result.fill_price_ == std::vector<double>{110});
+  CHECK(result.closing_equity_ == "100100");
+  CHECK(result.currency_ == "USD");
   CHECK(replay.package() == nullptr);
 
-  settings.market = "kr";
+  settings.market_ = "kr";
   bindings::Replay<Package> failing(Hold{}, std::make_unique<Package>(), {"005930"}, settings, "1d", "open");
   CHECK_THROWS_AS(failing.feed_block(days(20000, {100, 666})), Package::Error);
   CHECK(failing.package() == nullptr);

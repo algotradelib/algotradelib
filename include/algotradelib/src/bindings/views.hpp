@@ -2,8 +2,11 @@
 
 #include "./series.hpp"
 
-#include <algotradelib/analytics>
-#include <algotradelib/strategy>
+#include "../analytics/conversion.hpp"
+#include "../core/instrument.hpp"
+#include "../core/types.hpp"
+#include "../strategy/event.hpp"
+#include "../strategy/intent.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -25,38 +28,38 @@ inline std::int64_t to_ns(std::chrono::system_clock::time_point at) {
 }
 
 /** @brief Converts a decimal. @param value The decimal. @return The nearest double. */
-inline double to_double(const atl::Decimal64& value) {
-  return atl::analytics::to_scalar(value);
+inline double to_double(const Decimal64& value) {
+  return analytics::to_scalar(value);
 }
 
 /** @brief One bar as doubles. */
 struct Bar {
   /** @brief The symbol. */
-  std::string symbol;
+  std::string symbol_;
   /** @brief The period end, ns since the epoch (UTC). */
-  std::int64_t time{0};
+  std::int64_t time_{0};
   /** @brief The open; NaN where the source has none. */
-  double open{NAN};
+  double open_{NAN};
   /** @brief The high. */
-  double high{0};
+  double high_{0};
   /** @brief The low. */
-  double low{0};
+  double low_{0};
   /** @brief The close. */
-  double close{0};
+  double close_{0};
   /** @brief The volume. */
-  double volume{0};
+  double volume_{0};
 
   /** @brief Writes `event` into this bar. @param event The bar as the library gives it. */
-  void fill(const atl::strategy::BarEvent& event) {
-    if (symbol != event.instrument_.symbol_) {
-      symbol = event.instrument_.symbol_;
+  void fill(const strategy::BarEvent& event) {
+    if (symbol_ != event.instrument_.symbol_) {
+      symbol_ = event.instrument_.symbol_;
     }
-    time = to_ns(event.period_end_);
-    open = event.bar_.open_ ? to_double(*event.bar_.open_) : NAN;
-    high = to_double(event.bar_.high_);
-    low = to_double(event.bar_.low_);
-    close = to_double(event.bar_.close_);
-    volume = to_double(event.bar_.volume_);
+    time_ = to_ns(event.period_end_);
+    open_ = event.bar_.open_ ? to_double(*event.bar_.open_) : NAN;
+    high_ = to_double(event.bar_.high_);
+    low_ = to_double(event.bar_.low_);
+    close_ = to_double(event.bar_.close_);
+    volume_ = to_double(event.bar_.volume_);
   }
 };
 
@@ -75,30 +78,30 @@ public:
    * @param ids The run's symbols; they must outlive the context's last bound call.
    * @param currency The currency `cash` reads.
    */
-  explicit Context(const std::unordered_map<std::string, atl::InstrumentId>* ids, atl::Currency currency)
+  explicit Context(const std::unordered_map<std::string, InstrumentId>* ids, Currency currency)
   : ids_(ids), currency_(std::move(currency)) {}
 
   /** @brief Binds the context for one handler call. @param ctx The library's context. */
   template <class Ctx>
   void bind(Ctx& ctx) {
     ctx_ = &ctx;
-    submit_ = [](void* p, const atl::InstrumentId& id, std::int64_t quantity) {
-      atl::strategy::TargetPosition target;
+    submit_ = [](void* p, const InstrumentId& id, std::int64_t quantity) {
+      strategy::TargetPosition target;
       target.instrument_ = id;
-      target.target_quantity_ = atl::Decimal64(quantity, 0);
+      target.target_quantity_ = Decimal64(quantity, 0);
       target.tag_ = Package::name;
       static_cast<Ctx*>(p)->submit(std::move(target));
     };
-    order_ = [](void* p, atl::strategy::OrderIntent intent) {
+    order_ = [](void* p, strategy::OrderIntent intent) {
       static_cast<Ctx*>(p)->submit(std::move(intent));
     };
-    position_ = [](void* p, const atl::InstrumentId& id) {
+    position_ = [](void* p, const InstrumentId& id) {
       return static_cast<Ctx*>(p)->portfolio().net_quantity_of(id);
     };
-    cash_ = [](void* p, const atl::Currency& currency) {
+    cash_ = [](void* p, const Currency& currency) {
       return static_cast<Ctx*>(p)->portfolio().cash_in(currency);
     };
-    instrument_ = [](void* p, const atl::InstrumentId& id) {
+    instrument_ = [](void* p, const InstrumentId& id) {
       return static_cast<Ctx*>(p)->find_instrument(id);
     };
     now_ = to_ns(ctx.now());
@@ -139,7 +142,7 @@ public:
    * @param limit The limit; none: a market order.
    * @throws std::invalid_argument before anything is recorded.
    */
-  void order(atl::OrderSide side, const std::string& symbol, std::int64_t quantity, std::optional<double> limit) {
+  void order(OrderSide side, const std::string& symbol, std::int64_t quantity, std::optional<double> limit) {
     require_bound();
     const auto& id = id_of(symbol);
     if (quantity <= 0) {
@@ -149,10 +152,10 @@ public:
     if (limit && instrument == nullptr) {
       throw std::invalid_argument(symbol + " has no reference data");
     }
-    const auto size = atl::strategy::SizeSpec::quantity(atl::Decimal64(quantity, 0));
+    const auto size = strategy::SizeSpec::quantity(Decimal64(quantity, 0));
     auto intent = limit ?
-      atl::strategy::OrderIntent::limit(id, side, size, limit_price(*limit, side, instrument->price_rule_)) :
-      atl::strategy::OrderIntent::market(id, side, size);
+      strategy::OrderIntent::limit(id, side, size, limit_price(*limit, side, instrument->price_rule_)) :
+      strategy::OrderIntent::market(id, side, size);
     refuse_mixed(targeted_, id);
     ordered_.push_back(&id);
     order_(ctx_, intent.with_tag(Package::name));
@@ -192,7 +195,7 @@ private:
   }
 
   /** @brief Finds a symbol's id. */
-  const atl::InstrumentId& id_of(const std::string& symbol) const {
+  const InstrumentId& id_of(const std::string& symbol) const {
     const auto found = ids_->find(symbol);
     if (found == ids_->end()) {
       throw std::invalid_argument("unknown symbol: " + symbol);
@@ -201,19 +204,17 @@ private:
   }
 
   /** @brief Puts a limit on a price rule's grid. */
-  static atl::strategy::Price limit_price(double limit, atl::OrderSide side, const atl::PriceRule& rule) {
+  static strategy::Price limit_price(double limit, OrderSide side, const PriceRule& rule) {
     if (!std::isfinite(limit) || limit <= 0) {
       throw std::invalid_argument("limit is a finite price above 0");
     }
     // A rule without bands takes any price.
     std::uint8_t scale = rule.bands_.empty() ? 8 : 0;
     for (const auto& band : rule.bands_) {
-      scale =
-        std::max({scale, atl::decimal_normalized(band.from_).scale(), atl::decimal_normalized(band.tick_).scale()});
+      scale = std::max({scale, decimal_normalized(band.from_).scale(), decimal_normalized(band.tick_).scale()});
     }
-    const auto rounded =
-      rule.grid_known() ? atl::analytics::round_scalar_to_tick(limit, rule, side, scale) : std::nullopt;
-    const auto price = rounded ? atl::strategy::Price::checked(*rounded, rule) : std::nullopt;
+    const auto rounded = rule.grid_known() ? analytics::round_scalar_to_tick(limit, rule, side, scale) : std::nullopt;
+    const auto price = rounded ? strategy::Price::checked(*rounded, rule) : std::nullopt;
     if (!price || price->value().coefficient() <= 0) {
       throw std::invalid_argument("limit is not a price above 0 on the tick grid");
     }
@@ -221,32 +222,32 @@ private:
   }
 
   /** @brief Refuses a symbol with both a target and an order in one call. */
-  static void refuse_mixed(const std::vector<const atl::InstrumentId*>& stated, const atl::InstrumentId& id) {
+  static void refuse_mixed(const std::vector<const InstrumentId*>& stated, const InstrumentId& id) {
     if (std::find(stated.begin(), stated.end(), &id) != stated.end()) {
       throw std::invalid_argument(id.symbol_ + " has both a target and a buy or sell in this call");
     }
   }
 
   /** @brief The run's symbols. */
-  const std::unordered_map<std::string, atl::InstrumentId>* ids_;
+  const std::unordered_map<std::string, InstrumentId>* ids_;
   /** @brief The currency `cash` reads. */
-  atl::Currency currency_;
+  Currency currency_;
   /** @brief The library's context during a call, else null. */
   void* ctx_{nullptr};
   /** @brief The symbols this call gave a target, each by its address in `ids_`. */
-  std::vector<const atl::InstrumentId*> targeted_;
+  std::vector<const InstrumentId*> targeted_;
   /** @brief The symbols this call bought or sold, each by its address in `ids_`. */
-  std::vector<const atl::InstrumentId*> ordered_;
+  std::vector<const InstrumentId*> ordered_;
   /** @brief Submits a target. */
-  void (*submit_)(void*, const atl::InstrumentId&, std::int64_t){nullptr};
+  void (*submit_)(void*, const InstrumentId&, std::int64_t){nullptr};
   /** @brief Submits an order. */
-  void (*order_)(void*, atl::strategy::OrderIntent){nullptr};
+  void (*order_)(void*, strategy::OrderIntent){nullptr};
   /** @brief Reads a position. */
-  std::optional<atl::Decimal64> (*position_)(void*, const atl::InstrumentId&){nullptr};
+  std::optional<Decimal64> (*position_)(void*, const InstrumentId&){nullptr};
   /** @brief Reads the cash. */
-  std::optional<atl::Decimal64> (*cash_)(void*, const atl::Currency&){nullptr};
+  std::optional<Decimal64> (*cash_)(void*, const Currency&){nullptr};
   /** @brief Finds reference data. */
-  const atl::Instrument* (*instrument_)(void*, const atl::InstrumentId&){nullptr};
+  const Instrument* (*instrument_)(void*, const InstrumentId&){nullptr};
   /** @brief The clock at the last `bind`. */
   std::int64_t now_{0};
 };

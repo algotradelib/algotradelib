@@ -7,7 +7,7 @@
  *
  * @code
  * bindings::Settings settings;
- * settings.market = "kr";
+ * settings.market_ = "kr";
  * bindings::Replay<Package> replay(MyStrategy{}, std::make_unique<Package>(), {"005930"}, settings, "1d", "open");
  * replay.feed_series(series);
  * const auto result = replay.finish();

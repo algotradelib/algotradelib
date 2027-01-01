@@ -3,11 +3,20 @@
 #include "./live.hpp"
 #include "./steps.hpp"
 
-#include <algotradelib/broker>
-#include <algotradelib/builtin_brokers>
-#include <algotradelib/krx>
-#include <algotradelib/live>
-#include <algotradelib/network>
+#include "../brokers/builtin.hpp"
+#include "../brokers/common/krx.hpp"
+#include "../core/broker_caps.hpp"
+#include "../core/broker_list.hpp"
+#include "../core/broker_session.hpp"
+#include "../core/broker_traits.hpp"
+#include "../core/path_text.hpp"
+#include "../live/broker_sessions.hpp"
+#include "../live/start_read.hpp"
+#include "../network/client_stores.hpp"
+#include "../network/file_stores.hpp"
+#include "../network/folders.hpp"
+#include "../network/login_variables.hpp"
+#include "../network/token_store.hpp"
 
 #include <boost/asio/ssl/context.hpp>
 #include <boost/json.hpp>
@@ -27,7 +36,7 @@ namespace bindings {
 
 /** @brief What a broker states of itself. */
 template <class Client>
-using SetupOf = atl::BrokerSetup<atl::BrokerTraits<Client>>;
+using SetupOf = BrokerSetup<BrokerTraits<Client>>;
 
 /** @brief Whether a demo account reads market data with a real login beside it. */
 template <class Client>
@@ -64,9 +73,9 @@ std::string env_of(const Package& package, const std::string& broker, const std:
  * @return The fields.
  */
 template <class Client>
-std::vector<atl::LoginField> fields_of(const std::string& env) {
+std::vector<LoginField> fields_of(const std::string& env) {
   const auto& stated = SetupOf<Client>::login_fields;
-  std::vector<atl::LoginField> fields(stated.begin(), stated.end());
+  std::vector<LoginField> fields(stated.begin(), stated.end());
   for (auto& field : fields) {
     field.optional_ = field.optional_ || (split_login<Client> && env == "real" && field.trading_only_);
   }
@@ -82,7 +91,7 @@ template <class Client>
 bool names_account(const std::string& document) {
   const auto object = boost::json::parse(document).as_object();
   const auto& fields = SetupOf<Client>::login_fields;
-  return std::all_of(fields.begin(), fields.end(), [&](const atl::LoginField& field) {
+  return std::all_of(fields.begin(), fields.end(), [&](const LoginField& field) {
     return field.optional_ || object.contains(field.name_);
   });
 }
@@ -91,11 +100,11 @@ bool names_account(const std::string& document) {
 template <class Client>
 struct Login {
   /** @brief What the client is made of. */
-  typename atl::BrokerTraits<Client>::Config config;
+  typename BrokerTraits<Client>::Config config_;
   /** @brief The document it was read from. */
-  std::string document;
+  std::string document_;
   /** @brief Where that was, for messages, such as `stored as kis/demo`. */
-  std::string origin;
+  std::string origin_;
 };
 
 /**
@@ -104,12 +113,12 @@ struct Login {
  * @return The account; none where the broker lists its accounts.
  */
 template <class Client>
-std::optional<typename atl::BrokerTraits<Client>::Account> account_of(const Login<Client>& login) {
-  if constexpr (atl::BrokerCaps<Client>::has_account_discovery) {
+std::optional<typename BrokerTraits<Client>::Account> account_of(const Login<Client>& login) {
+  if constexpr (BrokerCaps<Client>::has_account_discovery) {
     return std::nullopt;
   } else {
-    typename atl::BrokerTraits<Client>::Account account;
-    account.from_json_text(login.document, login.origin);
+    typename BrokerTraits<Client>::Account account;
+    account.from_json_text(login.document_, login.origin_);
     return account;
   }
 }
@@ -127,10 +136,9 @@ template <class Client>
 Login<Client> read_login(std::string document, const std::string& env, std::string origin, bool trades) {
   Login<Client> login{{}, std::move(document), std::move(origin)};
   try {
-    login.config =
-      atl::krx::login_config<typename atl::BrokerTraits<Client>::Config>(login.document, login.origin, trades);
-    if (atl::is_demo_login(login.config) != (env == "demo")) {
-      throw std::invalid_argument("the login " + login.origin + " is not for env '" + env + "'");
+    login.config_ = krx::login_config<typename BrokerTraits<Client>::Config>(login.document_, login.origin_, trades);
+    if (is_demo_login(login.config_) != (env == "demo")) {
+      throw std::invalid_argument("the login " + login.origin_ + " is not for env '" + env + "'");
     }
     if (trades) {
       (void)account_of(login);
@@ -182,12 +190,12 @@ Login<Client> find_login(Package& package, const std::string& broker, const std:
   }
   const bool demo = env == "demo";
   std::string variables;
-  for (const auto& [variable, field] : atl::network::login_variables<Client>(demo)) {
+  for (const auto& [variable, field] : network::login_variables<Client>(demo)) {
     if (!field.optional_ && (trades || !field.trading_only_)) {
       variables += (variables.empty() ? "" : " and ") + variable;
     }
   }
-  if (auto document = atl::network::login_from_variables<Client>(demo)) {
+  if (auto document = network::login_from_variables<Client>(demo)) {
     return read_login<Client>(std::move(*document), env, "from " + variables, trades);
   }
   throw std::invalid_argument(
@@ -202,13 +210,13 @@ Login<Client> find_login(Package& package, const std::string& broker, const std:
  * @return The stores.
  * @throws std::runtime_error if the user has no cache folder.
  */
-inline atl::network::ClientStores client_stores(const std::filesystem::path& name) {
-  const auto tokens = atl::network::cache_folder(name / "tokens");
-  const auto calendars = atl::network::cache_folder(name / "calendars");
+inline network::ClientStores client_stores(const std::filesystem::path& name) {
+  const auto tokens = network::cache_folder(name / "tokens");
+  const auto calendars = network::cache_folder(name / "calendars");
   if (!tokens || !calendars) {
     throw std::runtime_error("set HOME or XDG_CACHE_HOME to an absolute path");
   }
-  return atl::network::file_stores(*tokens, *calendars);
+  return network::file_stores(*tokens, *calendars);
 }
 
 /**
@@ -221,12 +229,12 @@ inline atl::network::ClientStores client_stores(const std::filesystem::path& nam
  */
 template <class Client>
 std::shared_ptr<Client> connect(
-  boost::asio::ssl::context& tls, const Login<Client>& login, const atl::network::ClientStores& stores
+  boost::asio::ssl::context& tls, const Login<Client>& login, const network::ClientStores& stores
 ) {
   try {
-    return atl::network::run_paced_client<Client>(tls, login.config, stores);
+    return network::run_paced_client<Client>(tls, login.config_, stores);
   } catch (const std::exception& error) {
-    throw std::invalid_argument(std::string(error.what()) + " (login " + login.origin + ")");
+    throw std::invalid_argument(std::string(error.what()) + " (login " + login.origin_ + ")");
   }
 }
 
@@ -243,9 +251,9 @@ template <class Client>
 std::string scope_of(
   const std::string& broker, const std::string& env, const Login<Client>& login, const std::string& account
 ) {
-  const auto document = boost::json::parse(login.document).as_object();
+  const auto document = boost::json::parse(login.document_).as_object();
   const std::string first(document.at(SetupOf<Client>::login_fields[0].name_).as_string());
-  const auto scope = atl::network::token_identity(
+  const auto scope = network::token_identity(
     broker, env, std::to_string(first.size()) + ":" + first + std::to_string(account.size()) + ":" + account
   );
   if (scope.empty()) {
@@ -265,46 +273,45 @@ std::string scope_of(
 template <class Client, class Strategy, class Package>
 TradeResult trade_at(Strategy strategy, Package& package, const BrokerRun& asked) {
   using Setup = SetupOf<Client>;
-  using Sessions = atl::live::BrokerSessions<Client>;
+  using Sessions = live::BrokerSessions<Client>;
   static_assert(
     Setup::market && !Setup::login_fields.empty(), "a run trades where the traits state a market and login"
   );
   constexpr auto market = *Setup::market;
-  const auto env = env_of<Client>(package, asked.broker, asked.env);
+  const auto env = env_of<Client>(package, asked.broker_, asked.env_);
 
   auto run = broker_settings<typename Sessions::MarketSession>(
-    asked, asked.broker, market, atl::BrokerCaps<Client>::has_buying_power, atl::BrokerCaps<Client>::supports_interval
+    asked, asked.broker_, market, BrokerCaps<Client>::has_buying_power, BrokerCaps<Client>::supports_interval
   );
-  run.default_route_ = Setup::requires_order_venue ? market.order_venue_ : atl::Venue::UNSPECIFIED;
+  run.default_route_ = Setup::requires_order_venue ? market.order_venue_ : Venue::UNSPECIFIED;
 
   package.before_login();
-  const auto login = find_login<Client>(package, asked.broker, env, true);
+  const auto login = find_login<Client>(package, asked.broker_, env, true);
   std::optional<Login<Client>> reader;
   if (split_login<Client> && env == "demo") {
-    reader = find_login<Client>(package, asked.broker, "real", false);
+    reader = find_login<Client>(package, asked.broker_, "real", false);
   }
-  const RunLock lock(lock_folder_of(asked, Package::lock_folder), asked.broker + "-" + env, Package::lock_holders);
-  const auto tls = atl::network::verified_tls();
+  const RunLock lock(lock_folder_of(asked, Package::lock_folder), asked.broker_ + "-" + env, Package::lock_holders);
+  const auto tls = network::verified_tls();
   const auto stores = client_stores(Package::cache_folder);
   Sessions sessions(connect(*tls, login, stores), reader ? connect(*tls, *reader, stores) : nullptr);
-  atl::live::StartBudget budget;
+  live::StartBudget budget;
   budget.token_minute_code_ = Setup::token_minute_code;
   auto market_budget = budget; // a session's own token minute
   const auto account = read_at_start(
     package, "the account",
     [&] {
-      return atl::resolve_account(*sessions.client(), account_of(login));
+      return resolve_account(*sessions.client(), account_of(login));
     },
     budget
   );
   sessions.bind(account.selector_, run.universe_);
   package.print(
-    "trading at " + asked.broker + " (" + env + "), login " + login.origin + ", journal " +
-    atl::path_text(asked.journal)
+    "trading at " + asked.broker_ + " (" + env + "), login " + login.origin_ + ", journal " + path_text(asked.journal_)
   );
   return run_steps(
-    std::move(strategy), package, sessions.trading(), sessions.market(), asked.journal,
-    scope_of(asked.broker, env, login, account.display_number_), run, asked.warmup,
+    std::move(strategy), package, sessions.trading(), sessions.market(), asked.journal_,
+    scope_of(asked.broker_, env, login, account.display_number_), run, asked.warmup_,
     RunFacts{Setup::unique_order_references, market.utc_offset_}, broker_clock(package), budget,
     reader ? market_budget : budget
   );
@@ -312,13 +319,13 @@ TradeResult trade_at(Strategy strategy, Package& package, const BrokerRun& asked
 
 /** @brief Returns the names of `Clients`' brokers. @return The names. */
 template <class... Clients>
-std::vector<std::string> names_of(atl::type_list<Clients...>) {
-  return {std::string(atl::BrokerTraits<Clients>::name)...};
+std::vector<std::string> names_of(type_list<Clients...>) {
+  return {std::string(BrokerTraits<Clients>::name)...};
 }
 
 /** @brief Returns the built-in brokers' names. @return The names. */
 inline std::vector<std::string> broker_names() {
-  return names_of(atl::builtin_brokers{});
+  return names_of(builtin_brokers{});
 }
 
 /**
@@ -330,7 +337,7 @@ inline std::vector<std::string> broker_names() {
  */
 template <class Visit>
 auto at_broker(const std::string& broker, Visit visit) {
-  auto result = atl::with_broker<atl::builtin_brokers>(broker, visit);
+  auto result = with_broker<builtin_brokers>(broker, visit);
   if (!result) {
     std::string names;
     for (const auto& name : broker_names()) {

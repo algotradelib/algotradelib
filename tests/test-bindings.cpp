@@ -55,10 +55,10 @@ struct Hold {
 
 TEST_CASE("a package's mock run trades a plain C++ strategy", "[bindings]") {
   bindings::Series series;
-  series.symbol = "SPY";
+  series.symbol_ = "SPY";
   for (const double price : {100, 110, 120}) {
-    const auto day = 20000 + static_cast<std::int64_t>(series.bars.size());
-    series.bars.push_back(bindings::bar_of(day * 86'400'000'000'000, price, price, price, price, 1, 0, 0));
+    const auto day = 20000 + static_cast<std::int64_t>(series.bars_.size());
+    series.bars_.push_back(bindings::bar_of(day * 86'400'000'000'000, price, price, price, price, 1, 0, 0));
   }
   bindings::order_series(series, 0);
   const auto journal = std::filesystem::temp_directory_path() / "atl-test-bindings.jsonl";
@@ -66,9 +66,9 @@ TEST_CASE("a package's mock run trades a plain C++ strategy", "[bindings]") {
 
   Package package;
   const auto result = bindings::trade(Hold{}, package, {series}, {}, 1, journal);
-  CHECK(result.ending == "clean");
-  CHECK(result.fill_quantity == std::vector<double>{10});
-  CHECK(result.positions == std::vector<std::pair<std::string, double>>{{"SPY", 10}});
-  CHECK(result.currency == "USD");
+  CHECK(result.ending_ == "clean");
+  CHECK(result.fill_quantity_ == std::vector<double>{10});
+  CHECK(result.positions_ == std::vector<std::pair<std::string, double>>{{"SPY", 10}});
+  CHECK(result.currency_ == "USD");
   std::filesystem::remove(journal);
 }
