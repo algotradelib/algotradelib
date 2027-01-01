@@ -11,6 +11,7 @@
 
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
+#include "../common/crypto.hpp"
 
 #include <array>
 #include <optional>
@@ -64,7 +65,7 @@ struct BrokerTraits<upbit::UpbitBlockingClient> {
   /** @brief The login's fields. */
   static constexpr std::array<LoginField, 2> login_fields{{{"access_key"}, {"secret_key", true}}};
   /** @brief Crypto in won, day and night. */
-  static constexpr BrokerMarket market{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "KRW"};
+  static constexpr BrokerMarket market{crypto::KRW_MARKET};
   /** @brief `true`: each order's `uuid` is unique. */
   static constexpr bool unique_order_references = true;
   /** @brief `false`: the keys are the account, and Upbit lists none. */

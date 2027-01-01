@@ -1,0 +1,8 @@
+#pragma once
+
+/**
+ * @file
+ * @brief The markets a backtest or a mock run may be on: `markets::find("us")->instrument("SPY")`.
+ */
+
+#include "src/brokers/common/markets.hpp"

@@ -1,5 +1,6 @@
 #include <algotradelib/core>
 #include <algotradelib/krx>
+#include <algotradelib/markets>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -585,4 +586,46 @@ TEST_CASE("a bar interval is any number of a unit, and its name reads back") {
   STATIC_REQUIRE(within_a_day({24, BarUnit::HOUR}));
   STATIC_REQUIRE_FALSE(within_a_day({25, BarUnit::HOUR}));
   STATIC_REQUIRE_FALSE(within_a_day({2, BarUnit::DAY}));
+}
+
+TEST_CASE("each market gives its instruments and the defaults of a replay on it") {
+  struct Row {
+    const char* word_;
+    InstrumentId id_;
+    const char* currency_;
+    SecurityType type_;
+    const char* lot_;
+    std::int64_t cash_;
+    PriceRule rule_;
+    BrokerMarket hours_;
+  };
+  const auto none = PriceRule::unconstrained();
+  const BrokerMarket whole_day{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, ""};
+  const Row rows[] = {
+    {"kr", {Country::KR, Venue::COMBINED, "A"}, "KRW", SecurityType::STOCK, "1", 100000000, krx::equity_price_rule(),
+      krx::MARKET},
+    {"us", {Country::US, Venue::UNSPECIFIED, "A"}, "USD", SecurityType::STOCK, "1", 100000, none, us::MARKET},
+    {"crypto", {Country::KR, Venue::UNSPECIFIED, "A"}, "KRW", SecurityType::CRYPTO, "0.00000001", 100000000, none,
+      whole_day},
+    {"crypto-usdt", {Country::KR, Venue::UNSPECIFIED, "A"}, "USDT", SecurityType::CRYPTO, "0.00000001", 100000, none,
+      whole_day},
+  };
+  CHECK(markets::ALL.size() == std::size(rows));
+  for (const auto& row : rows) {
+    INFO(row.word_);
+    const auto* market = markets::find(row.word_);
+    REQUIRE(market != nullptr);
+    CHECK(market->cash_ == row.cash_);
+    CHECK(market->market_.open_ == row.hours_.open_);
+    CHECK(market->market_.close_ == row.hours_.close_);
+    CHECK(market->market_.utc_offset_ == row.hours_.utc_offset_);
+    const auto instrument = market->instrument("A");
+    CHECK(instrument.id_ == row.id_);
+    CHECK(instrument.currency_ == Currency{row.currency_});
+    CHECK(instrument.type_ == row.type_);
+    CHECK(instrument.lot_size_ == Decimal64::parse(row.lot_));
+    CHECK(instrument.price_rule_.kind_ == row.rule_.kind_);
+    CHECK(instrument.price_rule_.source_ == row.rule_.source_);
+  }
+  CHECK(markets::find("jp") == nullptr);
 }

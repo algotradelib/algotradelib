@@ -11,6 +11,7 @@
 
 #include "../../core/broker_session.hpp"
 #include "../../core/broker_traits.hpp"
+#include "../common/crypto.hpp"
 
 #include <array>
 #include <optional>
@@ -64,7 +65,7 @@ struct BrokerTraits<binance::Client<binance::Rest>> {
   /** @brief The login's fields. */
   static constexpr std::array<LoginField, 2> login_fields{{{"api_key"}, {"secret_key", true}}};
   /** @brief Crypto in USDT, day and night. */
-  static constexpr BrokerMarket market{Country::KR, Venue::UNSPECIFIED, Venue::UNSPECIFIED, "USDT"};
+  static constexpr BrokerMarket market{crypto::USDT_MARKET};
   /** @brief `false`: the key is the account, and Binance lists none. */
   static constexpr bool has_account_discovery = false;
   /** @brief `true`: `newClientOrderId`, 1 to 36 characters. */

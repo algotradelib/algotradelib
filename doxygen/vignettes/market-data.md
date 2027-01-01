@@ -85,7 +85,7 @@ three states:
 The Korean adapters attach `krx::price_rule_for(type)` from `<algotradelib/krx>`: the stock table for stocks, REITs and the like, the ETF and ETN table (1 KRW below 2,000 KRW and 5 KRW from 2,000 KRW) for ETFs and ETNs, and `UNKNOWN` for foreign ETFs, warrants and unknown types.
 Toss's US listings are `UNCONSTRAINED`.
 Alpaca's US listings carry `us::equity_price_rule()` (Regulation NMS Rule 612: $0.01 from $1, $0.0001 below), which Alpaca enforces.
-A caller that builds its own reference data, as a backtest does, includes `<algotradelib/krx>` and sets the rule itself.
+A caller that builds its own reference data, as a backtest does, includes `<algotradelib/krx>` and sets the rule itself, or takes the instrument of a market from `<algotradelib/markets>`.
 Attaching a guessed grid would be worse than attaching none: a ladder finer than the exchange's would send an off-tick price, which the broker should refuse, with the library having confidently produced the price.
 A default-constructed rule is `UNKNOWN` too, so a rule that was never set cannot silently approve anything.
 

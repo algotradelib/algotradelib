@@ -95,6 +95,16 @@
  */
 
 /**
+ * @namespace algotradelib::crypto
+ * @brief The crypto markets in won and in USDT, which the Upbit and Binance adapters state.
+ */
+
+/**
+ * @namespace algotradelib::markets
+ * @brief The markets a backtest or a mock run may be on, and their defaults, in `<algotradelib/markets>`.
+ */
+
+/**
  * @namespace algotradelib::mock
  * @brief The mock broker: an in-memory market over bars the caller gives, bound like any broker.
  */
