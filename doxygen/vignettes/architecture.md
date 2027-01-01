@@ -32,6 +32,8 @@ graph TD
     MK["<b>&lt;mock&gt;</b><br/>an in-memory market over<br/>your bars; no transport"]
     BB["<b>&lt;builtin_brokers&gt;</b><br/>the built-in blocking clients,<br/>for with_broker"]
     AD["<b>&lt;adapter&gt;</b><br/>refusal, reply reading and<br/>pacing helpers for an adapter"]
+    BL["<b>&lt;bindings_lite&gt;</b><br/>series, settings, a replay<br/>for other languages"]
+    BI["<b>&lt;bindings&gt;</b><br/>and live runs"]
   end
 
   X(("KIS / Toss / Kiwoom / Alpaca / Upbit<br/>HTTPS"))
@@ -57,6 +59,11 @@ graph TD
   KT --> AD
   AD --> CO
   AD --> NW
+  BI --> BL
+  BI --> LV
+  BI --> MK
+  BI --> BB
+  BL --> BT
   LV -.binds.-> KT
   NW --> X
 
@@ -64,8 +71,8 @@ graph TD
   classDef io fill:#fdeee6,stroke:#a4663c,color:#123
   classDef you fill:#e7eefc,stroke:#3f5f9e,color:#123
   class S you
-  class ST,RU,BT,AN,MA,CO pure
-  class BR,NW,KT,LV,MK,BB,AD io
+  class ST,RU,BT,AN,MA,CO,BL pure
+  class BR,NW,KT,LV,MK,BB,AD,BI io
 ```
 
 Green is I/O-free. Orange is the broker side; its HTTP and TLS code is in `<network>` and the adapters,
@@ -85,6 +92,12 @@ or replay translation unit **instantiates** no adapter and no transport code, so
 instantiated code path from a backtest to a market. It does not claim libssl is off the link line:
 the package exports one interface target for every consumer, so an offline binary carries the
 dependency it never calls; the library does not have a transport-free target yet.
+
+`<bindings>` is for a package that offers the library in another language, such as Python or R.
+Its replays take bars as doubles and settings as text, and feed them to the same `Backtester`.
+Its live runs place orders: on the mock market, at a built-in broker, or at a broker written in that language.
+`<bindings_lite>` has the replays alone, and includes no transport code.
+Replays and mock runs take a market's currency, session and default price rule from `<algotradelib/markets>`, which a C++ program can also use alone; a run at a broker takes the broker's own.
 
 One other edge is worth reading off the picture:
 
