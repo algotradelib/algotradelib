@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/path_text.hpp" // for the callers of user_folder()
 #include "../runner/files.hpp"
 
 #include <cerrno>

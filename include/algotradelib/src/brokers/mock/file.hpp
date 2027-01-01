@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../core/path_text.hpp" // for the callers of path()
 #include "../../runner/files.hpp"
 #include "./market.hpp"
 
