@@ -149,7 +149,7 @@ inline void load(
       "no " + path.string() + "; the credentials directory is given, so the environment is not read"
     );
   }
-  config.from_json(path.string());
+  config.from_json(path);
   if (config.is_demo_ != demo) {
     throw std::runtime_error(
       path.string() + " says \"demo\": " + (config.is_demo_ ? "true" : "false") + ", which contradicts its name"

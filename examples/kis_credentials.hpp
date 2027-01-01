@@ -129,7 +129,7 @@ inline std::filesystem::path required_file(const std::filesystem::path& director
  * @throws std::runtime_error if the file cannot be loaded or contradicts its name.
  */
 inline void load_config(algotradelib::kis::KisConfig& config, const std::filesystem::path& path, bool demo) {
-  config.from_json(path.string());
+  config.from_json(path);
   if (config.is_demo_ != demo) {
     throw std::runtime_error(
       path.string() + " says \"demo\": " + (config.is_demo_ ? "true" : "false") + ", which contradicts its name"
@@ -176,7 +176,7 @@ inline void load(
   const auto path = required_file(*directory, demo ? "demo.json" : "real.json");
   load_config(config, path, demo);
   if (account != nullptr) {
-    account->from_json(path.string());
+    account->from_json(path);
   }
   out << "credentials: " << path.string() << '\n';
 }

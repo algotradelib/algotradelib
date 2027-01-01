@@ -215,7 +215,7 @@ std::shared_ptr<atl::network::TokenStore> token_store(const Arguments& arguments
 /** @brief The cache every KIS client of this run shares the trading calendar through. */
 std::shared_ptr<atl::network::CalendarCache> calendar_cache(const Arguments& arguments) {
   const std::filesystem::path tokens = arguments.tokens_ ? *arguments.tokens_ : "atl-tokens";
-  return std::make_shared<atl::network::FileCalendarCache>((tokens.parent_path() / "atl-calendars").string());
+  return std::make_shared<atl::network::FileCalendarCache>(tokens.parent_path() / "atl-calendars");
 }
 
 /** @brief Runs the chosen mode, installing the signal stop for the run's duration. */
@@ -272,7 +272,7 @@ int run_kis(ssl::context& tls, const Arguments& arguments) {
     }
     const auto path = *arguments.credentials_ / "tossinvest" / "real.json";
     algotradelib::tossinvest::TossConfig toss_config;
-    toss_config.from_json(path.string());
+    toss_config.from_json(path);
     atl::BlockingSession<algotradelib::tossinvest::TossBlockingClient> market_data(
       std::make_shared<algotradelib::tossinvest::TossBlockingClient>(
         tls, std::move(toss_config), atl::network::HttpClientOptions{}, tokens
