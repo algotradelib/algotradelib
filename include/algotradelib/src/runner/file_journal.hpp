@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/path_text.hpp"
 #include "./files.hpp"
 #include "./journal.hpp"
 
@@ -13,7 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <memory>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1071,12 +1072,10 @@ inline std::optional<JournalEntry> salvage_journal_line(std::string_view line) {
  * @return The bytes and `READ`; `MISSING` if there is no file (a first start, nothing owed); or
  *   `UNREADABLE` if it exists and could not be opened or read to the end.
  */
-inline JournalBytes read_journal_bytes(const std::string& path) {
+inline JournalBytes read_journal_bytes(const std::filesystem::path& path) {
   JournalBytes bytes;
   errno = 0;
-  std::unique_ptr<std::FILE, int (*)(std::FILE*)> handle(std::fopen(path.c_str(), "rb"), [](std::FILE* file) {
-    return file ? std::fclose(file) : 0;
-  });
+  const auto handle = journal_detail::open_reader(path);
   if (handle == nullptr) {
     if (errno == ENOENT) {
       bytes.status_ = JournalReadStatus::MISSING;
@@ -1084,7 +1083,7 @@ inline JournalBytes read_journal_bytes(const std::string& path) {
     }
     // Not the same as no journal: the file exists and may hold orders in flight.
     bytes.status_ = JournalReadStatus::UNREADABLE;
-    bytes.detail_ = "the order journal at " + path + " exists and could not be opened for reading";
+    bytes.detail_ = "the order journal at " + path_text(path) + " exists and could not be opened for reading";
     return bytes;
   }
 
@@ -1095,7 +1094,7 @@ inline JournalBytes read_journal_bytes(const std::string& path) {
   if (std::ferror(handle.get()) != 0) {
     // A read error looks like the end of the file to the loop above.
     bytes.status_ = JournalReadStatus::UNREADABLE;
-    bytes.detail_ = "the order journal at " + path + " could not be read to the end";
+    bytes.detail_ = "the order journal at " + path_text(path) + " could not be read to the end";
     bytes.text_.clear();
     return bytes;
   }
@@ -1246,7 +1245,7 @@ inline JournalReplay parse_journal_bytes(const JournalBytes& bytes) {
  * @param path The file.
  * @return The replay; see `read_journal_bytes` and `parse_journal_bytes`.
  */
-inline JournalReplay read_journal_file(const std::string& path) {
+inline JournalReplay read_journal_file(const std::filesystem::path& path) {
   return parse_journal_bytes(read_journal_bytes(path));
 }
 
@@ -1287,10 +1286,10 @@ public:
    * Never throws for an open failure: check `open()` and `rejection()`. A torn last line left by a
    * killed predecessor is repaired first (see `repaired()`).
    *
-   * @param path The file.
+   * @param path The file; on Windows, make the path of a name outside ASCII from a wide string.
    * @param scope The broker and account, such as `"kis:live:12345678-01"`; must not be empty.
    */
-  FileJournal(std::string path, std::string scope) : path_(std::move(path)), scope_(std::move(scope)) {
+  FileJournal(std::filesystem::path path, std::string scope) : path_(std::move(path)), scope_(std::move(scope)) {
     if (scope_.empty()) {
       rejection_ = "an order journal must name the broker and account it belongs to";
       return;
@@ -1336,7 +1335,7 @@ public:
    * @brief Returns the file's path.
    * @return The path.
    */
-  const std::string& path() const noexcept {
+  const std::filesystem::path& path() const noexcept {
     return path_;
   }
 
@@ -1498,7 +1497,8 @@ private:
     const auto replay = read_journal_file(path_);
     if (!replay.readable()) {
       // A write-only file opens for append, but its contents are unknown.
-      rejection_ = replay.detail_.empty() ? "the journal at " + path_ + " exists and cannot be read" : replay.detail_;
+      rejection_ =
+        replay.detail_.empty() ? "the journal at " + path_text(path_) + " exists and cannot be read" : replay.detail_;
       return false;
     }
     const bool empty =
@@ -1508,11 +1508,12 @@ private:
       return true;
     }
     if (!replay.has_header_) {
-      rejection_ = "the journal at " + path_ + " has no header, so the account it belongs to cannot be established";
+      rejection_ =
+        "the journal at " + path_text(path_) + " has no header, so the account it belongs to cannot be established";
       return false;
     }
     if (replay.scope_ != scope_) {
-      rejection_ = "the journal at " + path_ + " belongs to " + replay.scope_ + ", not to " + scope_;
+      rejection_ = "the journal at " + path_text(path_) + " belongs to " + replay.scope_ + ", not to " + scope_;
       return false;
     }
     return true;
@@ -1525,7 +1526,7 @@ private:
     const auto written = std::fwrite(line.data(), 1, line.size(), handle_.get());
     if (written != line.size() || !journal_detail::flush_to_disk(handle_.get())) {
       handle_.reset();
-      rejection_ = "the journal header at " + path_ + " could not be written";
+      rejection_ = "the journal header at " + path_text(path_) + " could not be written";
       return false;
     }
     needs_header_ = false;
@@ -1559,7 +1560,7 @@ private:
     if (written != repair.size() || !journal_detail::flush_to_disk(handle_.get())) {
       handle_.reset();
       repaired_ = "a torn final line could not be repaired";
-      rejection_ = "the journal at " + path_ + " ends in a torn line that could not be repaired";
+      rejection_ = "the journal at " + path_text(path_) + " ends in a torn line that could not be repaired";
       return;
     }
     pending_repair_.clear();
@@ -1567,7 +1568,7 @@ private:
 
   /** @brief Says why the journal's file could not be opened for this writer. */
   std::string refusal(journal_detail::WriterFault fault, int error) const {
-    const std::string file = "the journal at " + path_;
+    const std::string file = "the journal at " + path_text(path_);
     const std::string reason = std::string(" (") + std::strerror(error) + ")";
     switch (fault) {
       case journal_detail::WriterFault::HELD_ELSEWHERE:
@@ -1584,8 +1585,8 @@ private:
   }
 
   /** @brief Returns the text after the file's last newline. */
-  static std::string read_torn_tail(const std::string& path) {
-    const journal_detail::Stream reader(std::fopen(path.c_str(), "rb"));
+  static std::string read_torn_tail(const std::filesystem::path& path) {
+    const auto reader = journal_detail::open_reader(path);
     if (reader == nullptr) {
       return {};
     }
@@ -1598,7 +1599,7 @@ private:
     return last == std::string::npos ? text : text.substr(last + 1);
   }
 
-  std::string path_;
+  std::filesystem::path path_;
   std::string scope_;
   journal_detail::Stream handle_;
   std::string pending_repair_;

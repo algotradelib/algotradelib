@@ -88,7 +88,7 @@ public:
    * @brief Constructs a cache; nothing is created or opened until the first call.
    * @param folder The folder.
    */
-  explicit FileCalendarCache(std::string folder) : folder_(std::move(folder)) {}
+  explicit FileCalendarCache(std::filesystem::path folder) : folder_(std::move(folder)) {}
 
   /**
    * @brief Reads the name's calendar file.
@@ -147,12 +147,12 @@ private:
   static constexpr auto LATEST_RECEIPT = std::chrono::nanoseconds::max() - std::chrono::hours(24);
 
   std::filesystem::path file(const std::string& name) const {
-    return std::filesystem::path(folder_) / (name + ".calendar");
+    return folder_ / (name + ".calendar");
   }
 
   /** @brief Returns a temporary file for one write; writers take no lock, so each has its own name. */
   std::filesystem::path temporary_file(const std::string& name) const {
-    return std::filesystem::path(folder_) / (name + ".calendar." + std::to_string(std::random_device()()) + ".tmp");
+    return folder_ / (name + ".calendar." + std::to_string(std::random_device()()) + ".tmp");
   }
 
   std::optional<BrokerError> check_folder(const std::string& name) const {
@@ -257,7 +257,7 @@ private:
     return calendar;
   }
 
-  std::string folder_;
+  std::filesystem::path folder_;
 };
 
 } // namespace network

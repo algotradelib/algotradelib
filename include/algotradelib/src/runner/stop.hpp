@@ -1,10 +1,12 @@
 #pragma once
 
 #include "../core/enum_values.hpp"
+#include "./files.hpp"
 
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -234,7 +236,7 @@ public:
    * @brief Constructs a channel.
    * @param path The file to watch; empty disables the channel.
    */
-  explicit FileStopChannel(std::string path = {}) : path_(std::move(path)) {}
+  explicit FileStopChannel(std::filesystem::path path = {}) : path_(std::move(path)) {}
 
   /**
    * @brief Tests whether a path was configured.
@@ -248,7 +250,7 @@ public:
    * @brief Returns the watched path.
    * @return The path.
    */
-  const std::string& path() const noexcept {
+  const std::filesystem::path& path() const noexcept {
     return path_;
   }
 
@@ -262,13 +264,12 @@ public:
     if (path_.empty()) {
       return std::nullopt;
     }
-    std::FILE* handle = std::fopen(path_.c_str(), "rb");
+    const auto handle = journal_detail::open_reader(path_);
     if (handle == nullptr) {
       return std::nullopt;
     }
     char buffer[64] = {};
-    const std::size_t read = std::fread(buffer, 1, sizeof(buffer) - 1, handle);
-    std::fclose(handle);
+    const std::size_t read = std::fread(buffer, 1, sizeof(buffer) - 1, handle.get());
 
     std::string_view text(buffer, read);
     const auto begin = text.find_first_not_of(" \t\r\n");
@@ -297,7 +298,7 @@ public:
   }
 
 private:
-  std::string path_;
+  std::filesystem::path path_;
   std::string unrecognized_;
 };
 

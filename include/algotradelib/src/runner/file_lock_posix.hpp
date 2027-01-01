@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cerrno>
+#include <filesystem>
 #include <optional>
-#include <string>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -27,7 +27,7 @@ struct PosixLockCalls {
 /** @brief The file a held lock is on, by device and inode, so a check needs no descriptor of its own. */
 struct LockIdentity {
   /** @brief The lock's path. */
-  std::string path_;
+  std::filesystem::path path_;
   /** @brief Its device. */
   dev_t dev_{0};
   /** @brief Its inode. */
@@ -47,7 +47,7 @@ namespace file_lock_detail {
 
 /** @brief Whether the open descriptor is the file now at the path. */
 template <typename Calls>
-bool same_file(const std::string& path, int fd) {
+bool same_file(const std::filesystem::path& path, int fd) {
   struct stat by_fd{};
   struct stat by_path{};
   return Calls::fstat(fd, &by_fd) == 0 && ::stat(path.c_str(), &by_path) == 0 && by_fd.st_dev == by_path.st_dev &&
@@ -56,7 +56,7 @@ bool same_file(const std::string& path, int fd) {
 
 /** @brief Tries the lock once; a busy file stays open in `fd`. Returns nothing if another file is now at the path. */
 template <typename Calls>
-std::optional<LockOutcome> try_lock(const std::string& path, int& fd, LockIdentity& identity) {
+std::optional<LockOutcome> try_lock(const std::filesystem::path& path, int& fd, LockIdentity& identity) {
   if (fd >= 0) {
     if (!same_file<Calls>(path, fd)) {
       return std::nullopt;

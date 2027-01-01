@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <system_error>
 #include <utility>
@@ -13,6 +15,16 @@ namespace folders_detail {
 /** @brief The variable that names the user's folder, and the path below it. */
 inline std::pair<const char*, std::filesystem::path> user_place(const std::filesystem::path&) {
   return {"LOCALAPPDATA", {}};
+}
+
+/** @brief A variable's value, or null. */
+inline const wchar_t* variable(const char* name) {
+  return ::_wgetenv(std::filesystem::path(name).c_str());
+}
+
+/** @brief Opens a new file for writing; one that exists is an error. */
+inline std::FILE* create_file(const std::filesystem::path& file) noexcept {
+  return ::_wfopen(file.c_str(), L"wbx");
 }
 
 } // namespace folders_detail

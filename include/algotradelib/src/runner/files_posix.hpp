@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -38,9 +39,9 @@ inline bool sync_to_disk(std::FILE* handle) noexcept {
 }
 
 /** Puts a new file's name on the disk, so a crash cannot lose the file. */
-inline bool sync_folder(const std::string& path) {
-  const auto slash = path.rfind('/');
-  const auto folder = slash == std::string::npos ? std::string(".") : path.substr(0, slash == 0 ? 1 : slash);
+inline bool sync_folder(const std::filesystem::path& path) {
+  const auto parent = path.parent_path();
+  const auto folder = parent.empty() ? std::filesystem::path(".") : parent;
   const int descriptor = ::open(folder.c_str(), O_RDONLY | O_CLOEXEC);
   const bool synced = descriptor >= 0 && ::fsync(descriptor) == 0;
   if (descriptor >= 0) {
@@ -151,7 +152,7 @@ inline FileStamp stamp_of(const struct stat& status) noexcept {
 }
 
 /** The stamp of the file at a path, or none when it cannot be read. */
-inline std::optional<FileStamp> file_stamp(const std::string& path) noexcept {
+inline std::optional<FileStamp> file_stamp(const std::filesystem::path& path) noexcept {
   struct stat status{};
   if (::stat(path.c_str(), &status) != 0) {
     return std::nullopt;
@@ -169,7 +170,9 @@ inline std::optional<FileStamp> file_stamp(std::FILE* handle) noexcept {
 }
 
 /** Fills `text` with the file's bytes from `offset` on; the file's stamp after it, or none when any is missing. */
-inline std::optional<FileStamp> read_from(const std::string& path, std::size_t offset, std::string& text) noexcept {
+inline std::optional<FileStamp> read_from(
+  const std::filesystem::path& path, std::size_t offset, std::string& text
+) noexcept {
   DescriptorOwner reader(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
   if (reader.get() < 0) {
     return std::nullopt;
@@ -192,8 +195,13 @@ inline std::optional<FileStamp> read_from(const std::string& path, std::size_t o
   return stamp_of(status);
 }
 
+/** Opens a file for reading. */
+inline Stream open_reader(const std::filesystem::path& path) noexcept {
+  return Stream(std::fopen(path.c_str(), "rb"));
+}
+
 /** Opens a file for one writer, creating it if absent; the stream holds an `flock` lock until it is closed. */
-inline Writer open_writer(const std::string& path, WriterMode mode) noexcept {
+inline Writer open_writer(const std::filesystem::path& path, WriterMode mode) noexcept {
   const bool reads = mode == WriterMode::READ_AND_APPEND;
   const int flags = (reads ? O_RDWR : O_WRONLY) | O_APPEND | O_CREAT | O_CLOEXEC;
   Writer writer;

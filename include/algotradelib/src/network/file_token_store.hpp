@@ -42,7 +42,7 @@ public:
    * @param folder The folder.
    * @param lock_wait How long `lock` waits for another holder before it fails.
    */
-  explicit FileTokenStore(std::string folder, std::chrono::milliseconds lock_wait = std::chrono::seconds(30))
+  explicit FileTokenStore(std::filesystem::path folder, std::chrono::milliseconds lock_wait = std::chrono::seconds(30))
   : folder_(std::move(folder)), lock_wait_(lock_wait) {}
 
   /**
@@ -59,7 +59,7 @@ public:
     if (const char* fault = private_fault(path, std::filesystem::file_type::regular)) {
       return file_error(fault);
     }
-    auto held = std::make_unique<HeldLock>(path.string());
+    auto held = std::make_unique<HeldLock>(path);
     const auto acquire = [this, &held] {
       return held->file_.acquire(lock_wait_, std::chrono::milliseconds(10), std::false_type(), std::true_type());
     };
@@ -152,13 +152,13 @@ private:
 
   /** @brief A held lock, with its file opened anew. */
   struct HeldLock : Lock {
-    explicit HeldLock(std::string path) : file_(std::move(path)) {}
+    explicit HeldLock(std::filesystem::path path) : file_(std::move(path)) {}
 
     runner::FileLock<> file_;
   };
 
   std::filesystem::path file(const std::string& identity, const char* extension) const {
-    return std::filesystem::path(folder_) / (identity + extension);
+    return folder_ / (identity + extension);
   }
 
   static BrokerError file_error(const std::string& fault) {
@@ -232,7 +232,7 @@ private:
     return token_store_error("token store: the token file could not be written");
   }
 
-  std::string folder_;
+  std::filesystem::path folder_;
   std::chrono::milliseconds lock_wait_;
 };
 

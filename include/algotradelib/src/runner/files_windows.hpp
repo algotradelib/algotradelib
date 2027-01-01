@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -21,7 +22,7 @@ inline bool sync_to_disk(std::FILE* handle) noexcept {
 }
 
 /** Windows has no call that puts a new file's name on the disk. */
-inline bool sync_folder(const std::string&) noexcept {
+inline bool sync_folder(const std::filesystem::path&) noexcept {
   return true;
 }
 
@@ -39,7 +40,7 @@ struct FileStamp {
   }
 };
 
-inline std::optional<FileStamp> file_stamp(const std::string&) noexcept {
+inline std::optional<FileStamp> file_stamp(const std::filesystem::path&) noexcept {
   return std::nullopt;
 }
 
@@ -47,14 +48,19 @@ inline std::optional<FileStamp> file_stamp(std::FILE*) noexcept {
   return std::nullopt;
 }
 
-inline std::optional<FileStamp> read_from(const std::string&, std::size_t, std::string&) noexcept {
+inline std::optional<FileStamp> read_from(const std::filesystem::path&, std::size_t, std::string&) noexcept {
   return std::nullopt;
 }
 
+/** Opens a file for reading. */
+inline Stream open_reader(const std::filesystem::path& path) noexcept {
+  return Stream(::_wfopen(path.c_str(), L"rb"));
+}
+
 /** Opens a file for one writer, creating it if absent; no other can open it for writing until it is closed. */
-inline Writer open_writer(const std::string& path, WriterMode mode) noexcept {
+inline Writer open_writer(const std::filesystem::path& path, WriterMode mode) noexcept {
   Writer writer;
-  writer.stream_.reset(::_fsopen(path.c_str(), mode == WriterMode::READ_AND_APPEND ? "a+bN" : "abN", _SH_DENYWR));
+  writer.stream_.reset(::_wfsopen(path.c_str(), mode == WriterMode::READ_AND_APPEND ? L"a+bN" : L"abN", _SH_DENYWR));
   if (writer.stream_ == nullptr) {
     writer.fault_ = _doserrno == ERROR_SHARING_VIOLATION ? WriterFault::HELD_ELSEWHERE : WriterFault::NOT_OPENED;
     writer.error_ = errno;

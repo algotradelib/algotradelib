@@ -4,7 +4,6 @@
 
 #include <cerrno>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -29,7 +28,7 @@ namespace network {
  * @param relative The folder's path in it.
  * @return The folder, or none when neither variable is absolute.
  */
-inline std::optional<std::string> user_folder(
+inline std::optional<std::filesystem::path> user_folder(
   const char* variable, const std::filesystem::path& below_home, const std::filesystem::path& relative
 ) {
   const std::pair<const char*, std::filesystem::path> places[] = {
@@ -37,9 +36,9 @@ inline std::optional<std::string> user_folder(
     folders_detail::user_place(below_home),
   };
   for (const auto& [name, below] : places) {
-    const char* value = std::getenv(name);
+    const auto* value = folders_detail::variable(name);
     if (value != nullptr && std::filesystem::path(value).is_absolute()) {
-      return (std::filesystem::path(value) / below / relative).lexically_normal().string();
+      return (std::filesystem::path(value) / below / relative).lexically_normal();
     }
   }
   return std::nullopt;
@@ -50,7 +49,7 @@ inline std::optional<std::string> user_folder(
  * @param relative The folder's path in the cache, such as `cmdatl/tokens`.
  * @return The folder, or none when neither variable is absolute.
  */
-inline std::optional<std::string> cache_folder(const std::filesystem::path& relative) {
+inline std::optional<std::filesystem::path> cache_folder(const std::filesystem::path& relative) {
   return user_folder("XDG_CACHE_HOME", ".cache", relative);
 }
 
@@ -136,7 +135,7 @@ inline const char* read_private_file(
  * @return 0, or the error number.
  */
 inline int write_private_file(const std::filesystem::path& file, const std::string& text) {
-  std::FILE* out = std::fopen(file.string().c_str(), "wbx");
+  std::FILE* out = folders_detail::create_file(file);
   if (out == nullptr) {
     return errno;
   }

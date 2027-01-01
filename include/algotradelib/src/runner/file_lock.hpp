@@ -2,8 +2,8 @@
 
 #include <cerrno>
 #include <chrono>
+#include <filesystem>
 #include <optional>
-#include <string>
 #include <thread>
 #include <utility>
 
@@ -54,7 +54,7 @@ public:
    * @brief Names the lock; nothing is opened yet.
    * @param path The lock file.
    */
-  explicit FileLock(std::string path) : path_(std::move(path)) {}
+  explicit FileLock(std::filesystem::path path) : path_(std::move(path)) {}
 
   FileLock(const FileLock&) = delete;
   FileLock& operator=(const FileLock&) = delete;
@@ -118,7 +118,7 @@ public:
   }
 
   /** @brief The lock file. @return The path. */
-  const std::string& path() const noexcept {
+  const std::filesystem::path& path() const noexcept {
     return path_;
   }
 
@@ -152,7 +152,7 @@ private:
     identity_ = LockIdentity{};
   }
 
-  std::string path_;
+  std::filesystem::path path_;
   int fd_{-1};
   LockIdentity identity_;
   int error_{0};

@@ -4,8 +4,8 @@
 #include "./client_stores.hpp"
 #include "./file_token_store.hpp"
 
+#include <filesystem>
 #include <memory>
-#include <string>
 
 namespace algotradelib {
 namespace network {
@@ -16,7 +16,7 @@ namespace network {
  * @param calendars The calendar cache's folder.
  * @return The stores.
  */
-inline ClientStores file_stores(const std::string& tokens, const std::string& calendars) {
+inline ClientStores file_stores(const std::filesystem::path& tokens, const std::filesystem::path& calendars) {
   return {std::make_shared<FileTokenStore>(tokens), std::make_shared<FileCalendarCache>(calendars)};
 }
 

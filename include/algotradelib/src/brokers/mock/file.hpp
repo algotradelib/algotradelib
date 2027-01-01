@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -78,7 +79,8 @@ public:
    * @throws std::invalid_argument as `Market`'s constructor does, before the file is touched.
    */
   MarketFile(
-    std::string path, std::vector<BarSeries> bars, MarketSettings settings, std::vector<Instrument> instruments = {}
+    std::filesystem::path path, std::vector<BarSeries> bars, MarketSettings settings,
+    std::vector<Instrument> instruments = {}
   )
   : market_(std::move(bars), std::move(settings), std::move(instruments)), path_(std::move(path)) {
     open_file();
@@ -125,7 +127,7 @@ public:
    * @brief Returns the file's path.
    * @return The path.
    */
-  const std::string& path() const noexcept {
+  const std::filesystem::path& path() const noexcept {
     return path_;
   }
 
@@ -594,7 +596,7 @@ private:
   }
 
   Market market_;
-  std::string path_;
+  std::filesystem::path path_;
   /** @brief The open file; closing it releases its lock. */
   runner::journal_detail::Stream handle_;
   std::string rejection_;
