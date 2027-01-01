@@ -12,6 +12,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -46,7 +47,7 @@ public:
    * @throws std::runtime_error (from the broker's implementation) if the file cannot be read or is
    *   not valid JSON, or a field is missing, of the wrong type or invalid.
    */
-  void from_json(const std::string& filename) {
+  void from_json(const std::filesystem::path& filename) {
     static_cast<BrokerType*>(this)->from_json_impl(filename);
   }
 

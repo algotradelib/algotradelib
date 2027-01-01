@@ -5,6 +5,7 @@
 
 #include <boost/json.hpp>
 
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -42,9 +43,9 @@ struct AlpacaConfig : public network::ClientCredentials<AlpacaConfig> {
    * @throws std::runtime_error if the file cannot be read or parsed, a key is missing or not a string, or `"demo"`
    *   is not a boolean.
    */
-  void from_json_impl(const std::string& filename) {
+  void from_json_impl(const std::filesystem::path& filename) {
     const std::string content = adapter::read_credential_file(filename, "Alpaca");
-    from_json_text_impl(content, "file " + filename);
+    from_json_text_impl(content, "file " + path_text(filename));
   }
 
   /**

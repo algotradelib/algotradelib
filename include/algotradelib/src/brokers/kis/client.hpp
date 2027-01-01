@@ -2,6 +2,7 @@
 
 #include "../../network/calendar_cache.hpp"
 #include "../common/adapter.hpp"
+#include "../common/credentials.hpp"
 #include "../common/krx.hpp"
 #include "./config.hpp"
 
@@ -14,7 +15,7 @@
 
 #include <array>
 #include <deque>
-#include <fstream>
+#include <filesystem>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -44,13 +45,9 @@ struct KisAccount {
    * @throws std::runtime_error if the file cannot be read or parsed, `account_number` is missing, or
    *   a field is not a string of the right number of digits.
    */
-  void from_json(const std::string& filename) {
-    std::ifstream ifs(filename);
-    if (!ifs.is_open()) {
-      throw std::runtime_error("Cannot open KIS credential file: " + filename);
-    }
-    const std::string content(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>{});
-    from_json_text(content, "file " + filename);
+  void from_json(const std::filesystem::path& filename) {
+    const std::string content = adapter::read_credential_file(filename, "KIS");
+    from_json_text(content, "file " + path_text(filename));
   }
 
   /**

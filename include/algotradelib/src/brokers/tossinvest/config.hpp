@@ -2,6 +2,7 @@
 
 #include <boost/json.hpp>
 #include <ctime>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -29,9 +30,9 @@ struct TossConfig : public network::ClientCredentials<TossConfig> {
    * @throws std::runtime_error if the file cannot be read, is not a JSON object, or lacks either
    *   field or has one that is not a string.
    */
-  void from_json_impl(const std::string& filename) {
+  void from_json_impl(const std::filesystem::path& filename) {
     const std::string content = adapter::read_credential_file(filename, "Toss Invest");
-    from_json_text_impl(content, "file " + filename);
+    from_json_text_impl(content, "file " + path_text(filename));
   }
 
   /**

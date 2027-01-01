@@ -6,6 +6,7 @@
 
 #include <boost/json.hpp>
 
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,9 +34,9 @@ struct Config {
    * @param filename The file.
    * @throws std::runtime_error if the file cannot be read, or `from_json_text` refuses it.
    */
-  void from_json(const std::string& filename) {
+  void from_json(const std::filesystem::path& filename) {
     const std::string content = adapter::read_credential_file(filename, "Binance");
-    from_json_text(content, "file " + filename);
+    from_json_text(content, "file " + path_text(filename));
   }
 
   /**

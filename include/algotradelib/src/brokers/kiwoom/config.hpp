@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <ctime>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -204,9 +205,9 @@ struct KiwoomConfig : public network::ClientCredentials<KiwoomConfig> {
    * @throws std::runtime_error if the file cannot be read or parsed, a key is missing or not a
    *   string, or `"demo"` is not a boolean.
    */
-  void from_json_impl(const std::string& filename) {
+  void from_json_impl(const std::filesystem::path& filename) {
     const std::string content = adapter::read_credential_file(filename, "Kiwoom");
-    from_json_text_impl(content, "file " + filename);
+    from_json_text_impl(content, "file " + path_text(filename));
   }
 
   /**

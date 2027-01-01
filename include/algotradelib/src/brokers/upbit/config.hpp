@@ -5,6 +5,7 @@
 
 #include <boost/json.hpp>
 
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,9 +25,9 @@ struct UpbitConfig : public network::ClientCredentials<UpbitConfig> {
    * @param filename The file.
    * @throws std::runtime_error if the file cannot be read or parsed, or a key is missing, empty or not a string.
    */
-  void from_json_impl(const std::string& filename) {
+  void from_json_impl(const std::filesystem::path& filename) {
     const std::string content = adapter::read_credential_file(filename, "Upbit");
-    from_json_text_impl(content, "file " + filename);
+    from_json_text_impl(content, "file " + path_text(filename));
   }
 
   /**
