@@ -1,8 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <stdexcept>
 #include <string>
-#include <system_error>
 
 namespace algotradelib {
 
@@ -17,7 +17,7 @@ inline std::string path_text(const std::filesystem::path& path) {
   try {
     const auto text = path.u8string();
     return std::string(text.begin(), text.end());
-  } catch (const std::system_error&) {
+  } catch (const std::runtime_error&) { // libc++ throws this itself, the others a class derived from it
     return "(a name that cannot be shown)";
   }
 #else
