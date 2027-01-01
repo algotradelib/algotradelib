@@ -3,6 +3,7 @@
 #include <algotradelib/kis>
 #include <algotradelib/kiwoom>
 #include <algotradelib/network>
+#include <algotradelib/runner>
 #include <algotradelib/tossinvest>
 
 #include <catch2/catch_test_macros.hpp>
@@ -1011,3 +1012,55 @@ TEST_CASE("the cache's folders are found from the environment and made private",
   CHECK(network::make_private_folders(folder.path() + "/file") == ENOTDIR);
 }
 #endif
+
+TEST_CASE("every file opens in a folder with a Korean name", "[network][token][journal]") {
+  const TempFolder temp;
+  const auto folder = std::filesystem::path(temp.path()) / L"\uac70\ub798 \uae30\ub85d"; // 거래 기록
+  const std::string shown = "\xea\xb1\xb0\xeb\x9e\x98 \xea\xb8\xb0\xeb\xa1\x9d"; // the same in UTF-8
+  REQUIRE(network::make_private_folders(folder) == 0);
+
+  {
+    runner::FileJournal journal(folder / "orders.jsonl", "test:account");
+    REQUIRE(journal.open());
+    runner::JournalEntry entry;
+    entry.id_ = "run-1";
+    entry.instrument_ = InstrumentId{Country::KR, Venue::COMBINED, "005930"};
+    entry.recorded_at_ = Clock::now();
+    CHECK(journal.append(entry));
+    const runner::FileJournal second(folder / "orders.jsonl", "test:account");
+    CHECK_FALSE(second.open());
+    CHECK(second.rejection().find(shown) != std::string::npos);
+  }
+  CHECK(runner::read_journal_file(folder / "orders.jsonl").entries_.size() == 1);
+
+  using Lock = runner::FileLock<>;
+  const auto take = [](Lock& lock) {
+    return lock.acquire(milliseconds(0), milliseconds(1), std::false_type(), std::false_type());
+  };
+  Lock lock(folder / "run.lock");
+  Lock other(folder / "run.lock");
+  CHECK(take(lock) == Lock::Outcome::HELD);
+  CHECK(take(other) == Lock::Outcome::BUSY);
+
+  std::ofstream(folder / "stop") << "withdraw\n";
+  CHECK(runner::FileStopChannel(folder / "stop").poll() == runner::StopIntent::WITHDRAW);
+
+  network::FileTokenStore tokens(folder / "tokens");
+  {
+    const auto held = tokens.lock(ID);
+    REQUIRE(held);
+    CHECK_FALSE(tokens.publish(ID, stored("token", hours(1))));
+  }
+  const auto loaded = tokens.load(ID);
+  REQUIRE(loaded);
+  REQUIRE(loaded.value());
+  CHECK(loaded.value()->access_token_ == "token");
+
+  std::ofstream(folder / "kis.json") << R"({"app_key":"KEY","app_secret":"s","account_number":"12345678"})";
+  kis::KisConfig config;
+  config.from_json(folder / "kis.json");
+  CHECK(config.key() == "KEY");
+  kis::KisAccount account;
+  account.from_json(folder / "kis.json");
+  CHECK(account.account_number_ == "12345678");
+}
