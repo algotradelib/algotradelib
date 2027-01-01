@@ -1,0 +1,22 @@
+#pragma once
+
+/**
+ * @file
+ * @brief What a package for another language, such as Python or R, shares for its backtests: bars given as doubles,
+ *   settings given as text, what a strategy's handler sees, and a replay fed in steps.
+ *
+ * @code
+ * bindings::Settings settings;
+ * settings.market = "kr";
+ * bindings::Replay<Package> replay(MyStrategy{}, std::make_unique<Package>(), {"005930"}, settings, "1d", "open");
+ * replay.feed_series(series);
+ * const auto result = replay.finish();
+ * @endcode
+ *
+ * It needs no OpenSSL.
+ */
+
+#include "src/bindings/backtest.hpp"
+#include "src/bindings/fills.hpp"
+#include "src/bindings/series.hpp"
+#include "src/bindings/views.hpp"

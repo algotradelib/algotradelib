@@ -105,6 +105,11 @@
  */
 
 /**
+ * @namespace algotradelib::bindings
+ * @brief What a package for another language shares: its data, settings and replays, in `<algotradelib/bindings_lite>`.
+ */
+
+/**
  * @namespace algotradelib::mock
  * @brief The mock broker: an in-memory market over bars the caller gives, bound like any broker.
  */
