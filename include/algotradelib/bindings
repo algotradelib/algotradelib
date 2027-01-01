@@ -1,0 +1,40 @@
+#pragma once
+
+/**
+ * @file
+ * @brief Everything a package for another language, such as Python or R, shares: the replays of
+ *   `<algotradelib/bindings_lite>`, and live runs on the mock market, at a built-in broker and at a broker written in
+ *   that language. **The live runs place orders.**
+ *
+ * It needs OpenSSL. `<algotradelib/bindings_lite>`, for replays alone, does not.
+ *
+ * The functions take a C++ strategy and give it to the library as it is. What its author must know:
+ * - no exception may leave a handler, since orders may be open;
+ * - the strategy trades on the newest finished bar, also where that bar is one of the warm-up's.
+ *
+ * `hold_back` wraps a strategy of the other language, which may raise, and sends nothing in the warm-up.
+ *
+ * They take one object from the package by reference, which holds the run's state and has:
+ * - `name`, and the words its messages need: `lock_holders`, `stopped_by`, `login_function`, `argument(name, value)` and
+ *   `property(object, name)`;
+ * - `lock_folder`, the name of the folder of its runs' locks in the user's state folder; packages with one name share the
+ *   locks, so that only one run trades at a broker and environment at a time;
+ * - `cache_folder`, the name of the folder of its tokens and calendars in the user's cache folder: `cmdatl`, unless it
+ *   must not share them with cmdatl, pyatl and ratl. At some brokers a second token for a key ends the first;
+ * - `print(line)`, which writes a line on stderr, and `stored_login(name)`;
+ * - `before_login()`, which may refuse the strategy before the login and the run's lock;
+ * - `stop()`, the run's `StopSource`;
+ * - `check_start()`, which raises Ctrl-C before the run, `begin()`, and `check_signals()`, which keeps it once orders may
+ *   be open;
+ * - `raised()` and `interrupted()`, whether an error or Ctrl-C was kept, and `raise(note)`;
+ * - `call(handler)`, which calls a handler unless the run has failed, keeps what it raises, and returns whether its
+ *   orders may be sent;
+ * - `released(body)`, which calls `body` without the language's lock.
+ */
+
+#include "src/bindings/brokers.hpp"
+#include "src/bindings/live.hpp"
+#include "src/bindings/own_broker.hpp"
+#include "src/bindings/steps.hpp"
+
+#include <algotradelib/bindings_lite>

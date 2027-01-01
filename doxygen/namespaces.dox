@@ -106,7 +106,8 @@
 
 /**
  * @namespace algotradelib::bindings
- * @brief What a package for another language shares: its data, settings and replays, in `<algotradelib/bindings_lite>`.
+ * @brief What a package for another language shares, in `<algotradelib/bindings>`: its data, settings, replays and live
+ *   runs. `<algotradelib/bindings_lite>` has all but the live runs.
  */
 
 /**
