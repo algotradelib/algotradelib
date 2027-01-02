@@ -346,6 +346,7 @@ public:
   Replay(const Replay&) = delete;
   Replay& operator=(const Replay&) = delete;
 
+  /** @brief Destroys the strategy before the package's object. */
   ~Replay() {
     release();
   }
