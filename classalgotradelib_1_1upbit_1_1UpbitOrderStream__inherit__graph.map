@@ -1,0 +1,7 @@
+<map id="algotradelib::upbit::UpbitOrderStream" name="algotradelib::upbit::UpbitOrderStream">
+<area shape="rect" id="Node000001" title="Upbit&#39;s order stream (myOrder on the private WebSocket, every market): an order message tells the liv..." alt="" coords="717,53,865,97"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title=" " alt="" coords="415,36,668,114"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="683,72,720,75,714,75,684,78"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title="An order stream that carries notices only: the inbox, the session and the thread it runs on." alt="" coords="5,44,214,106"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="229,72,417,74,412,76,229,78"/>
+</map>

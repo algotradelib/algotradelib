@@ -1,0 +1,13 @@
+<map id="algotradelib::kis::KisNoticeSession" name="algotradelib::kis::KisNoticeSession">
+<area shape="rect" id="Node000001" title="KIS&#39;s order&#45;notice connection: subscribes with the HTS ID on every connect and tells the inbox only t..." alt="" coords="1193,44,1327,89"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1WsSession.html" title="A WebSocket client over plain TCP (no TLS); derive from it and override on_message." alt="" coords="983,44,1143,89"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1159,64,1195,66,1190,66,1159,69"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="696,27,934,106"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="949,64,985,66,980,66,949,69"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="226,5,416,50"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="432,28,548,34,673,44,698,49,693,49,672,49,548,39,432,34"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title="The base of the WebSocket clients WsSession and WssSession: connecting, sending, receiving,..." alt="" coords="230,74,412,136"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="428,106,545,106,672,96,693,96,699,95,673,102,546,111,428,112"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,83,177,127"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="192,102,232,105,227,105,192,108"/>
+</map>

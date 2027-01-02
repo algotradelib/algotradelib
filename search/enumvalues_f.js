@@ -1,0 +1,25 @@
+var searchData=
+[
+  ['partial_0',['PARTIAL',['../structalgotradelib_1_1SellableBasis.html#ac0fcaee4889db5950920bea85e880aacafba5cdfa4bcb408f641c743519a0fe19',1,'algotradelib::SellableBasis']]],
+  ['pending_1',['PENDING',['../namespacealgotradelib_1_1runner.html#a9cc0e393ff3814afb3fc70c660f5b56eac69f06e1a9b016d133907b4e5f5864d2',1,'algotradelib::runner']]],
+  ['per_5fbar_2',['PER_BAR',['../namespacealgotradelib_1_1backtest.html#a5ae8ac3ad807ec038186d36b1d1e60c2ab2949d3565f3ecd12fd41bebc0ffae23',1,'algotradelib::backtest']]],
+  ['per_5fperiod_3',['PER_PERIOD',['../namespacealgotradelib_1_1backtest.html#a5ae8ac3ad807ec038186d36b1d1e60c2a3dfdca6e5a562e3c4b4940b2d6d85b96',1,'algotradelib::backtest']]],
+  ['personal_4',['PERSONAL',['../namespacealgotradelib_1_1kis.html#a2cea30e9e574dc7877db08751a1beca5acfcf27190d11db9b157d1081b03a6659',1,'algotradelib::kis']]],
+  ['phase_5fnot_5fpermitted_5',['PHASE_NOT_PERMITTED',['../namespacealgotradelib_1_1strategy.html#a1c6d25b5684ed353484950ead20c1badad0dd9f8db33a2be24ccfe36b79acc511',1,'algotradelib::strategy']]],
+  ['ping_6',['PING',['../namespacealgotradelib_1_1kiwoom.html#af02da89a2bded2916a143c3d2cf01212ae07ff41a486c27c095a15898dcca34d1',1,'algotradelib::kiwoom']]],
+  ['pingpong_7',['PINGPONG',['../namespacealgotradelib_1_1kis.html#ab94d198b0a2bf81dcb3ac5afc0e069c4a65d1ef58bfa19db0a2f44fc48df5723a',1,'algotradelib::kis']]],
+  ['place_8',['PLACE',['../namespacealgotradelib_1_1kiwoom.html#a81273452c1c3893362d6cac26cc0c6daa8c756b7e3daff6db3808a377b05a148f',1,'algotradelib::kiwoom::PLACE'],['../namespacealgotradelib_1_1mock.html#a7a359c73edbc93ce3f1c596cf39e4b7ea8c756b7e3daff6db3808a377b05a148f',1,'algotradelib::mock::PLACE'],['../namespacealgotradelib_1_1runner.html#ac6ce2dd3ddcfc9bddc4a003a65ad5835a8c756b7e3daff6db3808a377b05a148f',1,'algotradelib::runner::PLACE']]],
+  ['placement_5fheld_9',['PLACEMENT_HELD',['../namespacealgotradelib_1_1runner.html#a79d9bc0a47918cc1b2d8c91d044e0d2aa023c1ca1d6ca6795ea616a7f9885d103',1,'algotradelib::runner']]],
+  ['poll_5ffailing_10',['POLL_FAILING',['../namespacealgotradelib_1_1strategy.html#aff76e0ec02bd1189fad25036355a2752aca87a331970fe83285c87a4b3728e790',1,'algotradelib::strategy']]],
+  ['portfolio_5fabsent_11',['PORTFOLIO_ABSENT',['../namespacealgotradelib_1_1runner.html#a79d9bc0a47918cc1b2d8c91d044e0d2aa2e258ec19f84ad5d7d3763911c56a075',1,'algotradelib::runner::PORTFOLIO_ABSENT'],['../namespacealgotradelib_1_1strategy.html#aff76e0ec02bd1189fad25036355a2752a2e258ec19f84ad5d7d3763911c56a075',1,'algotradelib::strategy::PORTFOLIO_ABSENT']]],
+  ['portfolio_5fstale_12',['PORTFOLIO_STALE',['../namespacealgotradelib_1_1runner.html#a79d9bc0a47918cc1b2d8c91d044e0d2aaac301c8088ae5ae2b2edddba510bb765',1,'algotradelib::runner::PORTFOLIO_STALE'],['../namespacealgotradelib_1_1strategy.html#aff76e0ec02bd1189fad25036355a2752aac301c8088ae5ae2b2edddba510bb765',1,'algotradelib::strategy::PORTFOLIO_STALE']]],
+  ['portfolio_5fsuperseded_13',['PORTFOLIO_SUPERSEDED',['../namespacealgotradelib_1_1runner.html#a79d9bc0a47918cc1b2d8c91d044e0d2aae6c5bd7eb5c9147d1ccf0f7301efafd1',1,'algotradelib::runner']]],
+  ['position_5flimit_5fexceeded_14',['POSITION_LIMIT_EXCEEDED',['../namespacealgotradelib_1_1strategy.html#a1c6d25b5684ed353484950ead20c1bada8db3025808ee90b2e019efbb0e6a19ff',1,'algotradelib::strategy']]],
+  ['post_5fclose_15',['POST_CLOSE',['../namespacealgotradelib_1_1strategy.html#a268f818d283919cc59717ac4ea8fe18fa917f4008c6b50cb43f0e0e66b79361b1',1,'algotradelib::strategy']]],
+  ['pre_5fmarket_16',['PRE_MARKET',['../namespacealgotradelib.html#a9fc162948f78288f2fbe4f0ed8e1de5eaf1cf8f0f60db87f162bb83d57ea89949',1,'algotradelib']]],
+  ['pre_5fopen_17',['PRE_OPEN',['../namespacealgotradelib_1_1strategy.html#a268f818d283919cc59717ac4ea8fe18fa25e019a90065951a0c1a32d81716d6c2',1,'algotradelib::strategy']]],
+  ['price_5flimits_18',['PRICE_LIMITS',['../namespacealgotradelib_1_1runner.html#a3cc0ab250b8a6e9c3e107ddc121d875aa70c09ebbae39c3d629a3e0697031f7cc',1,'algotradelib::runner']]],
+  ['price_5fonly_19',['PRICE_ONLY',['../namespacealgotradelib_1_1strategy.html#a869805317ffa009bf5bf571f4b0c896baae76c529742b61999b09644cd765d335',1,'algotradelib::strategy']]],
+  ['primary_5flimit_20',['PRIMARY_LIMIT',['../namespacealgotradelib.html#a431efa8049bf5c7f539e97b34e8bcbcea85b7ecd22407f523e3b8e6567f4ad260',1,'algotradelib']]],
+  ['protocol_21',['PROTOCOL',['../namespacealgotradelib.html#a42bd74ca6739874d057d515b40a6e6d6a83a59f4531c50a35ebc414248499e7df',1,'algotradelib']]]
+];

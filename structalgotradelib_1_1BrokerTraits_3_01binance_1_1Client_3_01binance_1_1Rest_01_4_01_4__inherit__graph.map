@@ -1,0 +1,5 @@
+<map id="algotradelib::BrokerTraits&lt; binance::Client&lt; binance::Rest &gt; &gt;" name="algotradelib::BrokerTraits&lt; binance::Client&lt; binance::Rest &gt; &gt;">
+<area shape="rect" id="Node000001" title="The BrokerSession adapter for binance::Client&lt;binance::Rest&gt;." alt="" coords="5,145,205,207"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerTraits.html" title="Describes one broker client to the library: its types, capabilities, call thunks and normalizers." alt="" coords="13,5,197,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="107,64,108,146,102,145,103,68"/>
+</map>

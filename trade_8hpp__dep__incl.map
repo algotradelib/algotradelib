@@ -1,0 +1,14 @@
+<map id="algotradelib/src/live/trade.hpp" name="algotradelib/src/live/trade.hpp">
+<area shape="rect" id="Node000001" title="One live run: its steps (LiveRun), and trade, which takes them in order." alt="" coords="98,5,248,50"/>
+<area shape="rect" id="Node000002" href="$live_8hpp_source.html" title=" " alt="" coords="147,98,328,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="198,60,225,98,220,98,197,65"/>
+<area shape="rect" id="Node000005" href="$steps_8hpp_source.html" title=" " alt="" coords="19,191,200,235"/>
+<area shape="poly" id="edge7_Node000001_Node000005" title=" " alt="" coords="153,61,137,99,123,148,115,191,110,189,118,146,132,97,150,66"/>
+<area shape="rect" id="Node000003" href="$brokers_8hpp_source.html" title=" " alt="" coords="5,283,187,328"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="238,156,232,198,225,218,214,237,186,265,153,285,151,280,183,261,210,234,220,216,227,197,235,160"/>
+<area shape="rect" id="Node000004" href="$own__broker_8hpp_source.html" title=" " alt="" coords="211,283,392,328"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="252,155,297,283,291,283,248,159"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="193,154,142,192,138,188,196,150"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="106,249,102,284,97,282,102,252"/>
+<area shape="poly" id="edge6_Node000005_Node000004" title=" " alt="" coords="170,240,258,282,253,284,168,245"/>
+</map>

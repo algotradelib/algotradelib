@@ -1,0 +1,5 @@
+<map id="algotradelib::network::LoginVariable" name="algotradelib::network::LoginVariable">
+<area shape="rect" id="Node000001" title="An environment variable and the login field it holds." alt="" coords="12,106,172,151"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1LoginField.html" title="One field of the JSON document a broker&#39;s config and account are read from (from_json_text)." alt="" coords="5,5,179,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="94,47,95,106,89,105,90,50"/>
+</map>

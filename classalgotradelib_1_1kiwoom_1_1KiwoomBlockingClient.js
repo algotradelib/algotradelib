@@ -1,0 +1,25 @@
+var classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient =
+[
+    [ "KiwoomBlockingClient", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a8752618d230cac6a6636cefbfc83e094", null ],
+    [ "accounts", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a8c19cce53b5380ede8d58dc99cc836d4", null ],
+    [ "adopt_token", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a0b5be23f1a47696f6251dd92faba7e71", null ],
+    [ "bars", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a7c29f5ebe81e0008043b77cc169d789c", null ],
+    [ "buying_power", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a3a0afff65693062745fe1dc332c3f940", null ],
+    [ "cancel_order", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a7a5b6f4f1bb5ab2b28d01c85fc71a235", null ],
+    [ "close", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a31b12649d65dc8c3cade45aad54894d8", null ],
+    [ "config", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a2503531740d6b354a7a555dd048c9576", null ],
+    [ "deposit", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#aaa2f1670e866153cdd4dbbffbe2aa737", null ],
+    [ "depth", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a589559e053b6893c494f514ae31261ed", null ],
+    [ "holdings", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#af41bfa976ea45f1efe00bb2134a5e645", null ],
+    [ "instrument", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#ae263b7e55000bfcf9f37d2b734e5f1d6", null ],
+    [ "open_orders", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a9579584132e9cb9640db3ccffb644e0d", null ],
+    [ "order_history", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a55aa9b9a312deadf06e5798a79165e2e", null ],
+    [ "orderable_amount", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a5c310bbb796f4079b7fdcb956759c5f0", null ],
+    [ "place_order", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#aaa378d10a0e3045a058c0d19ee7abc2e", null ],
+    [ "price_limits", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a067de6dc1e0928094ad47e840e3e1de5", null ],
+    [ "quote", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a89be4d5756cf139350be0376afc30310", null ],
+    [ "rate_limit_stats", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a2c3e6dc7a6efbae51986153c9c49fec6", null ],
+    [ "replace_order", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a4121dfd38f62334cffed031c4c7ab062", null ],
+    [ "token", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a4462e0f486040d1c6b71980deb1713ed", null ],
+    [ "trades", "classalgotradelib_1_1kiwoom_1_1KiwoomBlockingClient.html#a0bc49a76e5c0d5accb6bd7e517f65f88", null ]
+];

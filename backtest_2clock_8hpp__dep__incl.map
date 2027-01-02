@@ -1,0 +1,10 @@
+<map id="algotradelib/src/backtest/clock.hpp" name="algotradelib/src/backtest/clock.hpp">
+<area shape="rect" id="Node000001" title="Bar&#45;interval arithmetic and the replay clock." alt="" coords="69,5,252,50"/>
+<area shape="rect" id="Node000002" href="$engine_8hpp.html" title="The backtest engine: Backtester replays bars (and quotes) through the same Runner a live session uses..." alt="" coords="69,98,252,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="161,63,163,98,158,97,160,68"/>
+<area shape="rect" id="Node000003" href="$report_8hpp.html" title="The backtest report: performance figures, costs, and every assumption and limitation of the run as a ..." alt="" coords="5,191,188,235"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="138,153,114,192,109,189,135,157"/>
+<area shape="rect" id="Node000004" href="$backtest_8hpp_source.html" title=" " alt="" coords="70,283,251,328"/>
+<area shape="poly" id="edge4_Node000002_Node000004" title=" " alt="" coords="185,153,202,190,206,213,202,236,192,262,178,285,174,281,187,260,197,235,200,213,197,191,183,158"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="122,245,148,283,143,283,119,250"/>
+</map>

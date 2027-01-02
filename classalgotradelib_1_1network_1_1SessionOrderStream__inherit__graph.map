@@ -1,0 +1,15 @@
+<map id="algotradelib::network::SessionOrderStream&lt; Derived, Client, Account &gt;" name="algotradelib::network::SessionOrderStream&lt; Derived, Client, Account &gt;">
+<area shape="rect" id="Node000001" title="An order stream that carries notices only: the inbox, the session and the thread it runs on." alt="" coords="5,129,214,191"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title=" " alt="" coords="424,18,695,97"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="189,121,237,104,331,83,426,70,421,72,332,88,238,109,192,126"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title=" " alt="" coords="477,121,642,200"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="229,158,478,158,475,162,230,163"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title=" " alt="" coords="433,224,686,302"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="166,197,201,217,239,233,286,245,336,254,435,265,430,265,335,259,285,251,237,238,199,222,165,202"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1alpaca_1_1AlpacaOrderStream.html" title="Alpaca&#39;s order stream (trade_updates on the trading host&#39;s /stream): an order event tells the live lo..." alt="" coords="745,35,902,80"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="710,55,747,57,742,58,711,60"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1binance_1_1OrderStream.html" title="Binance&#39;s order stream (the user data stream on the WebSocket API): an executionReport tells the live..." alt="" coords="744,138,903,183"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="657,158,746,160,741,161,658,163"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1upbit_1_1UpbitOrderStream.html" title="Upbit&#39;s order stream (myOrder on the private WebSocket, every market): an order message tells the liv..." alt="" coords="750,241,897,285"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="702,260,752,263,747,263,702,266"/>
+</map>

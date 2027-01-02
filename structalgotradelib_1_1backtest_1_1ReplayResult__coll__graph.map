@@ -1,0 +1,5 @@
+<map id="algotradelib::backtest::ReplayResult" name="algotradelib::backtest::ReplayResult">
+<area shape="rect" id="Node000001" title="Everything a replay produced; summarize turns it into a Report." alt="" coords="6,106,170,151"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="5,5,171,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="90,47,91,106,85,105,86,50"/>
+</map>

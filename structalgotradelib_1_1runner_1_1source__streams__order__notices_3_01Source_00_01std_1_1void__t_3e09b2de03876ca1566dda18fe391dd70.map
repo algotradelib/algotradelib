@@ -1,0 +1,10 @@
+<map id="algotradelib::runner::source_streams_order_notices&lt; Source, std::void_t&lt; decltype(Source::streams_order_notices)&gt; &gt;" name="algotradelib::runner::source_streams_order_notices&lt; Source, std::void_t&lt; decltype(Source::streams_order_notices)&gt; &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="646,52,855,148"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,32,123,59"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="137,28,235,14,357,4,423,3,491,6,558,14,623,27,680,52,674,52,622,32,557,19,490,11,423,8,357,9,235,19,138,33"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1runner_1_1source__streams__order__notices.html" title="Detects whether a source declares static constexpr bool streams_order_notices = true,..." alt="" coords="172,48,395,110"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="137,54,174,61,169,63,138,59"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="192,133,375,195"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="390,147,643,115,649,114,390,152"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="411,96,420,97,537,102,648,104,643,104,536,107,419,102,411,101"/>
+</map>

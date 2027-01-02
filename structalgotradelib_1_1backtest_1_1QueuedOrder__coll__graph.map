@@ -1,0 +1,14 @@
+<map id="algotradelib::backtest::QueuedOrder&lt; BrokerTag &gt;" name="algotradelib::backtest::QueuedOrder&lt; BrokerTag &gt;">
+<area shape="rect" id="Node000001" title="One order a replay accepted and has not yet filled or withdrawn." alt="" coords="608,97,817,142"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1strategy_1_1PlannedOrder.html" title="One order the runner is to place." alt="" coords="348,25,509,70"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="524,69,624,97,619,97,524,75"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,6,196,33"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="211,26,349,39,345,42,211,32"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="12,83,189,111"/>
+<area shape="poly" id="edge6_Node000001_Node000004" title=" " alt="" coords="204,99,346,105,610,115,605,118,346,110,205,104"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="204,83,321,66,350,63,345,65,322,71,205,88"/>
+<area shape="rect" id="Node000005" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="346,168,511,213"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="526,173,583,161,648,143,654,142,585,166,526,179"/>
+<area shape="rect" id="Node000006" href="$structalgotradelib_1_1OrderRef.html" title="A broker&#39;s reference to one order, used to amend or cancel it." alt="" coords="18,168,183,213"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="198,188,348,190,343,191,198,193"/>
+</map>

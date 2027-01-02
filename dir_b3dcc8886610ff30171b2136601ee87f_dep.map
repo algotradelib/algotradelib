@@ -1,0 +1,50 @@
+<map id="algotradelib" name="algotradelib">
+<area shape="rect" id="node3" href="dir_423dd9192e8925b782682b438a03b033.html" title="analytics" alt="" coords="926,124,1007,151"/>
+<area shape="rect" id="node17" href="dir_207f15233f53e1c09a36247750a7ec43.html" title="math" alt="" coords="939,199,994,227"/>
+<area shape="poly" id="edge1" href="dir_000002_000014.html" alt="" coords="969,150,969,185,965,182,965,154"/>
+<area shape="rect" id="edge1-headlabel" href="dir_000002_000014.html" title="5" alt="" coords="971,172,979,189"/>
+<area shape="rect" id="node4" href="dir_d833487a14a5b0f07a00e027ea30dfc7.html" title="backtest" alt="" coords="516,124,593,151"/>
+<area shape="rect" id="node20" href="dir_41617f5809502fbbd114189665867903.html" title="strategy" alt="" coords="581,199,656,227"/>
+<area shape="poly" id="edge2" href="dir_000003_000019.html" alt="" coords="567,149,600,188,595,187,565,154"/>
+<area shape="rect" id="edge2-headlabel" href="dir_000003_000019.html" title="5" alt="" coords="598,171,606,188"/>
+<area shape="rect" id="node5" href="dir_196673f9464ff961bd0cbd846b742b22.html" title="bindings" alt="" coords="930,48,1006,76"/>
+<area shape="poly" id="edge4" href="dir_000005_000002.html" alt="" coords="970,74,969,110,965,106,966,78"/>
+<area shape="rect" id="edge4-headlabel" href="dir_000005_000002.html" title="2" alt="" coords="972,97,980,114"/>
+<area shape="poly" id="edge7" href="dir_000005_000003.html" alt="" coords="946,76,918,89,833,107,766,113,698,116,612,126,609,127,607,122,612,121,698,111,766,108,833,102,917,84,941,77"/>
+<area shape="rect" id="edge7-headlabel" href="dir_000005_000003.html" title="5" alt="" coords="609,124,617,141"/>
+<area shape="rect" id="node15" href="dir_9e2bdb4af5d0f72764261f8f97f324dd.html" title="core" alt="" coords="814,199,863,227"/>
+<area shape="poly" id="edge6" href="dir_000005_000008.html" alt="" coords="959,75,917,125,861,190,858,185,913,122,954,77"/>
+<area shape="rect" id="edge6-headlabel" href="dir_000005_000008.html" title="1" alt="" coords="864,182,872,199"/>
+<area shape="rect" id="node16" href="dir_f13168d1dcde8a2da55bdbfbc92a9891.html" title="live" alt="" coords="644,124,689,151"/>
+<area shape="poly" id="edge8" href="dir_000005_000013.html" alt="" coords="945,76,918,89,860,103,813,109,765,114,705,126,704,121,764,109,813,104,859,98,917,84,940,77"/>
+<area shape="rect" id="edge8-headlabel" href="dir_000005_000013.html" title="2" alt="" coords="706,122,714,139"/>
+<area shape="rect" id="node18" href="dir_8f039c3ab9928dfdf76c7717d3d88f31.html" title="network" alt="" coords="802,124,876,151"/>
+<area shape="poly" id="edge5" href="dir_000005_000016.html" alt="" coords="947,75,876,118,874,113,942,77"/>
+<area shape="rect" id="edge5-headlabel" href="dir_000005_000016.html" title="1" alt="" coords="878,113,886,130"/>
+<area shape="poly" id="edge3" href="dir_000005_000019.html" alt="" coords="946,76,918,89,890,94,853,96,769,97,688,104,656,112,634,126,625,138,620,153,617,186,613,182,615,152,620,136,630,122,654,107,687,99,769,92,853,91,889,89,917,84,941,77"/>
+<area shape="rect" id="edge3-headlabel" href="dir_000005_000019.html" title="8" alt="" coords="619,172,627,189"/>
+<area shape="rect" id="node7" href="dir_0992dfbb829f8f8aa96151e8830478b1.html" title="alpaca" alt="" coords="141,48,206,76"/>
+<area shape="rect" id="node8" href="dir_a1fac465c6813854dc30d759c941f508.html" title="binance" alt="" coords="229,48,302,76"/>
+<area shape="rect" id="node9" href="dir_5baecaf68c042b452862c991164a300a.html" title="common" alt="" coords="326,48,404,76"/>
+<area shape="rect" id="node10" href="dir_67d6b3fefe43a48e826ec049c5117151.html" title="kis" alt="" coords="429,48,470,76"/>
+<area shape="rect" id="node11" href="dir_2c560ab427fa565a2529530f51abaa32.html" title="kiwoom" alt="" coords="494,48,567,76"/>
+<area shape="rect" id="node12" href="dir_65c7b38d11f41ea06679467d181a6818.html" title="mock" alt="" coords="591,48,649,76"/>
+<area shape="poly" id="edge10" href="dir_000015_000003.html" alt="" coords="611,75,578,114,575,110,606,78"/>
+<area shape="rect" id="edge10-headlabel" href="dir_000015_000003.html" title="2" alt="" coords="581,107,589,124"/>
+<area shape="poly" id="edge9" href="dir_000015_000019.html" alt="" coords="601,75,581,89,558,98,538,102,521,109,506,125,502,136,502,146,515,164,539,180,569,196,564,195,536,185,511,168,497,147,497,135,502,122,518,105,536,97,556,93,579,84,596,77"/>
+<area shape="rect" id="edge9-headlabel" href="dir_000015_000019.html" title="1" alt="" coords="562,178,570,195"/>
+<area shape="rect" id="node13" href="dir_880eacb4110b0ae1ce373e9b07e5005d.html" title="tossinvest" alt="" coords="673,48,762,76"/>
+<area shape="rect" id="node14" href="dir_40b02412141928571b9cb0cfe3a6cfe4.html" title="upbit" alt="" coords="786,48,840,76"/>
+<area shape="poly" id="edge11" href="dir_000013_000019.html" alt="" coords="660,151,637,189,634,184,656,153"/>
+<area shape="rect" id="edge11-headlabel" href="dir_000013_000019.html" title="3" alt="" coords="640,180,648,197"/>
+<area shape="poly" id="edge12" href="dir_000016_000008.html" alt="" coords="841,150,841,185,837,182,837,154"/>
+<area shape="rect" id="edge12-headlabel" href="dir_000016_000008.html" title="1" alt="" coords="843,172,851,189"/>
+<area shape="rect" id="node19" href="dir_3c6d1938d4121c61ff3cbbfbcb6ae67c.html" title="runner" alt="" coords="714,124,777,151"/>
+<area shape="poly" id="edge14" href="dir_000017_000008.html" alt="" coords="763,149,813,190,808,189,761,154"/>
+<area shape="rect" id="edge14-headlabel" href="dir_000017_000008.html" title="1" alt="" coords="809,173,817,190"/>
+<area shape="poly" id="edge13" href="dir_000017_000019.html" alt="" coords="725,151,655,194,653,189,720,153"/>
+<area shape="rect" id="edge13-headlabel" href="dir_000017_000019.html" title="7" alt="" coords="657,189,665,206"/>
+<area shape="rect" id="clust3" href="dir_ba64b6660ce51908dd3a2ebad6925543.html" alt="" coords="37,37,851,86"/>
+<area shape="rect" id="clust2" href="dir_592952016f6428c67aa33430b1f3f944.html" alt="" coords="27,27,1017,238"/>
+<area shape="rect" id="clust1" href="dir_b3dcc8886610ff30171b2136601ee87f.html" alt="" coords="16,16,1140,248"/>
+</map>

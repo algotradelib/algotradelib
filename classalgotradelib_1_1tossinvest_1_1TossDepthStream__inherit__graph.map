@@ -1,0 +1,5 @@
+<map id="algotradelib::tossinvest::TossDepthStream" name="algotradelib::tossinvest::TossDepthStream">
+<area shape="rect" id="Node000001" title="Toss&#39;s order stream with books (BrokerTraits&lt;TossBlockingClient&gt;::DepthStream): beside the notices,..." alt="" coords="5,98,180,143"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1tossinvest_1_1TossOrderStream.html" title="Toss&#39;s order stream (BrokerTraits&lt;TossBlockingClient&gt;::OrderStream): each personal:order notice of th..." alt="" coords="5,5,180,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="94,64,95,99,90,97,91,68"/>
+</map>

@@ -1,0 +1,15 @@
+<map id="examples/example&#45;live&#45;loop.cpp" name="examples/example&#45;live&#45;loop.cpp">
+<area shape="rect" id="Node000001" title="A live runner loop with no broker, no credentials and no network." alt="" coords="316,5,491,50"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,98,130,126"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="316,53,137,96,136,91,315,48"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="154,98,299,126"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="359,50,269,94,268,89,354,51"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="323,98,388,126"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="393,49,373,86,369,82,389,52"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="412,98,491,126"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="417,48,439,85,434,83,415,53"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="516,98,574,126"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="442,48,512,90,507,90,440,53"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="598,98,660,126"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="464,48,586,94,580,94,463,53"/>
+</map>

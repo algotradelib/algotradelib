@@ -1,0 +1,5 @@
+<map id="algotradelib::strategy::BarSlice" name="algotradelib::strategy::BarSlice">
+<area shape="rect" id="Node000001" title="Every instrument&#39;s bar of one interval for one period end, delivered to on_bars." alt="" coords="14,106,176,151"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="5,5,185,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,47,98,106,92,105,93,51"/>
+</map>

@@ -1,0 +1,27 @@
+var searchData=
+[
+  ['failures_0',['Poll failures are not send failures',['../running-a-strategy-live.html#autotoc_md108',1,'']]],
+  ['failures_20are_20not_20send_20failures_1',['Poll failures are not send failures',['../running-a-strategy-live.html#autotoc_md108',1,'']]],
+  ['feature_2',['Reaching a broker-specific feature',['../writing-a-strategy.html#autotoc_md136',1,'']]],
+  ['feed_3',['What the loop adds over &lt;span class=&quot;tt&quot;&gt;feed&lt;/span&gt;',['../running-a-strategy-live.html#autotoc_md96',1,'']]],
+  ['few_20operations_4',['A broker from a few operations',['../broker-port.html#autotoc_md120',1,'']]],
+  ['figures_20mean_20something_5',['Absent figures mean something',['../reading-a-backtest.html#autotoc_md84',1,'']]],
+  ['file_20looks_20like_6',['What the file looks like',['../recovering-after-a-crash.html#autotoc_md90',1,'']]],
+  ['files_7',['Credentials from files',['../broker-clients.html#autotoc_md46',1,'']]],
+  ['fill_20model_20assumes_8',['What the fill model assumes',['../reading-a-backtest.html#autotoc_md73',1,'']]],
+  ['fills_20against_20recorded_20books_9',['Fills against recorded books',['../reading-a-backtest.html#autotoc_md77',1,'']]],
+  ['finely_20a_20target_20is_20chased_10',['How finely a target is chased',['../binding-a-broker.html#autotoc_md33',1,'']]],
+  ['first_11',['What to distrust first',['../reading-a-backtest.html#autotoc_md87',1,'']]],
+  ['five_20verdicts_12',['The five verdicts',['../recovering-after-a-crash.html#autotoc_md92',1,'']]],
+  ['fix_13',['Survivorship bias, which the engine cannot fix',['../reading-a-backtest.html#autotoc_md85',1,'']]],
+  ['for_20go_20out_14',['Did everything I asked for go out?',['../running-a-strategy-live.html#autotoc_md103',1,'']]],
+  ['for_20stops_20the_20run_15',['An order nobody can account for stops the run',['../running-a-strategy-live.html#autotoc_md110',1,'']]],
+  ['for_20you_16',['Convention 3: nothing is annualized for you',['../analytics-conventions.html#autotoc_md16',1,'']]],
+  ['fractions_20at_20toss_17',['Fractions at Toss',['../broker-clients.html#autotoc_md56',1,'']]],
+  ['from_20a_20few_20operations_18',['A broker from a few operations',['../broker-port.html#autotoc_md120',1,'']]],
+  ['from_20a_20quote_20driven_20live_20run_19',['Quotes, and the one place a quote-driven replay differs from a quote-driven live run',['../reading-a-backtest.html#autotoc_md74',1,'']]],
+  ['from_20a_20stream_20',['Books from a stream',['../running-a-strategy-live.html#autotoc_md107',1,'']]],
+  ['from_20environment_20variables_21',['Credentials from environment variables',['../broker-clients.html#login-variables',1,'']]],
+  ['from_20files_22',['Credentials from files',['../broker-clients.html#autotoc_md46',1,'']]],
+  ['from_20outside_23',['How to stop one, from outside',['../running-a-strategy-live.html#autotoc_md98',1,'']]]
+];

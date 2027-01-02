@@ -1,0 +1,5 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$classalgotradelib_1_1bindings_1_1EngineBase.html" title="The engine of any strategy, so that a replay is one type." alt="" coords="5,5,168,50"/>
+<area shape="rect" id="Node000001" href="$classalgotradelib_1_1bindings_1_1EngineOf.html" title="The engine of one strategy." alt="" coords="216,5,389,50"/>
+<area shape="poly" id="edge1_Node000000_Node000001" title=" " alt="" coords="183,25,218,27,213,28,183,30"/>
+</map>

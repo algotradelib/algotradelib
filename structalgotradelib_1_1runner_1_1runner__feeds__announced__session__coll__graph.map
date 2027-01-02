@@ -1,0 +1,5 @@
+<map id="algotradelib::runner::runner_feeds_announced_session&lt; Runner, typename &gt;" name="algotradelib::runner::runner_feeds_announced_session&lt; Runner, typename &gt;">
+<area shape="rect" id="Node000001" title="Detects whether a runner has feed(phase, announced), which the intraday policy requires." alt="" coords="5,81,233,143"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="60,5,178,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="121,47,121,81,117,80,117,51"/>
+</map>

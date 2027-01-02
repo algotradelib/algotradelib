@@ -1,0 +1,9 @@
+<map id="algotradelib::runner::Context&lt; BrokerTag, CapsType, SendsAmounts &gt;" name="algotradelib::runner::Context&lt; BrokerTag, CapsType, SendsAmounts &gt;">
+<area shape="rect" id="Node000001" title="What a strategy&#39;s handlers receive as ctx: everything the strategy may read, and where it queues what..." alt="" coords="5,223,213,285"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="525,52,730,165"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="142,209,183,169,208,150,236,136,308,112,384,99,458,95,527,98,522,100,458,100,385,105,310,117,238,140,211,155,187,173,146,213"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="522,198,734,310"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="228,251,523,252,520,256,228,257"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="502,343,754,456"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="143,294,186,337,211,356,238,371,303,393,371,405,438,410,504,412,498,412,438,415,370,410,301,398,236,376,208,361,182,341,142,300"/>
+</map>

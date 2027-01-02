@@ -1,0 +1,7 @@
+<map id="algotradelib::DepthSnapshot" name="algotradelib::DepthSnapshot">
+<area shape="rect" id="Node000001" title="An instrument&#39;s order book: resting bids and offers." alt="" coords="97,106,304,134"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,5,196,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="125,41,190,105,185,106,123,46"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="219,5,384,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="287,45,256,84,224,108,222,103,252,80,282,47"/>
+</map>

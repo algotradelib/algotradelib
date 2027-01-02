@@ -1,0 +1,34 @@
+<map id="algotradelib/src/math/simd.hpp" name="algotradelib/src/math/simd.hpp">
+<area shape="rect" id="Node000001" title="Batches of two Scalars: element&#45;wise loops and reductions over a SeriesView that skip absent values (..." alt="" coords="286,5,446,50"/>
+<area shape="rect" id="Node000002" href="$matrix_8hpp.html" title="The matrix types of the math module: Matrix, Vector, SeriesView and Index." alt="" coords="366,98,467,126"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="380,48,403,85,398,84,378,53"/>
+<area shape="rect" id="Node000003" href="$scalar_8hpp_source.html" title=" " alt="" coords="166,174,262,201"/>
+<area shape="poly" id="edge15_Node000001_Node000003" title=" " alt="" coords="348,49,239,164,235,160,343,51"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="5,249,71,277"/>
+<area shape="poly" id="edge17_Node000001_Node000006" title=" " alt="" coords="293,52,246,73,198,100,156,134,117,171,58,239,54,235,113,167,152,130,195,96,244,69,297,49"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="95,249,160,277"/>
+<area shape="poly" id="edge18_Node000001_Node000007" title=" " alt="" coords="314,52,278,74,235,102,192,135,156,175,141,205,133,236,129,233,136,203,152,172,189,132,232,97,276,69,319,49"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="364,249,422,277"/>
+<area shape="poly" id="edge19_Node000001_Node000008" title=" " alt="" coords="446,28,602,37,688,48,769,63,836,85,862,99,881,115,893,134,897,155,890,178,872,203,849,215,807,226,686,243,438,262,437,257,685,237,806,220,847,210,868,199,885,176,891,154,888,136,877,119,859,104,834,90,768,68,688,53,602,42,447,33"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="773,174,858,201"/>
+<area shape="poly" id="edge16_Node000001_Node000009" title=" " alt="" coords="428,48,766,167,762,169,427,53"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="378,127,265,170,263,166,383,125"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="270,249,339,277"/>
+<area shape="poly" id="edge10_Node000002_Node000005" title=" " alt="" coords="408,125,369,175,323,239,320,235,365,172,404,127"/>
+<area shape="poly" id="edge11_Node000002_Node000008" title=" " alt="" coords="406,125,390,149,378,174,376,205,383,237,378,234,371,206,373,173,386,146,402,128"/>
+<area shape="poly" id="edge8_Node000002_Node000009" title=" " alt="" coords="467,119,760,172,755,174,467,124"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="470,174,539,201"/>
+<area shape="poly" id="edge9_Node000002_Node000010" title=" " alt="" coords="433,124,480,164,475,163,432,129"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="562,174,639,201"/>
+<area shape="poly" id="edge12_Node000002_Node000011" title=" " alt="" coords="450,124,557,167,551,168,449,129"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="663,174,749,201"/>
+<area shape="poly" id="edge13_Node000002_Node000012" title=" " alt="" coords="467,123,651,171,646,172,467,129"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="387,174,446,201"/>
+<area shape="poly" id="edge14_Node000002_Node000013" title=" " alt="" coords="418,124,419,159,414,157,415,128"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="184,249,246,277"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="216,200,217,235,213,232,212,204"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="231,199,279,239,274,239,229,204"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="183,204,84,246,82,241,182,199"/>
+<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="201,201,156,242,153,237,196,203"/>
+<area shape="poly" id="edge7_Node000003_Node000008" title=" " alt="" coords="246,199,352,244,347,245,245,204"/>
+</map>

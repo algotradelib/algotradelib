@@ -1,0 +1,5 @@
+<map id="algotradelib::BrokerTraits&lt; adapter::BasicBroker&lt; Operations &gt; &gt;" name="algotradelib::BrokerTraits&lt; adapter::BasicBroker&lt; Operations &gt; &gt;">
+<area shape="rect" id="Node000001" title="adapter::BasicBroker&#39;s one profile, as the broker&#45;port guide lists it: blocking; limit and market ord..." alt="" coords="5,145,190,207"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerTraits.html" title="Describes one broker client to the library: its types, capabilities, call thunks and normalizers." alt="" coords="5,5,190,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="100,64,100,146,95,145,95,67"/>
+</map>

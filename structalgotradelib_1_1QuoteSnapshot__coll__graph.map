@@ -1,0 +1,9 @@
+<map id="algotradelib::QuoteSnapshot" name="algotradelib::QuoteSnapshot">
+<area shape="rect" id="Node000001" title="A quote: the last traded price of an instrument at a point in time." alt="" coords="205,106,412,134"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,5,196,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="137,38,218,80,276,105,271,106,216,84,136,43"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="220,5,397,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="310,47,311,107,306,104,307,50"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="422,5,587,33"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="471,40,394,84,341,108,340,103,391,80,466,42"/>
+</map>

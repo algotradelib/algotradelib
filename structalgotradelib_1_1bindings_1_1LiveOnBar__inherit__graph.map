@@ -1,0 +1,7 @@
+<map id="algotradelib::bindings::LiveOnBar&lt; Adapter, Package &gt;" name="algotradelib::bindings::LiveOnBar&lt; Adapter, Package &gt;">
+<area shape="rect" id="Node000001" title="LiveLifecycle of a strategy that takes each bar." alt="" coords="14,208,181,269"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1bindings_1_1LiveLifecycle.html" title="Adapter in a live run: holds its orders back until the handler returns, and prices its targets." alt="" coords="5,98,190,160"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="99,173,100,208,95,206,96,177"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1bindings_1_1WarmsUp.html" title="A strategy that sends nothing before the run gives its first bar that may trade." alt="" coords="16,5,179,50"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="98,63,100,98,95,97,97,68"/>
+</map>

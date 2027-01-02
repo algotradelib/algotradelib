@@ -1,0 +1,7 @@
+<map id="algotradelib::BarQuery" name="algotradelib::BarQuery">
+<area shape="rect" id="Node000001" title="What bars to fetch." alt="" coords="120,106,289,134"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,5,196,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="126,41,193,105,188,106,124,46"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="220,5,400,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="293,44,258,84,227,108,224,103,255,80,288,46"/>
+</map>

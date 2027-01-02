@@ -1,0 +1,28 @@
+var classalgotradelib_1_1runner_1_1JournalingExecutor =
+[
+    [ "JournalingExecutor", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#afe6e2a9af0450f0eb3fd7a224341f3d2", null ],
+    [ "cancel", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a18f0a0707621b01507aee400b4d64eee", null ],
+    [ "effective_route_of", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a577364e48886056d5bf474898ac3eb42", null ],
+    [ "inner", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#acd942be6297b704cb468b77913504227", null ],
+    [ "inner", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a21b962616e203623f013244ab0b8a651", null ],
+    [ "journal", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a92a94310201267f5f850f280279000d8", null ],
+    [ "journal_failures", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a48686b2cb66bf3dc1b5194a6d95780b7", null ],
+    [ "last_entry", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a377880bbfa2bde0494ec7e8a4256928a", null ],
+    [ "last_error", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#ac3e1bb18df145568f359cf9934672efd", null ],
+    [ "last_journal_error", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a4ced7f87294296e4817db8c91cff1e6d", null ],
+    [ "last_ref", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a0c5fd403fa3abbf03517b2365d55f41d", null ],
+    [ "next_run_id", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a33f3411bcc4b9cad1bcadc2ab5c07091", null ],
+    [ "place", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a9e7000c1eca093a25721704d13abc11e", null ],
+    [ "place", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a2b20d8fcd75b5a6a851c4f9438ee13d5", null ],
+    [ "record", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#ad0a562e51c69e721f98123be72587270", null ],
+    [ "record", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#afd74ff39c59dc9fb83bc11a55d4896c2", null ],
+    [ "requested_route", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#ac03c8c90b92097b2a47c1bdd9a8e5d77", null ],
+    [ "route_of", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a71140362efe56df26bd8d19ba9cde226", null ],
+    [ "route_of", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a2a2e74df42b2973c45de25e24f915b84", null ],
+    [ "sellable_inquiry_basis", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a3dad99ea95dc5da9ca2c224c86a1eec8", null ],
+    [ "sellable_quantity", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a21c044ca1f517c39ab417dc3d1ec4693", null ],
+    [ "set_id_prefix", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a9d480e024cafa4a6fd617c2f1ceb8fb3", null ],
+    [ "set_run", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a5542a977a16ced85419028c8ac473e47", null ],
+    [ "unjournaled_refusals", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a1fa56bfec5e11565e89093c2bde38dfd", null ],
+    [ "reaches_a_broker", "classalgotradelib_1_1runner_1_1JournalingExecutor.html#a9e7decbeb53f62199b03e65cfae1a2e0", null ]
+];

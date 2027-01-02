@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::OpenOrder" name="algotradelib::bindings::OpenOrder">
+<area shape="rect" id="Node000001" title="Another&#39;s order resting on a run&#39;s symbol when it ended." alt="" coords="13,106,175,151"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="5,5,183,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="96,47,97,106,91,105,92,51"/>
+</map>

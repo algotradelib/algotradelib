@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::Series" name="algotradelib::bindings::Series">
+<area shape="rect" id="Node000001" title="One instrument&#39;s bars in time order, converted to the library&#39;s types when built, with their period e..." alt="" coords="14,106,176,151"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="5,5,185,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,47,98,106,92,105,93,51"/>
+</map>

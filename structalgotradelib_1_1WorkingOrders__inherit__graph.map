@@ -1,0 +1,11 @@
+<map id="algotradelib::WorkingOrders&lt; Broker &gt;" name="algotradelib::WorkingOrders&lt; Broker &gt;">
+<area shape="rect" id="Node000001" title="The orders open to modification or cancellation at one point in time." alt="" coords="5,109,209,154"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1WorkingOrders.html" title=" " alt="" coords="396,5,599,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="168,100,232,76,315,55,398,41,393,43,316,60,233,81,170,105"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1WorkingOrders.html" title=" " alt="" coords="396,75,599,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="224,119,397,104,393,108,225,124"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1WorkingOrders.html" title=" " alt="" coords="396,144,599,189"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="224,148,233,149,397,162,393,164,232,154,225,153"/>
+<area shape="rect" id="Node000005" href="$structalgotradelib_1_1WorkingOrders.html" title=" " alt="" coords="396,213,599,258"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="162,159,234,189,315,209,398,225,392,226,314,215,232,194,162,164"/>
+</map>

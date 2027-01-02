@@ -1,0 +1,10 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" title=" " alt="" coords="6,5,199,50"/>
+<area shape="rect" id="Node000001" href="$structalgotradelib_1_1BrokerTraits_3_01tossinvest_1_1TossBlockingClient_01_4.html" title="The BlockingSession adapter for tossinvest::TossBlockingClient." alt="" coords="248,5,496,50"/>
+<area shape="poly" id="edge37_Node000000_Node000001" title=" " alt="" coords="214,25,250,27,245,28,215,30"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1BrokerTraits_3_01tossinvest_1_1TossClient_01_4.html" title="The BrokerSession adapter for tossinvest::TossClient." alt="" coords="276,75,468,119"/>
+<area shape="poly" id="edge38_Node000000_Node000003" title=" " alt="" coords="207,52,285,74,280,75,207,57"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,75,200,119"/>
+<area shape="poly" id="edge39_Node000002_Node000001" title=" " alt="" coords="206,68,280,51,285,50,208,73"/>
+<area shape="poly" id="edge40_Node000002_Node000003" title=" " alt="" coords="215,94,278,97,273,97,215,100"/>
+</map>

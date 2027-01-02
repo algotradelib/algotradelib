@@ -1,0 +1,10 @@
+<map id="algotradelib::runner::DepthEvent" name="algotradelib::runner::DepthEvent">
+<area shape="rect" id="Node000001" title="A book the runner has just taken from a stream, or a replay was given, delivered to on_depth." alt="" coords="40,207,190,251"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,5,196,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="103,46,109,133,116,207,110,206,104,134,100,51"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1DepthSnapshot.html" title="An instrument&#39;s order book: resting bids and offers." alt="" coords="204,106,410,134"/>
+<area shape="poly" id="edge3_Node000003_Node000002" title=" " alt="" coords="136,38,217,80,274,105,269,106,215,84,136,43"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="273,142,155,208,153,204,268,142"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="224,5,390,33"/>
+<area shape="poly" id="edge4_Node000003_Node000004" title=" " alt="" coords="309,47,310,106,305,104,306,51"/>
+</map>

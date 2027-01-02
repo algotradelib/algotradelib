@@ -1,0 +1,7 @@
+<map id="algotradelib::kiwoom::KiwoomDeposit" name="algotradelib::kiwoom::KiwoomDeposit">
+<area shape="rect" id="Node000001" title="Kiwoom&#39;s deposit detail (kt00001), as reported; buying_power reads spendable_ from it,..." alt="" coords="112,262,271,307"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="5,5,183,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="93,46,95,88,100,137,112,189,133,237,156,262,150,262,128,240,106,190,95,138,90,88,92,51"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="207,5,373,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="295,46,298,89,295,138,285,191,263,240,238,264,236,260,258,237,280,189,290,138,292,89,292,51"/>
+</map>

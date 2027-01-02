@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::EngineOf&lt; Strategy &gt;" name="algotradelib::bindings::EngineOf&lt; Strategy &gt;">
+<area shape="rect" id="Node000001" title="The engine of one strategy." alt="" coords="5,98,179,143"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1bindings_1_1EngineBase.html" title="The engine of any strategy, so that a replay is one type." alt="" coords="11,5,173,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="94,64,95,99,89,97,90,68"/>
+</map>

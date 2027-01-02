@@ -1,0 +1,15 @@
+<map id="algotradelib::OrderRef&lt; Broker &gt;" name="algotradelib::OrderRef&lt; Broker &gt;">
+<area shape="rect" id="Node000001" title="A broker&#39;s reference to one order, used to amend or cancel it." alt="" coords="5,179,171,223"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="390,5,556,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="108,164,144,118,167,96,193,77,241,55,292,40,343,31,392,28,387,30,344,37,293,46,243,60,196,82,171,100,148,122,113,167"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="390,75,556,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="138,169,194,144,295,118,392,104,388,106,296,123,196,149,141,173"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="389,144,557,189"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="186,190,390,172,387,176,187,195"/>
+<area shape="rect" id="Node000005" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="390,213,556,258"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="185,217,195,218,296,227,393,233,388,235,296,232,194,223,187,222"/>
+<area shape="rect" id="Node000006" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="384,282,562,344"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="121,231,156,260,196,283,242,298,291,308,386,316,380,318,290,313,241,303,194,288,153,265,120,237"/>
+<area shape="rect" id="Node000007" href="$structalgotradelib_1_1OrderRef.html" title=" " alt="" coords="390,368,556,413"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="106,234,143,293,167,321,196,344,243,366,293,380,343,388,392,393,387,393,342,393,292,385,241,371,193,348,164,325,138,296,104,239"/>
+</map>

@@ -1,0 +1,33 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" title=" " alt="" coords="5,297,150,342"/>
+<area shape="rect" id="Node000001" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="198,5,435,84"/>
+<area shape="poly" id="edge91_Node000000_Node000001" title=" " alt="" coords="87,281,103,239,126,189,157,138,196,93,213,82,210,87,200,97,161,141,131,191,108,241,92,283"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="210,108,423,203"/>
+<area shape="poly" id="edge94_Node000000_Node000004" title=" " alt="" coords="110,285,150,248,196,213,218,202,214,206,199,218,154,253,114,288"/>
+<area shape="rect" id="Node000011" href="$classalgotradelib_1_1kis_1_1KisClient.html" title="The asynchronous KIS REST client: market data, account inquiries and orders for domestic stocks." alt="" coords="249,228,384,272"/>
+<area shape="poly" id="edge101_Node000000_Node000011" title=" " alt="" coords="164,292,250,268,247,271,166,296"/>
+<area shape="rect" id="Node000012" href="$classalgotradelib_1_1kiwoom_1_1KiwoomClient.html" title="The asynchronous Kiwoom REST client: market data, account inquiries and orders for domestic stocks." alt="" coords="237,297,396,342"/>
+<area shape="poly" id="edge102_Node000000_Node000012" title=" " alt="" coords="164,317,239,318,234,321,166,322"/>
+<area shape="rect" id="Node000013" href="$classalgotradelib_1_1network_1_1AsyncHttpClient.html" title="An asynchronous HTTP/1.1 client over TLS that keeps one connection to one host, used by the broker cl..." alt="" coords="236,366,396,411"/>
+<area shape="poly" id="edge103_Node000000_Node000013" title=" " alt="" coords="165,342,239,364,234,367,165,347"/>
+<area shape="rect" id="Node000014" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title="The base of the WebSocket clients WsSession and WssSession: connecting, sending, receiving,..." alt="" coords="225,435,408,497"/>
+<area shape="poly" id="edge104_Node000000_Node000014" title=" " alt="" coords="110,350,152,387,199,421,228,437,222,438,196,426,148,391,110,355"/>
+<area shape="rect" id="Node000015" href="$classalgotradelib_1_1tossinvest_1_1TossClient.html" title="The asynchronous Toss Securities REST client: market data, accounts and orders." alt="" coords="229,521,404,566"/>
+<area shape="poly" id="edge105_Node000000_Node000015" title=" " alt="" coords="93,353,111,391,134,432,164,472,199,507,231,526,226,526,196,511,160,476,130,435,106,393,92,358"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1WsSession.html" title="A WebSocket client over plain TCP (no TLS); derive from it and override on_message." alt="" coords="483,22,643,67"/>
+<area shape="poly" id="edge92_Node000001_Node000002" title=" " alt="" coords="450,42,485,44,480,46,452,47"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1kis_1_1KisNoticeSession.html" title="KIS&#39;s order&#45;notice connection: subscribes with the HTS ID on every connect and tells the inbox only t..." alt="" coords="711,22,846,67"/>
+<area shape="poly" id="edge93_Node000002_Node000003" title=" " alt="" coords="658,42,713,44,708,46,660,47"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1network_1_1WssSession.html" title="A WebSocket client over TLS; derive from it and override on_message." alt="" coords="483,133,643,178"/>
+<area shape="poly" id="edge95_Node000004_Node000005" title=" " alt="" coords="437,153,485,154,480,156,439,158"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1network_1_1OrderStreamSession.html" title="The connection of an order stream that carries notices only: it keeps the connection alive,..." alt="" coords="697,112,860,156"/>
+<area shape="poly" id="edge96_Node000005_Node000006" title=" " alt="" coords="658,143,699,141,694,143,660,148"/>
+<area shape="rect" id="Node000010" href="$classalgotradelib_1_1tossinvest_1_1detail_1_1TossSession.html" title="The session behind TossOrderStream and TossDepthStream: one WSS connection with the REST token as its..." alt="" coords="691,181,866,226"/>
+<area shape="poly" id="edge100_Node000005_Node000010" title=" " alt="" coords="658,174,693,183,688,184,659,179"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1alpaca_1_1detail_1_1OrderStreamSession.html" title="The connection behind AlpacaOrderStream: auth, then listen to trade_updates, raising a notice per upd..." alt="" coords="914,42,1121,87"/>
+<area shape="poly" id="edge97_Node000006_Node000007" title=" " alt="" coords="872,104,940,87,935,89,873,109"/>
+<area shape="rect" id="Node000008" href="$classalgotradelib_1_1binance_1_1detail_1_1OrderStreamSession.html" title="The connection behind binance::OrderStream: a signed subscription per connection, raising a notice pe..." alt="" coords="914,112,1121,156"/>
+<area shape="poly" id="edge98_Node000006_Node000008" title=" " alt="" coords="874,131,916,133,911,135,875,137"/>
+<area shape="rect" id="Node000009" href="$classalgotradelib_1_1upbit_1_1detail_1_1OrderStreamSession.html" title="The connection behind UpbitOrderStream: a fresh token on every upgrade, then myOrder on every market ..." alt="" coords="914,181,1121,226"/>
+<area shape="poly" id="edge99_Node000006_Node000009" title=" " alt="" coords="872,159,940,180,935,181,873,164"/>
+</map>

@@ -1,0 +1,29 @@
+<map id="algotradelib/src/strategy/concept.hpp" name="algotradelib/src/strategy/concept.hpp">
+<area shape="rect" id="Node000001" title="What a strategy is, how a runner calls its handlers, and ATL_ASSERT_STRATEGY." alt="" coords="148,5,329,50"/>
+<area shape="rect" id="Node000002" href="$dispatch_8hpp_source.html" title=" " alt="" coords="154,98,323,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="239,63,241,98,236,97,238,68"/>
+<area shape="rect" id="Node000003" href="$runner_8hpp_source.html" title=" " alt="" coords="154,191,323,235"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="239,156,241,191,236,190,238,161"/>
+<area shape="rect" id="Node000004" href="$engine_8hpp.html" title="The backtest engine: Backtester replays bars (and quotes) through the same Runner a live session uses..." alt="" coords="53,283,235,328"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="204,248,168,285,164,282,207,244"/>
+<area shape="rect" id="Node000007" href="$bind_8hpp.html" title="Factories that bind a strategy to a broker session in one call: bind, bind_journaled and bind_observe..." alt="" coords="260,283,410,328"/>
+<area shape="poly" id="edge7_Node000003_Node000007" title=" " alt="" coords="272,243,315,283,309,284,273,249"/>
+<area shape="rect" id="Node000005" href="$report_8hpp.html" title="The backtest report: performance figures, costs, and every assumption and limitation of the run as a ..." alt="" coords="53,376,235,421"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="145,341,147,376,141,375,143,346"/>
+<area shape="rect" id="Node000006" href="$backtest_8hpp_source.html" title=" " alt="" coords="5,469,187,513"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="79,339,60,356,44,377,39,400,45,424,59,447,76,467,70,469,54,450,40,426,33,400,39,375,56,352,81,334"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="124,437,110,470,105,467,127,432"/>
+<area shape="rect" id="Node000008" href="$trade_8hpp.html" title="One live run: its steps (LiveRun), and trade, which takes them in order." alt="" coords="260,376,410,421"/>
+<area shape="poly" id="edge8_Node000007_Node000008" title=" " alt="" coords="336,341,337,377,332,375,334,346"/>
+<area shape="rect" id="Node000009" href="$live_8hpp_source.html" title=" " alt="" coords="292,469,473,513"/>
+<area shape="poly" id="edge9_Node000008_Node000009" title=" " alt="" coords="354,432,374,469,369,468,352,437"/>
+<area shape="rect" id="Node000012" href="$steps_8hpp_source.html" title=" " alt="" coords="164,561,345,606"/>
+<area shape="poly" id="edge15_Node000008_Node000012" title=" " alt="" coords="306,430,282,470,267,518,259,562,254,560,261,517,278,468,302,434"/>
+<area shape="rect" id="Node000010" href="$brokers_8hpp_source.html" title=" " alt="" coords="151,654,332,699"/>
+<area shape="poly" id="edge10_Node000009_Node000010" title=" " alt="" coords="384,527,377,569,370,589,359,608,332,635,298,656,296,651,328,631,355,604,365,587,372,567,380,531"/>
+<area shape="rect" id="Node000011" href="$own__broker_8hpp_source.html" title=" " alt="" coords="356,654,537,699"/>
+<area shape="poly" id="edge11_Node000009_Node000011" title=" " alt="" coords="397,526,442,655,437,653,393,530"/>
+<area shape="poly" id="edge12_Node000009_Node000012" title=" " alt="" coords="342,521,287,563,284,559,338,524"/>
+<area shape="poly" id="edge13_Node000012_Node000010" title=" " alt="" coords="251,619,247,655,242,652,247,623"/>
+<area shape="poly" id="edge14_Node000012_Node000011" title=" " alt="" coords="315,610,404,654,398,654,314,616"/>
+</map>

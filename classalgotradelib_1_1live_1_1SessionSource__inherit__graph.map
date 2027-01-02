@@ -1,0 +1,15 @@
+<map id="algotradelib::live::SessionSource&lt; Session, Journal, MarketData, Stream &gt;" name="algotradelib::live::SessionSource&lt; Session, Journal, MarketData, Stream &gt;">
+<area shape="rect" id="Node000001" title="The source a runner::PollingLoop polls: reads a broker session and feeds bars, quotes,..." alt="" coords="608,91,833,152"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="363,5,559,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="571,70,627,90,622,90,571,75"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="19,5,198,67"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="213,34,364,35,360,38,214,39"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="371,91,551,152"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="566,119,611,121,605,122,567,124"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="9,91,208,152"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="223,119,373,120,368,123,224,124"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="367,176,555,238"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="569,169,622,153,627,152,570,174"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="5,176,212,238"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="227,204,369,206,364,207,227,209"/>
+</map>

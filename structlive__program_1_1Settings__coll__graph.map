@@ -1,0 +1,9 @@
+<map id="live_program::Settings" name="live_program::Settings">
+<area shape="rect" id="Node000001" title="What a run is told, gathered so main states it once and a test can state it differently." alt="" coords="326,83,494,111"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1strategy_1_1RiskLimits.html" title="The limits the operator sets for RiskGuard." alt="" coords="14,5,176,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="191,41,302,64,365,82,359,83,301,69,191,46"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1runner_1_1PollSchedule.html" title="How often a PollingLoop polls each kind; an unset interval disables that poll." alt="" coords="20,75,170,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="185,94,327,96,323,98,186,100"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="5,143,185,171"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="200,142,301,125,360,112,365,111,302,130,201,147"/>
+</map>

@@ -1,0 +1,5 @@
+<map id="algotradelib::PriceLimits" name="algotradelib::PriceLimits">
+<area shape="rect" id="Node000001" title="The highest and lowest price an instrument may trade at today." alt="" coords="5,106,185,134"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="12,5,178,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="97,47,98,106,92,105,93,50"/>
+</map>

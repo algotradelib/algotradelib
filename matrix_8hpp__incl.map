@@ -1,0 +1,27 @@
+<map id="algotradelib/src/math/matrix.hpp" name="algotradelib/src/math/matrix.hpp">
+<area shape="rect" id="Node000001" title="The matrix types of the math module: Matrix, Vector, SeriesView and Index." alt="" coords="352,5,512,50"/>
+<area shape="rect" id="Node000002" href="$scalar_8hpp_source.html" title=" " alt="" coords="170,98,265,126"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="373,52,267,95,265,90,378,50"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="5,174,75,201"/>
+<area shape="poly" id="edge9_Node000001_Node000004" title=" " alt="" coords="349,42,257,65,207,80,159,100,108,131,66,165,63,161,105,127,156,96,205,75,256,59,354,39"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="363,174,421,201"/>
+<area shape="poly" id="edge10_Node000001_Node000007" title=" " alt="" coords="382,49,352,73,330,99,327,116,333,133,345,148,362,165,357,164,341,152,328,135,322,116,326,97,349,69,377,52"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="340,98,425,126"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="421,49,400,87,397,83,417,52"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="448,98,517,126"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="446,48,469,85,464,84,444,53"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="540,98,617,126"/>
+<area shape="poly" id="edge11_Node000001_Node000010" title=" " alt="" coords="471,48,545,90,539,90,470,53"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="641,98,727,126"/>
+<area shape="poly" id="edge12_Node000001_Node000011" title=" " alt="" coords="499,48,632,93,626,93,499,53"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="750,98,810,126"/>
+<area shape="poly" id="edge13_Node000001_Node000012" title=" " alt="" coords="513,43,738,97,733,98,512,48"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="98,174,160,201"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="204,125,158,166,155,161,199,127"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="187,129,87,170,85,165,185,124"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="185,174,250,201"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="219,124,220,159,215,157,215,128"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="274,174,339,201"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="234,124,282,164,276,163,232,129"/>
+<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="249,124,351,168,346,168,248,129"/>
+</map>

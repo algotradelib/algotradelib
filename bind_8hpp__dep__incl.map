@@ -1,0 +1,16 @@
+<map id="algotradelib/src/live/bind.hpp" name="algotradelib/src/live/bind.hpp">
+<area shape="rect" id="Node000001" title="Factories that bind a strategy to a broker session in one call: bind, bind_journaled and bind_observe..." alt="" coords="98,5,248,50"/>
+<area shape="rect" id="Node000002" href="$trade_8hpp.html" title="One live run: its steps (LiveRun), and trade, which takes them in order." alt="" coords="98,98,248,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="174,63,176,98,171,97,173,68"/>
+<area shape="rect" id="Node000003" href="$live_8hpp_source.html" title=" " alt="" coords="147,191,328,235"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="198,153,225,190,220,191,197,158"/>
+<area shape="rect" id="Node000006" href="$steps_8hpp_source.html" title=" " alt="" coords="19,283,200,328"/>
+<area shape="poly" id="edge8_Node000002_Node000006" title=" " alt="" coords="153,154,137,192,123,240,115,284,110,282,118,239,132,190,150,159"/>
+<area shape="rect" id="Node000004" href="$brokers_8hpp_source.html" title=" " alt="" coords="5,376,187,421"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="238,249,232,291,225,311,214,330,186,357,153,378,151,373,183,353,210,326,220,309,227,289,235,253"/>
+<area shape="rect" id="Node000005" href="$own__broker_8hpp_source.html" title=" " alt="" coords="211,376,392,421"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="252,248,297,376,291,375,248,252"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="193,246,142,285,138,281,196,243"/>
+<area shape="poly" id="edge6_Node000006_Node000004" title=" " alt="" coords="106,341,102,377,97,375,102,345"/>
+<area shape="poly" id="edge7_Node000006_Node000005" title=" " alt="" coords="170,332,258,375,253,376,168,338"/>
+</map>

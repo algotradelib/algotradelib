@@ -1,0 +1,5 @@
+<map id="algotradelib::live::SessionSource&lt; Session, Journal, MarketData, Stream &gt;::MissingTop" name="algotradelib::live::SessionSource&lt; Session, Journal, MarketData, Stream &gt;::MissingTop">
+<area shape="rect" id="Node000001" title="An intraday bar delivered live without a top of the book." alt="" coords="5,106,215,185"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="15,5,205,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="112,46,113,106,107,105,108,50"/>
+</map>

@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::RunHooks&lt; Package, Others &gt;" name="algotradelib::bindings::RunHooks&lt; Package, Others &gt;">
+<area shape="rect" id="Node000001" title="A run&#39;s hooks: reference reads tried again, the cancels refused as another&#39;s at the stop,..." alt="" coords="5,98,235,143"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1live_1_1RunHooks.html" title="What trade calls between its steps, all doing nothing; a caller&#39;s hooks derive from it." alt="" coords="54,5,186,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="122,64,122,99,118,97,118,68"/>
+</map>

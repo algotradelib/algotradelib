@@ -1,0 +1,17 @@
+<map id="algotradelib::runner::Runner&lt; Strategy, CapsType, BrokerTag, Executor &gt;" name="algotradelib::runner::Runner&lt; Strategy, CapsType, BrokerTag, Executor &gt;">
+<area shape="rect" id="Node000001" title="Runs one strategy: feeds it events, reconciles what it asks for, checks the risk limits,..." alt="" coords="5,395,225,457"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="604,54,823,115"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="119,379,130,317,153,243,170,206,191,171,217,140,247,113,288,89,332,71,379,60,426,53,520,51,605,60,601,63,519,56,427,58,380,65,334,76,290,94,250,117,220,143,195,174,175,209,158,245,136,318,124,380"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="592,159,835,255"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="131,380,150,342,175,302,208,264,248,234,296,223,383,215,593,208,589,211,383,221,297,228,250,239,212,268,180,305,155,345,136,382"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="577,305,850,400"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="213,388,248,379,332,366,418,357,579,351,574,353,419,362,333,371,249,384,216,392"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="539,439,888,535"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="174,462,211,480,249,493,322,507,396,513,469,513,541,511,536,512,469,518,396,518,321,512,248,499,209,485,175,467"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="604,558,823,637"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="138,468,159,501,184,535,214,565,250,589,293,606,338,619,384,626,431,630,522,628,606,621,601,622,523,634,431,635,384,632,337,624,291,612,247,594,211,570,180,538,155,504,137,473"/>
+<area shape="rect" id="Node000008" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="610,662,817,723"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="125,469,142,524,166,583,201,640,224,664,250,684,292,706,337,720,384,729,432,733,526,730,606,720,612,719,526,735,432,739,384,735,336,726,290,710,247,689,220,668,197,643,161,585,137,525,124,474"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1runner_1_1Runner.html" title=" " alt="" coords="1105,422,1384,552"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="904,484,1107,487,1102,488,904,490"/>
+</map>

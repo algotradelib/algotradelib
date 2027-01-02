@@ -1,0 +1,7 @@
+<map id="algotradelib::TradeRow" name="algotradelib::TradeRow">
+<area shape="rect" id="Node000001" title="One row of a broker&#39;s trade stream, as its parser reads it." alt="" coords="80,173,250,201"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1Date.html" title="A calendar date with no time of day or time zone." alt="" coords="5,5,144,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="91,45,161,172,155,173,87,49"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="167,5,344,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="245,46,190,150,175,175,172,170,186,148,240,48"/>
+</map>

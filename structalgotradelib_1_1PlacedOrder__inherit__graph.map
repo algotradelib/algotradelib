@@ -1,0 +1,9 @@
+<map id="algotradelib::PlacedOrder&lt; Broker &gt;" name="algotradelib::PlacedOrder&lt; Broker &gt;">
+<area shape="rect" id="Node000001" title="An accepted order: the acknowledgement and the reference to address it with." alt="" coords="5,75,192,119"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1PlacedOrder.html" title=" " alt="" coords="364,5,550,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="196,68,215,64,366,39,361,42,216,69,198,73"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1PlacedOrder.html" title=" " alt="" coords="364,75,550,119"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="207,94,365,96,361,98,207,100"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1PlacedOrder.html" title=" " alt="" coords="364,144,550,189"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="198,121,216,125,366,152,361,154,215,130,198,126"/>
+</map>

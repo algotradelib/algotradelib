@@ -1,0 +1,10 @@
+<map id="algotradelib::runner::runner_feeds_announced_session&lt; Runner, std::void_t&lt; decltype(std::declval&lt; Runner &amp; &gt;().feed(std::declval&lt; strategy::MarketPhase &gt;(), std::declval&lt; const strategy::MarketSession &amp; &gt;()))&gt; &gt;" name="algotradelib::runner::runner_feeds_announced_session&lt; Runner, std::void_t&lt; decltype(std::declval&lt; Runner &amp; &gt;().feed(std::declval&lt; strategy::MarketPhase &gt;(), std::declval&lt; const strategy::MarketSession &amp; &gt;()))&gt; &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="679,104,966,250"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,57,123,84"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="125,50,229,25,293,14,363,6,436,3,511,6,585,16,656,36,710,64,757,104,752,103,707,69,654,41,584,21,511,11,436,8,363,12,294,20,230,30,127,54"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1runner_1_1runner__feeds__announced__session.html" title="Detects whether a runner has feed(phase, announced), which the intraday policy requires." alt="" coords="172,89,399,151"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="137,84,174,93,169,95,138,89"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="230,207,341,235"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="356,217,495,212,655,200,676,200,681,200,656,205,495,217,357,222"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="364,154,424,173,488,182,554,187,682,189,676,190,554,192,488,187,423,178,364,160"/>
+</map>

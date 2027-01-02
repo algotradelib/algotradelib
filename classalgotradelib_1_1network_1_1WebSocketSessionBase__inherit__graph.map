@@ -1,0 +1,27 @@
+<map id="algotradelib::network::WebSocketSessionBase&lt; Derived, Stream &gt;" name="algotradelib::network::WebSocketSessionBase&lt; Derived, Stream &gt;">
+<area shape="rect" id="Node000001" title="The base of the WebSocket clients WsSession and WssSession: connecting, sending, receiving,..." alt="" coords="226,71,408,133"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="688,5,926,84"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="423,77,432,75,564,59,691,51,685,52,565,65,433,81,424,82"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="700,109,914,204"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="399,136,433,145,501,156,571,161,703,164,697,164,571,166,501,161,432,150,399,141"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,80,177,124"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="191,99,228,101,223,103,193,105"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1network_1_1WsSession.html" title="A WebSocket client over plain TCP (no TLS); derive from it and override on_message." alt="" coords="975,21,1135,66"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="941,41,977,43,972,44,942,47"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1kis_1_1KisNoticeSession.html" title="KIS&#39;s order&#45;notice connection: subscribes with the HTS ID on every connect and tells the inbox only t..." alt="" coords="1227,14,1362,59"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="1151,38,1229,38,1224,39,1151,43"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1network_1_1WssSession.html" title="A WebSocket client over TLS; derive from it and override on_message." alt="" coords="975,149,1135,194"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="929,161,977,167,972,167,930,167"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="1185,84,1404,128"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="1150,143,1207,129,1212,129,1151,148"/>
+<area shape="rect" id="Node000009" href="$classalgotradelib_1_1network_1_1OrderStreamSession.html" title="The connection of an order stream that carries notices only: it keeps the connection alive,..." alt="" coords="1213,153,1376,198"/>
+<area shape="poly" id="edge8_Node000007_Node000009" title=" " alt="" coords="1151,170,1215,174,1210,174,1151,176"/>
+<area shape="rect" id="Node000013" href="$classalgotradelib_1_1tossinvest_1_1detail_1_1TossSession.html" title="The session behind TossOrderStream and TossDepthStream: one WSS connection with the REST token as its..." alt="" coords="1207,222,1382,267"/>
+<area shape="poly" id="edge12_Node000007_Node000013" title=" " alt="" coords="1145,196,1222,222,1216,221,1144,201"/>
+<area shape="rect" id="Node000010" href="$classalgotradelib_1_1alpaca_1_1detail_1_1OrderStreamSession.html" title="The connection behind AlpacaOrderStream: auth, then listen to trade_updates, raising a notice per upd..." alt="" coords="1453,84,1661,128"/>
+<area shape="poly" id="edge9_Node000009_Node000010" title=" " alt="" coords="1390,147,1467,129,1472,128,1391,153"/>
+<area shape="rect" id="Node000011" href="$classalgotradelib_1_1binance_1_1detail_1_1OrderStreamSession.html" title="The connection behind binance::OrderStream: a signed subscription per connection, raising a notice pe..." alt="" coords="1453,153,1661,198"/>
+<area shape="poly" id="edge10_Node000009_Node000011" title=" " alt="" coords="1391,173,1456,175,1450,175,1391,178"/>
+<area shape="rect" id="Node000012" href="$classalgotradelib_1_1upbit_1_1detail_1_1OrderStreamSession.html" title="The connection behind UpbitOrderStream: a fresh token on every upgrade, then myOrder on every market ..." alt="" coords="1453,222,1661,267"/>
+<area shape="poly" id="edge11_Node000009_Node000012" title=" " alt="" coords="1391,198,1472,222,1467,221,1390,203"/>
+</map>

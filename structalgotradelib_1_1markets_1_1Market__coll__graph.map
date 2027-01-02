@@ -1,0 +1,7 @@
+<map id="algotradelib::markets::Market" name="algotradelib::markets::Market">
+<area shape="rect" id="Node000001" title="A market a backtest or a mock run may be on, with the defaults of its instruments and its cash." alt="" coords="125,106,285,151"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerMarket.html" title="The market a broker&#39;s account trades; without hours, the whole UTC day." alt="" coords="5,5,200,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="127,42,187,105,182,106,124,47"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1PriceRule.html" title="The price grid (tick sizes) an instrument&#39;s order prices must sit on." alt="" coords="224,5,392,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="287,44,228,107,224,103,282,45"/>
+</map>

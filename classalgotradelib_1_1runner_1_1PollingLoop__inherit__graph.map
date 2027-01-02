@@ -1,0 +1,7 @@
+<map id="algotradelib::runner::PollingLoop&lt; Runner, Source, Clock &gt;" name="algotradelib::runner::PollingLoop&lt; Runner, Source, Clock &gt;">
+<area shape="rect" id="Node000001" title="Runs a runner for a live session: polls a source on a schedule, gates placements, derives the market ..." alt="" coords="727,22,897,84"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="444,13,678,92"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="694,50,729,53,724,53,694,55"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,22,193,84"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="208,50,444,50,442,55,208,55"/>
+</map>

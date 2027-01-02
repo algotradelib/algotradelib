@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::TradeClock&lt; Package &gt;" name="algotradelib::bindings::TradeClock&lt; Package &gt;">
+<area shape="rect" id="Node000001" title="The mock market&#39;s clock, which stops the run after its last bar and on Ctrl&#45;C." alt="" coords="5,98,189,143"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1mock_1_1MarketClock.html" title="The clock a loop waits on over a mock market: waiting moves the market." alt="" coords="25,5,169,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="99,64,100,99,94,97,95,68"/>
+</map>

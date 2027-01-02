@@ -1,0 +1,7 @@
+<map id="algotradelib::math::ColMajorMatrix&lt; Rows, Cols &gt;" name="algotradelib::math::ColMajorMatrix&lt; Rows, Cols &gt;">
+<area shape="rect" id="Node000001" title="A dense, column&#45;major matrix of Scalar that owns its values; use it as Matrix or Vector." alt="" coords="5,44,189,106"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1math_1_1ColMajorMatrix.html" title=" " alt="" coords="408,5,612,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="204,62,409,44,406,48,204,68"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1math_1_1ColMajorMatrix.html" title=" " alt="" coords="395,91,626,136"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="204,89,213,91,396,107,392,109,212,96,204,95"/>
+</map>

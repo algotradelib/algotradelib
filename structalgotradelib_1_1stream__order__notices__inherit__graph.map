@@ -1,0 +1,5 @@
+<map id="algotradelib::stream_order_notices&lt; Stream &gt;" name="algotradelib::stream_order_notices&lt; Stream &gt;">
+<area shape="rect" id="Node000001" title="Whether a stream type carries order notices (inbox() and settle): true unless specialized." alt="" coords="5,81,199,126"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="46,5,158,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,47,104,81,100,79,100,51"/>
+</map>

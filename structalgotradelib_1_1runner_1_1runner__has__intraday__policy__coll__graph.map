@@ -1,0 +1,5 @@
+<map id="algotradelib::runner::runner_has_intraday_policy&lt; Runner, typename &gt;" name="algotradelib::runner::runner_has_intraday_policy&lt; Runner, typename &gt;">
+<area shape="rect" id="Node000001" title="Detects whether a runner offers the intraday policy&#39;s interface (Runner::set_intraday_live); one with..." alt="" coords="5,81,223,143"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="55,5,173,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="116,47,116,81,112,80,112,51"/>
+</map>

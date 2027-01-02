@@ -1,0 +1,7 @@
+<map id="algotradelib::binance::OrderStream" name="algotradelib::binance::OrderStream">
+<area shape="rect" id="Node000001" title="Binance&#39;s order stream (the user data stream on the WebSocket API): an executionReport tells the live..." alt="" coords="628,30,787,75"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title=" " alt="" coords="414,13,579,92"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="595,50,631,53,625,53,595,55"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1SessionOrderStream.html" title="An order stream that carries notices only: the inbox, the session and the thread it runs on." alt="" coords="5,22,214,84"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="229,50,416,52,411,54,230,55"/>
+</map>

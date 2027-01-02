@@ -1,0 +1,25 @@
+<map id="algotradelib::BrokerTraits&lt; Client &gt;" name="algotradelib::BrokerTraits&lt; Client &gt;">
+<area shape="rect" id="Node000001" title="Describes one broker client to the library: its types, capabilities, call thunks and normalizers." alt="" coords="5,434,190,479"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerTraits_3_01adapter_1_1BasicBroker_3_01Operations_01_4_01_4.html" title="adapter::BasicBroker&#39;s one profile, as the broker&#45;port guide lists it: blocking; limit and market ord..." alt="" coords="483,44,667,106"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="96,419,101,350,118,264,133,219,153,177,179,138,212,105,242,85,275,70,310,60,346,54,417,50,484,56,480,59,417,55,347,59,311,65,277,75,245,90,215,109,183,141,157,179,138,221,123,265,106,350,101,419"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1BrokerTraits_3_01alpaca_1_1AlpacaBlockingClient_01_4.html" title="The BrokerSession adapter for alpaca::AlpacaBlockingClient." alt="" coords="455,132,695,176"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="100,418,110,364,130,299,145,266,163,235,185,206,212,182,245,172,304,165,456,156,452,160,305,170,246,178,215,187,189,210,167,238,149,268,135,301,115,365,105,419"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1BrokerTraits_3_01binance_1_1Client_3_01binance_1_1Rest_01_4_01_4.html" title="The BrokerSession adapter for binance::Client&lt;binance::Rest&gt;." alt="" coords="475,200,674,262"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="109,419,124,383,146,343,176,304,212,273,259,256,325,243,477,232,473,236,326,249,260,261,215,277,179,308,151,346,129,385,114,421"/>
+<area shape="rect" id="Node000005" href="$structalgotradelib_1_1BrokerTraits_3_01kis_1_1KisBlockingClient_01_4.html" title="The BlockingSession adapter for kis::KisBlockingClient." alt="" coords="479,286,671,331"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="123,420,163,381,186,362,213,347,279,324,349,310,417,303,481,302,476,305,417,308,350,315,280,329,215,352,189,367,166,385,128,423"/>
+<area shape="rect" id="Node000006" href="$structalgotradelib_1_1BrokerTraits_3_01kis_1_1KisClient_01_4.html" title="The BrokerSession adapter for kis::KisClient." alt="" coords="483,356,667,400"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="155,425,213,405,283,391,354,382,485,376,480,379,354,387,284,396,214,410,158,429"/>
+<area shape="rect" id="Node000007" href="$structalgotradelib_1_1BrokerTraits_3_01kiwoom_1_1KiwoomBlockingClient_01_4.html" title="The BlockingSession adapter for kiwoom::KiwoomBlockingClient." alt="" coords="446,425,704,470"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="204,454,422,452,448,453,443,455,422,457,206,460"/>
+<area shape="rect" id="Node000008" href="$structalgotradelib_1_1BrokerTraits_3_01kiwoom_1_1KiwoomClient_01_4.html" title="The BrokerSession adapter for kiwoom::KiwoomClient." alt="" coords="474,494,676,539"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="192,480,214,484,349,501,476,512,471,514,349,507,213,489,194,485"/>
+<area shape="rect" id="Node000009" href="$structalgotradelib_1_1BrokerTraits_3_01mock_1_1MockClient_01_4.html" title="The mock broker&#39;s adaptation: what it implements, and the thunks to mock::MockClient." alt="" coords="483,564,667,608"/>
+<area shape="poly" id="edge8_Node000001_Node000009" title=" " alt="" coords="133,487,172,515,215,538,282,559,353,573,421,581,485,586,479,587,421,586,352,578,281,564,213,543,169,519,134,492"/>
+<area shape="rect" id="Node000010" href="$structalgotradelib_1_1BrokerTraits_3_01tossinvest_1_1TossBlockingClient_01_4.html" title="The BlockingSession adapter for tossinvest::TossBlockingClient." alt="" coords="451,633,699,678"/>
+<area shape="poly" id="edge9_Node000001_Node000010" title=" " alt="" coords="111,491,128,528,150,567,179,604,215,634,271,658,331,671,392,675,453,675,448,676,392,680,330,676,269,663,212,638,175,608,146,570,124,530,111,496"/>
+<area shape="rect" id="Node000011" href="$structalgotradelib_1_1BrokerTraits_3_01tossinvest_1_1TossClient_01_4.html" title="The BrokerSession adapter for tossinvest::TossClient." alt="" coords="479,702,671,747"/>
+<area shape="poly" id="edge10_Node000001_Node000011" title=" " alt="" coords="104,492,117,544,138,603,169,661,190,685,215,706,245,723,277,735,346,748,415,749,481,745,476,746,415,755,346,754,276,740,243,728,212,710,187,689,165,664,133,605,112,546,103,497"/>
+<area shape="rect" id="Node000012" href="$structalgotradelib_1_1BrokerTraits_3_01upbit_1_1UpbitBlockingClient_01_4.html" title="The BrokerSession adapter for upbit::UpbitBlockingClient." alt="" coords="464,772,686,816"/>
+<area shape="poly" id="edge11_Node000001_Node000012" title=" " alt="" coords="100,492,108,559,125,639,140,679,159,718,184,752,215,781,246,799,279,812,314,820,350,824,421,823,483,817,488,817,421,829,349,830,313,825,277,817,243,804,212,785,180,756,155,720,135,681,120,640,103,560,99,497"/>
+</map>

@@ -1,0 +1,15 @@
+<map id="algotradelib::upbit::detail::OrderStreamSession" name="algotradelib::upbit::detail::OrderStreamSession">
+<area shape="rect" id="Node000001" title="The connection behind UpbitOrderStream: a fresh token on every upgrade, then myOrder on every market ..." alt="" coords="1348,51,1556,95"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1OrderStreamSession.html" title="The connection of an order stream that carries notices only: it keeps the connection alive,..." alt="" coords="1137,51,1299,95"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1315,70,1351,73,1345,73,1315,76"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1WssSession.html" title="A WebSocket client over TLS; derive from it and override on_message." alt="" coords="927,51,1087,95"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="1103,70,1139,73,1133,73,1103,76"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="664,25,878,121"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="893,70,929,73,924,73,894,76"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="226,5,423,50"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="439,28,537,33,641,44,667,50,661,50,640,49,537,39,439,33"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title="The base of the WebSocket clients WsSession and WssSession: connecting, sending, receiving,..." alt="" coords="234,86,416,148"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="432,122,533,123,640,113,661,112,666,111,641,119,533,128,432,128"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="5,95,177,139"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="192,114,236,117,231,117,192,120"/>
+</map>

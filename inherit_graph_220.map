@@ -1,0 +1,5 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$classalgotradelib_1_1network_1_1TokenStore.html" title="Where blocking broker clients on one key share its access token, across threads and processes." alt="" coords="5,5,166,50"/>
+<area shape="rect" id="Node000001" href="$classalgotradelib_1_1network_1_1FileTokenStore.html" title="A TokenStore in a private folder: one token file and one lock file per identity." alt="" coords="214,5,374,50"/>
+<area shape="poly" id="edge34_Node000000_Node000001" title=" " alt="" coords="181,25,216,27,210,28,181,30"/>
+</map>

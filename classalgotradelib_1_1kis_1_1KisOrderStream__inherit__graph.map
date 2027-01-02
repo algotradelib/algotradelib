@@ -1,0 +1,10 @@
+<map id="algotradelib::kis::KisOrderStream&lt; Client &gt;" name="algotradelib::kis::KisOrderStream&lt; Client &gt;">
+<area shape="rect" id="Node000001" title="KIS&#39;s order&#45;notice stream (H0STCNI0, demo H0STCNI9) for live::SessionSource: a notice makes the loop ..." alt="" coords="5,44,198,89"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1kis_1_1KisDepthStream.html" title="KIS&#39;s order stream with books (BrokerTraits&lt;KisBlockingClient&gt;::DepthStream): after the order notices..." alt="" coords="425,5,620,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="213,53,426,35,422,39,214,59"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1kis_1_1KisOrderStream.html" title=" " alt="" coords="443,74,602,136"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="213,81,222,82,445,100,441,103,221,87,213,86"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1kis_1_1KisDepthStream.html" title=" " alt="" coords="847,37,1008,98"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="636,36,849,59,844,60,635,41"/>
+<area shape="poly" id="edge4_Node000004_Node000003" title=" " alt="" coords="616,94,844,75,849,75,617,99"/>
+</map>

@@ -1,0 +1,5 @@
+<map id="algotradelib::tossinvest::TossOrderStream" name="algotradelib::tossinvest::TossOrderStream">
+<area shape="rect" id="Node000001" title="Toss&#39;s order stream (BrokerTraits&lt;TossBlockingClient&gt;::OrderStream): each personal:order notice of th..." alt="" coords="5,106,180,151"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1BookSlots.html" title="The latest book of each instrument a stream carries, one lane per instrument, replaced whole by each ..." alt="" coords="6,5,179,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="95,47,95,106,90,105,90,51"/>
+</map>

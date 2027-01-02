@@ -1,0 +1,21 @@
+<map id="algotradelib::kis::KisOpenOrder" name="algotradelib::kis::KisOpenOrder">
+<area shape="rect" id="Node000001" title="A KIS order that can still be amended or cancelled." alt="" coords="1101,293,1236,338"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1OrderSnapshot.html" title="The state of one order, as a broker listing reported it." alt="" coords="745,156,948,184"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="894,188,1119,293,1114,293,893,193"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="350,72,540,100"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="555,90,637,100,722,117,773,134,819,156,814,156,771,139,720,122,637,105,555,95"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1Code.html" title=" " alt="" coords="356,126,534,153"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="549,145,747,162,742,163,549,150"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1Code.html" title="A short uppercase code (letters, digits, _), stored inline without allocation." alt="" coords="5,126,186,153"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="200,137,357,138,353,141,202,142"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="7,240,184,268"/>
+<area shape="poly" id="edge10_Node000001_Node000006" title=" " alt="" coords="199,259,210,259,1101,310,1101,315,210,265,200,264"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="199,254,363,252,456,247,548,239,635,225,720,204,801,184,796,185,722,209,636,230,548,244,456,253,363,257,200,259"/>
+<area shape="rect" id="Node000008" href="$structalgotradelib_1_1OrderExecution.html" title="What has filled on one order, and what it cost." alt="" coords="342,178,548,205"/>
+<area shape="poly" id="edge8_Node000008_Node000006" title=" " alt="" coords="191,234,365,204,362,208,192,240"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="362,16,528,44"/>
+<area shape="poly" id="edge6_Node000002_Node000007" title=" " alt="" coords="542,26,632,35,678,45,722,61,758,81,790,107,836,156,831,155,786,111,755,86,720,66,677,51,631,40,543,31"/>
+<area shape="poly" id="edge7_Node000002_Node000008" title=" " alt="" coords="563,197,641,198,721,194,792,184,787,185,721,199,641,204,563,203"/>
+<area shape="rect" id="Node000009" href="$structalgotradelib_1_1kis_1_1KisOrderRef.html" title="A KIS order&#39;s address: branch number and order number, both kept." alt="" coords="780,361,914,406"/>
+<area shape="poly" id="edge9_Node000001_Node000009" title=" " alt="" coords="929,392,1002,393,1040,388,1076,379,1113,360,1142,339,1147,337,1116,365,1078,384,1041,393,1002,398,929,397"/>
+</map>

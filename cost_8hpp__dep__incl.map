@@ -1,0 +1,49 @@
+<map id="algotradelib/src/backtest/cost.hpp" name="algotradelib/src/backtest/cost.hpp">
+<area shape="rect" id="Node000001" title="Trading costs for a backtest: commission (CommissionModel, CommissionPolicy), slippage (SlippageModel..." alt="" coords="261,5,444,50"/>
+<area shape="rect" id="Node000002" href="$fill_8hpp.html" title="The backtest fill model: whether a queued order trades against the next bar, and at what price and co..." alt="" coords="184,191,366,235"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="349,63,343,104,330,144,314,170,297,192,293,189,310,167,325,142,338,103,348,68"/>
+<area shape="rect" id="Node000007" href="$fills_8hpp_source.html" title=" " alt="" coords="312,469,494,513"/>
+<area shape="poly" id="edge30_Node000001_Node000007" title=" " alt="" coords="369,62,394,131,402,171,406,212,406,307,406,469,401,468,400,307,401,212,397,172,389,133,368,67"/>
+<area shape="rect" id="Node000017" href="$ledger_8hpp.html" title="The replay ledger: positions, cash and realized profit a backtest keeps, in exact decimals." alt="" coords="133,98,316,143"/>
+<area shape="poly" id="edge26_Node000001_Node000017" title=" " alt="" coords="308,61,257,99,253,96,311,57"/>
+<area shape="rect" id="Node000003" href="$book__fill_8hpp.html" title="A fill model for replays given recorded books and trades: takers walk the levels shown,..." alt="" coords="56,283,238,328"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="231,247,180,285,176,281,234,242"/>
+<area shape="rect" id="Node000004" href="$engine_8hpp.html" title="The backtest engine: Backtester replays bars (and quotes) through the same Runner a live session uses..." alt="" coords="5,376,188,421"/>
+<area shape="poly" id="edge7_Node000002_Node000004" title=" " alt="" coords="167,236,94,257,65,271,47,285,41,295,39,306,45,330,59,353,76,375,71,376,54,357,40,332,34,307,36,294,42,282,62,266,92,252,171,231"/>
+<area shape="rect" id="Node000006" href="$backtest_8hpp_source.html" title=" " alt="" coords="159,561,340,606"/>
+<area shape="poly" id="edge8_Node000002_Node000006" title=" " alt="" coords="275,249,254,561,249,560,270,252"/>
+<area shape="poly" id="edge9_Node000002_Node000007" title=" " alt="" coords="293,247,396,468,391,468,290,252"/>
+<area shape="rect" id="Node000012" href="$market_8hpp_source.html" title=" " alt="" coords="480,283,654,328"/>
+<area shape="poly" id="edge17_Node000002_Node000012" title=" " alt="" coords="359,238,500,282,495,284,360,243"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="127,344,111,377,106,375,129,339"/>
+<area shape="rect" id="Node000005" href="$report_8hpp.html" title="The backtest report: performance figures, costs, and every assumption and limitation of the run as a ..." alt="" coords="5,469,188,513"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="97,434,99,469,94,468,96,439"/>
+<area shape="poly" id="edge6_Node000004_Node000006" title=" " alt="" coords="152,427,179,445,201,467,217,490,230,515,247,561,241,560,225,517,213,493,197,470,176,449,153,432"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="146,519,216,560,211,562,146,524"/>
+<area shape="poly" id="edge10_Node000007_Node000006" title=" " alt="" coords="351,523,288,563,285,559,355,520"/>
+<area shape="rect" id="Node000008" href="$live_8hpp_source.html" title=" " alt="" coords="638,561,819,606"/>
+<area shape="poly" id="edge11_Node000007_Node000008" title=" " alt="" coords="495,515,653,560,648,561,495,520"/>
+<area shape="rect" id="Node000009" href="$brokers_8hpp_source.html" title=" " alt="" coords="522,747,703,791"/>
+<area shape="poly" id="edge12_Node000008_Node000009" title=" " alt="" coords="669,613,646,634,628,655,618,678,613,702,612,748,608,745,608,701,613,676,624,653,642,630,664,615"/>
+<area shape="rect" id="Node000010" href="$own__broker_8hpp_source.html" title=" " alt="" coords="752,747,934,791"/>
+<area shape="poly" id="edge13_Node000008_Node000010" title=" " alt="" coords="791,612,815,630,833,653,844,676,848,701,848,748,844,745,843,702,838,678,829,655,811,634,790,617"/>
+<area shape="rect" id="Node000011" href="$steps_8hpp_source.html" title=" " alt="" coords="638,654,819,699"/>
+<area shape="poly" id="edge14_Node000008_Node000011" title=" " alt="" coords="730,620,731,655,726,652,727,624"/>
+<area shape="poly" id="edge15_Node000011_Node000009" title=" " alt="" coords="692,707,641,749,639,744,687,709"/>
+<area shape="poly" id="edge16_Node000011_Node000010" title=" " alt="" coords="768,706,818,747,813,746,766,711"/>
+<area shape="poly" id="edge18_Node000012_Node000008" title=" " alt="" coords="654,333,683,351,705,374,718,397,728,422,737,474,738,523,734,562,730,559,733,523,732,475,723,424,714,400,701,378,680,355,654,338"/>
+<area shape="rect" id="Node000013" href="$mock_2client_8hpp_source.html" title=" " alt="" coords="765,376,940,421"/>
+<area shape="poly" id="edge19_Node000012_Node000013" title=" " alt="" coords="650,330,787,375,782,376,650,336"/>
+<area shape="rect" id="Node000015" href="$brokers_2mock_2clock_8hpp_source.html" title=" " alt="" coords="517,469,692,513"/>
+<area shape="poly" id="edge23_Node000012_Node000015" title=" " alt="" coords="532,337,518,358,508,377,502,399,508,419,529,446,558,468,553,468,526,450,503,422,497,399,503,375,514,355,528,341"/>
+<area shape="rect" id="Node000016" href="$file_8hpp_source.html" title=" " alt="" coords="517,376,692,421"/>
+<area shape="poly" id="edge25_Node000012_Node000016" title=" " alt="" coords="583,340,598,376,593,375,581,345"/>
+<area shape="poly" id="edge20_Node000013_Node000008" title=" " alt="" coords="831,432,807,470,744,563,741,559,802,467,827,435"/>
+<area shape="rect" id="Node000014" href="$mock_2traits_8hpp_source.html" title=" " alt="" coords="816,469,990,513"/>
+<area shape="poly" id="edge21_Node000013_Node000014" title=" " alt="" coords="873,432,894,469,889,468,871,437"/>
+<area shape="poly" id="edge22_Node000014_Node000008" title=" " alt="" coords="850,520,771,563,769,558,845,522"/>
+<area shape="poly" id="edge24_Node000015_Node000008" title=" " alt="" coords="646,520,702,561,696,561,645,525"/>
+<area shape="poly" id="edge28_Node000017_Node000002" title=" " alt="" coords="244,154,266,190,261,191,244,159"/>
+<area shape="poly" id="edge27_Node000017_Node000004" title=" " alt="" coords="166,153,132,177,94,207,60,243,34,284,28,306,34,327,49,353,70,374,65,376,45,356,29,329,23,305,29,282,56,240,91,203,129,172,169,148"/>
+<area shape="poly" id="edge29_Node000017_Node000012" title=" " alt="" coords="290,147,379,188,464,237,537,282,531,283,462,241,377,193,291,152"/>
+</map>

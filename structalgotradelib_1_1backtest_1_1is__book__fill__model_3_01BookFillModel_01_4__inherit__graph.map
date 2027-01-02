@@ -1,0 +1,10 @@
+<map id="algotradelib::backtest::is_book_fill_model&lt; BookFillModel &gt;" name="algotradelib::backtest::is_book_fill_model&lt; BookFillModel &gt;">
+<area shape="rect" id="Node000001" title="BookFillModel is a book fill model." alt="" coords="98,200,262,262"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,5,123,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="62,45,65,86,76,126,103,166,139,199,134,200,99,169,71,128,60,87,61,51"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1backtest_1_1is__book__fill__model.html" title="Tells a book fill model from the bar model." alt="" coords="86,82,274,127"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="94,39,152,81,147,83,94,45"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="298,91,409,118"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="346,132,335,157,318,178,292,196,263,210,261,205,289,192,314,174,330,154,342,135"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="182,140,182,200,178,198,178,144"/>
+</map>

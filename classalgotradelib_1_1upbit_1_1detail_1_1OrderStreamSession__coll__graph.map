@@ -1,0 +1,20 @@
+<map id="algotradelib::upbit::detail::OrderStreamSession" name="algotradelib::upbit::detail::OrderStreamSession">
+<area shape="rect" id="Node000001" title="The connection behind UpbitOrderStream: a fresh token on every upgrade, then myOrder on every market ..." alt="" coords="1514,124,1721,169"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1network_1_1OrderStreamSession.html" title="The connection of an order stream that carries notices only: it keeps the connection alive,..." alt="" coords="1302,124,1464,169"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1480,144,1516,146,1511,146,1480,149"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1network_1_1WssSession.html" title="A WebSocket client over TLS; derive from it and override on_message." alt="" coords="1030,77,1190,122"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="1206,113,1304,133,1299,132,1206,119"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title=" " alt="" coords="755,52,968,148"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="984,97,1032,99,1027,100,984,102"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="317,5,514,50"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="530,43,757,82,752,83,529,49"/>
+<area shape="rect" id="Node000006" href="$structalgotradelib_1_1network_1_1WebSocketSessionOptions.html" title="Options for a WebSocket session (WsSession, WssSession)." alt="" coords="5,88,206,133"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="221,106,755,99,754,104,221,111"/>
+<area shape="rect" id="Node000007" href="$classalgotradelib_1_1network_1_1WebSocketSessionBase.html" title="The base of the WebSocket clients WsSession and WssSession: connecting, sending, receiving,..." alt="" coords="324,158,506,220"/>
+<area shape="poly" id="edge8_Node000007_Node000006" title=" " alt="" coords="206,134,230,141,327,167,321,168,229,146,206,140"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="522,201,624,203,678,197,730,185,769,168,803,149,808,147,771,173,732,191,679,203,625,208,522,207"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="20,167,191,211"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="207,186,326,189,321,189,207,192"/>
+<area shape="rect" id="Node000009" href="$classalgotradelib_1_1OrderNoticeInbox.html" title="What a broker&#39;s order stream tells the live loop: only that it should read the account now." alt="" coords="1018,147,1203,191"/>
+<area shape="poly" id="edge9_Node000002_Node000009" title=" " alt="" coords="1218,158,1278,153,1299,154,1304,153,1278,158,1219,163"/>
+</map>

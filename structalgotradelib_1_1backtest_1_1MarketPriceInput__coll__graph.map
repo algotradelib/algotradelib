@@ -1,0 +1,19 @@
+<map id="algotradelib::backtest::MarketPriceInput" name="algotradelib::backtest::MarketPriceInput">
+<area shape="rect" id="Node000001" title="What a market&#45;price rule is given (see NextBarFillModel::with_market_price)." alt="" coords="884,165,1048,210"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1strategy_1_1PlannedOrder.html" title="One order the runner is to place." alt="" coords="622,165,784,210"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="799,185,887,187,881,187,800,190"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="295,136,485,164"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="443,166,509,183,566,188,625,191,619,192,566,194,509,188,443,172"/>
+<area shape="rect" id="Node000005" href="$structalgotradelib_1_1strategy_1_1BarEvent.html" title="One bar, delivered to on_bar." alt="" coords="622,74,784,119"/>
+<area shape="poly" id="edge5_Node000005_Node000003" title=" " alt="" coords="500,135,595,120,625,117,620,118,595,125,501,140"/>
+<area shape="rect" id="Node000004" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="5,196,183,224"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="198,206,383,203,595,194,625,194,619,195,595,199,383,208,198,212"/>
+<area shape="rect" id="Node000007" href="$structalgotradelib_1_1Bar.html" title="One bar: the prices and volume of one period, as exact decimals." alt="" coords="325,72,454,100"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="142,187,294,122,356,99,351,101,296,127,144,192"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="785,122,901,164,896,164,784,127"/>
+<area shape="rect" id="Node000006" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="300,5,480,33"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="494,34,596,57,644,74,639,74,594,62,494,39"/>
+<area shape="poly" id="edge7_Node000005_Node000007" title=" " alt="" coords="470,86,624,93,619,94,471,91"/>
+<area shape="rect" id="Node000008" href="$structalgotradelib_1_1PriceRule.html" title="The price grid (tick sizes) an instrument&#39;s order prices must sit on." alt="" coords="619,233,787,261"/>
+<area shape="poly" id="edge9_Node000001_Node000008" title=" " alt="" coords="802,227,860,215,886,210,892,210,861,220,803,233"/>
+</map>

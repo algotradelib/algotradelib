@@ -1,0 +1,20 @@
+var searchData=
+[
+  ['unavailable_0',['UNAVAILABLE',['../namespacealgotradelib_1_1runner.html#a79785df27a6d83da887dd61a78218ccca084f4ca2c0fe703e46514a144b4d6ead',1,'algotradelib::runner']]],
+  ['unbooked_1',['UNBOOKED',['../namespacealgotradelib_1_1runner.html#a419b183b8f5900f594e920578d739f62a9542dd9edcdf1788a6487e04d960644d',1,'algotradelib::runner']]],
+  ['unchanged_2',['UNCHANGED',['../namespacealgotradelib_1_1runner.html#a4b0650e6d65e9dcd541dd9e63f860ddaa46335765005ff44b1fe1e38e5d2ddfcc',1,'algotradelib::runner']]],
+  ['unclassified_3',['UNCLASSIFIED',['../namespacealgotradelib_1_1kiwoom.html#a81273452c1c3893362d6cac26cc0c6daa6c92f88fdbcbe02e285a58ccee2068a6',1,'algotradelib::kiwoom']]],
+  ['unconfirmed_4',['UNCONFIRMED',['../classalgotradelib_1_1mock_1_1MarketFileError.html#af8953c4d76746e3aad14035191ffa92da10486018fd63cbe61cee8e82fc0afc46',1,'algotradelib::mock::MarketFileError']]],
+  ['unconstrained_5',['UNCONSTRAINED',['../structalgotradelib_1_1PriceRule.html#a82faddcfa34f6b56193a5b8e7756cf62a2882f30bbca588e5d0e88be217ce75c1',1,'algotradelib::PriceRule']]],
+  ['undecided_6',['UNDECIDED',['../namespacealgotradelib_1_1runner.html#a01e2e7f5af1bc68031fd3e2f534c72f6a8ba8ac037709b266f6ec856ea77e4489',1,'algotradelib::runner']]],
+  ['undetermined_7',['UNDETERMINED',['../namespacealgotradelib_1_1strategy.html#a19c42b8aaf6ae900f613a2aef0e1bae7ada2177f2ae8cc1092278858168601205',1,'algotradelib::strategy']]],
+  ['unestablished_8',['UNESTABLISHED',['../structalgotradelib_1_1SellableBasis.html#ac0fcaee4889db5950920bea85e880aacac591c45b39b20a2f9dd6dfc15a49f5b0',1,'algotradelib::SellableBasis::UNESTABLISHED'],['../structalgotradelib_1_1SellableBasis.html#ad1c1c9552a211c457b821eb57cb6deaeac591c45b39b20a2f9dd6dfc15a49f5b0',1,'algotradelib::SellableBasis::UNESTABLISHED']]],
+  ['union_5funobserved_9',['UNION_UNOBSERVED',['../namespacealgotradelib_1_1analytics.html#af6f97fb805bc5968f1157db44a8d2020ae47ea60847cd9166264ea3815d3434ef',1,'algotradelib::analytics']]],
+  ['unknown_10',['UNKNOWN',['../structalgotradelib_1_1PriceRule.html#a82faddcfa34f6b56193a5b8e7756cf62a696b031073e74bf2cb98e5ef201d4aa3',1,'algotradelib::PriceRule::UNKNOWN'],['../namespacealgotradelib.html#a293a281826054d452cf1f17f93fba15ea696b031073e74bf2cb98e5ef201d4aa3',1,'algotradelib::UNKNOWN'],['../namespacealgotradelib_1_1strategy.html#a268f818d283919cc59717ac4ea8fe18fa696b031073e74bf2cb98e5ef201d4aa3',1,'algotradelib::strategy::UNKNOWN']]],
+  ['unknown_5fprice_5fgrid_11',['UNKNOWN_PRICE_GRID',['../namespacealgotradelib_1_1strategy.html#aae377ebdae21b45a09b6e1132773163fae3a8a57dd6c03815e2ed326f679b3908',1,'algotradelib::strategy']]],
+  ['unnamed_12',['UNNAMED',['../namespacealgotradelib_1_1runner.html#acf9bb5d24156a671ddad6f45253135c7ae1aa4ed51b22a39ce1649671f6b68268',1,'algotradelib::runner']]],
+  ['unreadable_13',['UNREADABLE',['../classalgotradelib_1_1StatedDate.html#a0dfab292f116b371859c2abc62d7d614a530cdbc1a6719fb4161814ac91a51dfc',1,'algotradelib::StatedDate::UNREADABLE'],['../namespacealgotradelib.html#a94ea833d7ee9eee95608c06f08fa7dfaa530cdbc1a6719fb4161814ac91a51dfc',1,'algotradelib::UNREADABLE'],['../namespacealgotradelib.html#a52d41eac5139822823392c23fa87c514a530cdbc1a6719fb4161814ac91a51dfc',1,'algotradelib::UNREADABLE'],['../namespacealgotradelib_1_1runner.html#a43af025ab97573c4b5223ac3677a70bfa530cdbc1a6719fb4161814ac91a51dfc',1,'algotradelib::runner::UNREADABLE']]],
+  ['unspecified_14',['UNSPECIFIED',['../namespacealgotradelib_1_1kiwoom.html#ac5942d4344ec00dd8ae58a7183dfd0b1a1c04cc3823d476c3017238679a0fdf52',1,'algotradelib::kiwoom::UNSPECIFIED'],['../namespacealgotradelib_1_1kiwoom.html#a1b123ea5ef2e77e179ee2d47034acbeea1c04cc3823d476c3017238679a0fdf52',1,'algotradelib::kiwoom::UNSPECIFIED']]],
+  ['unsupported_5fweight_15',['UNSUPPORTED_WEIGHT',['../namespacealgotradelib_1_1strategy.html#aae377ebdae21b45a09b6e1132773163fa74cfecef4bb557a9c1ad569b21e83c5d',1,'algotradelib::strategy']]],
+  ['updated_16',['UPDATED',['../namespacealgotradelib_1_1runner.html#a4b0650e6d65e9dcd541dd9e63f860ddaac5d66c61a88f1b214933a91fda1e13f5',1,'algotradelib::runner']]]
+];

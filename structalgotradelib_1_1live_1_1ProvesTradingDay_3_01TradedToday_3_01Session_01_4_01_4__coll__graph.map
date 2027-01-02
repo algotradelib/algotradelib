@@ -1,0 +1,10 @@
+<map id="algotradelib::live::ProvesTradingDay&lt; TradedToday&lt; Session &gt; &gt;" name="algotradelib::live::ProvesTradingDay&lt; TradedToday&lt; Session &gt; &gt;">
+<area shape="rect" id="Node000001" title="TradedToday does." alt="" coords="33,217,234,279"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,5,123,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="63,46,67,94,76,143,92,181,113,216,108,217,88,184,71,145,61,94,62,51"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1live_1_1ProvesTradingDay.html" title="Whether a market&#45;data session proves its trading day from the day&#39;s trades (TradedToday),..." alt="" coords="85,82,243,144"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="89,41,134,81,129,83,89,46"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="296,99,408,127"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="354,141,350,170,335,195,314,213,289,226,235,243,234,238,287,222,311,208,331,191,345,168,350,145"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="139,156,137,169,133,193,133,218,128,215,128,192,132,167,136,160"/>
+</map>

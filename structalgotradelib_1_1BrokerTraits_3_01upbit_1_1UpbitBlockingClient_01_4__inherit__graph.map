@@ -1,0 +1,5 @@
+<map id="algotradelib::BrokerTraits&lt; upbit::UpbitBlockingClient &gt;" name="algotradelib::BrokerTraits&lt; upbit::UpbitBlockingClient &gt;">
+<area shape="rect" id="Node000001" title="The BrokerSession adapter for upbit::UpbitBlockingClient." alt="" coords="5,123,227,168"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerTraits.html" title="Describes one broker client to the library: its types, capabilities, call thunks and normalizers." alt="" coords="24,5,208,50"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="118,64,119,123,113,122,114,68"/>
+</map>

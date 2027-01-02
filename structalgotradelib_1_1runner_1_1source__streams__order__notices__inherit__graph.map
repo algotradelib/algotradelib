@@ -1,0 +1,7 @@
+<map id="algotradelib::runner::source_streams_order_notices&lt; Source, typename &gt;" name="algotradelib::runner::source_streams_order_notices&lt; Source, typename &gt;">
+<area shape="rect" id="Node000001" title="Detects whether a source declares static constexpr bool streams_order_notices = true,..." alt="" coords="172,44,395,106"/>
+<area shape="rect" id="Node000003" href="$structalgotradelib_1_1runner_1_1source__streams__order__notices_3_01Source_00_01std_1_1void__t_3bbaa7c41acec08c42d1a15f2cd2f5f9e.html" title=" " alt="" coords="646,27,855,123"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="410,72,648,75,643,75,411,78"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,61,123,89"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="138,72,174,74,169,76,139,78"/>
+</map>

@@ -1,0 +1,5 @@
+<map id="Graphical Class Hierarchy" name="Graphical Class Hierarchy">
+<area shape="rect" id="Node000000" href="$structalgotradelib_1_1live_1_1RunHooks.html" title="What trade calls between its steps, all doing nothing; a caller&#39;s hooks derive from it." alt="" coords="5,5,137,50"/>
+<area shape="rect" id="Node000001" href="$structalgotradelib_1_1bindings_1_1RunHooks.html" title="A run&#39;s hooks: reference reads tried again, the cancels refused as another&#39;s at the stop,..." alt="" coords="185,5,414,50"/>
+<area shape="poly" id="edge17_Node000000_Node000001" title=" " alt="" coords="152,25,187,27,182,28,152,30"/>
+</map>

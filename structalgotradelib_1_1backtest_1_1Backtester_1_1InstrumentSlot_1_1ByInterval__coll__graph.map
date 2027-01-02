@@ -1,0 +1,7 @@
+<map id="algotradelib::backtest::Backtester&lt; Strategy, CapsType, Fills &gt;::InstrumentSlot::ByInterval" name="algotradelib::backtest::Backtester&lt; Strategy, CapsType, Fills &gt;::InstrumentSlot::ByInterval">
+<area shape="rect" id="Node000001" title="What is kept per interval of the instrument." alt="" coords="86,123,301,202"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="5,14,185,42"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="115,52,168,122,163,123,113,57"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1analytics_1_1SeriesBuffer.html" title="The most recent observations of a few fields, for a strategy fed one bar at a time." alt="" coords="209,5,376,50"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="270,61,224,125,220,121,265,63"/>
+</map>

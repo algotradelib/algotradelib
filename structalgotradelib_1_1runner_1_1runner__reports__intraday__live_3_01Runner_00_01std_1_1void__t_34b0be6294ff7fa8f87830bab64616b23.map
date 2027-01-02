@@ -1,0 +1,10 @@
+<map id="algotradelib::runner::runner_reports_intraday_live&lt; Runner, std::void_t&lt; decltype(std::declval&lt; const Runner &amp; &gt;().intraday_live())&gt; &gt;" name="algotradelib::runner::runner_reports_intraday_live&lt; Runner, std::void_t&lt; decltype(std::declval&lt; const Runner &amp; &gt;().intraday_live())&gt; &gt;">
+<area shape="rect" id="Node000001" title=" " alt="" coords="635,71,854,183"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="5,40,123,68"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="137,33,233,16,353,4,418,3,484,6,549,15,612,31,648,47,682,71,677,70,646,52,610,36,548,21,483,12,418,8,353,9,234,21,138,39"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1runner_1_1runner__reports__intraday__live.html" title="Detects whether a runner has intraday_live()." alt="" coords="172,62,374,123"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="137,65,174,73,169,75,138,70"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="218,157,329,185"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="344,162,611,138,632,138,638,138,612,143,345,168"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="390,122,399,123,521,132,637,134,632,134,520,137,398,128,390,127"/>
+</map>

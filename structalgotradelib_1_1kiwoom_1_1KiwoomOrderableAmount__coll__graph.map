@@ -1,0 +1,7 @@
+<map id="algotradelib::kiwoom::KiwoomOrderableAmount" name="algotradelib::kiwoom::KiwoomOrderableAmount">
+<area shape="rect" id="Node000001" title="What may be ordered of one instrument, per margin tier (kt00010), reachable through session...." alt="" coords="93,151,290,195"/>
+<area shape="rect" id="Node000002" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="5,5,183,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="105,44,124,84,148,125,169,150,164,150,144,128,119,87,103,49"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1Currency.html" title="A currency or asset code of 1 to 8 characters, such as KRW, USD or USDT." alt="" coords="207,5,373,33"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="290,47,282,88,263,128,236,153,234,148,259,125,277,87,286,51"/>
+</map>

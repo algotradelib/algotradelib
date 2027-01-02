@@ -1,0 +1,8 @@
+<map id="algotradelib/src/backtest/engine.hpp" name="algotradelib/src/backtest/engine.hpp">
+<area shape="rect" id="Node000001" title="The backtest engine: Backtester replays bars (and quotes) through the same Runner a live session uses..." alt="" coords="69,5,252,50"/>
+<area shape="rect" id="Node000002" href="$report_8hpp.html" title="The backtest report: performance figures, costs, and every assumption and limitation of the run as a ..." alt="" coords="5,98,188,143"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="138,60,114,99,109,96,135,65"/>
+<area shape="rect" id="Node000003" href="$backtest_8hpp_source.html" title=" " alt="" coords="70,191,251,235"/>
+<area shape="poly" id="edge3_Node000001_Node000003" title=" " alt="" coords="185,61,202,97,206,120,202,143,192,169,178,193,174,189,187,167,197,142,200,120,197,99,183,66"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="122,153,148,191,143,190,119,158"/>
+</map>

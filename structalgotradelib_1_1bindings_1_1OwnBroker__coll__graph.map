@@ -1,0 +1,5 @@
+<map id="algotradelib::bindings::OwnBroker" name="algotradelib::bindings::OwnBroker">
+<area shape="rect" id="Node000001" title="What a broker written in the package&#39;s language states of itself." alt="" coords="21,106,184,151"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1BrokerMarket.html" title="The market a broker&#39;s account trades; without hours, the whole UTC day." alt="" coords="5,5,200,33"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="104,47,105,106,100,105,101,51"/>
+</map>

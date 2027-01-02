@@ -1,0 +1,11 @@
+<map id="algotradelib::runner::BarEvent" name="algotradelib::runner::BarEvent">
+<area shape="rect" id="Node000001" title="One bar, delivered to on_bar." alt="" coords="235,274,384,318"/>
+<area shape="rect" id="Node000002" href="$structalgotradelib_1_1InstrumentId.html" title="Identifies an instrument: its country, venue and symbol." alt="" coords="5,173,196,201"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="139,206,220,247,268,273,263,273,217,252,138,211"/>
+<area shape="rect" id="Node000003" href="$classalgotradelib_1_1BarInterval.html" title="The period one bar covers: a number and a unit, such as BarInterval{5, BarUnit::MINUTE}..." alt="" coords="220,173,400,201"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="312,215,312,274,308,272,308,218"/>
+<area shape="rect" id="Node000004" href="$structalgotradelib_1_1Bar.html" title="One bar: the prices and volume of one period, as exact decimals." alt="" coords="424,173,553,201"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="456,208,347,275,345,271,451,210"/>
+<area shape="rect" id="Node000005" href="$classalgotradelib_1_1Decimal64.html" title="An exact signed decimal: an int64 coefficient times 10^&#45;scale." alt="" coords="400,5,577,33"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="490,47,491,174,486,171,487,50"/>
+</map>
