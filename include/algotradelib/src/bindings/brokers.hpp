@@ -23,7 +23,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -205,18 +204,15 @@ Login<Client> find_login(Package& package, const std::string& broker, const std:
 }
 
 /**
- * @brief Opens the stores of tokens and calendars in the user's cache folder.
- * @param name The stores' folder in it, such as `Package::cache_folder`.
+ * @brief Opens the stores every program of the user shares (`network::file_stores()`).
  * @return The stores.
  * @throws std::runtime_error if the user has no cache folder.
  */
-inline network::ClientStores client_stores(const std::filesystem::path& name) {
-  const auto tokens = network::cache_folder(name / "tokens");
-  const auto calendars = network::cache_folder(name / "calendars");
-  if (!tokens || !calendars) {
+inline network::ClientStores client_stores() {
+  if (!network::token_folder()) {
     throw std::runtime_error("set HOME or XDG_CACHE_HOME to an absolute path");
   }
-  return network::file_stores(*tokens, *calendars);
+  return network::file_stores();
 }
 
 /**
@@ -277,6 +273,7 @@ TradeResult trade_at(Strategy strategy, Package& package, const BrokerRun& asked
   static_assert(
     Setup::market && !Setup::login_fields.empty(), "a run trades where the traits state a market and login"
   );
+  static_assert(Package::cache_folder != network::SHARED_CACHE, "a package needs a cache folder of its own");
   constexpr auto market = *Setup::market;
   const auto env = env_of<Client>(package, asked.broker_, asked.env_);
 
@@ -293,7 +290,7 @@ TradeResult trade_at(Strategy strategy, Package& package, const BrokerRun& asked
   }
   const RunLock lock(lock_folder_of(asked, Package::lock_folder), asked.broker_ + "-" + env, Package::lock_holders);
   const auto tls = network::verified_tls();
-  const auto stores = client_stores(Package::cache_folder);
+  const auto stores = client_stores();
   Sessions sessions(connect(*tls, login, stores), reader ? connect(*tls, *reader, stores) : nullptr);
   live::StartBudget budget;
   budget.token_minute_code_ = Setup::token_minute_code;

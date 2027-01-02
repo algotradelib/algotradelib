@@ -989,6 +989,8 @@ TEST_CASE("the cache's folders are found from the environment and made private",
     std::getenv("HOME") ? std::optional<std::string>(std::getenv("HOME")) : std::nullopt;
   ::setenv("XDG_CACHE_HOME", folder.path().c_str(), 1);
   CHECK(network::cache_folder("tool/tokens") == folder.path() + "/tool/tokens");
+  CHECK(network::token_folder() == folder.path() + "/algotradelib/tokens");
+  CHECK(network::calendar_folder() == folder.path() + "/algotradelib/calendars");
   ::setenv("XDG_CACHE_HOME", "relative", 1);
   ::setenv("HOME", folder.path().c_str(), 1);
   CHECK(network::cache_folder("tool/tokens") == folder.path() + "/.cache/tool/tokens");

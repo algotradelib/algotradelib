@@ -19,8 +19,7 @@
  *   `property(object, name)`;
  * - `lock_folder`, the name of the folder of its runs' locks in the user's state folder; packages with one name share the
  *   locks, so that only one run trades at a broker and environment at a time;
- * - `cache_folder`, the name of the folder of its tokens and calendars in the user's cache folder: `cmdatl`, unless it
- *   must not share them with cmdatl, pyatl and ratl. At some brokers a second token for a key ends the first;
+ * - `cache_folder`, the name of the package's own folder in the user's cache, not the shared `network::SHARED_CACHE`;
  * - `print(line)`, which writes a line on stderr, and `stored_login(name)`;
  * - `before_login()`, which may refuse the strategy before the login and the run's lock;
  * - `stop()`, the run's `StopSource`;

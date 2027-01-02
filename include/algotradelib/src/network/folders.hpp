@@ -9,6 +9,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -47,11 +48,31 @@ inline std::optional<std::filesystem::path> user_folder(
 
 /**
  * @brief A folder in the user's cache: `user_folder` with `XDG_CACHE_HOME` and `.cache`.
- * @param relative The folder's path in the cache, such as `cmdatl/tokens`.
+ * @param relative The folder's path in the cache, such as `algotradelib/tokens`.
  * @return The folder, or none when neither variable is absolute.
  */
 inline std::optional<std::filesystem::path> cache_folder(const std::filesystem::path& relative) {
   return user_folder("XDG_CACHE_HOME", ".cache", relative);
+}
+
+/** @brief The folder in the user's cache that every program shares; a tool's own files go in one of another name. */
+inline constexpr std::string_view SHARED_CACHE = "algotradelib";
+
+/**
+ * @brief The user's folder of broker access tokens, which every program shares: at some brokers a second token for a
+ *   key ends the first.
+ * @return `tokens` in `SHARED_CACHE`.
+ */
+inline std::optional<std::filesystem::path> token_folder() {
+  return cache_folder(std::filesystem::path(SHARED_CACHE) / "tokens");
+}
+
+/**
+ * @brief The user's folder of market calendars, which every program shares.
+ * @return `calendars` in `SHARED_CACHE`.
+ */
+inline std::optional<std::filesystem::path> calendar_folder() {
+  return cache_folder(std::filesystem::path(SHARED_CACHE) / "calendars");
 }
 
 /**
